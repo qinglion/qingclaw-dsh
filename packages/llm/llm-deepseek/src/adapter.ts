@@ -36,6 +36,9 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
   override async listModels(provider: string) {
     return this.dependencies.discoverModels?.(provider) ?? []
   }
+  override async refreshModels(provider: string) {
+    await this.dependencies.refreshModels?.(provider)
+  }
   override async resolveModel(provider: string, model: string, signal?: AbortSignal) {
     return modelInfo(await this.connection(signal), provider, model)
   }

@@ -504,6 +504,36 @@ describe('Web session model selection', () => {
     await ctx.fiber.dispose()
   })
 
+  it('reloads provider discovery only for an explicit refresh and keeps the models of a failed reload', async () => {
+    const { ctx } = await harness()
+    const refreshed: string[] = []
+    ctx.llm.registerAdapter(['refreshing'], new class extends CatalogAdapter {
+      override refreshModels(provider: string): Promise<void> {
+        refreshed.push(provider)
+        return Promise.resolve()
+      }
+    }('Refreshing', [{ provider: 'refreshing', id: 'fresh', name: 'Fresh' }]))
+    ctx.llm.registerAdapter(['reload-broken'], new class extends CatalogAdapter {
+      override refreshModels(): Promise<void> {
+        return Promise.reject(new Error('discovery offline'))
+      }
+    }('Reload Broken', [{ provider: 'reload-broken', id: 'kept', name: 'Kept' }]))
+    const remote = await createSessionTestRemote(ctx, {
+      defaultModelSelection: () => ({ provider: 'refreshing', model: 'fresh' }), cwd: '/tmp',
+    })
+
+    // An ordinary read serves the catalog the adapters already advertise.
+    expectValue(await remote.modelCatalog())
+    expect(refreshed).toEqual([])
+
+    const catalog = expectValue(await remote.modelCatalog(true))
+    expect(refreshed).toEqual(['refreshing'])
+    expect(catalog.groups).toContainEqual({ id: 'refreshing', name: 'Refreshing', models: [{ id: 'fresh', name: 'Fresh' }] })
+    // A provider whose reload fails still advertises the models it had.
+    expect(catalog.groups).toContainEqual({ id: 'reload-broken', name: 'Reload Broken', models: [{ id: 'kept', name: 'Kept' }] })
+    await ctx.fiber.dispose()
+  })
+
   it('rejects unlisted models and records validated selections for the next step', async () => {
     const { ctx, agent, sessionId } = await harness()
     const remote = await createSessionTestRemote(ctx, { defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }), cwd: '/tmp' })

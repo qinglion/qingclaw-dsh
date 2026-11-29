@@ -244,6 +244,17 @@ export abstract class LlmAdapter {
   }
 
   /**
+   * Reload the discovery state this adapter keeps for one owned provider, for
+   * a caller-triggered catalog refresh. The default keeps no state and
+   * reloads nothing.
+   * @param _provider - one provider route owned by this adapter.
+   * @returns after the reload settles; a failure leaves the previous results in place.
+   */
+  refreshModels(_provider: string): Promise<void> {
+    return Promise.resolve()
+  }
+
+  /**
    * Resolve all metadata available for one exact model. This query is
    * independent of the advisory catalog and does not validate request routing.
    * @param provider - one provider route owned by this adapter.
@@ -730,6 +741,16 @@ export class LlmRuntime extends TypertRemoteService {
         ...model.rate === undefined ? {} : { rate: model.rate },
       }
     })
+  }
+
+  /**
+   * Reload one provider's adapter-held discovery state before its catalog is
+   * read, so an explicit user refresh sees models added or retired upstream.
+   * @param provider - registered provider route to reload.
+   * @returns after the adapter's reload settles.
+   */
+  async refreshModels(provider: string): Promise<void> {
+    await this.registration(provider).adapter.refreshModels(provider)
   }
 
   /**

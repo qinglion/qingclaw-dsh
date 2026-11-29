@@ -168,8 +168,9 @@ export function ModelSelect(
   const { pending } = state
   const busy = pending !== null
 
-  // Each open re-reads the Host catalog: a catalog-only change (a model added,
-  // retired, or repriced) must reach an open menu without restarting the app.
+  // Each open re-reads the Host catalog and has it reload provider discovery:
+  // a catalog-only change (a model added, retired, or repriced upstream) must
+  // reach the menu on this gesture instead of the next one or an app restart.
   const reload = (): void => {
     lastActionRef.current = 'load'
     load(true)
@@ -676,7 +677,11 @@ export function ModelSelect(
                 })}
               </div>
               {state.status === 'ready' && filteredGroups.length === 0 && (
-                <div className={css.empty} role="status">{t(choices.length === 0 ? 'empty.models' : 'search.empty')}</div>
+                <div className={css.empty}>
+                  <span role="status">{t(choices.length === 0 ? 'empty.models' : 'search.empty')}</span>
+                  {/* An empty catalog can become populated upstream; this reads it again without leaving the menu. */}
+                  {choices.length === 0 && <>{' '}<button type="button" className={css.retry} onClick={reload}>{t('action.reload')}</button></>}
+                </div>
               )}
             </>
           )}

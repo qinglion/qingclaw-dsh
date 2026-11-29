@@ -19,6 +19,7 @@ interface AccountDirectory<C extends ResolvedDeepSeekOptions> {
   connect(signal?: AbortSignal): Promise<C>
   admit(connection: C, model: string): void
   discoverModels(provider: string): Promise<LlmModelInfo[]>
+  refreshModels(provider: string): Promise<void>
 }
 
 /**
@@ -84,6 +85,7 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
     override providerInfo() { return { id: provider, name: directory.providerName } }
     override providerRetryPolicy() { return directory.options().retryPolicy }
     override listModels(route: string) { return directory.discoverModels(route) }
+    override refreshModels(route: string) { return directory.refreshModels(route) }
     override async resolveModel(route: string, model: string, signal?: AbortSignal) {
       const connection = await directory.connect(signal)
       return forModel(connection, model).resolveModel(route, model, signal)

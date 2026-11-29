@@ -11,9 +11,6 @@ export interface ModelCatalogState {
   error: string | null
 }
 
-/** Age a loaded catalog must reach before a menu open re-reads it. */
-const MIN_REFRESH_AGE_MS = 30_000
-
 /** Loads at most one model catalog for the current Host generation. */
 export class ModelCatalogDirectory {
   /** Current shared catalog value and load lifecycle. */
@@ -35,8 +32,6 @@ export class ModelCatalogDirectory {
   }
 
   private generation = 0
-  /** Publish time of the loaded catalog; a menu open re-reads only an older one. */
-  private loadedAt = 0
   private inflight: Promise<ModelCatalog> | undefined
 
   /**
@@ -54,9 +49,11 @@ export class ModelCatalogDirectory {
     if (this.inflight !== undefined) return this.inflight
     const state = this.store.getSnapshot()
     if (state.status === 'ready' && state.value !== null) {
-      // Rapid reopening keeps the shared catalog; an older one is re-read so a
-      // Host-side catalog change reaches the menu without restarting the app.
-      if (!refresh || Date.now() - this.loadedAt < MIN_REFRESH_AGE_MS) return Promise.resolve(state.value)
+      // Reopening without an explicit refresh keeps the shared catalog. An
+      // explicit refresh re-reads it and asks the Host to reload its provider
+      // discovery first, so a model added upstream reaches the menu on this
+      // gesture instead of a later one or an app restart.
+      if (!refresh) return Promise.resolve(state.value)
       this.invalidate()
     }
     const generation = this.generation
@@ -64,7 +61,7 @@ export class ModelCatalogDirectory {
       draft.status = 'loading'
       draft.error = null
     })
-    const operation = this.ctx.remote.session.modelCatalog().then((response) => {
+    const operation = this.ctx.remote.session.modelCatalog(refresh).then((response) => {
       if (!response.ok) {
         throw new Error(`${response.error.code}: ${response.error.message}`)
       }
@@ -74,7 +71,6 @@ export class ModelCatalogDirectory {
             this.reasoning.set(JSON.stringify([group.id, model.id]), model.reasoning)
           }
         }
-        this.loadedAt = Date.now()
         this.store.set({ value: response.value, status: 'ready', error: null })
       }
       return response.value

@@ -532,5 +532,6 @@ export function apply(ctx: Context, config: Config): void {
       const { offered, badges } = discovered(view).catalog
       return offered.map(model => catalogModelInfo(provider, model, badges.get(model.id)))
     },
+    refreshModels: async () => { await catalog.reload() },
   })
 }

@@ -84,15 +84,30 @@ export class ModelListingCache {
     const headers = await this.dependencies.credential(settings.url)
     signal?.throwIfAborted()
     if (this.closed) return this.current()
-    const scope = headers === undefined
-      ? undefined
-      : `${settings.url}\n${createHash('sha256').update(serializeAuthHeaders(headers)).digest('hex')}`
+    const scope = this.scopeOf(settings, headers)
     if (scope !== this.scope) this.rescope(scope)
     if (headers !== undefined) {
       if (this.settledAt === undefined) await abandonable(this.start(settings, headers), signal)
       else if (this.dependencies.now() - this.settledAt >= settings.maxAgeMs) void this.start(settings, headers)
     }
     return this.current()
+  }
+
+  /**
+   * Load the listing now and wait for it, so an explicit refresh answers with
+   * what the endpoint advertises instead of what the cache holds. A failed load
+   * keeps the previous listing, so a refresh never empties a menu that already
+   * showed models.
+   * @returns after the forced load settles.
+   */
+  async reload(): Promise<void> {
+    const settings = this.dependencies.settings()
+    if (settings === undefined) return
+    const headers = await this.dependencies.credential(settings.url)
+    if (this.closed) return
+    const scope = this.scopeOf(settings, headers)
+    if (scope !== this.scope) this.rescope(scope)
+    if (headers !== undefined) await this.start(settings, headers)
   }
 
   /** Discard the listing and abort any in-flight load; the next access loads again and waits like a first access. */
@@ -110,6 +125,13 @@ export class ModelListingCache {
     clearTimeout(this.timer)
     this.request?.abort()
     await Promise.allSettled(this.pending)
+  }
+
+  /** Cache scope of one endpoint and credential pair. */
+  private scopeOf(settings: ListingSettings, headers: Readonly<Record<string, string>> | undefined): string | undefined {
+    return headers === undefined
+      ? undefined
+      : `${settings.url}\n${createHash('sha256').update(serializeAuthHeaders(headers)).digest('hex')}`
   }
 
   private rescope(scope: string | undefined): void {

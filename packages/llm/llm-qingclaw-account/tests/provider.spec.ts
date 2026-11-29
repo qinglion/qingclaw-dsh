@@ -233,6 +233,31 @@ describe('QingClaw account provider', () => {
     expect(models.map(model => model.rate)).toEqual([1, 0.4])
   })
 
+  it('reloads the website catalog on an explicit refresh, so models synced upstream appear without signing in again', async () => {
+    let listed = 0
+    const { ctx } = await mount(async (input, init) => {
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/auth-api/v0/dsh/model_token') return grant(jwt(1))
+      if (path === '/auth-api/v0/dsh/models') {
+        listed += 1
+        return Response.json({ data: listed === 1 ? [] : [{ id: 'synced-model' }] })
+      }
+      throw new Error(`unexpected request ${request.method} ${request.url}`)
+    })
+
+    await expect(ctx.llm.listModels('deepseek-account')).resolves.toEqual([])
+    // The cache answers a second read with the listing it already has.
+    await expect(ctx.llm.listModels('deepseek-account')).resolves.toEqual([])
+    expect(listed).toBe(1)
+
+    await ctx.llm.refreshModels('deepseek-account')
+    await expect(ctx.llm.listModels('deepseek-account')).resolves.toEqual([
+      expect.objectContaining({ id: 'synced-model' }),
+    ])
+    expect(listed).toBe(2)
+  })
+
   it('sizes each request from the capacity the website catalog declares', async () => {
     const { ctx } = await mount(async (input, init) => {
       const request = new Request(input, init)
