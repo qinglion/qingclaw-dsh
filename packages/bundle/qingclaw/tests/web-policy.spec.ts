@@ -4,7 +4,7 @@ import { bindScopeParent, createScope, type Scope } from '@deepseek-ai/dsh-scope
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { type ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { restrictQingClawWebSearch } from '../src/index.ts'
+import { applyQingclawWebPolicy, qingclawSearchAvailable, restrictQingClawWebSearch } from '../src/index.ts'
 
 const contexts: Context[] = []
 
@@ -62,6 +62,29 @@ describe('QingClaw Web policy', () => {
     const { agent, key } = await presetAgent(ctx, true)
 
     restrictQingClawWebSearch(agent.ctx, key)
+
+    expect(ctx.tools.schemas(key).map(schema => schema.name)).toEqual(['web_fetch'])
+  })
+
+  it('keeps search when the QingClaw retrieval provider is registered', async () => {
+    const ctx = await runtime()
+    ctx.provide('web', {
+      listProviders: () => ({ search: [{ id: 'qingclaw-tools' }], fetch: [] }),
+    } as never)
+    const { agent, key } = await presetAgent(ctx, true)
+
+    expect(qingclawSearchAvailable(ctx)).toBe(true)
+    applyQingclawWebPolicy(ctx, agent.ctx, key)
+
+    expect(ctx.tools.schemas(key).map(schema => schema.name)).toEqual(['web_search', 'web_fetch'])
+  })
+
+  it('hides search when no QingClaw retrieval provider is registered', async () => {
+    const ctx = await runtime()
+    const { agent, key } = await presetAgent(ctx, true)
+
+    expect(qingclawSearchAvailable(ctx)).toBe(false)
+    applyQingclawWebPolicy(ctx, agent.ctx, key)
 
     expect(ctx.tools.schemas(key).map(schema => schema.name)).toEqual(['web_fetch'])
   })

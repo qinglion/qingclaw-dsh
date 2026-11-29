@@ -1,0 +1,203 @@
+/** QingClaw web retrieval provider mapping, failures, and registry lifecycle. */
+import { Context } from '@deepseek-ai/cordis'
+import type { DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
+import { LlmRuntime } from '@deepseek-ai/dsh-llm'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as QingClawAccount from '../src/index.ts'
+import { QINGCLAW_WEB_PROVIDER_ID, QingclawWebTools } from '../src/web-tools.ts'
+import type { QingclawWebToolsDependencies } from '../src/web-tools.ts'
+
+const contexts: Context[] = []
+
+afterEach(async () => {
+  for (const ctx of contexts.splice(0)) await ctx.fiber.dispose()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+function respond(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } })
+}
+
+function provider(overrides: Partial<QingclawWebToolsDependencies> = {}): QingclawWebTools {
+  return new QingclawWebTools({
+    baseURL: () => 'https://api.test/auth-api/v0/dsh/tools/',
+    token: async () => 'jwt-1',
+    requestId: () => 'req-1',
+    request: async () => respond({ results: [] }),
+    ...overrides,
+  })
+}
+
+describe('QingclawWebTools.search', () => {
+  it('sends the model JWT and maps every source field', async () => {
+    const seen: { url: string; init: RequestInit }[] = []
+    const tools = provider({
+      request: async (input, init) => {
+        seen.push({ url: String(input), init: init ?? {} })
+        return respond({ results: [ {
+          url: 'https://a.test/x', title: 'A', snippet: 'short', summary: 'long', date: '2026-01-02T03:04:05Z',
+        } ] })
+      },
+    })
+
+    await expect(tools.search({ query: 'hello', maxResults: 3 })).resolves.toEqual({
+      sources: [ { url: 'https://a.test/x', title: 'A', snippet: 'short', summary: 'long', publishedAt: '2026-01-02T03:04:05Z' } ],
+      truncated: false,
+    })
+
+    expect(seen[0]!.url).toBe('https://api.test/auth-api/v0/dsh/tools/search')
+    const headers = new Headers(seen[0]!.init.headers)
+    expect(headers.get('authorization')).toBe('Bearer jwt-1')
+    expect(headers.get('x-qingclaw-request-id')).toBe('req-1')
+    expect(headers.get('content-type')).toBe('application/json')
+    expect(JSON.parse(String(seen[0]!.init.body))).toEqual({ query: 'hello', count: 3, need_content: false })
+    expect(seen[0]!.init.redirect).toBe('error')
+  })
+
+  it('defaults and caps the result count and omits absent source fields', async () => {
+    const bodies: unknown[] = []
+    const tools = provider({
+      request: async (_input, init) => {
+        bodies.push(JSON.parse(String(init?.body)))
+        return respond({ results: [ { url: 'https://a.test' }, { url: '' } ] })
+      },
+    })
+
+    await expect(tools.search({ query: 'a' })).resolves.toEqual({ sources: [ { url: 'https://a.test' } ], truncated: false })
+    await tools.search({ query: 'b', maxResults: 90 })
+
+    expect(bodies).toEqual([
+      { query: 'a', count: 10, need_content: false },
+      { query: 'b', count: 50, need_content: false },
+    ])
+  })
+
+  it('rejects a payload that is not a search result', async () => {
+    const tools = provider({ request: async () => respond({ results: 'nope' }) })
+
+    await expect(tools.search({ query: 'a' })).rejects.toMatchObject({
+      code: 'WEB_PROVIDER_ERROR', message: 'QingClaw web retrieval returned an unexpected search payload.',
+    })
+  })
+})
+
+describe('QingclawWebTools.fetch', () => {
+  it('maps the page Markdown to a text result', async () => {
+    const seen: string[] = []
+    const tools = provider({
+      request: async (input, init) => {
+        seen.push(`${String(input)} ${String(init?.body)}`)
+        return respond({ title: 'T', content: '# Heading' })
+      },
+    })
+
+    await expect(tools.fetch({ url: 'https://a.test/page' })).resolves.toEqual({
+      url: 'https://a.test/page', statusCode: 200, body: { kind: 'text', content: '# Heading' }, truncated: false,
+    })
+    expect(seen).toEqual([ 'https://api.test/auth-api/v0/dsh/tools/fetch {"url":"https://a.test/page"}' ])
+  })
+
+  it('rejects a payload without page content', async () => {
+    const tools = provider({ request: async () => respond({ title: 'T' }) })
+
+    await expect(tools.fetch({ url: 'https://a.test' })).rejects.toMatchObject({
+      code: 'WEB_PROVIDER_ERROR', message: 'QingClaw web retrieval returned an unexpected page payload.',
+    })
+  })
+})
+
+describe('QingclawWebTools failures', () => {
+  it('requires a signed-in account', async () => {
+    const tools = provider({ token: async () => undefined })
+
+    await expect(tools.search({ query: 'a' })).rejects.toMatchObject({
+      code: 'WEB_PROVIDER_CREDENTIAL_MISSING',
+    })
+  })
+
+  it('reports a transport failure and an aborted call differently', async () => {
+    const failing = provider({ request: async () => { throw new Error('offline') } })
+    await expect(failing.search({ query: 'a' })).rejects.toMatchObject({ code: 'WEB_PROVIDER_ERROR' })
+
+    const controller = new AbortController()
+    controller.abort()
+    const aborted = provider({ request: async () => { throw new Error('stopped') } })
+    await expect(aborted.search({ query: 'a' }, controller.signal)).rejects.toMatchObject({ code: 'WEB_ABORTED' })
+  })
+
+  it('rejects a non-JSON body', async () => {
+    const tools = provider({ request: async () => new Response('not json', { status: 200 }) })
+
+    await expect(tools.search({ query: 'a' })).rejects.toMatchObject({
+      code: 'WEB_PROVIDER_ERROR',
+    })
+  })
+
+  it('surfaces the website error message and marks a quota refusal', async () => {
+    const refused = provider({ request: async () => respond({ error: { message: '额度不足' } }, 402) })
+    await expect(refused.search({ query: 'a' })).rejects.toMatchObject({ code: 'WEB_PROVIDER_QUOTA', message: '额度不足' })
+
+    const failed = provider({ request: async () => respond({ error: { message: '检索服务暂时不可用' } }, 502) })
+    await expect(failed.search({ query: 'a' })).rejects.toMatchObject({ code: 'WEB_PROVIDER_ERROR', message: '检索服务暂时不可用' })
+
+    const opaque = provider({ request: async () => respond({}, 500) })
+    await expect(opaque.search({ query: 'a' })).rejects.toMatchObject({
+      message: 'QingClaw web retrieval answered HTTP 500.',
+    })
+  })
+
+  it('uses the global transport and a random request id by default', async () => {
+    let header: string | null = null
+    vi.stubGlobal('fetch', async (_input: unknown, init?: RequestInit) => {
+      header = new Headers(init?.headers).get('x-qingclaw-request-id')
+      return respond({ results: [] })
+    })
+    const tools = new QingclawWebTools({
+      baseURL: () => 'https://api.test/auth-api/v0/dsh/tools', token: async () => 'jwt-1',
+    })
+
+    await tools.search({ query: 'a' })
+
+    expect(header).toMatch(/^[0-9a-f-]{36}$/u)
+  })
+})
+
+describe('registration', () => {
+  it('registers both capabilities and releases them on disposal', async () => {
+    const ctx = new Context()
+    contexts.push(ctx)
+    const search: unknown[] = []
+    const fetchProviders: unknown[] = []
+    ctx.provide('web', {
+      registerSearchProvider: (entry: unknown) => {
+        search.push(entry)
+        return () => { search.splice(search.indexOf(entry), 1) }
+      },
+      registerFetchProvider: (entry: unknown) => {
+        fetchProviders.push(entry)
+        return () => { fetchProviders.splice(fetchProviders.indexOf(entry), 1) }
+      },
+    } as never)
+    await ctx.plugin(LlmRuntime)
+    const session: PlatformSession = { origin: 'https://platform.test', token: 'device', userId: null }
+    ctx.provide('deepseekAccount', {
+      getPlatformSession: async () => session,
+      refreshUsage: async () => {},
+      resolveRequestCredential: async () => ({
+        headers: {}, revoked: new AbortController().signal, reject: async () => {},
+      }),
+    } as unknown as DeepSeekAccount)
+    ctx.provide('tools', { register: () => () => {} } as never)
+
+    await ctx.plugin(QingClawAccount, { baseURL: 'https://gateway.test/v1' })
+
+    expect(search).toHaveLength(1)
+    expect(fetchProviders).toHaveLength(1)
+    expect((search[0] as { id: string }).id).toBe(QINGCLAW_WEB_PROVIDER_ID)
+    await ctx.fiber.dispose()
+    contexts.splice(contexts.indexOf(ctx), 1)
+    expect(search).toHaveLength(0)
+    expect(fetchProviders).toHaveLength(0)
+  })
+})

@@ -11,11 +11,12 @@ kind: "package-reference"
 
 青狮账号模型沿用 `deepseek-account` 提供方标识，已有会话和模型选择继续使用该标识。
 
-桌面客户端通过 OpenAI 兼容的 `POST /v1/chat/completions` 发送文字、图片、工具调用和工具结果。登录后的模型目录由青狮官网提供。
+桌面客户端通过 OpenAI 兼容的 `POST /v1/chat/completions` 发送文字、图片、工具调用和工具结果。登录后的模型目录由青狮官网提供。每个完成的步骤还会把 token 用量上报到官网账本，官网记录该次调用并刷新网关余额，不会重复扣费。
 
 ## 目录
 
 - [使用此包](#use-this-package)
+- [网页检索](#web-retrieval)
 - [媒体工具](#media-tools)
 - [安全与失败边界](#security-and-failure-boundaries)
 - [开发备注](#dev-note)
@@ -50,6 +51,11 @@ kind: "package-reference"
 | `modelsTimeoutMs` | `5,000` | 单次模型列表请求的超时 |
 | `modelsMaxAgeMs` | `600,000` | 模型列表刷新间隔；`0` 表示只在访问时刷新 |
 | `modelOverrides` | `{}` | 在官网目录条目之上覆盖单个模型的元数据 |
+
+<a id="web-retrieval"></a>
+## 网页检索
+
+挂载 `ctx.web` 时，插件还注册 `qingclaw-tools` 搜索与抓取提供方。每次调用按推理源推导出的 `/auth-api/v0/dsh/tools/search` 或 `/fetch` 路由发往官网，携带与推理相同的短期模型 JWT，并用 `X-QingClaw-Request-Id` 保证幂等。官网按一次成功调用向该账号计费并返回提供方载荷；插件把来源和网页 Markdown 映射到提供方中立的 seam，因此所有模型路由渲染相同的工具卡片。未登录调用以 `WEB_PROVIDER_CREDENTIAL_MISSING` 失败，绝不会发送设备授权。
 
 <a id="media-tools"></a>
 ## 媒体工具
