@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Button, IconRefreshOutlineRegular, Input, Pill, SegmentedControl, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
-import type { PluginPublication, RegistryPackage, QingClawUser, QingClawUserRole } from '../types.ts'
+import type { PluginPublication, RegistryPackage, RegistryPackageClaim, QingClawUser, QingClawUserRole } from '../types.ts'
 import { marketRequest } from './api.ts'
 import type { QingClawAdminLocaleKey } from './locales.ts'
 import css from './AdminSection.module.css'
@@ -40,6 +40,29 @@ function useList<K extends keyof Lists>(action: K, query: string, revision: numb
   return { rows, error, loading }
 }
 
+/**
+ * Claims are auxiliary: an unreadable list never hides the package and listing
+ * management this page exists for.
+ * @param revision - bump to re-read after any decision.
+ * @returns the pending claims, or an empty list when the read fails.
+ */
+function useClaims(revision: number): readonly RegistryPackageClaim[] {
+  const [rows, setRows] = useState<readonly RegistryPackageClaim[]>([])
+  useEffect(() => {
+    const controller = new AbortController()
+    marketRequest<{ claims?: RegistryPackageClaim[] }>('claims', controller.signal)
+      .then((payload) => {
+        if (!controller.signal.aborted && Array.isArray(payload.claims)) setRows(payload.claims)
+      })
+      .catch((error: unknown) => {
+        if (error instanceof Error && error.name === 'AbortError') return
+        if (!controller.signal.aborted) setRows([])
+      })
+    return () => { controller.abort() }
+  }, [revision])
+  return rows
+}
+
 export function AdminSection(props: AdminSectionProps) {
   return <Management key={JSON.stringify([props.userId, props.role])} {...props}/>
 }
@@ -58,6 +81,8 @@ function errorText(message: string, t: T) {
     case 'registry_unavailable': return t('registryUnavailable')
     case 'publication_conflict': return t('existingListing')
     case 'package_owned_by_another_creator': return t('otherOwner')
+    case 'package_claim_pending': return t('claimPending')
+    case 'claim_conflict': case 'claim_not_found': return t('stateChanged')
     case 'invalid_publication_state': return t('stateChanged')
     case 'publication_queue_unavailable': case 'website_unreachable': return t('unavailable')
     default: return message
@@ -75,6 +100,7 @@ function Management({ t }: AdminSectionProps) {
   const active = useRef<AbortController | null>(null)
   const list = useList('publications', '', revision)
   const registry = useList('packages', '', revision)
+  const claims = useClaims(revision)
   const refreshList = () => { refresh(value => value + 1) }
   const publishing = list.rows.some(row => row.state === 'publishing')
   useEffect(() => {
@@ -125,6 +151,25 @@ function Management({ t }: AdminSectionProps) {
       {message && <p role="status" className={css.notice}>{message}</p>}
       <section className={css.panel} role="tabpanel" id={id + '-' + section + '-panel'} aria-labelledby={id + '-' + section}>
         {section === 'publications' && <>
+          {claims.length > 0 && <section className={css.claims} aria-label={t('claims')}>
+            <h2>{t('claims')}</h2>
+            {claims.map(claim => <div key={claim.id} className={css.package}>
+              <p className={css.metadata}>
+                <code>{claim.package_name}</code>
+                <span>{t('claimedBy')} {claim.requester.name ?? claim.requester.email}</span>
+                {claim.latest ? <span>{t('latest')} {claim.latest}</span> : null}
+                {claim.maintainers?.length ? <span>{t('claimMaintainers')} {claim.maintainers.join(' · ')}</span> : null}
+              </p>
+              <div className={css.actions}>
+                <Button size="sm" variant="primary" disabled={busy}
+                  onClick={() => { void mutate('claimApprove', { id: String(claim.id) }, 'claimApproved') }}>
+                  {t('approveClaim')}</Button>
+                <Button size="sm" variant="ghost" disabled={busy}
+                  onClick={() => { void mutate('claimReject', { id: String(claim.id) }, 'claimRejected') }}>
+                  {t('rejectClaim')}</Button>
+              </div>
+            </div>)}
+          </section>}
           <div className={css.toolbar}>
             <div className={css.filters} role="group" aria-label={t('review')}>
               {(['all', 'toReview', 'onShelf'] as const).map(key => <Pill key={key} active={filter === key} aria-pressed={filter === key}

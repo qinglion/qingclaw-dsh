@@ -37,4 +37,15 @@ export interface RegistryPackage {
   }>
 }
 
+export interface RegistryPackageClaim {
+  readonly id: number
+  readonly package_name: string
+  readonly state: string
+  readonly created_at: string
+  readonly requester: { readonly id: number; readonly name: string | null; readonly email: string; readonly role: QingClawUserRole }
+  readonly latest?: string | null
+  readonly versions?: readonly string[]
+  readonly maintainers?: readonly string[]
+}
+
 export const CONTROL_PATH = '/api/qingclaw-market/manage'

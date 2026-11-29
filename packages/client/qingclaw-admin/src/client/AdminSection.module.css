@@ -42,4 +42,6 @@
 .feedback { white-space: pre-line; }
 
 .package { display: grid; justify-items: start; gap: 8px; padding-block: 20px; border-bottom: 0.5px solid var(--dsw-alias-border-l2); }
+.claims { display: grid; gap: 8px; padding-block: 16px; border-bottom: 0.5px solid var(--dsw-alias-border-l2); }
+.claims .package { border-bottom: 0; padding-block: 8px; }
 .package .publication { width: 100%; border-bottom: 0; padding-block: 8px; }
