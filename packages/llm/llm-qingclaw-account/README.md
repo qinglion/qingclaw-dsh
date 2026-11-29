@@ -57,7 +57,7 @@ The listing's `default` entry becomes the deployment default only while the save
 <a id="web-retrieval"></a>
 ## Web retrieval
 
-With `ctx.web` mounted, the plugin also registers the `qingclaw-tools` search and fetch provider. Each call posts to the website's `/auth-api/v0/dsh/tools/search` or `/fetch` route derived from the inference origin and carries the same short model JWT as inference plus `X-QingClaw-Request-Id` for idempotency. The website prices one successful call to the account and returns the provider payload; the plugin maps sources and page Markdown into the provider-neutral seam, so every model route renders the same tool cards. A signed-out call fails with `WEB_PROVIDER_CREDENTIAL_MISSING` and never sends the device grant.
+With `ctx.web` mounted, the plugin also registers the `qingclaw-tools` search and fetch provider. Each call posts to the website's `/auth-api/v0/dsh/tools/search` or `/fetch` route derived from the catalog origin and carries the same short model JWT as inference plus `X-QingClaw-Request-Id` for idempotency. The website prices one successful call to the account and returns the provider payload; the plugin maps sources and page Markdown into the provider-neutral seam, so every model route renders the same tool cards. A signed-out call fails with `WEB_PROVIDER_CREDENTIAL_MISSING` and never sends the device grant.
 
 <a id="media-tools"></a>
 ## Media tools

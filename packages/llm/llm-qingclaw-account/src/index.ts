@@ -134,7 +134,9 @@ export function apply(ctx: Context, config: Config): void {
   } | undefined
   if (webRegistry !== undefined) {
     const webTools = new QingclawWebTools({
-      baseURL: () => new URL('/auth-api/v0/dsh/tools', new URL(settings().protocol.baseURL).origin).href,
+      // The website serves the catalog and the billed tool routes; the inference
+      // origin is the gateway and does not expose `/auth-api`.
+      baseURL: () => new URL('/auth-api/v0/dsh/tools', settings().catalog.url).href,
       token: () => tokens.resolve(),
     })
     ctx.effect(() => {
