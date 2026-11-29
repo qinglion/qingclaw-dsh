@@ -18,6 +18,9 @@ export const zh = {
   listingUnavailable: '未找到此版本的审核入口。请刷新记录，并确认官网已支持按 npm 版本上架。',
   existingListing: '该版本已有上架记录。', otherOwner: '该包由其他创作者管理。',
   queued: '已通过审核，正在上架。', returned: '已退回', saved: '已保存角色', plugin: '插件', skill: '技能',
+  claims: '归属认领', claimedBy: '申请人', claimMaintainers: '私服维护者',
+  approveClaim: '同意认领', rejectClaim: '拒绝认领', claimApproved: '已同意认领', claimRejected: '已拒绝认领',
+  claimPending: '这个包在私服里已存在但还没有归属人，已提交认领申请，等待管理员确认。',
 } as const
 export type QingClawAdminLocaleKey = keyof typeof zh
 export const en: Record<QingClawAdminLocaleKey, string> = {
@@ -40,4 +43,8 @@ export const en: Record<QingClawAdminLocaleKey, string> = {
   listingUnavailable: 'Listing review is unavailable for this version. Refresh the list and check that the website supports npm listing requests.',
   existingListing: 'This version already has a listing record.', otherOwner: 'Another creator manages this package.',
   queued: 'Listing queued', returned: 'Returned', saved: 'Role saved', plugin: 'Plugin', skill: 'Skill',
+  claims: 'Package claims', claimedBy: 'Requested by', claimMaintainers: 'Registry maintainers',
+  approveClaim: 'Grant claim', rejectClaim: 'Decline claim', claimApproved: 'Claim granted',
+  claimRejected: 'Claim declined',
+  claimPending: 'This package already exists in the private registry without an owner here. A claim was submitted for administrator approval.',
 }

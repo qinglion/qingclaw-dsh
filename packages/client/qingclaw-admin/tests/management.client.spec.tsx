@@ -116,7 +116,33 @@ it('shows the unavailable listing action on older websites without invoking thei
   render(<AdminSection role="admin" userId="7" t={t}/>)
   fireEvent.click(await screen.findByRole('button', { name: en.publish }))
   expect((await screen.findByRole('alert')).textContent).toBe(en.listingUnavailable)
-  expect(fetch.mock.calls.map(([url]) => url.searchParams.get('action'))).toEqual(['publications', 'packages', 'list'])
+  expect(fetch.mock.calls.map(([url]) => url.searchParams.get('action'))).toEqual(['publications', 'packages', 'claims', 'list'])
+})
+
+it('grants and declines package claims through the Host', async () => {
+  const claim = { id: 9, package_name: '@qinglion/legacy', state: 'pending', created_at: '2026-11-30T00:00:00Z',
+    requester: { id: 7, name: 'Creator', email: 'creator@example.test', role: 'creator' },
+    latest: '1.2.0', versions: ['1.2.0'], maintainers: ['qingclaw-publisher'] }
+  const fetch = vi.fn(async (url: URL) => {
+    const action = url.searchParams.get('action')
+    if (action === 'claims') return Response.json({ claims: [claim] })
+    if (action === 'claimApprove' || action === 'claimReject') {
+      return Response.json({ ...claim, state: action === 'claimApprove' ? 'approved' : 'rejected' })
+    }
+    return Response.json(action === 'packages' ? registry : { publications: [] })
+  })
+  vi.stubGlobal('__DSH_TRANSPORT__', { fetch })
+  render(<AdminSection role="admin" userId="1" t={t}/>)
+  expect(await screen.findByText('@qinglion/legacy')).toBeTruthy()
+  expect(screen.getByText(new RegExp(en.claimMaintainers))).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: en.approveClaim }))
+  await screen.findByText(en.claimApproved)
+  expect(fetch.mock.calls.some(([url]) => url.searchParams.get('action') === 'claimApprove'
+    && url.searchParams.get('id') === '9')).toBe(true)
+  fireEvent.click(await screen.findByRole('button', { name: en.rejectClaim }))
+  await screen.findByText(en.claimRejected)
+  expect(fetch.mock.calls.some(([url]) => url.searchParams.get('action') === 'claimReject'
+    && url.searchParams.get('id') === '9')).toBe(true)
 })
 
 it('requires confirmation to delist an existing version without changing the registry', async () => {

@@ -6,6 +6,7 @@ import { CONTROL_PATH } from './types.ts'
 export const inject = ['connection', 'deepseekAccount']
 const PUBLICATIONS = '/auth-api/v0/dsh/plugin-publications'
 const USERS = '/auth-api/v0/dsh/admin/users'
+const CLAIMS = '/auth-api/v0/dsh/registry/claims'
 
 /** Connection admits only the owner peer to exact Fetch routes. The website authorizes the account role. */
 export function apply(ctx: Context): void {
@@ -33,6 +34,13 @@ export function apply(ctx: Context): void {
       path = '/auth-api/v0/dsh/registry/packages/owner'
       headers.set('content-type', 'application/json')
       body = JSON.stringify({ package_name: packageName, owner_id: owner })
+    } else if (method === 'GET' && action === 'claims') {
+      path = CLAIMS
+    } else if (method === 'POST' && /^\d+$/.test(id) && (action === 'claimApprove' || action === 'claimReject')) {
+      if (request.headers.get('content-type') !== 'application/json') return new Response(null, { status: 415 })
+      path = CLAIMS + '/' + id + '/' + (action === 'claimApprove' ? 'approve' : 'reject')
+      headers.set('content-type', 'application/json')
+      body = JSON.stringify(action === 'claimReject' ? { reason: params.get('reason') ?? '' } : {})
     } else if (method === 'GET' && action === 'users') {
       path = USERS + '?' + new URLSearchParams({ q: params.get('q') ?? '' }).toString()
     } else if (method === 'POST' && action === 'submit') {
