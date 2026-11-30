@@ -314,11 +314,12 @@ export class SessionController extends TypertRemoteService {
 
   /**
    * Describe every currently routable model for Host-generation selectors.
+   * @param refresh - reload each provider's discovery state first, for an explicit user refresh.
    * @returns provider-grouped models, the deployment default, and isolated provider failures.
    */
   @Remote('modelCatalog')
-  modelCatalog(): Promise<ModelCatalog> {
-    return buildModelCatalog(this.ctx)
+  modelCatalog(refresh?: boolean): Promise<ModelCatalog> {
+    return buildModelCatalog(this.ctx, { refresh: refresh === true })
   }
 
   /**

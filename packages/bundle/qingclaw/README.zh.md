@@ -36,7 +36,7 @@ kind: "package-bundle"
 
 patch 定位已有的账号、模型、网页、通知、官方品牌与 Agent preset 行 id，只替换这些行的完整配置或启用状态，再插入青狮自有插件行。默认 preset 是 `standard`，青狮不再声明自己的 preset：它的 `preset-standard` 覆盖会去掉该声明中的 persona 行，其余插件行与上游保持一致，因此部署人设继续生效，而不会被上游的 coding-agent 人设替换。账号服务继续复用 DSH 的浏览器授权、本机 PKCE 回调、凭据存储和账号模型选择，青狮 Rails 平台负责实现兼容的服务端协议。账号服务的 `inferenceOrigin` 令牌释放边界会刻意留在官网来源，因此通用账号令牌消费者无法把 30 天设备会话释放给 `api.qingclaw.com`。模型提供方在登录的官网换取当前用户的网关密钥，通过 Authorization 请求头向 `/v1/chat/completions` 发送推理请求。
 
-青狮龙虾第一版会停用上游两套 DeepSeek 网页后端。它们解析的是长期账号授权，无法复用青狮模型 provider 私有的短 JWT 缓存；网关目前也还没有 `/v1/tools/search` 或 `/v1/tools/fetch` 路由。发行插件会对每个 Agent 作用域应用 `tools.restrict()`，因此声明了 `web_search` 的 preset 不会向模型公开它。匿名 `web_fetch` 仍通过 `http` provider 可用，并且不会读取账号凭据。只有在共享短令牌 seam 和网关 tools 路由都具备后，才能重新启用网关搜索；同时必须用测试保证请求携带带 `Bearer ` 前缀的模型 JWT，绝不会携带设备会话。本 bundle 还会停用 DeepSeek 会话日志与活跃插件清单贡献器，因此青狮聊天请求不会携带 `dsh_session_log` 和 `dsh_plugin_packages` 顶层字段。本 bundle 不复制 Web roster。后续青狮业务能力可以作为额外插件行加入本 bundle，无需修改 DSH agent loop。
+青狮账号插件会注册 `qingclaw-tools` 搜索与抓取提供方，用短期模型 JWT 调用官网的 `/auth-api/v0/dsh/tools` 路由。发行插件只在该提供方已注册时保留每个 Agent 作用域的 `web_search`，因此 preset 不会在没有后端计费的情况下暴露付费工具；匿名 `web_fetch` 仍可通过 `http` provider 作为兜底。每次成功调用由官网计费。本 bundle 还会停用 DeepSeek 会话日志与活跃插件清单贡献器，因此青狮聊天请求不会携带 `dsh_session_log` 和 `dsh_plugin_packages` 顶层字段。本 bundle 不复制 Web roster。后续青狮业务能力可以作为额外插件行加入本 bundle，无需修改 DSH agent loop。
 
 -----
 
@@ -56,15 +56,15 @@ patch 定位已有的账号、模型、网页、通知、官方品牌与 Agent p
 
 #### 模型看到什么
 
-模型不会看到额外的提示词，也不会看到 `web_search` 声明。standard、PTC 与 Cordis preset 会保留匿名 `web_fetch`，minimal preset 则不含这两个网页工具。选中的账号 provider 会通过青狮推理源发送请求，把鉴权保留在 `Authorization` 请求头中，并读取官网配置的模型目录。
+模型不会看到额外的提示词。standard、PTC 与 Cordis preset 在青狮检索提供方已注册时会公开 `web_search`，并保留 `web_fetch`；minimal preset 则不含这两个网页工具。选中的账号 provider 会通过青狮推理源发送请求，把鉴权保留在 `Authorization` 请求头中，并读取官网配置的模型目录。
 
 #### Token 影响
 
-本层不会增加提示词文本。与上游 Web preset 相比，它会移除 `web_search` schema 及其条件引导。每个模型的目录条目带有网关卡片的 `max_output_tokens` 与 `context_window`，路由自身沿用插件默认上限，因此单次请求的输出由两者中较小者决定。实际推理用量仍由所选模型与请求决定。
+本层不会增加提示词文本。每个模型的目录条目带有网关卡片的 `max_output_tokens` 与 `context_window`，路由自身沿用插件默认上限，因此单次请求的输出由两者中较小者决定。实际推理用量仍由所选模型与请求决定。
 
 #### KV Cache 影响
 
-对于原本声明了 `web_search` 的 preset，青狮请求前缀会稳定省略该工具。本层不会改写对话消息；切换 preset 仍会改变工具目录及其请求前缀。
+检索提供方已注册时，青狮请求前缀会包含 `web_search`，因此提供方缺失或切换 preset 都会改变工具目录及其请求前缀。本层不会改写对话消息。
 
 ## 已知限制与延期工作
 
@@ -76,7 +76,7 @@ patch 定位已有的账号、模型、网页、通知、官方品牌与 Agent p
 - 路由的输出上限只是客户端默认值与目录上限，不是安全边界。网关必须独立拒绝修改版客户端的超限请求，或把它们计入额度。
 - 第一版停用账号通知，因为青狮尚未提供可选的通知端点。
 - 第一版收回上游的浏览器反馈界面：会话头部「反馈」行、消息 Like/Dislike 与 `/feedback` 弹窗。这些控件只向会话日志追加仅写日志的事件，展示出来等于承诺一次没有任何青狮通道投递的查看；宿主侧的 `message-feedback` 与 `command-feedback` 服务仍然挂载，青狮自有反馈服务就位后删除 [cordis.patch.yml](cordis.patch.yml) 里 `ui-message-feedback` 的 `disabled` 行即可恢复。
-- 第一版会隐藏 `web_search`，并停用 DeepSeek 网页搜索与 DeepSeek 网页抓取；匿名 HTTP 页面抓取仍然启用，网关搜索要等共享的短模型 JWT 凭据 seam 与 `/v1/tools` 路由完成后再开放。
+- 搜索与抓取按成功调用由官网计费；`parse_document` 按页、`transcribe_audio` 按音频秒计费。付费提供方未注册时，匿名本地 HTTP 抓取仍然可用。
 - 青狮龙虾 1.0 本地数据迁移和已有免费、付费技能目录明确不在青狮龙虾 2.0 第一阶段范围内。
 
 <a id="dev-note"></a>

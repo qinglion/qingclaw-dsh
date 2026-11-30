@@ -21,6 +21,9 @@ import type { MediaItem, MediaType, VideoArgs } from './media.ts'
 import { ModelKeyCache } from './model-key.ts'
 import { ModelTokenCache } from './model-token.ts'
 import { installTurnUsageRefresh } from './turn-usage.ts'
+import { installUsageReport } from './usage-report.ts'
+import { QingclawWebTools } from './web-tools.ts'
+import type { WebFetchProvider, WebSearchProvider } from '@deepseek-ai/dsh-web'
 
 export { Config, plainOptions, resolveOptions } from './config.ts'
 export const name = 'llm-qingclaw-account'
@@ -113,6 +116,7 @@ export function apply(ctx: Context, config: Config): void {
   const settings = () => resolveOptions(plainOptions(config))
   settings()
   installTurnUsageRefresh(ctx, PROVIDER)
+  installUsageReport(ctx, PROVIDER)
   const tokens = new ModelTokenCache({
     account: ctx.deepseekAccount,
     rejectUrl: () => settings().protocol.baseURL,
@@ -121,6 +125,25 @@ export function apply(ctx: Context, config: Config): void {
   const keys = new ModelKeyCache({ account: ctx.deepseekAccount, timeoutMs: () => settings().modelTokenTimeoutMs })
   ctx.effect(() => () => Promise.all([tokens.dispose(), keys.dispose()]), 'llm-qingclaw-account: credential caches')
   ctx.on('deepseek-account/signed-out', () => { tokens.clear(); keys.clear() })
+
+  // Web retrieval rides the same short model JWT as inference: the website
+  // bills one successful call to this account and never sees the device grant.
+  const webRegistry = ctx.get('web') as {
+    registerSearchProvider(provider: WebSearchProvider): () => void
+    registerFetchProvider(provider: WebFetchProvider): () => void
+  } | undefined
+  if (webRegistry !== undefined) {
+    const webTools = new QingclawWebTools({
+      // The website serves the catalog and the billed tool routes; the inference
+      // origin is the gateway and does not expose `/auth-api`.
+      baseURL: () => new URL('/auth-api/v0/dsh/tools', settings().catalog.url).href,
+      token: () => tokens.resolve(),
+    })
+    ctx.effect(() => {
+      const dispose = [webRegistry.registerSearchProvider(webTools), webRegistry.registerFetchProvider(webTools)]
+      return () => { for (const remove of dispose) remove() }
+    }, 'llm-qingclaw-account: web retrieval')
+  }
 
   // The website catalog is the only model source: it decides which models exist,
   // their order, and which one is the default, so adding or retiring a model
@@ -294,7 +317,45 @@ export function apply(ctx: Context, config: Config): void {
       }
     }
     const files = ctx.get('fs') as MediaFileSystem | undefined
-    /**
+    /** One paid tool call authenticated by the short model JWT, never the device grant. */
+    const toolRequest = async (
+      path: string,
+      form: FormData,
+      signal?: AbortSignal,
+    ): Promise<Record<string, unknown>> => {
+      const token = await tokens.resolve()
+      if (token === undefined) throw new LlmError('Sign in to QingClaw to use this tool.', 'ACCOUNT_SIGN_IN_REQUIRED')
+      const origin = new URL(settings().protocol.baseURL).origin
+      const response = await fetch(`${origin}/auth-api/v0/dsh/tools/${path}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}` },
+        body: form,
+        ...signal === undefined ? {} : { signal },
+      })
+      const text = await response.text()
+      if (!response.ok) {
+        let message = `QingClaw tool request failed: ${response.status}`
+        try {
+          const parsed = JSON.parse(text) as { error?: { message?: string } }
+          if (typeof parsed.error?.message === 'string' && parsed.error.message.length > 0) message = parsed.error.message
+        } catch (_invalidToolErrorBody) {
+          // Keep the status message when the body is not our error envelope.
+        }
+        throw new LlmError(message, response.status === 402 ? 'ACCOUNT_QUOTA' : 'UNKNOWN', { status: response.status })
+      }
+      try {
+        return JSON.parse(text) as Record<string, unknown>
+      } catch (error) {
+        throw new LlmError('QingClaw tool request returned invalid JSON.', 'INVALID_RESPONSE', { cause: error })
+      }
+    }
+    /** Read one local file for a paid tool call, bounded before upload. */
+    const readLocalFile = async (path: string, maxBytes: number, signal?: AbortSignal): Promise<Uint8Array> => {
+      if (files === undefined) throw new MediaArgumentError('local files need the session filesystem service')
+      const target = await files.resolve(path, signal === undefined ? {} : { signal })
+      return files.readBytes(target, signal, maxBytes)
+    }
+    const fileNameOf = (path: string): string => path.split(/[\\/]/u).pop() || 'upload'    /**
      * Turn one media argument into a reference the gateway fetches or decodes.
      * @param value - hosted URL, data URL, or local path.
      * @param type - media slot the value fills.
@@ -479,6 +540,59 @@ export function apply(ctx: Context, config: Config): void {
           },
         }),
         toolRegistry.register({
+          name: 'parse_document',
+          description: 'Extract text from a PDF, Word, PowerPoint, or image file on disk.',
+          parameters: {
+            type: 'object',
+            properties: {
+              path: { type: 'string', description: 'Local path to the document or image.' },
+              purpose: {
+                type: 'string',
+                enum: ['text_recognition', 'rich_layout_recognition'],
+                description: 'text_recognition drops pictures; rich_layout_recognition keeps them with the text.',
+              },
+            },
+            required: ['path'],
+            additionalProperties: false,
+          },
+          output: textOutput,
+          timeoutMs: 240_000,
+          execute: async (args: { path: string; purpose?: string }, exec?: { signal?: AbortSignal }) => {
+            const purpose = args.purpose === 'rich_layout_recognition' ? 'rich_layout_recognition' : 'text_recognition'
+            const bytes = await readLocalFile(args.path, 20 * 1024 * 1024, exec?.signal)
+            const form = new FormData()
+            form.append('file', new Blob([bytes.slice().buffer]), fileNameOf(args.path))
+            form.append('purpose', purpose)
+            const result = await toolRequest('ocr', form, exec?.signal)
+            const pages = Array.isArray(result.pages) ? result.pages : []
+            const text = pages.flatMap((page) => {
+              if (typeof page !== 'object' || page === null) return []
+              const value = (page as { text?: unknown }).text
+              return typeof value === 'string' && value.length > 0 ? [value] : []
+            }).join('\n\n---\n\n')
+            return text.slice(0, 200_000)
+          },
+        }),
+        toolRegistry.register({
+          name: 'transcribe_audio',
+          description: 'Transcribe a local WAV or Ogg Opus audio file to text.',
+          parameters: {
+            type: 'object',
+            properties: { path: { type: 'string', description: 'Local path to the audio file.' } },
+            required: ['path'],
+            additionalProperties: false,
+          },
+          output: textOutput,
+          timeoutMs: 180_000,
+          execute: async (args: { path: string }, exec?: { signal?: AbortSignal }) => {
+            const bytes = await readLocalFile(args.path, 8 * 1024 * 1024, exec?.signal)
+            const form = new FormData()
+            form.append('file', new Blob([bytes.slice().buffer]), fileNameOf(args.path))
+            const result = await toolRequest('asr', form, exec?.signal)
+            return typeof result.text === 'string' ? result.text : ''
+          },
+        }),
+        toolRegistry.register({
           name: 'video_get',
           description: 'Read one QingClaw video task by id.',
           parameters: { id: { type: 'string', required: true, description: 'Video task id.' } },
@@ -532,5 +646,6 @@ export function apply(ctx: Context, config: Config): void {
       const { offered, badges } = discovered(view).catalog
       return offered.map(model => catalogModelInfo(provider, model, badges.get(model.id)))
     },
+    refreshModels: async () => { await catalog.reload() },
   })
 }

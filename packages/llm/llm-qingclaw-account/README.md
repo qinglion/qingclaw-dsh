@@ -11,11 +11,12 @@ English | [中文](README.zh.md)
 
 Register QingClaw account models under the existing `deepseek-account` provider ID. Saved conversations and model selections use this ID.
 
-The desktop client sends text, images, tool calls and tool results to the OpenAI-compatible `POST /v1/chat/completions` endpoint. The QingClaw website supplies the signed-in model catalog.
+The desktop client sends text, images, tool calls and tool results to the OpenAI-compatible `POST /v1/chat/completions` endpoint. The QingClaw website supplies the signed-in model catalog. Each completed step also reports its token accounting to the website ledger, which records the call and refreshes the gateway balance without charging it twice.
 
 ## Table of Contents
 
 - [Use this package](#use-this-package)
+- [Web retrieval](#web-retrieval)
 - [Media tools](#media-tools)
 - [Security and failure boundaries](#security-and-failure-boundaries)
 - [Dev Note](#dev-note)
@@ -41,7 +42,7 @@ Mount this plugin instead of `@deepseek-ai/dsh-llm-deepseek-account` while keepi
 
 The signed-in platform issues a catalog JWT at `/auth-api/v0/dsh/model_token` and a per-user gateway key at `/auth-api/v0/dsh/model_key`. Each exchange is shared across concurrent requests for the same session.
 
-The desktop bundle sets `catalogURL` to the website’s `/auth-api/v0/dsh/models`. A failed refresh retains the cached catalog, and no models are advertised before the first successful listing. Each model is named by its catalog id: the provider keeps no display names of its own. A listed `rate` is the model's uncached input price divided by the deployment default's standard input price, which the website recomputes on every sync and when the default changes; the provider forwards it as display metadata. A listed `max_output_tokens` and `context_window` come from the gateway model card and size one request's output and the whole context: a declared cap above the route default still answers at the route default, and a card without a whole positive count keeps the route budget.
+The desktop bundle sets `catalogURL` to the website’s `/auth-api/v0/dsh/models`. A failed refresh retains the cached catalog, and no models are advertised before the first successful listing. An explicit catalog refresh (`session/modelCatalog(true)`) reloads this listing before it answers, so models synced on the website reach the client without signing in again. Each model is named by its catalog id: the provider keeps no display names of its own. A listed `rate` is the model's uncached input price divided by the deployment default's standard input price, which the website recomputes on every sync and when the default changes; the provider forwards it as display metadata. A listed `max_output_tokens` and `context_window` come from the gateway model card and size one request's output and the whole context: a declared cap above the route default still answers at the route default, and a card without a whole positive count keeps the route budget.
 
 The listing's `default` entry becomes the deployment default only while the saved default is deployment-owned. A selection saved as an explicit user choice survives catalog refreshes; once that model leaves the listing, the website default applies again and the saved default returns to deployment ownership.
 
@@ -52,6 +53,11 @@ The listing's `default` entry becomes the deployment default only while the save
 | `modelsTimeoutMs` | `5,000` | Deadline for one model-listing request |
 | `modelsMaxAgeMs` | `600,000` | Model-listing refresh interval; `0` refreshes on access only |
 | `modelOverrides` | `{}` | Per-model metadata overrides layered over the website catalog entry |
+
+<a id="web-retrieval"></a>
+## Web retrieval
+
+With `ctx.web` mounted, the plugin also registers the `qingclaw-tools` search and fetch provider. Each call posts to the website's `/auth-api/v0/dsh/tools/search` or `/fetch` route derived from the catalog origin and carries the same short model JWT as inference plus `X-QingClaw-Request-Id` for idempotency. The website prices one successful call to the account and returns the provider payload; the plugin maps sources and page Markdown into the provider-neutral seam, so every model route renders the same tool cards. A signed-out call fails with `WEB_PROVIDER_CREDENTIAL_MISSING` and never sends the device grant.
 
 <a id="media-tools"></a>
 ## Media tools

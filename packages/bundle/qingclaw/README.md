@@ -36,7 +36,7 @@ Production defaults to `https://qingclaw.com` for account authorization and `htt
 
 The patch targets existing account, model, Web, notification, official-brand, and agent-preset row ids. It replaces only their complete configuration or enabled state, then inserts QingClaw-owned plugin rows. The default preset is `standard`, and QingClaw adds no preset of its own: its `preset-standard` override removes that declaration's persona row while keeping every other shipped plugin row, so the deployment persona remains in effect instead of the upstream coding-agent persona. The account service retains DSH's browser authorization, local PKCE callback, credential storage, and account-model selection while QingClaw's Rails platform implements the compatible server protocol. Its `inferenceOrigin` release boundary deliberately remains on the Platform origin: generic account-token consumers therefore cannot release the 30-day device session to `api.qingclaw.com`. The provider exchanges the device credential at the signed-in website and sends the per-user gateway key to `/v1/chat/completions` in the Authorization header.
 
-The first QingClaw release disables both upstream DeepSeek Web backends. They resolve the long-lived account grant and cannot reuse the QingClaw model provider's private short-JWT cache; the gateway also has no `/v1/tools/search` or `/v1/tools/fetch` route yet. The distribution plugin applies `tools.restrict()` to each Agent scope, so presets that declare `web_search` do not expose it to the model. Anonymous `web_fetch` remains available through the `http` provider and never reads an account credential. Re-enable gateway-backed search only after a shared short-token seam and the gateway tools route exist, with a test that the request carries the `Bearer `-prefixed model JWT and never the device session. The bundle also disables the DeepSeek session-log and active-plugin inventory contributors, so QingClaw chat requests omit the `dsh_session_log` and `dsh_plugin_packages` top-level fields. The bundle does not copy the Web roster. Later QingClaw business features can join this bundle as additional plugin rows without changing the DSH agent loop.
+The QingClaw account plugin registers the `qingclaw-tools` search and fetch provider, which sends the short model JWT to the website's `/auth-api/v0/dsh/tools` routes. The distribution plugin keeps `web_search` in every Agent scope only while that provider is registered, so a preset never exposes a paid tool without the backend that bills it; anonymous `web_fetch` through the `http` provider remains available as a fallback. Each successful call is charged by the website. The bundle also disables the DeepSeek session-log and active-plugin inventory contributors, so QingClaw chat requests omit the `dsh_session_log` and `dsh_plugin_packages` top-level fields. The bundle does not copy the Web roster. Later QingClaw business features can join this bundle as additional plugin rows without changing the DSH agent loop.
 
 -----
 
@@ -56,15 +56,15 @@ The first QingClaw release disables both upstream DeepSeek Web backends. They re
 
 #### What the model sees
 
-The model sees no extra prompt text and no `web_search` declaration. The standard, PTC, and Cordis presets retain anonymous `web_fetch`; the minimal preset has neither Web tool. The selected account provider sends its requests through the QingClaw inference origin, keeping authentication in the `Authorization` header, and receives the website’s model catalog.
+The model sees no extra prompt text. The standard, PTC, and Cordis presets expose `web_search` while the QingClaw retrieval provider is registered, plus `web_fetch`; the minimal preset has neither Web tool. The selected account provider sends its requests through the QingClaw inference origin, keeping authentication in the `Authorization` header, and receives the website’s model catalog.
 
 #### Token effect
 
-The layer adds no prompt text. Relative to the upstream Web presets, it removes the `web_search` schema and its conditional guidance. Each model's catalog entry carries the gateway card's `max_output_tokens` and `context_window`, and the route's own cap stays at the plugin default, so one request's output is bounded by whichever of the two is smaller. Inference usage still depends on the selected model and request.
+The layer adds no prompt text. Each model's catalog entry carries the gateway card's `max_output_tokens` and `context_window`, and the route's own cap stays at the plugin default, so one request's output is bounded by whichever of the two is smaller. Inference usage still depends on the selected model and request.
 
 #### KV Cache effect
 
-The QingClaw request prefix consistently omits `web_search` for presets that otherwise declare it. The layer does not rewrite conversation messages; changing presets still changes the tool catalog and its request prefix.
+The QingClaw request prefix includes `web_search` whenever the retrieval provider is registered, so a missing provider or a different preset changes the tool catalog and its request prefix. The layer does not rewrite conversation messages.
 
 ## Known Limitations and Deferred Work
 
@@ -76,7 +76,7 @@ The QingClaw request prefix consistently omits `web_search` for presets that oth
 - The route's output cap is a client-side default and catalog bound, not a security boundary. The gateway must reject or account for modified-client requests independently.
 - The first release disables account notifications because QingClaw does not yet expose the optional notification endpoints.
 - The first release withdraws the upstream browser feedback surface: the Session header 反馈 row, the message Like/Dislike pair, and the `/feedback` dialog. Those controls only append log-only Session events, so showing them promises a review that no QingClaw channel delivers. The `message-feedback` and `command-feedback` host services stay mounted; delete the `ui-message-feedback` `disabled` row in [cordis.patch.yml](cordis.patch.yml) once a QingClaw-owned feedback service exists.
-- The first release hides `web_search` and disables DeepSeek-backed Web search and DeepSeek Web fetch. Anonymous HTTP page fetch remains enabled; gateway-backed search waits for a shared short-model-JWT credential seam and `/v1/tools` routes.
+- Search and fetch are billed per successful call by the website; `parse_document` and `transcribe_audio` are billed per page and per audio second. Anonymous local HTTP fetch stays available when the paid provider is not registered.
 - QingClaw 1.0 local-data migration and the existing free and paid skill catalog are deliberately outside the first QingClaw 2.0 slice.
 
 <a id="dev-note"></a>

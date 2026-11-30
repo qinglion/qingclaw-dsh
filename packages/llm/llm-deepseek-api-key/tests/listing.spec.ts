@@ -78,6 +78,22 @@ it('advertises listed badges only while it follows the listing', async () => {
   expect((await other.ctx.llm.listModels('deepseek-official')).some(model => model.badge !== undefined)).toBe(false)
 })
 
+it('reloads the official listing on an explicit refresh', async () => {
+  const replies = [listing(FLASH), listing(FLASH, PRO)]
+  const requests = officialListing((_request, index) => replies[index]!())
+  const { ctx } = await host()
+  await ctx.plugin(DeepSeekAuth)
+  await ctx.plugin(ApiKey, {})
+  expect(await ids(ctx)).toEqual(['deepseek-flash'])
+  // The cache answers a second read with the listing it already has.
+  expect(await ids(ctx)).toEqual(['deepseek-flash'])
+  expect(requests).toHaveLength(1)
+
+  await ctx.llm.refreshModels('deepseek-official')
+  expect(await ids(ctx)).toEqual(['deepseek-flash', 'deepseek-v4-pro'])
+  expect(requests).toHaveLength(2)
+})
+
 it('keeps a customized catalog without requesting the listing', async () => {
   const requests = officialListing(listing(FLASH))
   const { ctx } = await host()

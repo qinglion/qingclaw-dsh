@@ -964,6 +964,14 @@ declare abstract class LlmAdapter {
    */
   listModels(_provider: string): Promise<readonly LlmModelInfo[]>;
   /**
+   * Reload the discovery state this adapter keeps for one owned provider, for
+   * a caller-triggered catalog refresh. The default keeps no state and
+   * reloads nothing.
+   * @param _provider - one provider route owned by this adapter.
+   * @returns after the reload settles; a failure leaves the previous results in place.
+   */
+  refreshModels(_provider: string): Promise<void>;
+  /**
    * Resolve all metadata available for one exact model. This query is
    * independent of the advisory catalog and does not validate request routing.
    * @param provider - one provider route owned by this adapter.

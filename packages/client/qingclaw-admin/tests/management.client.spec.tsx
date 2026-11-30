@@ -119,6 +119,14 @@ it('shows the unavailable listing action on older websites without invoking thei
   expect(fetch.mock.calls.map(([url]) => url.searchParams.get('action'))).toEqual(['publications', 'packages', 'claims', 'list'])
 })
 
+it('keeps the claims section visible when nothing is pending', async () => {
+  const fetch = vi.fn(async (url: URL) => Response.json(url.searchParams.get('action') === 'packages'
+    ? registry : url.searchParams.get('action') === 'claims' ? { claims: [] } : { publications: [] }))
+  vi.stubGlobal('__DSH_TRANSPORT__', { fetch })
+  render(<AdminSection role="admin" userId="1" t={t}/>)
+  expect(await screen.findByText(en.claimsEmpty)).toBeTruthy()
+})
+
 it('grants and declines package claims through the Host', async () => {
   const claim = { id: 9, package_name: '@qinglion/legacy', state: 'pending', created_at: '2026-11-30T00:00:00Z',
     requester: { id: 7, name: 'Creator', email: 'creator@example.test', role: 'creator' },

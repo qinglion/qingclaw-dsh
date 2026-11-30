@@ -151,8 +151,9 @@ function Management({ t }: AdminSectionProps) {
       {message && <p role="status" className={css.notice}>{message}</p>}
       <section className={css.panel} role="tabpanel" id={id + '-' + section + '-panel'} aria-labelledby={id + '-' + section}>
         {section === 'publications' && <>
-          {claims.length > 0 && <section className={css.claims} aria-label={t('claims')}>
+          <section className={css.claims} aria-label={t('claims')}>
             <h2>{t('claims')}</h2>
+            {claims.length === 0 && <p className={css.metadata}>{t('claimsEmpty')}</p>}
             {claims.map(claim => <div key={claim.id} className={css.package}>
               <p className={css.metadata}>
                 <code>{claim.package_name}</code>
@@ -169,7 +170,7 @@ function Management({ t }: AdminSectionProps) {
                   {t('rejectClaim')}</Button>
               </div>
             </div>)}
-          </section>}
+          </section>
           <div className={css.toolbar}>
             <div className={css.filters} role="group" aria-label={t('review')}>
               {(['all', 'toReview', 'onShelf'] as const).map(key => <Pill key={key} active={filter === key} aria-pressed={filter === key}

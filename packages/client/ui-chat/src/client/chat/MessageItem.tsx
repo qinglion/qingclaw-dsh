@@ -49,16 +49,27 @@ interface RetryCountdown {
   seconds: number
 }
 
-function failureMessage(
-  message: string,
-  code: unknown,
-  t: ChatViewSlotProps['t'],
-): string {
-  if (code === 'ACCOUNT_SIGNED_OUT') return t('message.failure.accountSignedOut')
-  if (code === 'INTERRUPTED') return t('message.failure.interrupted')
-  if (code === 'ACCOUNT_SIGN_IN_REQUIRED') return t('message.failure.accountSignInRequired')
-  if (code === 'QUOTA' || code === 'ACCOUNT_QUOTA') return t('message.failure.quota')
-  return code === 'AUTH' ? t('message.failure.auth') : message
+function failureMessage(message: string, code: unknown, t: ChatViewSlotProps['t']): string {
+  switch (code) {
+    case 'ACCOUNT_SIGNED_OUT': return t('message.failure.accountSignedOut')
+    case 'INTERRUPTED': return t('message.failure.interrupted')
+    case 'ACCOUNT_SIGN_IN_REQUIRED': return t('message.failure.accountSignInRequired')
+    case 'QUOTA':
+    case 'ACCOUNT_QUOTA': return t('message.failure.quota')
+    case 'AUTH': return t('message.failure.auth')
+    case 'TRANSPORT':
+    case 'TIMEOUT': return t('message.failure.network')
+    case 'RATE_LIMIT':
+    case 'ACCOUNT_RATE_LIMIT': return t('message.failure.rateLimit')
+    case 'SERVER': return t('message.failure.server')
+    default:
+      // Uncoded failures keep their recorded message; coded provider errors
+      // always get localized, actionable copy instead of English diagnostics.
+      if (code === undefined) return message
+      return typeof code === 'string' && /^HTTP_5\d{2}$/u.test(code)
+        ? t('message.failure.server')
+        : t('message.failure.unknown')
+  }
 }
 
 function ModelRetryItem({ node, active, t }: {
@@ -122,7 +133,7 @@ function ModelRetryItem({ node, active, t }: {
         </div>
         <div>
           <span className={css.retryDetailLabel}>{t('message.retry.failure')}</span>
-          {failureMessage(node.failure.message, node.failure.code, t)}
+          <span title={node.failure.message}>{failureMessage(node.failure.message, node.failure.code, t)}</span>
         </div>
       </div>
     </details>
@@ -139,7 +150,7 @@ function TurnErrorItem({ node, t }: {
       <StateDot state="error" className={css.turnErrorDot} />
       <div className={css.turnErrorCopy}>
         <span className={css.turnErrorTitle}>{node.code === 'ACCOUNT_SIGNED_OUT' || node.code === 'INTERRUPTED' ? t('message.taskStopped') : t('message.turnError')}</span>
-        <span className={css.turnErrorMessage}>{failureMessage(node.message, node.code, t)}</span>
+        <span className={css.turnErrorMessage} title={node.message}>{failureMessage(node.message, node.code, t)}</span>
       </div>
       {node.code !== undefined && node.code !== 'INTERRUPTED' && <code className={css.turnErrorCode}>{node.code}</code>}
     </div>

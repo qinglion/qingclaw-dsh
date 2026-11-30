@@ -21,6 +21,7 @@ export const zh = {
   claims: '归属认领', claimedBy: '申请人', claimMaintainers: '私服维护者',
   approveClaim: '同意认领', rejectClaim: '拒绝认领', claimApproved: '已同意认领', claimRejected: '已拒绝认领',
   claimPending: '这个包在私服里已存在但还没有归属人，已提交认领申请，等待管理员确认。',
+  claimsEmpty: '暂无待处理认领。',
 } as const
 export type QingClawAdminLocaleKey = keyof typeof zh
 export const en: Record<QingClawAdminLocaleKey, string> = {
@@ -47,4 +48,5 @@ export const en: Record<QingClawAdminLocaleKey, string> = {
   approveClaim: 'Grant claim', rejectClaim: 'Decline claim', claimApproved: 'Claim granted',
   claimRejected: 'Claim declined',
   claimPending: 'This package already exists in the private registry without an owner here. A claim was submitted for administrator approval.',
+  claimsEmpty: 'No package claims need review.',
 }

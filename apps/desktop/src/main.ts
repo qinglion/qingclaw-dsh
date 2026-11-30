@@ -18,6 +18,7 @@ import {
   dialog,
   ipcMain,
   Menu,
+  Notification,
   powerMonitor,
   nativeImage,
   nativeTheme,
@@ -456,7 +457,28 @@ async function main(): Promise<void> {
   let updateStoppedHost = false
   let updateStopFailure: DesktopHostUncleanExitError | undefined
   let updateState: DesktopUpdateState = { phase: 'idle' }
-  let channelState: DesktopChannelState | undefined
+  let availableNotice: Notification | undefined
+  let announcedVersion: string | undefined
+
+  /** Tell the user once per process when an automatic check finds a newer version. */
+  function announceUpdate(version: string): void {
+    if (announcedVersion === version) return
+    announcedVersion = version
+    if (!Notification.isSupported()) return
+    try {
+      const notification = new Notification({
+        title: locale.messages.updateTitle,
+        body: formatDesktopMessage(locale.messages.updateAvailable, { version }),
+        silent: true,
+      })
+      availableNotice = notification
+      notification.once('click', () => {
+        if (availableNotice === notification) availableNotice = undefined
+        void openUpdatePrompt(true)
+      })
+      notification.show()
+    } catch (error) { console.warn('desktop update: notification unavailable', error) }
+  }  let channelState: DesktopChannelState | undefined
   const updatePresentation = (state: DesktopUpdateState) => ({ ...presentDesktopUpdate(state),
     ...(channelState?.error === undefined ? {} : { configurationError: channelState.error }) })
   const systemLanguages = app.getPreferredSystemLanguages()
@@ -680,6 +702,11 @@ async function main(): Promise<void> {
     mandatoryUI?.sync()
     for (const window of BrowserWindow.getAllWindows()) {
       window.webContents.send(DESKTOP_IPC.updatesPresentation, updatePresentation(state))
+    }
+    if (state.phase === 'available' && state.version !== undefined) announceUpdate(state.version)
+    if (state.phase !== 'available' && availableNotice !== undefined) {
+      availableNotice.close()
+      availableNotice = undefined
     }
     if (state.phase === 'error' && state.failedOperation !== 'check' && state.failedOperation !== 'configuration') {
       if (state.failedOperation === 'install' && fileDragStopped && !quitting) {
@@ -1200,14 +1227,19 @@ async function main(): Promise<void> {
     return policy
   }
 
-  const automaticCheck = (): void => {
+  // A launch at login can run before the network is up, and the schedule then
+  // backs off for minutes. Resume and a refocus after a failed check bypass
+  // that deadline so opening the app retries immediately instead of waiting
+  // for the user to press "check for updates".
+  const automaticCheck = (force = false): void => {
     if (!quitting) void mandatoryPolicy?.check('foreground-or-resume').catch((error: unknown) => { console.error(error) })
-    if (!quitting) void updateSchedule.check().catch((error: unknown) => { console.error(error) })
+    if (!quitting) void updateSchedule.check(false, force).catch((error: unknown) => { console.error(error) })
   }
-  powerMonitor.on('resume', automaticCheck)
+  const resumeCheck = (): void => { automaticCheck(true) }
+  powerMonitor.on('resume', resumeCheck)
   app.on('will-quit', () => {
     updateSchedule.dispose()
-    powerMonitor.off('resume', automaticCheck)
+    powerMonitor.off('resume', resumeCheck)
     updates.dispose()
   })
 
@@ -1381,7 +1413,10 @@ async function main(): Promise<void> {
     mainWindow = window
     browserGuests.bind(window, (guest, name) => shortcuts.attachGuest(window, guest, name))
     shortcuts.attach(window)
-    window.on('focus', automaticCheck)
+    window.on('focus', () => {
+      const retry = updateState.phase === 'error' && updateState.failedOperation === 'check'
+      automaticCheck(retry)
+    })
     // Closing hides: the page and the Host keep running, and the next show resumes the same document.
     window.on('close', (event) => {
       if (quitting || shellInstallerOwnsQuit || sessionEnding) return

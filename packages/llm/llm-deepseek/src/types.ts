@@ -121,6 +121,8 @@ export interface DeepSeekAdapterOptions<Connection extends DeepSeekConnectionOpt
   providerName?: string
   /** Provider-owned catalog availability; omission exposes no discovery entries. */
   discoverModels?: (provider: string) => Promise<LlmModelInfo[]>
+  /** Provider-owned discovery reload for an explicit catalog refresh; omission keeps the catalog as it is. */
+  refreshModels?: (provider: string) => Promise<void>
   /** Current validated connection facts; called once per operation. */
   options: () => Connection
   /**
