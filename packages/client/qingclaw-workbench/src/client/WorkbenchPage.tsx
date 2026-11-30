@@ -43,28 +43,23 @@ interface ItemActions {
   onFavorite(): void
 }
 
-/** Two-stage fetch/link progress for a running installation or update. */
+/**
+ * The stage a running installation or update reached.
+ *
+ * pnpm counts the packages it resolved so far, not the packages the run will touch, and it reports those counts
+ * only while it changes its own summary line. A fraction of them restarts as the graph grows and leaves the bar
+ * near zero until the run ends, so the stage word carries the state and the bar keeps moving instead.
+ */
 function WorkbenchProgress({ pending, t, name }: {
   pending: WorkbenchPendingOperation
   t: TranslateNS<typeof NS>
   name: string
 }): ReactNode {
-  const starting = pending.phase === 'starting'
-  const stages = [
-    { id: 'download', label: t('stageDownload'), value: pending.download,
-      active: starting || pending.phase === 'download', indeterminate: starting },
-    { id: 'install', label: t('stageInstall'), value: pending.install,
-      active: pending.phase === 'install', indeterminate: false },
-  ]
   return <div className={css.progress} role="status" aria-label={t('installProgress', { name })}>
-    {stages.map(stage => <div key={stage.id} className={css.progressStage} data-active={stage.active || undefined}>
-      <span className={css.progressLabel}>{stage.label}</span>
-      <span className={css.progressTrack}>
-        <span className={css.progressFill} data-indeterminate={stage.indeterminate || undefined}
-          style={stage.indeterminate ? undefined : { width: `${stage.value}%` }} />
-      </span>
-      <span className={css.progressValue}>{t('progressValue', { value: stage.value })}</span>
-    </div>)}
+    <span className={css.progressLabel}>{t(pending.phase === 'applying' ? 'applying' : 'installing')}</span>
+    <span className={css.progressTrack}>
+      <span className={css.progressFill} data-indeterminate="" />
+    </span>
   </div>
 }
 
@@ -113,8 +108,7 @@ function WorkbenchActions({ item, t, pending, busy, detail, onInstall, onUpgrade
           title={busy && !pendingInstall ? t('anotherInstall') : undefined} icon={<IconDownloadOutlineRegular size={14} />}>
           {t(pending === undefined ? (item.installable ? 'install' : 'offlineInstall')
             : pending.kind === 'update' ? 'updating'
-              : pending.phase === 'download' ? 'downloading'
-                : pending.phase === 'apply' ? 'applying' : 'installing')}
+              : pending.phase === 'applying' ? 'applying' : 'installing')}
         </Button>}
   </div>
 }

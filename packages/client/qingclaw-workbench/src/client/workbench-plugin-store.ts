@@ -4,7 +4,7 @@ import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings-account/client'
-import type { PluginInstallLogChunk, PluginInstallProgress, PluginInstallRequestId } from '@deepseek-ai/dsh-plugin-manager/types'
+import type { PluginInstallProgress, PluginInstallRequestId } from '@deepseek-ai/dsh-plugin-manager/types'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type {} from '@qinglion/dsh-qingclaw-workbench/remote'
 import type {
@@ -142,18 +142,7 @@ function updateId(storage: Storage, key: string, id: string, included: boolean):
   storage.setItem(key, JSON.stringify([...values]))
 }
 
-/** Read the last pnpm Progress line of a log chunk into fetch and link percentages. */
-function parseProgress(text: string): { readonly download: number; readonly install: number; readonly added: number } | undefined {
-  const last = [...text.matchAll(/Progress: resolved (\d+), reused (\d+), downloaded (\d+), added (\d+)/g)].at(-1)
-  if (last === undefined) return undefined
-  const total = Number(last[1])
-  if (total <= 0) return undefined
-  const added = Number(last[4])
-  const percent = (value: number): number => Math.min(100, Math.round((value / total) * 100))
-  return { download: percent(Number(last[2]) + Number(last[3])), install: percent(added), added }
-}
-
-/** One running operation, its progress, and the promise that settles it. */
+/** One running operation, the stage it reached, and the promise that settles it. */
 interface PendingOperation extends WorkbenchPendingOperation {
   readonly id: string
   readonly requestId?: PluginInstallRequestId
@@ -297,7 +286,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       const diagnostic = result.error?.diagnostic ?? result.error?.code
       await settle(record.name, { application: result.application, ...diagnostic === undefined ? {} : { diagnostic } })
     })()
-    track(record.name, { kind: record.kind, phase: 'starting', download: 0, install: 0 }, record.requestId, promise)
+    track(record.name, { kind: record.kind, phase: 'running' }, record.requestId, promise)
     // The client that started the installation reports its failure; a recovering client re-reads the inventory.
     void promise.catch(() => undefined).finally(() => { forget(record.name) })
   }
@@ -317,8 +306,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
           && compareVersions(installedVersion, entry.version) < 0,
         ...(installedVersion === undefined ? {} : { installedVersion }),
         restartRequired: has && !openable && restartRequired.has(entry.packageName),
-        ...operation === undefined ? {} : { pending: {
-          kind: operation.kind, phase: operation.phase, download: operation.download, install: operation.install } } }
+        ...operation === undefined ? {} : { pending: { kind: operation.kind, phase: operation.phase } } }
     })
   }
 
@@ -351,7 +339,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       if (!result.ok) throw remoteFailure(result.error)
       await settle(id, result.value)
     })()
-    track(id, { kind, phase: 'starting', download: 0, install: 0 }, requestId, promise)
+    track(id, { kind, phase: 'running' }, requestId, promise)
     try { await promise } finally { forget(id) }
   }
 
@@ -393,7 +381,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       await load(true)
       notify()
     })()
-    track(id, { kind: 'uninstall', phase: 'apply', download: 100, install: 100 }, undefined, promise)
+    track(id, { kind: 'uninstall', phase: 'applying' }, undefined, promise)
     try { await promise } finally { forget(id) }
   }
 
@@ -414,7 +402,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       await load(true)
       notify()
     })()
-    track(id, { kind: 'toggle', phase: 'apply', download: 100, install: 100 }, undefined, promise)
+    track(id, { kind: 'toggle', phase: 'applying' }, undefined, promise)
     try { await promise } finally { forget(id) }
   }
 
@@ -429,19 +417,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   const installState = (progress: PluginInstallProgress): void => {
     const operation = byRequest(progress.requestId)
     if (operation === undefined) return
-    if (progress.phase === 'applying') patch(operation.id, { phase: 'apply', download: 100, install: 100 })
-  }
-
-  const installLog = (chunk: PluginInstallLogChunk): void => {
-    const operation = byRequest(chunk.requestId)
-    if (operation === undefined) return
-    const progress = parseProgress(chunk.text)
-    if (progress === undefined) return
-    patch(operation.id, {
-      phase: progress.added > 0 ? 'install' : 'download',
-      download: Math.max(operation.download, progress.download),
-      install: Math.max(operation.install, progress.install),
-    })
+    if (progress.phase === 'applying') patch(operation.id, { phase: 'applying' })
   }
 
   const changed = (): void => { void load().then(notify, notify) }
@@ -454,7 +430,6 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     // A licence that starts or lapses elsewhere changes which action the market offers.
     ctx.on('account-ui/change', changed),
     ctx.remote.$on('plugin-manager/install-state', installState),
-    ctx.remote.$on('plugin-manager/install-log', installLog),
     ctx.slots.subscribe('main', () => { syncSidebars(); notify() }),
     ctx.slots.inject('sidebar.panellist', () => { syncSidebars(); return clearSidebars }),
   ]
