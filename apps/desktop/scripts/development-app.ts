@@ -133,6 +133,9 @@ export function developmentLauncher(options: DevelopmentAppOptions, bundle: stri
     join(bundle, 'Contents', 'MacOS', 'Electron'),
     `--inspect=127.0.0.1:${String(options.mainPort)}`,
     `--remote-debugging-port=${String(options.rendererPort)}`,
+    // The bundle is ad-hoc signed under a per-checkout identifier, so macOS asks for the
+    // Keychain password again whenever the bundle is regenerated; dev state uses a mock key.
+    '--use-mock-keychain',
     `--user-data-dir=${options.userData}`,
     options.appRoot,
   ]
