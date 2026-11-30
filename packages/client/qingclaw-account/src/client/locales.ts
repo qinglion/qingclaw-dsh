@@ -25,6 +25,7 @@ export const en = {
   quotaPurchased: 'Top-ups',
   quotaRemaining: 'Available credits',
   quotaManage: 'Manage usage',
+  offerEntry: 'Special offers',
 }
 
 export type AccountKey = keyof typeof en
@@ -54,6 +55,7 @@ export const zh: Record<AccountKey, string> = {
   quotaPurchased: '充值额度',
   quotaRemaining: '可用额度',
   quotaManage: '管理用量',
+  offerEntry: '特惠链接',
 }
 
 /** Shipped languages without an owned translation reuse the English copy. */

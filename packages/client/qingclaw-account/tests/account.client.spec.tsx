@@ -6,6 +6,7 @@ import { ClientRoster, createClientTest, webApp } from '@deepseek-ai/dsh-client-
 import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots'
 import type { QuotaState } from '../src/client/quota-store.ts'
 import { AccountOnboardingPrompt } from '../src/client/AccountOnboardingPrompt.tsx'
+import { AccountUsageAction } from '../src/client/AccountUsageAction.tsx'
 import { AccountSettingsSection, planTier } from '../src/client/AccountSettingsSection.tsx'
 import * as platformPlugin from '@qinglion/dsh-client-ui-qingclaw-platform/client'
 import platformManifest from '@qinglion/dsh-client-ui-qingclaw-platform/package.json' with { type: 'json' }
@@ -53,6 +54,8 @@ function props(state: QuotaState, overrides: Partial<Record<string, unknown>> = 
     openTopUp: vi.fn(),
     openUsage: vi.fn(),
     hasRunningTasks: vi.fn(async () => false),
+    // Sidebar footer owner prop, read by the offer shortcut.
+    wide: true,
     // Owner props the settings shell supplies to the page and the first-run prompt.
     close: vi.fn(),
     stepId: 'account',
@@ -69,6 +72,9 @@ it('registers the account page over the shipped one, the credit surfaces, and th
     expect(c.ctx.slots.entries('conversation.input.dock').some(entry => entry.options.id === 'qingclaw-account-quota')).toBe(true)
   })
   expect(c.ctx.slots.entries('sidebar.footer.action').some(entry => entry.options.id === 'qingclaw-account-quota')).toBe(true)
+  // The usage shortcut sits immediately after feedback in the footer row.
+  const usage = c.ctx.slots.entries('sidebar.footer.action').find(entry => entry.options.id === 'qingclaw-account-usage')
+  expect(usage?.options.order).toBe(41)
   const section = c.ctx.slots.entries('settings.section').filter(entry => entry.options.id === 'account')
   expect(section.some(entry => entry.options.priority === -10)).toBe(true)
   expect(c.ctx.slots.entries('settings.onboarding').some(entry => entry.options.id === 'qingclaw-account-sign-in')).toBe(true)
@@ -79,6 +85,17 @@ it('keeps the first-run prompt out of a browser host', async ({ start }) => {
   await waitFor(() => { expect(c.ctx.slots.entries('sidebar.footer.action').length).toBeGreaterThan(0) })
   expect(c.ctx.slots.entries('settings.onboarding').some(entry => entry.options.id === 'qingclaw-account-sign-in')).toBe(false)
 }, 120_000)
+
+it('opens the usage page from the footer shortcut only while signed in', () => {
+  const openUsage = vi.fn()
+  const out = render(<AccountUsageAction {...props(signedOut, { openUsage })} />)
+  expect(screen.queryByRole('button')).toBeNull()
+  out.unmount()
+
+  render(<AccountUsageAction {...props(signedIn, { openUsage })} />)
+  fireEvent.click(screen.getByRole('button', { name: 'offerEntry' }))
+  expect(openUsage).toHaveBeenCalledOnce()
+})
 
 it('asks for the account while signed out and shows credits and plan once signed in', () => {
   const out = render(<AccountSettingsSection {...props(signedOut)} />)

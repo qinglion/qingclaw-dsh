@@ -12,6 +12,7 @@ import { AccountQuotaAction, type AccountQuotaActionInjected } from './AccountQu
 import { AccountQuotaBanner, type AccountQuotaBannerInjected } from './AccountQuotaBanner.tsx'
 import { AccountOnboardingPrompt, type AccountOnboardingPromptInjected } from './AccountOnboardingPrompt.tsx'
 import { AccountSettingsSection, type AccountSettingsInjected } from './AccountSettingsSection.tsx'
+import { AccountUsageAction, type AccountUsageActionInjected } from './AccountUsageAction.tsx'
 import { de, en, es, fr, ja, pt, ru, zh, type AccountKey } from './locales.ts'
 import { createQuotaStore } from './quota-store.ts'
 
@@ -91,4 +92,9 @@ export function apply(ctx: Context): void {
     name: 'sidebar.footer.action', id: 'qingclaw-account-quota', order: 10, locale: NS,
     inject: (): AccountQuotaActionInjected => ({ hooks, refresh: () => quota.refresh(), openUsage }),
   }, AccountQuotaAction))
+  // The credit menu hides the usage page behind two clicks; this shortcut opens it directly beside feedback.
+  ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+    name: 'sidebar.footer.action', id: 'qingclaw-account-usage', order: 41, locale: NS,
+    inject: (): AccountUsageActionInjected => ({ hooks, openUsage }),
+  }, AccountUsageAction))
 }
