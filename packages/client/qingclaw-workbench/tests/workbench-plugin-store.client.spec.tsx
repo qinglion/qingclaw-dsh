@@ -81,6 +81,32 @@ it('installs the exact private package, opens a registered panel, and restores f
   } finally { store.dispose(); root(); window.localStorage.clear(); await ctx.fiber.dispose() }
 })
 
+it('lists an installed plugin that opens from its own entry point, without a launcher or an open action', async () => {
+  const ctx = new Context()
+  await ctx.plugin(SlotRegistry)
+  const entry = { packageName: '@qinglion/dsh-clip', version: '1.0.0', title: '底栏工具', description: '只在底栏出现',
+    category: '工具', author: 'QingClaw', registry: 'https://npm.qingclaw.com/' }
+  ctx.provide('remote', { $on: () => () => {}, qingclawWorkbench: {
+    getWorkbenchCatalog: async () => ({ ok: true, value: { entries: [entry], stale: false } }),
+    getActiveInstalls: async () => ({ ok: true, value: [] }),
+  }, pluginManager: {
+    listBundles: async () => ({ ok: true, value: [{ name: entry.packageName, version: entry.version, installed: true, availability: 'profile' }] }),
+  } } as never)
+  const selectPanel = vi.fn()
+  ctx.provide('layout', { selectPanel } as never)
+  ctx.provide('accountUi', { getSnapshot: () => ({ view: undefined, failed: false }) } as never)
+  const root = ctx.slots.register({ name: 'root', children: { main: { kind: 'keyed', scope: 'root' },
+    'sidebar.panellist': { kind: 'list', scope: 'root' } } } as never, () => null)
+  const store = createWorkbenchPluginStore(ctx)
+  try {
+    expect((await store.load())[0]).toMatchObject({ installed: true, openable: false })
+    // The plugin's own surface is where a user opens it, so the directory adds no launcher.
+    expect(ctx.slots.entriesOfSlot('sidebar.panellist')).toEqual([])
+    expect(() => { store.open(entry.packageName) }).toThrow('应用面板尚未加载')
+    expect(selectPanel).not.toHaveBeenCalled()
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
 it('offers the upgrade while the account holds no licence and installs once it buys one', async () => {
   let signedIn = false
   let active = false

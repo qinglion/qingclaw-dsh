@@ -57,11 +57,12 @@ export interface WorkbenchLink {
   readonly image?: string
 }
 
-/** An official desktop workbench already adapted to the Cordis bundle protocol. */
+/** One published QingClaw plugin the desktop can install, adapted to the Cordis bundle protocol. */
 export interface WorkbenchCatalogEntry {
   readonly packageName: string
   readonly version: string
-  readonly panelId: string
+  /** Main panel this release opens; absent when it registers its entry point elsewhere. */
+  readonly panelId?: string
   readonly title: string
   readonly description: string
   readonly author: string

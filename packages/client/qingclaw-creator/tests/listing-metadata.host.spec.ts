@@ -49,6 +49,16 @@ it('names every listing field a release still misses', () => {
     ])
 })
 
+it('lists a plugin that opens from its own entry point without requiring directory artwork', () => {
+  const base = { name: { zh: '插件' }, description: { zh: '描述' } }
+  expect(listingMetadataIssues({ qingclaw: base }, files)).toEqual([])
+  expect(listingMetadataIssues({ qingclaw: { ...base, workbench: { icon: './assets/workbench/icon.webp' } } }, files))
+    .toEqual([])
+  // Declared artwork is still checked, and an undeclared image is named.
+  expect(listingMetadataIssues({ qingclaw: { ...base, workbench: { icon: './assets/workbench/huge.webp' } } }, files))
+    .toEqual(['qingclaw.workbench.icon 的图片超过 2 MB：assets/workbench/huge.webp'])
+})
+
 it('rejects images the published archive cannot serve', () => {
   const issues = listingMetadataIssues({
     qingclaw: { ...workbench.qingclaw, workbench: { panelId: 'desk',

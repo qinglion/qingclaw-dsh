@@ -23,6 +23,11 @@ it('discovers a new manifest in an initially empty workspace without mistaking o
   expect(await detectPluginProject(root)).toMatchObject({ name: '@qinglion/desk', kind: 'workbench', panelId: 'desk', author: 'Creator' })
 })
 
+it('reads a plugin that opens from its own entry point as a plugin, not a workbench', async () => {
+  await manifest(root, { ...plugin, qingclaw: { workbench: { icon: './assets/icon.webp' } } })
+  expect(await detectPluginProject(root)).toMatchObject({ name: '@qinglion/desk', kind: 'plugin' })
+})
+
 it('reads only the directory it is given, so a collection workspace keeps its packages out of discovery', async () => {
   await manifest(root, { name: 'collection', version: '1.0.0' })
   await writeFile(join(root, 'pnpm-workspace.yaml'), "packages:\n  - 'packages/*'\n")

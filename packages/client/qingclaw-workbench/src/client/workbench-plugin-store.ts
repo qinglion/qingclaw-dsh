@@ -182,19 +182,24 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   let reading: Promise<void> | undefined
   let disposed = false
   const notify = (): void => { if (!disposed) for (const listener of listeners) listener() }
-  const hasMain = (id: string): boolean => ctx.slots.entriesOfSlot('main').some(entry => entry.options.key === id)
+  const hasMain = (id: string | undefined): boolean =>
+    id !== undefined && ctx.slots.entriesOfSlot('main').some(entry => entry.options.key === id)
   const hasSidebar = (id: string): boolean => ctx.slots.entriesOfSlot('sidebar.panellist').some(entry => entry.options.id === id)
 
   function syncSidebars(): void {
+    // A listed plugin without a panel id opens from a surface it registers itself, so it
+    // gets no launcher; the directory still lists it.
     const shown = entries.filter(entry => present(entry.packageName) && hasMain(entry.panelId))
-    const keep = new Set(shown.map(entry => entry.panelId))
+    const keep = new Set(shown.flatMap(entry => entry.panelId === undefined ? [] : [entry.panelId]))
     for (const [id, remove] of sidebars) {
       if (!keep.has(id)) { sidebars.delete(id); remove() }
     }
     for (const entry of shown) {
+      const panelId = entry.panelId
+      if (panelId === undefined) continue
       // Existing plugins retain ownership of any launcher they registered.
-      if (!ctx.slots.spec('sidebar.panellist') || hasSidebar(entry.panelId)) continue
-      sidebars.set(entry.panelId, ctx.slots.register({ name: 'sidebar.panellist', id: entry.panelId as MainPanelId,
+      if (!ctx.slots.spec('sidebar.panellist') || hasSidebar(panelId)) continue
+      sidebars.set(panelId, ctx.slots.register({ name: 'sidebar.panellist', id: panelId as MainPanelId,
         label: entry.title }, workbenchPanelIcon(entry.iconUrl)))
     }
   }
@@ -483,9 +488,9 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       return answer.value === null ? null : { markdown: answer.value }
     },
     open(id) {
-      const entry = find(id)
-      if (!installed.has(id) || !hasMain(entry.panelId)) throw new Error('应用面板尚未加载')
-      ctx.layout.selectPanel(entry.panelId as MainPanelId)
+      const panelId = find(id).panelId
+      if (!installed.has(id) || panelId === undefined || !hasMain(panelId)) throw new Error('应用面板尚未加载')
+      ctx.layout.selectPanel(panelId as MainPanelId)
     },
     setFavorite(id, favorite) { find(id); updateId(storage, FAVORITES, id, favorite); notify() },
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },

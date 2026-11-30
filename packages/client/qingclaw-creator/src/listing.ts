@@ -59,7 +59,8 @@ export function listingMetadataIssues(manifest: Record<string, unknown>, files: 
   }
 
   const workbench = record(qingclaw.workbench)
-  if (text(workbench.panelId) === undefined) return issues
+  // A listed release may open from an entry point of its own; its artwork is optional then.
+  const panelId = text(workbench.panelId)
 
   const checkImage = (reference: string, field: string): void => {
     if (SITE_IMAGE.test(reference)) return
@@ -74,12 +75,12 @@ export function listingMetadataIssues(manifest: Record<string, unknown>, files: 
   }
 
   const icon = text(workbench.icon)
-  if (icon === undefined) issues.push('缺少 qingclaw.workbench.icon')
-  else checkImage(icon, 'qingclaw.workbench.icon')
+  if (icon !== undefined) checkImage(icon, 'qingclaw.workbench.icon')
+  else if (panelId !== undefined) issues.push('缺少 qingclaw.workbench.icon')
 
   const previews = (Array.isArray(workbench.previews) ? workbench.previews : [])
     .filter((item): item is string => typeof item === 'string')
-  if (previews.length < 2) issues.push('qingclaw.workbench.previews 至少需要 2 张图片')
+  if (panelId !== undefined && previews.length < 2) issues.push('qingclaw.workbench.previews 至少需要 2 张图片')
   for (const reference of previews.slice(0, 8)) checkImage(reference, 'qingclaw.workbench.previews')
   return issues
 }

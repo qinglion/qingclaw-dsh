@@ -30,7 +30,7 @@ function url(value: unknown, source: URL, sameOrigin: boolean): string | undefin
 }
 
 /**
- * Read the official directory of workbenches verified against this desktop runtime.
+ * Read the official directory of plugins verified against this desktop runtime.
  * @param value - the decoded catalog document.
  * @param source - the URL the catalog was fetched from, for same-origin link checks.
  * @param registry - the private registry every entry must name; defaults to the official one.
@@ -46,15 +46,19 @@ export function parseWorkbenchCatalog(value: unknown, source: URL, registry = OF
     if (!record(row)) throw new Error('Invalid workbench entry')
     const { packageName, panelId, version, title, description, author, category } = row
     const entryRegistry = row.registry
+    // A listed plugin may open from a surface of its own, so only a declared panel id is checked.
     if (typeof packageName !== 'string' || !PACKAGE.test(packageName) || packageName.length > 214
-      || typeof panelId !== 'string' || !PANEL.test(panelId) || ['plugins', 'qingclaw-workbench'].includes(panelId)
+      || (panelId !== undefined && (typeof panelId !== 'string' || !PANEL.test(panelId)
+        || ['plugins', 'qingclaw-workbench'].includes(panelId)))
       || typeof version !== 'string' || !VERSION.test(version) || version.length > 255
       || (entryRegistry !== expectedRegistry && entryRegistry !== expectedRegistry.slice(0, -1))
       || typeof title !== 'string' || !title.trim() || typeof description !== 'string'
       || typeof author !== 'string' || typeof category !== 'string'
-      || names.has(packageName) || panels.has(panelId)) throw new Error('Invalid QingClaw workbench entry')
+      || names.has(packageName) || (panelId !== undefined && panels.has(panelId))) {
+      throw new Error('Invalid QingClaw workbench entry')
+    }
     names.add(packageName)
-    panels.add(panelId)
+    if (panelId !== undefined) panels.add(panelId)
     const previewUrl = url(row.previewUrl, source, true)
     const iconUrl = url(row.iconUrl, source, true)
     const previews = Array.isArray(row.previews)
@@ -70,7 +74,8 @@ export function parseWorkbenchCatalog(value: unknown, source: URL, registry = OF
       })
       : []
     const repositoryUrl = url(row.repositoryUrl, source, false)
-    return { packageName, panelId, version, title, description, author, category, registry: expectedRegistry,
+    return { packageName, version, title, description, author, category, registry: expectedRegistry,
+      ...(panelId === undefined ? {} : { panelId }),
       ...(previewUrl ? { previewUrl } : {}), ...(iconUrl ? { iconUrl } : {}),
       ...(previews.length ? { previews } : {}), ...(links.length ? { links } : {}),
       ...(repositoryUrl ? { repositoryUrl } : {}) }

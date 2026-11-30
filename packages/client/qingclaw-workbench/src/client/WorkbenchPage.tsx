@@ -99,7 +99,9 @@ function WorkbenchActions({ item, t, pending, busy, detail, onInstall, onUpgrade
             ? <Button variant="outline" size="sm" onClick={onOpen}>{t('open')}</Button>
             // The product page states its actions instead of a status, and an update replaces the label.
             : !detail && !item.updateAvailable && <span className={css.installed}>
-              <IconCheckOutlineRegular size={14} />{t(item.restartRequired ? 'restartRequired' : 'installed')}
+              <IconCheckOutlineRegular size={14} />
+              {/* A plugin with no panel of its own applies the restart, but never opens from here. */}
+              {t(item.restartRequired ? (item.panelId === undefined ? 'restartApplies' : 'restartRequired') : 'installed')}
             </span>
           : <Tag tone="neutral">{t('disabled')}</Tag>}
       </>

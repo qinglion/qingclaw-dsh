@@ -299,6 +299,20 @@ it('replaces the installed label with the update action', async () => {
   expect(card.queryByText(zh.installed)).toBeNull()
 })
 
+it('reports a pending restart without an open action for a plugin that opens elsewhere', async () => {
+  const clip: WorkbenchPluginItem = {
+    id: 'clip', title: '底栏工具', description: '只在底栏出现', author: '青狮', category: '工具',
+    version: '1.0.0', packageName: '@example/clip', registry: 'https://npm.qingclaw.com/',
+    installed: true, installable: false, openable: false, favorite: false, updateAvailable: false,
+    enabled: true, upgradeRequired: false, restartRequired: true,
+  }
+  const { page } = setup([clip])
+  page()
+  const card = within(await screen.findByRole('article', { name: clip.title }))
+  expect(card.queryByRole('button', { name: zh.open })).toBeNull()
+  expect(card.getByText(zh.restartApplies)).toBeTruthy()
+})
+
 it('does not repeat the installed label on the product page', async () => {
   const { page } = setup([{ ...media, installed: true, installable: false, openable: false }])
   page()

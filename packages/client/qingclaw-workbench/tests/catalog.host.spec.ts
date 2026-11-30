@@ -19,6 +19,16 @@ it('accepts scoped, pinned workbench packages and resolves only same-origin prev
   expect(() => parseWorkbenchCatalog({ schemaVersion: 1, workbenches: [entry, entry] }, url)).toThrow()
 })
 
+it('lists a published plugin that opens from an entry point of its own, without a panel id', () => {
+  const listed = { packageName: '@qinglion/dsh-clip', version: '1.0.0', title: '底栏工具', description: '只在底栏出现',
+    category: '工具', author: 'QingClaw', registry: 'https://npm.qingclaw.com/' }
+  expect(parse(listed)[0]).not.toHaveProperty('panelId')
+  // A declared panel id keeps every check the catalog makes of an openable panel.
+  for (const panelId of ['../settings', 'plugins', 'QingClaw']) {
+    expect(() => parse({ ...listed, panelId })).toThrow()
+  }
+})
+
 it('resolves the manifest logo and every declared preview from the catalog origin', () => {
   const row = parse({ ...entry, iconUrl: '/workbenches/desk-logo.webp',
     previews: ['/workbenches/one.webp', 'https://example.com/off-origin.webp', 7] })[0]
