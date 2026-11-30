@@ -18,6 +18,7 @@ import {
   dialog,
   ipcMain,
   Menu,
+  Notification,
   powerMonitor,
   nativeImage,
   nativeTheme,
@@ -456,7 +457,28 @@ async function main(): Promise<void> {
   let updateStoppedHost = false
   let updateStopFailure: DesktopHostUncleanExitError | undefined
   let updateState: DesktopUpdateState = { phase: 'idle' }
-  let channelState: DesktopChannelState | undefined
+  let availableNotice: Notification | undefined
+  let announcedVersion: string | undefined
+
+  /** Tell the user once per process when an automatic check finds a newer version. */
+  function announceUpdate(version: string): void {
+    if (announcedVersion === version) return
+    announcedVersion = version
+    if (!Notification.isSupported()) return
+    try {
+      const notification = new Notification({
+        title: locale.messages.updateTitle,
+        body: formatDesktopMessage(locale.messages.updateAvailable, { version }),
+        silent: true,
+      })
+      availableNotice = notification
+      notification.once('click', () => {
+        if (availableNotice === notification) availableNotice = undefined
+        void openUpdatePrompt(true)
+      })
+      notification.show()
+    } catch (error) { console.warn('desktop update: notification unavailable', error) }
+  }  let channelState: DesktopChannelState | undefined
   const updatePresentation = (state: DesktopUpdateState) => ({ ...presentDesktopUpdate(state),
     ...(channelState?.error === undefined ? {} : { configurationError: channelState.error }) })
   const systemLanguages = app.getPreferredSystemLanguages()
@@ -680,6 +702,11 @@ async function main(): Promise<void> {
     mandatoryUI?.sync()
     for (const window of BrowserWindow.getAllWindows()) {
       window.webContents.send(DESKTOP_IPC.updatesPresentation, updatePresentation(state))
+    }
+    if (state.phase === 'available' && state.version !== undefined) announceUpdate(state.version)
+    if (state.phase !== 'available' && availableNotice !== undefined) {
+      availableNotice.close()
+      availableNotice = undefined
     }
     if (state.phase === 'error' && state.failedOperation !== 'check' && state.failedOperation !== 'configuration') {
       if (state.failedOperation === 'install' && fileDragStopped && !quitting) {
