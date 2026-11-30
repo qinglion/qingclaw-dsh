@@ -171,7 +171,7 @@ it('offers the upgrade instead of an update the registry would refuse', async ()
   expect(store.update).not.toHaveBeenCalled()
   expect(openSubscriptionPage).toHaveBeenCalledOnce()
   // An update already running keeps reporting its progress instead of swapping the action.
-  update(media.id, { pending: { kind: 'update', phase: 'install', download: 100, install: 60 } })
+  update(media.id, { pending: { kind: 'update', phase: 'running' } })
   await waitFor(() => expect(card.getByRole('button', { name: zh.updating })).toBeTruthy())
 })
 
@@ -342,37 +342,37 @@ it('preserves the tab, search, and category when returning from a workbench deta
   expect(screen.getByRole('article', { name: media.title })).toBeTruthy()
 })
 
-it('shows download and install progress, and keeps it when leaving and returning to the page', async () => {
+it('shows one stage while an installation runs, and keeps it when leaving and returning to the page', async () => {
   const other = { ...notes, id: 'other', packageName: '@example/other', title: '其他工作台',
     installed: false, installable: true, openable: false }
-  const { page, update } = setup([{ ...media, pending: { kind: 'install', phase: 'download', download: 40, install: 0 } }, other])
+  const { page, update } = setup([{ ...media, pending: { kind: 'install', phase: 'running' } }, other])
   const view = page()
   const card = within(await screen.findByRole('article', { name: media.title }))
-  expect(card.getByRole('button', { name: zh.downloading })).toBeTruthy()
+  expect(card.getByRole('button', { name: zh.installing })).toBeTruthy()
   const progress = within(card.getByRole('status', { name: '自媒体工作台的安装进度' }))
-  expect(progress.getByText(zh.stageDownload)).toBeTruthy()
-  expect(progress.getByText(zh.stageInstall)).toBeTruthy()
-  expect(progress.getByText('40%')).toBeTruthy()
+  expect(progress.getByText(zh.installing)).toBeTruthy()
+  // The stage is the only progress statement: pnpm reports no total a percentage could divide by.
+  expect(progress.queryByText(/\d+%/u)).toBeNull()
   const blocked = within(screen.getByRole('article', { name: other.title }))
     .getByRole<HTMLButtonElement>('button', { name: zh.install })
   expect(blocked.disabled).toBe(true)
   view.unmount()
   page()
   const returned = within(await screen.findByRole('article', { name: media.title }))
-  expect(returned.getByRole('button', { name: zh.downloading })).toBeTruthy()
-  update(media.id, { pending: { kind: 'install', phase: 'apply', download: 100, install: 100 } })
+  expect(returned.getByRole('button', { name: zh.installing })).toBeTruthy()
+  update(media.id, { pending: { kind: 'install', phase: 'applying' } })
   await waitFor(() => expect(returned.getByRole('button', { name: zh.applying })).toBeTruthy())
+  expect(within(returned.getByRole('status', { name: '自媒体工作台的安装进度' })).getByText(zh.applying)).toBeTruthy()
 })
 
-it('shows the same progress on the product page', async () => {
+it('shows the same stage on the product page', async () => {
   const { page } = setup([{ ...media, installed: true, installable: false, openable: false,
-    installedVersion: '0.9.0', updateAvailable: true,
-    pending: { kind: 'update', phase: 'install', download: 100, install: 60 } }])
+    installedVersion: '0.9.0', updateAvailable: true, pending: { kind: 'update', phase: 'running' } }])
   page()
   fireEvent.click(within(await screen.findByRole('article', { name: media.title }))
     .getByRole('button', { name: '查看自媒体工作台详情' }))
   const detail = within(await screen.findByRole('region', { name: media.title }))
   expect(detail.getByRole('button', { name: zh.updating })).toBeTruthy()
-  expect(detail.getByRole('status', { name: '自媒体工作台的安装进度' })).toBeTruthy()
-  expect(detail.getByText('60%')).toBeTruthy()
+  const progress = within(detail.getByRole('status', { name: '自媒体工作台的安装进度' }))
+  expect(progress.getByText(zh.installing)).toBeTruthy()
 })

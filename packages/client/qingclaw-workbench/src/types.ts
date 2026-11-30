@@ -86,15 +86,11 @@ export interface WorkbenchInstallResult {
   readonly diagnostic?: string
 }
 
-/** The operation one workbench row is running, with the progress its Host install log reports. */
+/** The operation one workbench row is running, and the stage it reached. */
 export interface WorkbenchPendingOperation {
   readonly kind: 'install' | 'update' | 'uninstall' | 'toggle'
-  /** `starting` precedes the first pnpm output; `apply` enables the installed bundle. */
-  readonly phase: 'starting' | 'download' | 'install' | 'apply'
-  /** Packages reused or downloaded over resolved, 0-100. */
-  readonly download: number
-  /** Packages added over resolved, 0-100. */
-  readonly install: number
+  /** `running` while the Host fetches and links packages; `applying` while the installed bundle activates. */
+  readonly phase: 'running' | 'applying'
 }
 
 /** One installation the Host still runs, for clients that mount while it is in flight. */

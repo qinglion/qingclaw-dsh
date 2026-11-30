@@ -195,7 +195,7 @@ function deferred<T>() {
 const progressEntry = { packageName: '@qinglion/dsh-desk', version: '1.0.0', panelId: 'desk', title: 'Desk',
   description: '', category: '', author: '', registry: 'https://npm.qingclaw.com/' }
 
-/** A Host whose install progress events and active-install recovery the test drives. */
+/** A Host whose installation events and active-install recovery the test drives. */
 async function mountProgress(options: {
   active?: () => readonly { name: string; version: string; kind: 'install' | 'update'; requestId: string }[]
   wait?: () => Promise<unknown>
@@ -261,41 +261,31 @@ async function mountProgress(options: {
     'sidebar.panellist': { kind: 'list', scope: 'root' } } } as never, () => null)
   const store = createWorkbenchPluginStore(ctx)
   const emit = (event: string, payload: unknown): void => { handlers.get(event)?.(payload as never) }
-  const chunk = (requestId: string, text: string) =>
-    ({ requestId, jobId: 'job', argv: ['pnpm', 'add'], cwd: '/profile', stream: 'stderr', text })
   return { ctx, store, root, installWorkbench, updateWorkbench, removeBundle, setBundleEnabled,
-    readBundleDetail, getWorkbenchReadme, emit, chunk,
+    readBundleDetail, getWorkbenchReadme, emit,
     setInstalled: (value: boolean) => { installed = value },
     setEntitlement: (read: () => Answer<ProEntitlement> | Promise<Answer<ProEntitlement>>) => { entitlementRead = read } }
 }
 
-it('keeps install progress in the store across page switches and deduplicates clicks', async () => {
+it('keeps the running installation in the store across page switches and deduplicates clicks', async () => {
   const gate = deferred<Answer<WorkbenchInstallResult>>()
-  const { ctx, store, root, installWorkbench, emit, chunk, setInstalled } = await mountProgress()
+  const { ctx, store, root, installWorkbench, emit, setInstalled } = await mountProgress()
   installWorkbench.mockImplementation(() => gate.promise)
   try {
     await store.load()
     const installing = store.install(progressEntry.packageName)
     await vi.waitFor(() => expect(installWorkbench).toHaveBeenCalledTimes(1))
-    expect(store.snapshot()[0]?.pending).toMatchObject({ kind: 'install', phase: 'starting', download: 0, install: 0 })
+    expect(store.snapshot()[0]?.pending).toMatchObject({ kind: 'install', phase: 'running' })
     void store.install(progressEntry.packageName)
     await Promise.resolve()
     expect(installWorkbench).toHaveBeenCalledTimes(1)
     const requestId = installWorkbench.mock.calls[0]?.[2] ?? ''
-    emit('plugin-manager/install-log', chunk(requestId, 'Progress: resolved 10, reused 2, downloaded 3, added 0'))
-    expect(store.snapshot()[0]?.pending).toMatchObject({ phase: 'download', download: 50, install: 0 })
-    emit('plugin-manager/install-log', chunk(requestId, 'pnpm add running'))
-    emit('plugin-manager/install-log', chunk(requestId, 'Progress: resolved 0, reused 0, downloaded 0, added 0'))
-    emit('plugin-manager/install-log', chunk('other', 'Progress: resolved 10, reused 10, downloaded 0, added 10'))
+    // Another row's stage and the run's own earlier states leave this installation where it is.
     emit('plugin-manager/install-state', { requestId: 'other', phase: 'applying' })
     emit('plugin-manager/install-state', { requestId, phase: 'installing' })
-    expect(store.snapshot()[0]?.pending).toMatchObject({ phase: 'download', download: 50 })
-    emit('plugin-manager/install-log', chunk(requestId, 'Progress: resolved 10, reused 5, downloaded 5, added 4'))
-    expect(store.snapshot()[0]?.pending).toMatchObject({ phase: 'install', download: 100, install: 40 })
-    emit('plugin-manager/install-log', chunk(requestId, 'Progress: resolved 10, reused 1, downloaded 1, added 1'))
-    expect(store.snapshot()[0]?.pending).toMatchObject({ download: 100, install: 40 })
+    expect(store.snapshot()[0]?.pending).toMatchObject({ phase: 'running' })
     emit('plugin-manager/install-state', { requestId, phase: 'applying' })
-    expect(store.snapshot()[0]?.pending).toMatchObject({ phase: 'apply', download: 100, install: 100 })
+    expect(store.snapshot()[0]?.pending).toMatchObject({ phase: 'applying' })
     setInstalled(true)
     gate.resolve({ ok: true, value: { application: 'applied' } })
     await installing
@@ -307,15 +297,13 @@ it('keeps install progress in the store across page switches and deduplicates cl
 it('adopts an installation the Host still runs and settles it through waitForInstall', async () => {
   const wait = deferred<unknown>()
   let active = true
-  const { ctx, store, root, emit, chunk, setInstalled } = await mountProgress({
+  const { ctx, store, root, setInstalled } = await mountProgress({
     active: () => active ? [{ name: progressEntry.packageName, version: '1.0.0', kind: 'install', requestId: 'req-1' }] : [],
     wait: () => wait.promise,
   })
   try {
     await store.load()
-    expect(store.snapshot()[0]?.pending).toMatchObject({ kind: 'install', phase: 'starting' })
-    emit('plugin-manager/install-log', chunk('req-1', 'Progress: resolved 4, reused 0, downloaded 2, added 0'))
-    expect(store.snapshot()[0]?.pending).toMatchObject({ phase: 'download', download: 50 })
+    expect(store.snapshot()[0]?.pending).toMatchObject({ kind: 'install', phase: 'running' })
     setInstalled(true)
     active = false
     wait.resolve({ application: 'applied', changed: true, stage: 'install', target: progressEntry.packageName })
@@ -351,7 +339,7 @@ it('shows uninstall and toggle operations as pending while they run', async () =
     await store.load()
     removeBundle.mockImplementation(() => gate.promise)
     const removing = store.uninstall(progressEntry.packageName)
-    await vi.waitFor(() => expect(store.snapshot()[0]?.pending).toMatchObject({ kind: 'uninstall', phase: 'apply' }))
+    await vi.waitFor(() => expect(store.snapshot()[0]?.pending).toMatchObject({ kind: 'uninstall', phase: 'applying' }))
     gate.resolve({ ok: true, value: { application: 'applied' } })
     await removing
     expect(store.snapshot()[0]?.pending).toBeUndefined()
