@@ -1200,14 +1200,19 @@ async function main(): Promise<void> {
     return policy
   }
 
-  const automaticCheck = (): void => {
+  // A launch at login can run before the network is up, and the schedule then
+  // backs off for minutes. Resume and a refocus after a failed check bypass
+  // that deadline so opening the app retries immediately instead of waiting
+  // for the user to press "check for updates".
+  const automaticCheck = (force = false): void => {
     if (!quitting) void mandatoryPolicy?.check('foreground-or-resume').catch((error: unknown) => { console.error(error) })
-    if (!quitting) void updateSchedule.check().catch((error: unknown) => { console.error(error) })
+    if (!quitting) void updateSchedule.check(false, force).catch((error: unknown) => { console.error(error) })
   }
-  powerMonitor.on('resume', automaticCheck)
+  const resumeCheck = (): void => { automaticCheck(true) }
+  powerMonitor.on('resume', resumeCheck)
   app.on('will-quit', () => {
     updateSchedule.dispose()
-    powerMonitor.off('resume', automaticCheck)
+    powerMonitor.off('resume', resumeCheck)
     updates.dispose()
   })
 
@@ -1381,7 +1386,10 @@ async function main(): Promise<void> {
     mainWindow = window
     browserGuests.bind(window, (guest, name) => shortcuts.attachGuest(window, guest, name))
     shortcuts.attach(window)
-    window.on('focus', automaticCheck)
+    window.on('focus', () => {
+      const retry = updateState.phase === 'error' && updateState.failedOperation === 'check'
+      automaticCheck(retry)
+    })
     // Closing hides: the page and the Host keep running, and the next show resumes the same document.
     window.on('close', (event) => {
       if (quitting || shellInstallerOwnsQuit || sessionEnding) return
