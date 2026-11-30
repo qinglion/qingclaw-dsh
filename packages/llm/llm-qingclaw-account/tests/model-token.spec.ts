@@ -148,3 +148,28 @@ it('rejects a response whose declared expiry disagrees with its JWT', async () =
   const { cache } = fixture({ now: () => now, request })
   await expect(cache.resolve()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
 })
+
+it('retries a failed socket before reporting the token service as unreachable', async () => {
+  const now = 1_800_000_000_000
+  const exp = now / 1_000 + 900
+  let attempts = 0
+  const request: typeof fetch = vi.fn(async () => {
+    attempts += 1
+    if (attempts < 3) throw new TypeError('fetch failed')
+    return success(jwt(exp), exp)
+  })
+  const { cache } = fixture({ now: () => now, request })
+
+  await expect(cache.resolve()).resolves.toBe(jwt(exp))
+  expect(request).toHaveBeenCalledTimes(3)
+})
+
+it('reports TRANSPORT only after three consecutive transport failures', async () => {
+  const request: typeof fetch = vi.fn(async () => { throw new TypeError('fetch failed') })
+  const { cache } = fixture({ request })
+
+  await expect(cache.resolve()).rejects.toMatchObject({
+    code: 'TRANSPORT', message: 'Could not reach the QingClaw model-token service.',
+  })
+  expect(request).toHaveBeenCalledTimes(3)
+})

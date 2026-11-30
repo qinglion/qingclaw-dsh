@@ -184,6 +184,20 @@ export class ModelTokenCache {
     await Promise.allSettled(this.pending)
   }
 
+  /** Three immediate attempts; a failed pooled socket is replaced on the next call. */
+  private async requestWithRetry(url: string, init: RequestInit, signal: AbortSignal): Promise<Response> {
+    let lastError: unknown
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await this.request(url, init)
+      } catch (error) {
+        if (signal.aborted) throw error
+        lastError = error
+      }
+    }
+    throw lastError
+  }
+
   private invalidateSession(key: string): void {
     if (this.cached?.sessionKey !== key && this.inflight?.sessionKey !== key) return
     if (this.cached?.sessionKey === key) this.cached = undefined
@@ -201,9 +215,12 @@ export class ModelTokenCache {
     const url = new URL(TOKEN_PATH, session.origin).href
     let response: Response
     try {
-      response = await this.request(url, {
+      // A token exchange may coincide with a sleep/wake or a deployment blip.
+      // The POST is idempotent, so retry a failed socket on a fresh connection
+      // before reporting the service as unreachable.
+      response = await this.requestWithRetry(url, {
         method: 'POST', headers, body: '{}', redirect: 'error', signal: limit.signal,
-      })
+      }, limit.signal)
     } catch (error) {
       const expired = timeoutOf(limit.signal, TOKEN_TIMEOUT_CODE)
       if (expired !== undefined) {
