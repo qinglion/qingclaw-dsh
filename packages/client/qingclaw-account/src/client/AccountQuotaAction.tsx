@@ -46,10 +46,6 @@ function QuotaMenu({ profile, wide, t, refresh, openUsage }:
   const percent = quotaPercent(profile?.quotaRemaining, profile?.quotaTotal)
   const unknown = t('quotaUnknown')
   const label = `${t('quotaRemaining')} · ${percent === undefined ? unknown : `${percent}%`}`
-  // A licence grants no credits: the balance is the trial grant plus top-ups.
-  const sources: string[] = []
-  if (profile?.trialTokens && profile.trialTokens > 0) sources.push(t('quotaTrial'))
-  if (profile?.topupTokens && profile.topupTokens > 0) sources.push(t('quotaPurchased'))
   return <Menu open={open} side="top" align="end" portal autoFocus listClassName={css.popover}
     onClose={() => { setOpen(false) }}
     anchor={<Tooltip label={label} side={wide ? 'top' : 'right'} portal disabled={open}>
@@ -69,7 +65,7 @@ function QuotaMenu({ profile, wide, t, refresh, openUsage }:
     </Tooltip>}
   >
     <div className={css.summary}>
-      <p className={css.source}>{t('quotaSourceValue', { source: sources.join(' + ') || unknown })}</p>
+      <p className={css.heading}>{t('quotaHeading')}</p>
       <dl className={css.metrics}>
         <div><dt>{t('quotaTotal')}</dt><dd>{profile?.quotaTotal == null ? unknown : formatCredits(profile.quotaTotal)}</dd></div>
         <div><dt>{t('quotaRemaining')}</dt><dd>{profile?.quotaRemaining == null ? unknown : formatCredits(profile.quotaRemaining)}</dd></div>

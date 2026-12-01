@@ -67,9 +67,6 @@ export function AccountSettingsSection({
   const endsAt = tier !== undefined && tier !== 'free' && profile.subscriptionEndsAt
     ? profile.subscriptionEndsAt.slice(0, 10)
     : undefined
-  const sources: string[] = []
-  if (profile.trialTokens && profile.trialTokens > 0) sources.push(t('quotaTrial'))
-  if (profile.topupTokens && profile.topupTokens > 0) sources.push(t('quotaPurchased'))
   const unknown = t('quotaUnknown')
   const requestSignOut = (): void => {
     void hasRunningTasks().then((running) => {
@@ -97,7 +94,6 @@ export function AccountSettingsSection({
         {profile.topupTokens ? <div><dt>{t('quotaPurchased')}</dt><dd>{formatCredits(profile.topupTokens)}</dd></div> : null}
       </dl>
       : null}
-    <p className={css.source}>{t('quotaSourceValue', { source: sources.join(' + ') || unknown })}</p>
     <div className={css.actions}>
       <Button variant="primary" onClick={() => { openTopUp() }}>{t('topUp')}</Button>
       <Button variant="outline" onClick={() => { openUsage() }}>{t('quotaManage')}</Button>

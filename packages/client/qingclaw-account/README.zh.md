@@ -23,7 +23,7 @@ kind: "package-reference"
 
 插件从账号服务读取已登录账号：`accountUi` 提供登录态与 Platform 链接，`deepseek-account` 远程服务提供携带 `quotaRemaining`、`quotaTotal`、`trialTokens`、`topupTokens` 的资料。每次收到 `account-ui/change` 帧以及每次打开圆环菜单都会重新读取；读取失败时保留上一次结果。
 
-余额为空、或降到上次充值以来授予额度的 5% 时显示横幅，按钮打开 Platform 充值页；圆环显示剩余占比，菜单里列出额度来源、总额度、可用额度与用量页入口，特惠快捷入口则一键打开该页，并使用 `offerEntry` 文案。两处侧栏控件只在已保存登录态时出现。文案来自 `qingclaw.account` 字典；日语、西班牙语、法语、德语、俄语、葡萄牙语回落到英文。
+余额为空、或降到上次充值以来授予额度的 5% 时显示横幅，按钮打开 Platform 充值页；圆环显示剩余占比，菜单以“额度”开头，列出总额度、可用额度与用量页入口，特惠快捷入口则一键打开该页，并使用 `offerEntry` 文案。两处侧栏控件只在已保存登录态时出现。文案来自 `qingclaw.account` 字典；日语、西班牙语、法语、德语、俄语、葡萄牙语回落到英文。
 
 <a id="model-experience"></a>
 ## 模型体验

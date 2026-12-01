@@ -20,7 +20,7 @@
 .coinRim { stroke: var(--dsw-alias-border-l3); }
 .popover { width: 248px; max-width: calc(100vw - 24px); }
 .summary { padding: 10px 12px 12px; }
-.source {
+.heading {
   margin: 0;
   padding-bottom: 10px;
   border-bottom: 0.5px solid var(--dsw-alias-border-l2);
