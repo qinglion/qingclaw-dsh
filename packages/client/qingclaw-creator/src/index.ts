@@ -1,7 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-deepseek-account'
-import type {} from '@deepseek-ai/dsh-host-webserver'
 import { registerPublishSkill } from './publish-skill.ts'
 import { registerPublishTool } from './publish-tool.ts'
 import { createProjectAccess, registerProjectRoutes } from './project.ts'
@@ -18,9 +17,6 @@ const routes = {
 
 /** Expose only these account actions to the local owner. The website authorizes each write. */
 export function apply(ctx: Context): void {
-  ctx.on('webserver/index-inject', (table) => {
-    table.push({ kind: 'global', name: '__DSH_HIDDEN_PRESET_CHOICES__', value: ['cordis'] })
-  })
   const canReadProjects = createProjectAccess(ctx)
   registerPublishSkill(ctx)
   registerPublishTool(ctx, canReadProjects)
