@@ -83,6 +83,8 @@
       name: '@qinglion/dsh-client-ui-qingclaw-admin'
     - id: ui-qingclaw-feedback
       name: '@qinglion/dsh-client-ui-qingclaw-feedback'
+    - id: ui-qingclaw-plugin-hub
+      name: '@qinglion/dsh-client-ui-qingclaw-plugin-hub'
     - id: qingclaw-creator
       name: '@qinglion/dsh-qingclaw-creator'
 

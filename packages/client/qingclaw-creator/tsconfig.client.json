@@ -59,6 +59,9 @@
     },
     {
       "path": "../ui-conversation/tsconfig.client.json"
+    },
+    {
+      "path": "../qingclaw-plugin-hub"
     }
   ]
 }

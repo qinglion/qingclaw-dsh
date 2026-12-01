@@ -478,6 +478,8 @@
       "@qinglion/dsh-client-ui-qingclaw-account/client": ["./packages/client/qingclaw-account/src/client/index.ts"],
       "@qinglion/dsh-client-ui-qingclaw-platform": ["./packages/client/qingclaw-platform/src"],
       "@qinglion/dsh-client-ui-qingclaw-platform/client": ["./packages/client/qingclaw-platform/src/client/index.ts"],
+      "@qinglion/dsh-client-ui-qingclaw-plugin-hub": ["./packages/client/qingclaw-plugin-hub/src"],
+      "@qinglion/dsh-client-ui-qingclaw-plugin-hub/client": ["./packages/client/qingclaw-plugin-hub/src/client/index.ts"],
       // BEGIN generated package aliases — pnpm run gen-tsconfig-paths
       "@deepseek-ai/dsh-acp": ["./packages/acp/acp/src"],
       "@deepseek-ai/dsh-acp-app": ["./packages/bundle/acp-app/src"],

@@ -8,11 +8,13 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings-account/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
+// Type-only: pulls the plugin-hub Context merge (ctx.qingclawPluginHub).
+import type {} from '@qinglion/dsh-client-ui-qingclaw-plugin-hub/client'
 import { createElement } from 'react'
-import { IconCodeOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconCodeOutlineRegular, IconUploadOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { CreatorCenter, type CenterInputs } from './CreatorCenter.tsx'
 import { PublishPanel, publishPrompt, type PublishInputs } from './PublishPanel.tsx'
-import { PUBLISH_ID, publishDefinition } from './publish-tab.ts'
+import { PUBLISH_ID, PUBLISH_KIND, publishDefinition } from './publish-tab.ts'
 import { en, NS, zh } from './locales.ts'
 
 const PANEL = 'qingclaw-creator' as MainPanelId
@@ -74,6 +76,25 @@ export function apply(ctx: Context): void {
           scope.effect(() => scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register(
             { name: 'sidebar.right.pane.tab', key: PUBLISH_ID, locale: NS, inject: () => publish }, PublishPanel)),
           'qingclaw-creator: publish page')
+          // The publish page is a destination; its composer entry is one row in
+          // the shared plugin collection, so this platform plugin never claims a
+          // composer cell of its own.
+          scope.inject(['qingclawPluginHub', 'sidebarRight'], (hubScope: Context) => {
+            const sidebar = hubScope.sidebarRight
+            hubScope.effect(() => hubScope.qingclawPluginHub.register({
+              id: 'qingclaw-creator.publish',
+              order: 40,
+              icon: createElement(IconUploadOutlineRegular, { size: 16 }),
+              label: () => t('publishTitle'),
+              description: () => t('publishDescription'),
+              run: ({ sessionId }) => {
+                // The page shows the right Sidebar's Session; acting from another
+                // Session's composer would open the wrong conversation's draft.
+                if (!active() || sidebar.mounted.getSnapshot() !== sessionId) return
+                sidebar.openTab(PUBLISH_KIND)
+              },
+            }), 'qingclaw-creator: publish hub row')
+          })
         },
       })
       dispose = () => { void attached.dispose() }
