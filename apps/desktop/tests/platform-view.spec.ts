@@ -29,6 +29,7 @@ vi.mock('electron', () => ({
       session: undefined as object | undefined,
       setWindowOpenHandler: vi.fn(),
       loadURL: vi.fn(async (_url: string) => { await state.loadBarrier; if (state.loadFailure !== undefined) throw state.loadFailure }),
+      executeJavaScript: vi.fn(async (_script: string) => undefined),
       isDestroyed: () => false, close: vi.fn(() => { this.webContents.emit('destroyed') }), send: vi.fn(),
     })
     setVisible = vi.fn()
@@ -73,6 +74,7 @@ function view() {
     webContents: EventEmitter & {
       mainFrame: { url: string }
       loadURL: ReturnType<typeof vi.fn>
+      executeJavaScript: ReturnType<typeof vi.fn>
       setWindowOpenHandler: ReturnType<typeof vi.fn>
       close: ReturnType<typeof vi.fn>
       send: ReturnType<typeof vi.fn>
@@ -102,7 +104,7 @@ it('destroys old documents on sign-out or credential replacement', async () => {
   expect(first.close).toHaveBeenCalledOnce()
   expect(() => manager.bootstrap({ sender: first, senderFrame: first.mainFrame })).toThrow()
   await manager.open(owner, 'top-up', bounds)
-  expect(view().webContents.loadURL).toHaveBeenCalledWith('https://platform.deepseek.com/top_up?theme=system')
+  expect(view().webContents.loadURL).toHaveBeenCalledWith('https://platform.deepseek.com/usage?theme=system#quota')
   const second = view().webContents
   manager.setSession(null)
   expect(second.close).toHaveBeenCalledOnce()
@@ -258,18 +260,57 @@ it('asks every Platform page to follow the appearance of the browser showing it'
   await manager.open(owner, 'usage', bounds)
   expect(view().webContents.loadURL).toHaveBeenLastCalledWith('https://platform.deepseek.com/usage?theme=system')
   await manager.open(owner, 'top-up', bounds)
-  expect(view().webContents.loadURL).toHaveBeenLastCalledWith('https://platform.deepseek.com/top_up?theme=system')
+  expect(view().webContents.loadURL).toHaveBeenLastCalledWith('https://platform.deepseek.com/usage?theme=system#quota')
+  await manager.open(owner, 'pricing', bounds)
+  expect(view().webContents.loadURL).toHaveBeenLastCalledWith('https://platform.deepseek.com/?theme=system#pricing')
   manager.close()
   await manager.dispose()
 })
 
-it.each(['usage', 'top-up'] as const)('selects the configured frontend deployment for %s', async (page) => {
+it('places the requested section after the document loads', async () => {
+  const { manager, owner } = setup()
+  await manager.open(owner, 'top-up', bounds)
+  const sender = view().webContents
+  expect(sender.executeJavaScript).toHaveBeenCalledOnce()
+  const script = sender.executeJavaScript.mock.calls[0]![0] as string
+  expect(script).toContain('document.getElementById("quota")')
+  expect(script).toContain('scrollIntoView')
+  // The usage page opens at its own top, so it needs no correction.
+  sender.executeJavaScript.mockClear()
+  await manager.open(owner, 'usage', bounds)
+  expect(view().webContents.executeJavaScript).not.toHaveBeenCalled()
+  await manager.open(owner, 'pricing', bounds)
+  expect(view().webContents.executeJavaScript.mock.calls[0]![0]).toContain('"pricing"')
+  manager.close()
+  await manager.dispose()
+})
+
+it('keeps the page open when the section cannot be positioned', async () => {
+  const { manager, owner } = setup()
+  const loaded = Promise.withResolvers<undefined>()
+  state.loadBarrier = loaded.promise
+  const opening = manager.open(owner, 'top-up', bounds)
+  await vi.waitFor(() => { expect(state.views).toHaveLength(1) })
+  const active = view()
+  active.webContents.executeJavaScript.mockRejectedValueOnce(new Error('document closed'))
+  loaded.resolve(undefined)
+  await expect(opening).resolves.toBeUndefined()
+  expect(active.setVisible).toHaveBeenLastCalledWith(true)
+  manager.close()
+})
+
+it.each([
+  ['usage', '/usage', ''],
+  ['top-up', '/usage', '#quota'],
+  ['pricing', '/', '#pricing'],
+] as const)('selects the configured frontend deployment for %s', async (page, pathname, hash) => {
   const { manager, owner } = setup()
   manager.setSession({ origin: 'https://platform.deepseek.com', userId: 'fixture-user' as AccountUserId, token: 'fixture-secret', embeddedPageDist: 'feat/test&other=value' })
   await manager.open(owner, page, bounds)
   const url = new URL(view().webContents.loadURL.mock.calls[0]![0] as string)
   expect(url.origin).toBe('https://platform.deepseek.com')
-  expect(url.pathname).toBe(page === 'usage' ? '/usage' : '/top_up')
+  expect(url.pathname).toBe(pathname)
+  expect(url.hash).toBe(hash)
   expect([...url.searchParams]).toEqual([['theme', 'system'], ['dist', 'feat/test&other=value']])
   const previous = view().webContents
   manager.setSession({ origin: 'https://platform.deepseek.com', userId: 'fixture-user' as AccountUserId, token: 'fixture-secret', embeddedPageDist: 'another' })
@@ -439,7 +480,7 @@ it('waits for authentication cleanup before reopening and ignores superseded ope
   cleared.resolve(undefined)
   await Promise.all([obsolete, current])
   expect(state.views).toHaveLength(2)
-  expect(view().webContents.loadURL).toHaveBeenCalledWith('https://platform.deepseek.com/top_up?theme=system')
+  expect(view().webContents.loadURL).toHaveBeenCalledWith('https://platform.deepseek.com/usage?theme=system#quota')
   manager.close()
 })
 

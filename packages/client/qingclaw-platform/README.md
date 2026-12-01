@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-QingClaw plugins send the viewer to the deployment's website for top-up and usage. This plugin owns that navigation once: on a host with the native Platform view the page opens inside the application; elsewhere it opens a browser tab, which is the only place the website can render.
+QingClaw plugins send the viewer to the deployment's website for credit top-up, usage, and the professional licence. This plugin owns that navigation once: on a host with the native Platform view the page opens inside the application; elsewhere it opens a browser tab, which is the only place the website can render.
 
 ## Table of Contents
 
@@ -20,9 +20,9 @@ QingClaw plugins send the viewer to the deployment's website for top-up and usag
 <a id="use-this-package"></a>
 ## Use this package
 
-Inject `qingclawPlatform` and call `open(page, onReturned?)` with `'top-up'` or `'usage'`. The service delegates to the account plugin's own Platform host through `accountUi.openPlatformPage`, so the application keeps a single native view and the account's page ownership rules apply: a newer request retires the earlier one, and `onReturned` runs only when the viewer came back on their own. Without that host the service opens the account's published link in a browser tab and reports the return on the next window focus.
+Inject `qingclawPlatform` and call `open(page, onReturned?)` with `'top-up'`, `'usage'`, or `'pricing'`. The service delegates to the account plugin's own Platform host through `accountUi.openPlatformPage`, so the application keeps a single native view and the account's page ownership rules apply: a newer request retires the earlier one, and `onReturned` runs only when the viewer came back on their own. The QingClaw site serves credits from the quota section of its usage page and the professional licence from the pricing section of its home page, so `'top-up'` and `'pricing'` are distinct destinations. Without that host the service opens the matching section in a browser tab and reports the return on the next window focus.
 
-Both callers pass a return callback that re-reads the account, so the credit figures refresh as soon as the viewer is back.
+Callers pass a return callback that re-reads what the opened page can change, so credits or the licence refresh as soon as the viewer is back.
 
 <a id="model-experience"></a>
 ## Model Experience

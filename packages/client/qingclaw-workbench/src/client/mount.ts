@@ -34,7 +34,7 @@ export function registerWorkbenchUi(ctx: Context): void {
   const injected = (): WorkbenchPageInjected => ({
     pluginStore,
     hooks: { locale: ctx.locale },
-    openSubscriptionPage: (onReturned) => { ctx.qingclawPlatform.open('top-up', onReturned) },
+    openSubscriptionPage: (onReturned) => { ctx.qingclawPlatform.open('pricing', onReturned) },
   })
   // Failures outlive the market panel, so the shell overlay owns their toast.
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({

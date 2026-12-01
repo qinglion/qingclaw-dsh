@@ -58,7 +58,7 @@ it('registers one transactional sidebar/main pair and removes both with its owne
   expect(injected.pluginStore).toBe(pluginStore)
   const returned = vi.fn()
   injected.openSubscriptionPage(returned)
-  expect(subject.openTopUp).toHaveBeenCalledWith('top-up', returned)
+  expect(subject.openTopUp).toHaveBeenCalledWith('pricing', returned)
   expect(createStore).toHaveBeenCalledWith(expect.anything())
 
   // The shell overlay owns the failure toast, so leaving the panel cannot drop it.

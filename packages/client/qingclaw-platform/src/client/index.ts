@@ -3,7 +3,13 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-settings-account/client'
 
 /** Destinations the QingClaw website serves for this distribution. */
-export type QingClawPlatformPage = 'top-up' | 'usage'
+export type QingClawPlatformPage =
+  /** Credit balance with the top-up form in its quota section. */
+  | 'top-up'
+  /** Account usage and balance. */
+  | 'usage'
+  /** Professional-licence plans and purchase. */
+  | 'pricing'
 
 /** In-app website surface shared by the QingClaw plugins. */
 export interface QingClawPlatform {
@@ -35,9 +41,14 @@ export function apply(ctx: Context): void {
       native(page, (reason) => { if (reason === 'returned') onReturned?.() })
       return
     }
-    const links = ctx.accountUi.getSnapshot().view?.links
-    const url = page === 'top-up' ? links?.topUpUrl : links?.usageUrl
-    if (url === undefined || url === '') return
+    const usageUrl = ctx.accountUi.getSnapshot().view?.links.usageUrl
+    if (usageUrl === undefined || usageUrl === '') return
+    // The QingClaw site keeps the top-up form in the quota section of its usage page
+    // and sells the professional licence in the pricing section of its home page;
+    // its `/top_up` route only redirects to that marketing page.
+    const url = page === 'usage' ? usageUrl
+      : page === 'top-up' ? new URL('/usage#quota', usageUrl).href
+        : new URL('/#pricing', usageUrl).href
     window.open(url, '_blank', 'noopener,noreferrer')
     if (onReturned === undefined) return
     // A browser tab cannot report its own return, so the window's next focus is the viewer coming back.

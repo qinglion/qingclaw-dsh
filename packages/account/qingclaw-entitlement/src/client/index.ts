@@ -66,9 +66,9 @@ export function apply(ctx: ClientContext): void {
     // Keep polling while the payment page is open; its close starts the five-minute tail.
     source.dismiss()
     const platform = ctx.get('qingclawPlatform')
-    if (platform !== undefined) platform.open('top-up', () => { dismissedAt = Date.now() })
+    if (platform !== undefined) platform.open('pricing', () => { dismissedAt = Date.now() })
     else {
-      window.open('https://qingclaw.com/top_up', '_blank', 'noopener')
+      window.open('https://qingclaw.com/#pricing', '_blank', 'noopener')
       dismissedAt = Date.now()
     }
   }

@@ -7,8 +7,11 @@
  */
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 
-/** Platform destinations the shared native host can show. */
-export type PlatformPage = 'usage' | 'top-up'
+/**
+ * Platform destinations the shared native host can show: the usage page, the top-up
+ * section that adds credits, and the professional-licence pricing section.
+ */
+export type PlatformPage = 'usage' | 'top-up' | 'pricing'
 
 /** The live request the shared host renders. */
 export interface PlatformPageClaim {

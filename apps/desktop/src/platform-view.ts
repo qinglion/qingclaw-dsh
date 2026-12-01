@@ -15,6 +15,20 @@ export { PLATFORM_IPC } from './platform-ipc.ts'
 export interface PlatformBounds { x: number; y: number; width: number; height: number }
 
 /**
+ * Website path each Platform page occupies for this distribution, fragment included.
+ * The site serves credits from the quota section of its usage page and sells the
+ * professional licence from the pricing section of its home page.
+ */
+const PLATFORM_PATHS = {
+  usage: '/usage',
+  'top-up': '/usage#quota',
+  pricing: '/#pricing',
+} as const
+
+/** Platform destinations the application can show. */
+type PlatformPage = keyof typeof PLATFORM_PATHS
+
+/**
  * Decode the renderer rectangle before allocating a native view.
  * @param value - IPC payload.
  * @returns finite, nonnegative integer coordinates.
@@ -29,6 +43,29 @@ export function platformBounds(value: unknown): PlatformBounds {
     result[key] = Math.round(n)
   }
   return result
+}
+
+/**
+ * Scroll the fragment target below the site's sticky header when the document loads,
+ * after fonts settle, and once more after a short delay. A viewer who scrolls first
+ * keeps their own position.
+ * @param id - element id from the requested fragment.
+ * @returns a self-contained script for the Platform document.
+ */
+function fragmentSettleScript(id: string): string {
+  return `(() => {
+  const target = document.getElementById(${JSON.stringify(id)})
+  if (target === null) return
+  let viewerScrolled = false
+  const mark = () => { viewerScrolled = true }
+  for (const name of ['wheel', 'touchstart', 'keydown']) {
+    window.addEventListener(name, mark, { once: true, passive: true })
+  }
+  const settle = () => { if (!viewerScrolled) target.scrollIntoView({ block: 'start', behavior: 'auto' }) }
+  settle()
+  if (document.fonts !== undefined) document.fonts.ready.then(settle)
+  setTimeout(settle, 300)
+})()`
 }
 
 type PlatformOwner = Pick<EventEmitter, 'on' | 'removeListener'> & {
@@ -81,7 +118,7 @@ export class DesktopPlatformView {
    * @returns when loading finishes, or without a document when superseded or the owner closes or navigates.
    * @throws When a shell update prompt blocks admission, including after storage cleanup.
    */
-  async open(owner: PlatformOwner, page: 'usage' | 'top-up', bounds: PlatformBounds): Promise<void> {
+  async open(owner: PlatformOwner, page: PlatformPage, bounds: PlatformBounds): Promise<void> {
     if (this.disposed) throw new Error('Platform view disposed')
     if (this.blocked(owner)) throw new Error('Platform view blocked by update prompt')
     this.close()
@@ -174,12 +211,12 @@ export class DesktopPlatformView {
     view.setVisible(false)
     owner.contentView.addChildView(view)
     view.setBounds(bounds)
+    const url = new URL(PLATFORM_PATHS[page], account.origin)
+    // The embedded browser already reports the Desktop palette as the system
+    // one; naming the system keeps a stored website toggle from overriding it.
+    url.searchParams.set('theme', SYSTEM_THEME_REQUEST)
+    if (account.embeddedPageDist) url.searchParams.set('dist', account.embeddedPageDist)
     try {
-      const url = new URL(page === 'usage' ? '/usage' : '/top_up', account.origin)
-      // The embedded browser already reports the Desktop palette as the system
-      // one; naming the system keeps a stored website toggle from overriding it.
-      url.searchParams.set('theme', SYSTEM_THEME_REQUEST)
-      if (account.embeddedPageDist) url.searchParams.set('dist', account.embeddedPageDist)
       await view.webContents.loadURL(url.href)
     } catch (error) {
       // A Platform document may replace its own URL before the first load settles (for example to
@@ -191,11 +228,29 @@ export class DesktopPlatformView {
         throw error
       }
     }
+    if (generation === this.generation && this.view === view) await this.snapToFragment(view, url.hash)
     if (generation === this.generation && this.view === view) view.setVisible(true)
   }
 
   /** @param bounds - current application viewport rectangle. */
   setBounds(bounds: PlatformBounds): void { this.view?.setBounds(bounds) }
+
+  /**
+   * Place the requested section after the document loads. The view opens with an
+   * empty HTTP cache, so a cold load can move a section after Chromium's own
+   * fragment scroll; the script repeats the scroll until the layout settles.
+   * @param view - document view to position.
+   * @param hash - requested fragment, including '#'; empty when the page has none.
+   */
+  private async snapToFragment(view: WebContentsView, hash: string): Promise<void> {
+    const id = hash.replace(/^#/, '')
+    if (id === '') return
+    try { await view.webContents.executeJavaScript(fragmentSettleScript(id)) }
+    catch (error) {
+      // The viewer can close the view while the script runs; the document it targeted is gone.
+      void error
+    }
+  }
 
   /**
    * Return prepared credentials and resolved language only to the current Platform main frame.
