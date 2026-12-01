@@ -4,12 +4,13 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import type { ServerResponse } from 'node:http'
 import { Context } from '@deepseek-ai/cordis'
 import WebServer from '@deepseek-ai/dsh-host-webserver'
 import * as Connection from '@deepseek-ai/dsh-client-connection'
 import * as DesktopAuthentication from '@deepseek-ai/dsh-host-authentication-desktop'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { assertOfficeSkillsLoadable, smokeDesktopRuntime } from '../scripts/smoke-runtime.ts'
+import { assertOfficeSkillsLoadable, isStalledOfficeRuntime, OFFICE_OPERATIONS_TIMEOUT_MS, smokeDesktopRuntime } from '../scripts/smoke-runtime.ts'
 import { runtimeFixture } from './runtime-fixture.ts'
 
 const boundary = vi.hoisted(() => ({
@@ -39,7 +40,27 @@ const loadedSkills = [
   { name: 'office', bytes: 1317 },
 ]
 
-it('uses the private readiness Cookie for every packaged runtime HTTP probe', async () => {
+/** One probe the packaged runtime made against the fixture Host. */
+interface SmokeProbe {
+  readonly path: string | undefined
+  readonly cookie: string | undefined
+}
+
+/** What one complete packaged smoke run observed. */
+interface SmokeRun {
+  readonly requests: SmokeProbe[]
+  readonly cookie: string
+  readonly smokeHome: string | undefined
+}
+
+/**
+ * Run the packaged smoke against an in-process Host serving the fixture routes.
+ * @param operations - writes one Office operations response instead of the default body; true means it answered.
+ * @returns the probe paths and Cookies the smoke used, with its scratch home.
+ */
+async function runSmoke(
+  operations?: (path: string, response: ServerResponse) => boolean,
+): Promise<SmokeRun> {
   const root = mkdtempSync(join(tmpdir(), 'dsh-smoke-auth-'))
   const ctx = new Context()
   onTestFinished(async () => {
@@ -62,7 +83,7 @@ it('uses the private readiness Cookie for every packaged runtime HTTP probe', as
   await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 }).await()
   await ctx.plugin(Connection).await()
   await ctx.plugin(DesktopAuthentication, { readSecret: () => secret }).await()
-  const requests: { path: string | undefined; cookie: string | undefined }[] = []
+  const requests: SmokeProbe[] = []
   ctx.on('webserver/request', async (request, _response, next) => {
     requests.push({ path: request.url, cookie: request.headers.cookie })
     await next()
@@ -76,9 +97,12 @@ it('uses the private readiness Cookie for every packaged runtime HTTP probe', as
       else if (path === '/desktop-smoke-installed') response.end('installed plugin ready')
       else if (path === '/desktop-smoke-skills') response.end(JSON.stringify(loadedSkills))
       else if (path?.startsWith('/desktop-smoke-office/')) response.end('%PDF-1.7\nfixture\n%%EOF')
-      else if (path?.startsWith('/desktop-smoke-office-operations/')) response.end(JSON.stringify({
-        images: ['89504e470d0a1a0a'], converted: '504b0304', recalculated: path.endsWith('/xlsx') ? '504b0304' : null,
-      }))
+      else if (path?.startsWith('/desktop-smoke-office-operations/')) {
+        if (operations?.(path, response) === true) return
+        response.end(JSON.stringify({
+          images: ['89504e470d0a1a0a'], converted: '504b0304', recalculated: path.endsWith('/xlsx') ? '504b0304' : null,
+        }))
+      }
       else response.writeHead(404).end()
     },
   }))
@@ -104,7 +128,13 @@ it('uses the private readiness Cookie for every packaged runtime HTTP probe', as
     return { stdout: '', stderr: '' }
   })
   vi.spyOn(console, 'log').mockImplementation(() => {})
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
   await smokeDesktopRuntime(join(root, 'payload'), process.execPath, runtime, {}, resources)
+  return { requests, cookie, smokeHome }
+}
+
+it('uses the private readiness Cookie for every packaged runtime HTTP probe', async () => {
+  const { requests, cookie, smokeHome } = await runSmoke()
   expect(requests.map(request => request.path)).toEqual([
     '/', '/desktop-smoke', '/desktop-smoke-install', '/desktop-smoke-installed', '/desktop-smoke-skills',
     '/desktop-smoke-office/docx', '/desktop-smoke-office/xlsx', '/desktop-smoke-office/pptx',
@@ -114,6 +144,37 @@ it('uses the private readiness Cookie for every packaged runtime HTTP probe', as
   expect(boundary.stop).toHaveBeenCalledOnce()
   expect(smokeHome).toBeDefined()
   expect(existsSync(smokeHome!)).toBe(false)
+})
+
+it('reboots the packaged runtime once when the Office kit stalls', async () => {
+  // The first Host's operations probe aborts at its own deadline, exactly as a
+  // signed Intel build stalls; the retry must come from a fresh Host.
+  const realTimeout = AbortSignal.timeout.bind(AbortSignal)
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((milliseconds: number) =>
+    milliseconds === OFFICE_OPERATIONS_TIMEOUT_MS && boundary.start.mock.calls.length === 1
+      ? AbortSignal.abort()
+      : realTimeout(milliseconds))
+  const { smokeHome } = await runSmoke()
+  expect(boundary.start).toHaveBeenCalledTimes(2)
+  expect(boundary.stop).toHaveBeenCalledTimes(2)
+  expect(existsSync(smokeHome!)).toBe(false)
+})
+
+it('fails without a retry when the Office kit answers with a wrong result', async () => {
+  await expect(runSmoke((_path, response) => {
+    response.end(JSON.stringify({ images: [], converted: '504b0304', recalculated: null }))
+    return true
+  })).rejects.toThrow('desktop runtime: invalid docx Office operation output')
+  expect(boundary.start).toHaveBeenCalledOnce()
+})
+
+describe('isStalledOfficeRuntime', () => {
+  it('recognizes a stalled round trip and rejects a wrong answer', () => {
+    expect(isStalledOfficeRuntime(new Error('desktop runtime: docx Office operations did not answer within 360s: The operation was aborted due to timeout'))).toBe(true)
+    expect(isStalledOfficeRuntime(new Error('desktop runtime: docx Office operations did not answer within 360s: This operation was aborted'))).toBe(true)
+    expect(isStalledOfficeRuntime(new Error('desktop runtime: invalid docx Office operation output: {}'))).toBe(false)
+    expect(isStalledOfficeRuntime('docx conversion failed: timed out')).toBe(false)
+  })
 })
 
 describe('assertOfficeSkillsLoadable', () => {
