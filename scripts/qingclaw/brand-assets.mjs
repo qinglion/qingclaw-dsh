@@ -14,18 +14,25 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
-const brand = join(root, 'assets/branding/desktop')
+const brand = join(root, 'assets/branding')
 
 /** Brand asset in the source folder and the upstream path it replaces. */
 const ASSETS = [
-  ['icon.svg', 'apps/desktop/resources/icon.svg'],
-  ['icon-macos.svg', 'apps/desktop/resources/icon-macos.svg'],
-  ['icon-windows.svg', 'apps/desktop/resources/icon-windows.svg'],
-  ['icon.png', 'apps/desktop/resources/icon.png'],
-  ['icon-macos.png', 'apps/desktop/resources/icon-macos.png'],
-  ['icon-windows.png', 'apps/desktop/resources/icon-windows.png'],
-  ['tray-windows.ico', 'apps/desktop/resources/tray-windows.ico'],
-  ['welcome-brand.svg', 'apps/desktop/renderer/assets/welcome-brand.svg'],
+  ['desktop/icon.svg', 'apps/desktop/resources/icon.svg'],
+  ['desktop/icon-macos.svg', 'apps/desktop/resources/icon-macos.svg'],
+  ['desktop/icon-windows.svg', 'apps/desktop/resources/icon-windows.svg'],
+  ['desktop/icon.png', 'apps/desktop/resources/icon.png'],
+  ['desktop/icon-macos.png', 'apps/desktop/resources/icon-macos.png'],
+  ['desktop/icon-windows.png', 'apps/desktop/resources/icon-windows.png'],
+  ['desktop/tray-windows.ico', 'apps/desktop/resources/tray-windows.ico'],
+  ['desktop/welcome-brand.svg', 'apps/desktop/renderer/assets/welcome-brand.svg'],
+  // The installer draws these bitmaps on its welcome and progress pages and beside the
+  // uninstaller, so the mark reaches the installation itself and not only the app.
+  ['installer/brand.png', 'apps/desktop/installer/assets/brand.png'],
+  ['installer/brand-2x.png', 'apps/desktop/installer/assets/brand-2x.png'],
+  ['installer/brand-dark.png', 'apps/desktop/installer/assets/brand-dark.png'],
+  ['installer/brand-dark-2x.png', 'apps/desktop/installer/assets/brand-dark-2x.png'],
+  ['installer/uninstaller-sidebar.png', 'apps/desktop/installer/assets/uninstaller-sidebar.png'],
 ]
 
 /** Upstream product name in installer copy and this distribution's name per locale. */
@@ -47,7 +54,7 @@ const replaceName = (line, locale, name) => locale === 'zh_CN'
   : line.replaceAll(PRODUCT_NAME, name)
 
 /** Installer copy that names this application rather than a foreign installation. */
-const NAMING_KEYS = ['INSTALLER_LAUNCH_FAILED', 'INSTALLER_RUNNING', 'INSTALLER_PATH_OWNERSHIP']
+const NAMING_KEYS = ['INSTALLER_LAUNCH_FAILED', 'INSTALLER_RUNNING', 'INSTALLER_PATH_OWNERSHIP', 'INSTALLER_UNINSTALL_OWNER']
 
 /**
  * `apply` writes this distribution's inputs for packaging; `--check` instead
@@ -74,8 +81,8 @@ for (const file of (await readdir(localeDirectory)).filter(name => name.endsWith
   if (name === undefined) throw new Error(`brand-assets: no product name for installer locale ${locale}`)
   const path = join(localeDirectory, file)
   const text = await readFile(path, 'utf8')
-  // Only the copy that names the running application is renamed; the uninstall
-  // hint keeps the upstream name because it describes a foreign installation.
+  // Only copy that names the running application is renamed: a location registered
+  // by another product keeps its own name, and no shipped string does that.
   const renamed = text.split('\n')
     .map(line => NAMING_KEYS.some(key => line.includes(`"${key}"`)) ? replaceName(line, locale, name) : line)
     .join('\n')

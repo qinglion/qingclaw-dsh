@@ -2,8 +2,9 @@
 /**
  * Keep this distribution's packaging inputs out of the repository.
  *
- * The application icons, the welcome mark and the installer copy stay upstream in
- * git; packaging applies the distribution through scripts/qingclaw/brand-assets.mjs.
+ * The application icons, the welcome mark, the installer artwork and the installer
+ * copy stay upstream in git; packaging applies the distribution through
+ * scripts/qingclaw/brand-assets.mjs.
  * A committed brand input would put those files back on the fork's patch list, so
  * this gate fails when the checkout modifies any of them.
  * @module scripts/verify-qingclaw-packaging-inputs
@@ -18,6 +19,7 @@ const root = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const MANAGED = [
   'apps/desktop/resources',
   'apps/desktop/renderer/assets/welcome-brand.svg',
+  'apps/desktop/installer/assets',
   'apps/desktop/installer/locales',
 ]
 
