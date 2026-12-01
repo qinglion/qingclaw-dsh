@@ -21,9 +21,11 @@ const ASSETS = [
   ['desktop/icon.svg', 'apps/desktop/resources/icon.svg'],
   ['desktop/icon-macos.svg', 'apps/desktop/resources/icon-macos.svg'],
   ['desktop/icon-windows.svg', 'apps/desktop/resources/icon-windows.svg'],
-  ['desktop/icon.png', 'apps/desktop/resources/icon.png'],
-  ['desktop/icon-macos.png', 'apps/desktop/resources/icon-macos.png'],
-  ['desktop/icon-windows.png', 'apps/desktop/resources/icon-windows.png'],
+  // One tile serves every application icon: the product shows its background form
+  // wherever an icon carries its own field, and the flat vector mark inside the app.
+  ['desktop/icon-tile.png', 'apps/desktop/resources/icon.png'],
+  ['desktop/icon-tile.png', 'apps/desktop/resources/icon-macos.png'],
+  ['desktop/icon-tile.png', 'apps/desktop/resources/icon-windows.png'],
   ['desktop/tray-windows.ico', 'apps/desktop/resources/tray-windows.ico'],
   ['desktop/welcome-brand.svg', 'apps/desktop/renderer/assets/welcome-brand.svg'],
   // The installer draws these bitmaps on its welcome and progress pages and beside the
