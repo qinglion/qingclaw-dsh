@@ -35,10 +35,10 @@ function bench(phase: WorkspaceSnapshot['phase'] = 'ready') {
   ctx.provide('sessions', sessions as never)
   const status = new UiSessionStatus(ctx, sessions, pending)
   status.reading.replace([])
-  const row = (id: SessionId): void => {
+  const row = (id: SessionId, value: Partial<SessionListState['byId'][SessionId]> = {}): void => {
     list.update((draft) => {
       draft.ids.push(id)
-      draft.byId[id] = { id, displayTitle: id, running: false, retainedBy: {}, blank: false, updatedAt: 1 }
+      draft.byId[id] = { id, displayTitle: id, running: false, retainedBy: {}, blank: false, updatedAt: 1, ...value }
     })
   }
   const record = (id: SessionId, value: Partial<SessionReadState> = {}): SessionReadState => ({
@@ -50,18 +50,21 @@ function bench(phase: WorkspaceSnapshot['phase'] = 'ready') {
   return { ctx, list, workspaces, setArchives, status, update, row, record }
 }
 
-it('counts only listed, unarchived Sessions whose latest completion is unread', () => {
+it('counts only listed, unarchived ordinary Sessions whose latest completion is unread', () => {
   const b = bench()
   const listed = sessionId('listed')
-  const unlisted = sessionId('subagent')
+  const child = sessionId('child')
+  const pending = sessionId('pending')
   b.row(listed)
+  b.row(child, { origin: 'subagent', parentId: listed })
+  b.row(pending)
   const statuses = new Map([
     [listed, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
-    [unlisted, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
+    [child, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
   ])
-  expect(unreadCompletionCount([listed], statuses, new Set())).toBe(1)
-  expect(unreadCompletionCount([listed, unlisted], statuses, new Set([listed]))).toBe(1)
-  expect(unreadCompletionCount([listed], new Map(), new Set())).toBe(0)
+  expect(unreadCompletionCount(b.list.getSnapshot(), statuses, new Set())).toBe(1)
+  expect(unreadCompletionCount(b.list.getSnapshot(), statuses, new Set([listed]))).toBe(0)
+  expect(unreadCompletionCount(b.list.getSnapshot(), new Map(), new Set())).toBe(0)
 })
 
 it('reports the unread completion count and lowers it when the Session is read', async () => {
@@ -85,6 +88,21 @@ it('ignores completions of Sessions the workspace does not list', async () => {
   b.status.reading.replace([b.record(sessionId('subagent'))])
   expect(b.update).toHaveBeenCalledTimes(1)
   expect(b.update).toHaveBeenLastCalledWith(0)
+})
+
+it('keeps a subagent Session completion off the badge', async () => {
+  const b = bench()
+  const parent = sessionId('parent')
+  const child = sessionId('child')
+  b.row(parent)
+  b.row(child, { origin: 'subagent', parentId: parent })
+  await installDesktopBadge(b.ctx, b.status)
+  // The catalog lists the child, but no main view ever reads it.
+  b.status.reading.replace([b.record(child)])
+  expect(b.update).toHaveBeenCalledTimes(1)
+  expect(b.update).toHaveBeenLastCalledWith(0)
+  b.status.reading.replace([b.record(child), b.record(parent)])
+  expect(b.update).toHaveBeenLastCalledWith(1)
 })
 
 it('updates the badge when unread Sessions are archived or unarchived', async () => {

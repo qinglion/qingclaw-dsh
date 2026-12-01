@@ -1,7 +1,7 @@
-/** Desktop application badge: unread turn completions for listed, unarchived Sessions. */
+/** Desktop application badge: unread turn completions for the unarchived Sessions the workspace browser lists. */
 import type { Context } from '@deepseek-ai/cordis'
 // Type-only: declares the `sessions` Controller service.
-import type {} from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionListState, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 // Type-only: declares the `workspaces` Controller service.
 import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -9,18 +9,24 @@ import type { DesktopAttentionBridge } from '../types.ts'
 import type { SessionStatusSnapshot, UiSessionStatus } from './status.ts'
 
 /**
- * Count unread completions among listed, unarchived Sessions.
- * @param ids - top-level Session identities the workspace lists; subagent catalogs are absent.
+ * Count unread completions among the unarchived ordinary Sessions the workspace browser lists.
+ *
+ * The catalog also carries subagent Sessions, which the browser shows only inside their parent's
+ * catalog and no main view ever acknowledges, so counting them would leave the badge standing with
+ * nothing left to read.
+ * @param list - Client Session catalog; every published id carries its summary in the same snapshot.
  * @param statuses - current Session status table.
  * @param archived - Session identities archived in the Workspace registry.
  * @returns the number of unread completions.
  */
 export function unreadCompletionCount(
-  ids: readonly SessionId[], statuses: SessionStatusSnapshot, archived: ReadonlySet<SessionId>,
+  list: SessionListState, statuses: SessionStatusSnapshot, archived: ReadonlySet<SessionId>,
 ): number {
   let count = 0
-  for (const id of ids) {
-    if (!archived.has(id) && statuses.get(id)?.completionUnread === true) count++
+  for (const id of list.ids) {
+    const row = list.byId[id] as SessionSummary
+    if (row.origin === 'subagent' || archived.has(id)) continue
+    if (statuses.get(id)?.completionUnread === true) count++
   }
   return count
 }
@@ -44,7 +50,7 @@ export function installDesktopBadge(ctx: Context, status: UiSessionStatus): Retu
     const publish = (): void => {
       const { phase, archivedSessionIds } = workspaces.getSnapshot()
       const count = phase === 'ready'
-        ? unreadCompletionCount(sessions.getSnapshot().ids, status.getSnapshot(), new Set(archivedSessionIds))
+        ? unreadCompletionCount(sessions.getSnapshot(), status.getSnapshot(), new Set(archivedSessionIds))
         : 0
       if (count === published) return
       published = count
