@@ -103,6 +103,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
       request: { readonly objective: string },
       signal?: AbortSignal,
     ) => Promise<RemoteResult<{ readonly ref: string }>>
+    'probe/optional': (refresh?: boolean) => Promise<RemoteResult<{ readonly ref: string }>>
     'probe/maybe': (value: string | null | undefined) => Promise<RemoteResult<string | null | undefined>>
     'probe/bytes': (signal?: AbortSignal) => Promise<RemoteResult<{ readonly data: Uint8Array<ArrayBuffer>; readonly offset: number }>>
     'probe/watch': (topic: string, signal?: AbortSignal) => AsyncIterable<string>
@@ -174,6 +175,29 @@ function directDescriptor(): InvocationDescriptor {
       codec: { mode: 'strict', typeSymbol: '@fixture#CreateRequest', create: () => requestSchema },
     }],
     cancellation: { parameter: 'signal' },
+    result: { mode: 'strict', typeSymbol: '@fixture#CreateResult', create: () => createResultSchema },
+  }
+}
+
+/** One optional trailing JSON parameter, as a generator emits for `refresh?: boolean`. */
+function optionalDescriptor(): InvocationDescriptor {
+  return {
+    id: '@fixture/probe#probe/optional',
+    service: 'probe',
+    namespace: 'probe',
+    method: 'optional',
+    invocation: { kind: 'direct' },
+    parameters: [{
+      name: 'refresh',
+      wire: 'refresh',
+      source: 'json',
+      acceptsUndefined: true,
+      codec: {
+        mode: 'strict',
+        typeSymbol: '@fixture#Refresh',
+        create: () => z.union([z.undefined(), z.literal(false), z.literal(true)]),
+      },
+    }],
     result: { mode: 'strict', typeSymbol: '@fixture#CreateResult', create: () => createResultSchema },
   }
 }
@@ -1243,6 +1267,23 @@ describe('Client Typert API', () => {
 
     ctx.set('connection', undefined)
     await expect(ctx.remote.probe.create('agent-1', { objective: 'ship' })).rejects.toThrow('no active Connection')
+    await dispose()
+  })
+
+  it('accepts a call that omits a trailing parameter the descriptor declares absent', async () => {
+    const call = vi.fn<ConnectionHandle['rpc']['call']>()
+      .mockResolvedValue({ ok: true, value: { ref: 'goal-1' } })
+    const ctx = await bench(call)
+    const dispose = await ctx.remote.$mount({ package: '@fixture/probe', descriptors: [optionalDescriptor()] })
+    const optional = ctx.remote.probe.optional as (...args: unknown[]) => Promise<unknown>
+
+    await optional()
+    // The omitted argument leaves the wire field out entirely; the Host reads
+    // that absence itself (assertExactArguments accepts it for this descriptor).
+    expect(call.mock.calls[0]?.[2]).toEqual({ args: {} })
+    await optional(false)
+    expect(call.mock.calls[1]?.[2]).toEqual({ args: { refresh: false } })
+    await expect(optional(false, true)).rejects.toThrow('expected 0 to 1 argument(s), got 2')
     await dispose()
   })
 

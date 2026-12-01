@@ -13,6 +13,7 @@ import type {
 } from '@deepseek-ai/dsh-client-connection/client'
 import type {
   InvocationDescriptor,
+  InvocationParameterDescriptor,
   TypertClientEventListener,
   TypertClientRemote,
   RemoteFailure,
@@ -508,10 +509,18 @@ class ClientRemoteService extends Service implements ClientRemote {
     const endpoint = endpointOf(descriptor)
     const expected = descriptor.parameters.length - (projection?.parameterIndex === undefined ? 0 : 1)
     const hasCallerSignal = descriptor.cancellation !== undefined && values.length === expected + 1
-    if (values.length !== expected && !hasCallerSignal) {
-      const contract = descriptor.cancellation === undefined
-        ? `${String(expected)} argument(s)`
-        : `${String(expected)} business argument(s) plus an optional AbortSignal`
+    // A cancellable invocation keeps its exact arity: a shorter call would make
+    // the trailing AbortSignal indistinguishable from a business value.
+    const omittable = descriptor.cancellation === undefined
+      ? omittableTail(descriptor.parameters, projection?.parameterIndex)
+      : 0
+    const required = expected - omittable
+    if (!hasCallerSignal && (values.length > expected || values.length < required)) {
+      const contract = descriptor.cancellation !== undefined
+        ? `${String(expected)} business argument(s) plus an optional AbortSignal`
+        : required === expected
+          ? `${String(expected)} argument(s)`
+          : `${String(required)} to ${String(expected)} argument(s)`
       throw new Error(
         `client api: ${endpoint} expected ${contract}, got ${String(values.length)}`,
       )
@@ -860,6 +869,30 @@ function internalFailure(message: string): Extract<RemoteResult<never>, { readon
  */
 export function isRemoteFailure(error: unknown): error is RemoteFailure {
   return remoteErrorOf(error) !== undefined
+}
+
+/**
+ * Count the trailing business parameters a call may leave out. The wire already
+ * accepts a missing JSON field for a parameter whose strict descriptor declares
+ * absence, and the generated client type marks it optional, so the positional
+ * call may stop before it; every parameter before the run still has to be
+ * passed. A cancellable invocation never omits any, because a shorter call
+ * would make its trailing AbortSignal indistinguishable from a business value.
+ * @param parameters - the descriptor's parameters in wire order.
+ * @param projectionIndex - the Context-projected parameter the caller never passes, when one exists.
+ * @returns how many trailing arguments may be omitted.
+ */
+function omittableTail(
+  parameters: readonly InvocationParameterDescriptor[],
+  projectionIndex: number | undefined,
+): number {
+  const business = parameters.filter((_parameter, index) => index !== projectionIndex)
+  let count = 0
+  for (let index = business.length - 1; index >= 0; index -= 1) {
+    if (business[index]?.acceptsUndefined !== true) break
+    count += 1
+  }
+  return count
 }
 
 /**
