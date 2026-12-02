@@ -2707,8 +2707,8 @@ describe('ChatView', () => {
     expect(statuses.map(status => status.textContent)).toEqual([
       '本轮运行失败登录凭证无效。请重新登录青狮账号后再试。AUTH',
       '本轮运行失败plugin exploded',
-      '本轮运行失败额度不足。请前往青狮官网充值或升级专业版，然后重新发送。QUOTA',
-      '本轮运行失败额度不足。请前往青狮官网充值或升级专业版，然后重新发送。ACCOUNT_QUOTA',
+      '本轮运行失败额度不足。请前往对应模型提供商的充值页，然后重新发送。QUOTA',
+      '本轮运行失败额度不足。请前往对应模型提供商的充值页，然后重新发送。ACCOUNT_QUOTA',
       '任务已停止DSH 进程在本轮完成前退出（例如被强制结束、崩溃或关闭超时），重新启动后本轮已中止。未完成的工具调用结果未知。',
     ])
     // The transient notice is the frame-wide host's job; the failure row keeps
