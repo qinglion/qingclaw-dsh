@@ -3,11 +3,15 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, vi } from 'vitest'
 import { ClientRoster, createClientTest, webApp } from '@deepseek-ai/dsh-client-test-runtime/src/assembly/index.ts'
-import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots'
+import type { GlobalStandardProps, SessionStandardProps } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InputZone } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { QuotaState } from '../src/client/quota-store.ts'
 import { AccountOnboardingPrompt } from '../src/client/AccountOnboardingPrompt.tsx'
 import { AccountUsageAction } from '../src/client/AccountUsageAction.tsx'
+import { AccountQuotaBanner } from '../src/client/AccountQuotaBanner.tsx'
 import { AccountSettingsSection, planTier } from '../src/client/AccountSettingsSection.tsx'
+import { PlanChip } from '../src/client/PlanChip.tsx'
+import { PlanExpiryBanner } from '../src/client/PlanExpiryBanner.tsx'
 import * as platformPlugin from '@qinglion/dsh-client-ui-qingclaw-platform/client'
 import platformManifest from '@qinglion/dsh-client-ui-qingclaw-platform/package.json' with { type: 'json' }
 import * as plugin from '../src/client/index.ts'
@@ -34,7 +38,7 @@ const signedIn: QuotaState = {
     id: null, name: '林律师', contact: null, plan: 'pro', subscriptionActive: true,
     subscriptionEndsAt: '2026-12-31T00:00:00.000Z',
     quotaRemaining: 1200, quotaTotal: 5000, trialTokens: 300, topupTokens: 4700,
-  } as QuotaState['profile'],
+  },
 }
 
 /**
@@ -45,7 +49,7 @@ const signedIn: QuotaState = {
 function props(state: QuotaState, overrides: Partial<Record<string, unknown>> = {}) {
   return {
     // The standard seats are framework-supplied; these specs drive the components directly.
-    ...({} as GlobalStandardProps),
+    ...({} as GlobalStandardProps & SessionStandardProps),
     useAccount: <T,>(select: (value: QuotaState) => T): T => select(state),
     t: (key: string) => key,
     signIn: vi.fn(async () => undefined),
@@ -53,9 +57,13 @@ function props(state: QuotaState, overrides: Partial<Record<string, unknown>> = 
     refresh: vi.fn(async () => undefined),
     openTopUp: vi.fn(),
     openUsage: vi.fn(),
+    openPricing: vi.fn(),
     hasRunningTasks: vi.fn(async () => false),
     // Sidebar footer owner prop, read by the offer shortcut.
     wide: true,
+    // Composer owner props; these specs read neither of them.
+    session: {} as InputZone['session'],
+    input: {} as InputZone['input'],
     // Owner props the settings shell supplies to the page and the first-run prompt.
     close: vi.fn(),
     stepId: 'account',
@@ -70,6 +78,8 @@ it('registers the account page over the shipped one, the credit surfaces, and th
   const c = await start()
   await waitFor(() => {
     expect(c.ctx.slots.entries('conversation.input.dock').some(entry => entry.options.id === 'qingclaw-account-quota')).toBe(true)
+    expect(c.ctx.slots.entries('conversation.input.dock').some(entry => entry.options.id === 'qingclaw-account-plan-expiry')).toBe(true)
+    expect(c.ctx.slots.entries('conversation.hero.options').some(entry => entry.options.id === 'qingclaw-account-plan')).toBe(true)
   })
   expect(c.ctx.slots.entries('sidebar.footer.action').some(entry => entry.options.id === 'qingclaw-account-quota')).toBe(true)
   // The usage shortcut sits immediately after feedback in the footer row.
@@ -150,4 +160,102 @@ it('reads an inactive paid plan as the free tier', () => {
   expect(planTier('pro', false)).toBe('free')
   expect(planTier('team', true)).toBe('team')
   expect(planTier(null, true)).toBeUndefined()
+})
+const DAY_MS = 86_400_000
+/** ISO date the given number of days from now. */
+const inDays = (days: number): string => new Date(Date.now() + days * DAY_MS).toISOString()
+/** Signed-in profile with the plan fields under test replaced. */
+const planProfile = (overrides: Partial<NonNullable<QuotaState['profile']>>): QuotaState['profile'] => ({
+  ...(signedIn.profile as NonNullable<QuotaState['profile']>),
+  ...overrides,
+})
+
+it('shows the plan tier in the New Session row and opens pricing', () => {
+  const openPricing = vi.fn()
+  const free = render(<PlanChip {...props({ ...signedIn, profile: planProfile({ plan: 'free' }) }, { openPricing })} />)
+  fireEvent.click(screen.getByRole('button', { name: 'planChipFree' }))
+  expect(openPricing).toHaveBeenCalledOnce()
+  free.unmount()
+
+  // A team account reads as a plain label: there is nothing to sell it.
+  const team = render(<PlanChip {...props({ ...signedIn, profile: planProfile({ plan: 'team' }) })} />)
+  expect(screen.queryByRole('button')).toBeNull()
+  expect(screen.getByText('planTeam')).toBeTruthy()
+  team.unmount()
+
+  const pro = render(<PlanChip {...props({ ...signedIn, profile: planProfile({ plan: 'pro', subscriptionEndsAt: inDays(30) }) })} />)
+  expect(screen.getByText('planPro')).toBeTruthy()
+  pro.unmount()
+
+  const expiring = render(<PlanChip {...props({ ...signedIn, profile: planProfile({ plan: 'pro', subscriptionEndsAt: inDays(5) }) })} />)
+  expect(screen.getByText('planChipExpiring')).toBeTruthy()
+  expiring.unmount()
+
+  const expired = render(<PlanChip {...props({ ...signedIn, profile: planProfile({ plan: 'pro', subscriptionEndsAt: inDays(-1) }) })} />)
+  expect(screen.getByText('planChipExpired')).toBeTruthy()
+  expired.unmount()
+
+  const signedOutChip = render(<PlanChip {...props(signedOut)} />)
+  expect(signedOutChip.container.textContent).toBe('')
+})
+
+it('warns before the professional term ends and after it lapses', () => {
+  const openPricing = vi.fn()
+  const expiring = render(<PlanExpiryBanner {...props({
+    ...signedIn,
+    profile: planProfile({ plan: 'pro', subscriptionEndsAt: inDays(5), quotaRemaining: 4000 }),
+  }, { openPricing })} />)
+  expect(screen.getByText('planBannerExpiring')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'planBannerAction' }))
+  expect(openPricing).toHaveBeenCalledOnce()
+  expiring.unmount()
+
+  const expired = render(<PlanExpiryBanner {...props({
+    ...signedIn,
+    profile: planProfile({ plan: 'pro', subscriptionEndsAt: inDays(-1), quotaRemaining: 4000 }),
+  })} />)
+  expect(screen.getByText('planBannerExpired')).toBeTruthy()
+  expired.unmount()
+
+  // The credit bar owns the composer notice, so the licence notice stays out.
+  const suppressed = render(<PlanExpiryBanner {...props({
+    ...signedIn,
+    profile: planProfile({ plan: 'pro', subscriptionEndsAt: inDays(5), quotaRemaining: 0 }),
+  })} />)
+  expect(suppressed.container.textContent).toBe('')
+  suppressed.unmount()
+
+  for (const state of [
+    { ...signedIn, profile: planProfile({ plan: 'pro', subscriptionEndsAt: inDays(30) }) },
+    { ...signedIn, profile: planProfile({ plan: 'free' }) },
+    signedOut,
+  ]) {
+    const quiet = render(<PlanExpiryBanner {...props(state)} />)
+    expect(quiet.container.textContent).toBe('')
+    quiet.unmount()
+  }
+})
+it('keeps the credit bar to the empty and nearly-empty balances', () => {
+  const openTopUp = vi.fn()
+  const empty = render(<AccountQuotaBanner {...props({
+    ...signedIn,
+    profile: planProfile({ quotaRemaining: 0 }),
+  }, { openTopUp })} />)
+  expect(screen.getByText('quotaBannerEmpty')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'quotaBannerAction' }))
+  expect(openTopUp).toHaveBeenCalledOnce()
+  empty.unmount()
+
+  const low = render(<AccountQuotaBanner {...props({
+    ...signedIn,
+    profile: planProfile({ quotaRemaining: 40, quotaTotal: 1000 }),
+  })} />)
+  expect(screen.getByText(/quotaBannerLow/)).toBeTruthy()
+  low.unmount()
+
+  const healthy = render(<AccountQuotaBanner {...props({
+    ...signedIn,
+    profile: planProfile({ quotaRemaining: 4000 }),
+  })} />)
+  expect(healthy.container.textContent).toBe('')
 })

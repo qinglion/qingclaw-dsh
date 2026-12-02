@@ -2,7 +2,8 @@
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { formatCredits } from './formatCredits.ts'
 import type { QuotaState } from './quota-store.ts'
-import css from './AccountQuotaBanner.module.css'
+import { quotaWarning } from './quota-warning.ts'
+import css from './AccountNotice.module.css'
 
 /** Account facts the banner reads; every value arrives through the injected hook. */
 export interface AccountQuotaBannerInjected {
@@ -24,18 +25,16 @@ type AccountQuotaBannerProps = PropsRuntime<'conversation.input.dock'>
  */
 export function AccountQuotaBanner({ useAccount, openTopUp, t }: AccountQuotaBannerProps) {
   const profile = useAccount(state => state.profile)
-  if (profile === undefined) return null
-  const { quotaRemaining: remaining, quotaTotal: total } = profile
-  if (remaining == null) return null
-  const low = total != null && total > 0 && remaining <= total * 0.05
-  const text = remaining <= 0
+  const warning = quotaWarning(profile)
+  const remaining = profile?.quotaRemaining
+  if (warning === undefined || remaining == null) return null
+  const text = warning === 'empty'
     ? t('quotaBannerEmpty')
-    : low ? `${t('quotaBannerLow')} ${formatCredits(remaining)}` : null
-  if (text === null) return null
-  return <div className={css.banner} role="status">
+    : `${t('quotaBannerLow')} ${formatCredits(remaining)}`
+  return <div className={css.bar} role="status">
     <span className={css.text}>{text}</span>
-    {<button type="button" className={css.action} onClick={() => { openTopUp() }}>
+    <button type="button" className={css.action} onClick={() => { openTopUp() }}>
       {t('quotaBannerAction')}
-    </button>}
+    </button>
   </div>
 }

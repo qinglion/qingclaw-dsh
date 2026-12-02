@@ -1,4 +1,4 @@
-/** QingClaw account surfaces composed from upstream slots: settings page, composer banner and sidebar control. */
+/** QingClaw account surfaces composed from upstream slots: settings page, plan chip, composer notices and sidebar controls. */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -13,6 +13,8 @@ import { AccountQuotaBanner, type AccountQuotaBannerInjected } from './AccountQu
 import { AccountOnboardingPrompt, type AccountOnboardingPromptInjected } from './AccountOnboardingPrompt.tsx'
 import { AccountSettingsSection, type AccountSettingsInjected } from './AccountSettingsSection.tsx'
 import { AccountUsageAction, type AccountUsageActionInjected } from './AccountUsageAction.tsx'
+import { PlanChip, type PlanChipInjected } from './PlanChip.tsx'
+import { PlanExpiryBanner, type PlanExpiryBannerInjected } from './PlanExpiryBanner.tsx'
 import { de, en, es, fr, ja, pt, ru, zh, type AccountKey } from './locales.ts'
 import { createQuotaStore } from './quota-store.ts'
 
@@ -40,6 +42,7 @@ export function apply(ctx: Context): void {
   const clientMetadata = () => ctx.accountUi.clientMetadata(ctx.locale.getSnapshot().active)
   const openTopUp = () => { ctx.qingclawPlatform.open('top-up', () => { void quota.refresh() }) }
   const openUsage = () => { ctx.qingclawPlatform.open('usage', () => { void quota.refresh() }) }
+  const openPricing = () => { ctx.qingclawPlatform.open('pricing', () => { void quota.refresh() }) }
   // The Desktop host shows the authorization page itself; a browser opens its own tab first,
   // so a popup blocker lets the tab through while the request is still in flight.
   const signIn = async (): Promise<void> => {
@@ -84,10 +87,19 @@ export function apply(ctx: Context): void {
       inject: (): AccountOnboardingPromptInjected => ({ hooks, signIn }),
     }, AccountOnboardingPrompt))
   }
+  ctx.slots.inject('conversation.hero.options', () => ctx.slots.register({
+    name: 'conversation.hero.options', id: 'qingclaw-account-plan', order: 10, locale: NS,
+    inject: (): PlanChipInjected => ({ hooks, openPricing }),
+  }, PlanChip))
   ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
     name: 'conversation.input.dock', id: 'qingclaw-account-quota', locale: NS,
     inject: (): AccountQuotaBannerInjected => ({ hooks, openTopUp }),
   }, AccountQuotaBanner))
+  // The credit warning owns the composer bar; this notice yields while it shows.
+  ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+    name: 'conversation.input.dock', id: 'qingclaw-account-plan-expiry', order: 30, locale: NS,
+    inject: (): PlanExpiryBannerInjected => ({ hooks, openPricing }),
+  }, PlanExpiryBanner))
   ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
     name: 'sidebar.footer.action', id: 'qingclaw-account-quota', order: 10, locale: NS,
     inject: (): AccountQuotaActionInjected => ({ hooks, refresh: () => quota.refresh(), openUsage }),
