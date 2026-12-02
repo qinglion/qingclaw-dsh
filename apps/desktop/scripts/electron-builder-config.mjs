@@ -20,7 +20,7 @@ import {
   resolveWindowsUpdatePublisher,
   scrubWindowsSigningEnvironment,
 } from './windows-sign.mjs'
-import { resolveDesktopAutoUpdateConfig } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
+import { resolveDesktopAutoUpdateConfig, resolveDesktopUpdateChannel } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
 import { resolveDesktopBuildCommit } from './desktop-build-commit.mjs'
 import { resolveDesktopBuildVersion } from './desktop-build-version.mjs'
 import { resolveDesktopPolicyEnvironment } from './desktop-policy-environment.mjs'
@@ -101,6 +101,8 @@ export function createElectronBuilderConfig(
     installWindowsNsisBootstrapSigner({ sign: windowsSigner })
   }
   const update = unsigned ? undefined : resolveDesktopAutoUpdateConfig(env, resolvedPlatform, resolvedArch)
+  // Windows release packaging signs the unpacked application after this manifest is embedded.
+  const packagedChannel = unsigned && packagesWindows ? resolveDesktopUpdateChannel(env) : update?.channel ?? 'nightly'
   const requestedDeployment = env.DSH_DESKTOP_AUTO_UPDATE_ENV?.trim()
   if (requestedDeployment !== undefined && requestedDeployment !== ''
     && requestedDeployment !== 'test' && requestedDeployment !== 'production') {
@@ -129,7 +131,7 @@ export function createElectronBuilderConfig(
       name: QINGCLAW_DISTRIBUTION.desktop.packageName,
       author: { name: QINGCLAW_DISTRIBUTION.desktop.companyName },
       dshDesktopAppId: appId,
-      dshDesktopUpdateChannel: update?.channel ?? 'nightly',
+      dshDesktopUpdateChannel: packagedChannel,
       qingclawDesktopDeployment: qingclawDeployment,
       qingclawPlatformOrigin,
       qingclawInferenceOrigin,

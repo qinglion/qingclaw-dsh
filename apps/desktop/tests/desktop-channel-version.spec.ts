@@ -46,21 +46,28 @@ it.each(['arm64', 'x64'] as const)('embeds stable in a prerelease macOS %s packa
   expect(config.publish).toEqual([{ provider: 'generic', url: `https://download.example.com/qingclaw-desktop/feeds/mac-${arch}/`, channel: 'stable' }])
 })
 
-it('accepts a stable prerelease in an unsigned Windows x64 configuration', () => {
+it.each([
+  { deployment: 'production', channel: 'stable', expected: 'stable', origin: 'https://qingclaw.com' },
+  { deployment: 'test', channel: 'nightly', expected: 'nightly', origin: 'https://beta.qingclaw.com' },
+  { deployment: 'production', channel: undefined, expected: 'nightly', origin: 'https://qingclaw.com' },
+])('embeds $expected in an unsigned Windows x64 $deployment build with channel $channel', ({ deployment, channel, expected, origin }) => {
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
   const version = `${desktopBuildVersionPrefix(manifest.version)}20261103.1`
   const config = createElectronBuilderConfig({
     DSH_DESKTOP_APP_ID: 'com.example.channel-test',
-    DSH_DESKTOP_AUTO_UPDATE_ENV: 'production',
-    DSH_DESKTOP_UPDATE_CHANNEL: 'stable',
+    DSH_DESKTOP_AUTO_UPDATE_ENV: deployment,
+    DSH_DESKTOP_UPDATE_CHANNEL: channel,
     DSH_DESKTOP_BUILD_VERSION: version,
     DSH_DESKTOP_MANDATORY_UPDATE_PROD_ORIGIN: 'https://policy.example.com',
+    DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',
+    DSH_DESKTOP_MANDATORY_UPDATE_CONFIG: deployment === 'test' ? JSON.stringify({ allowedAuthOrigins: ['https://auth.example.com'] }) : undefined,
     DSH_DESKTOP_UNSIGNED: '1',
   }, 'win32', 'x64')
   expect(config.extraMetadata).toMatchObject({
     version,
-    qingclawDesktopDeployment: 'production',
-    qingclawPlatformOrigin: 'https://qingclaw.com',
+    dshDesktopUpdateChannel: expected,
+    qingclawDesktopDeployment: deployment,
+    qingclawPlatformOrigin: origin,
     qingclawInferenceOrigin: 'https://api.qingclaw.com',
   })
   expect(config.publish).toBeNull()
