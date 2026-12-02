@@ -21,6 +21,8 @@ The split follows OpenClacky's own client: Claude aliases are served only over C
 
 ## Configuration
 
+In Settings → Models, the built-in OpenClacky card lets you edit the API key and select **Top up** to open the provider's [credit dashboard](https://www.openclacky.com/llm_keys) in your browser. You can open it before entering a key.
+
 | Field | Default | Meaning |
 |---|---|---|
 | `apiKeyEnv` | `OPENCLACKY_API_KEY` | Credential reference resolved per request; one key serves the whole catalog |
@@ -44,6 +46,5 @@ The provider adds one selector group, `OpenClacky`, whose models are named as th
 
 ## Known Limitations and Deferred Work
 
-- The Models page renders this route read-only: its namespace has no curated editor layout, so the key and endpoint are configured through `cordis.patch.yml` or the environment.
 - Converse thinking blocks are not replayed into later turns; visible text and tool history are.
 - Only the streaming Converse endpoint is implemented; the non-streaming endpoint has no consumer.

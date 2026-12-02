@@ -21,6 +21,8 @@ kind: "package-reference"
 
 ## 配置
 
+在「设置 → 模型」的内置 OpenClacky 卡片中可以编辑 API 密钥。点击「充值」会在浏览器打开供应商的[额度管理页](https://www.openclacky.com/llm_keys)，尚未填写密钥时也可使用。
+
 | 字段 | 默认值 | 含义 |
 |---|---|---|
 | `apiKeyEnv` | `OPENCLACKY_API_KEY` | 每次请求解析的凭据引用；一把 key 覆盖整个目录 |
@@ -33,6 +35,5 @@ kind: "package-reference"
 
 ## 已知限制与后续工作
 
-- 模型页对该路由只读：其设置命名空间没有专属编辑布局，key 与地址通过 `cordis.patch.yml` 或环境变量配置。
 - Converse 的思考块不回放进后续轮次；可见文本和工具历史正常回放。
 - 只实现流式 Converse；非流式端点暂无消费者。
