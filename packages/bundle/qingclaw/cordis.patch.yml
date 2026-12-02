@@ -59,6 +59,16 @@
         # keeps the plugin default instead of narrowing every model to 8192.
 
 - insert:
+    # OpenClacky: one provider route over the gateway's OpenAI and Bedrock
+    # Converse protocols. It stays inert until a key is stored under
+    # OPENCLACKY_API_KEY; the Models page shows the route and its key state.
+    - id: llm-openclacky
+      name: '@qinglion/dsh-llm-openclacky'
+      config:
+        apiKeyEnv: OPENCLACKY_API_KEY
+        baseURL: https://api.openclacky.com
+
+- insert:
     - id: qingclaw-workbench
       name: '@qinglion/dsh-qingclaw-workbench'
       config:

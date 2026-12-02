@@ -57,7 +57,8 @@
     "@qinglion/dsh-qingclaw-creator": "workspace:*",
     "@qinglion/dsh-qingclaw-entitlement": "workspace:*",
     "@qinglion/dsh-qingclaw-workbench": "workspace:*",
-    "@qinglion/dsh-llm-qingclaw-account": "workspace:*"
+    "@qinglion/dsh-llm-qingclaw-account": "workspace:*",
+    "@qinglion/dsh-llm-openclacky": "workspace:*"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
