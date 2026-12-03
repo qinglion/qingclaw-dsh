@@ -122,6 +122,7 @@ export function apply(ctx: Context, config: Config): void {
       const { offered, badges } = connectionOf(connection, view)
       return offered.map(model => catalogModelInfo(provider, model, badges.get(model.id)))
     },
+    refreshModels: async () => { await listings.reload() },
   })
   // Starting or stopping to follow the listing discards it, so restoring the built-in
   // catalog after a customization reloads the listing on the next access.

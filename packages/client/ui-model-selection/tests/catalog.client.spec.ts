@@ -70,6 +70,39 @@ describe('ModelCatalogDirectory', () => {
     })
   })
 
+  it('re-reads the Host catalog on an explicit refresh and asks it to reload discovery', async () => {
+    const models = vi.fn()
+      .mockResolvedValueOnce({ ok: true, value: catalog('first') })
+      .mockResolvedValueOnce({ ok: true, value: catalog('second') })
+    const subject = directory(models)
+
+    await subject.load()
+    // Reopening without an explicit refresh keeps the shared catalog.
+    await expect(subject.load()).resolves.toEqual(catalog('first'))
+    expect(models).toHaveBeenCalledTimes(1)
+
+    // A menu open asks for a fresh Host catalog on the spot, however recent the
+    // loaded one is: the website, not this client, decides which models exist.
+    await expect(subject.load(true)).resolves.toEqual(catalog('second'))
+    expect(models).toHaveBeenCalledTimes(2)
+    expect(models).toHaveBeenLastCalledWith(true)
+  })
+
+  it('keeps the loaded models visible while an explicit refresh is in flight', async () => {
+    const pending = Promise.withResolvers<unknown>()
+    const models = vi.fn()
+      .mockResolvedValueOnce({ ok: true, value: catalog('first') })
+      .mockReturnValueOnce(pending.promise)
+    const subject = directory(models)
+
+    await subject.load()
+    const refresh = subject.load(true)
+    await vi.waitFor(() => { expect(subject.store.getSnapshot()).toMatchObject({ value: catalog('first'), status: 'loading' }) })
+    pending.resolve({ ok: true, value: catalog('second') })
+    await expect(refresh).resolves.toEqual(catalog('second'))
+    expect(subject.store.getSnapshot()).toMatchObject({ value: catalog('second'), status: 'ready' })
+  })
+
   it('contains refresh failures while retaining old data and clears it on a failed Host reset', async () => {
     const models = vi.fn()
       .mockResolvedValueOnce({ ok: true, value: catalog('old') })

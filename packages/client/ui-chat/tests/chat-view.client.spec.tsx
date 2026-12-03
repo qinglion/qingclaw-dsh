@@ -2705,10 +2705,10 @@ describe('ChatView', () => {
     const view = render(<h.ChatView {...h.props} />)
     const statuses = view.getAllByRole('status')
     expect(statuses.map(status => status.textContent)).toEqual([
-      '本轮运行失败API 密钥无效AUTH',
+      '本轮运行失败登录凭证无效。请重新登录青狮账号后再试。AUTH',
       '本轮运行失败plugin exploded',
-      '本轮运行失败当前请求的额度已用尽QUOTA',
-      '本轮运行失败当前请求的额度已用尽ACCOUNT_QUOTA',
+      '本轮运行失败额度不足。请前往对应模型提供商的充值页，然后重新发送。QUOTA',
+      '本轮运行失败额度不足。请前往对应模型提供商的充值页，然后重新发送。ACCOUNT_QUOTA',
       '任务已停止DSH 进程在本轮完成前退出（例如被强制结束、崩溃或关闭超时），重新启动后本轮已中止。未完成的工具调用结果未知。',
     ])
     // The transient notice is the frame-wide host's job; the failure row keeps
@@ -4923,8 +4923,8 @@ describe('ChatView', () => {
     expect(status?.lastElementChild?.textContent).toBe('深度求索中')
     const icon = status?.querySelector('svg')?.parentElement
     expect(icon?.getAttribute('aria-hidden')).toBe('true')
-    expect(icon?.firstElementChild?.tagName).toBe('SPAN')
-    expect(icon?.querySelectorAll('path')).toHaveLength(1)
+    // The QingClaw running mark replaces the whale: its own geometry, same decorative contract.
+    expect(icon?.querySelector('svg')).not.toBeNull()
     expect(icon?.getAttribute('style')).toBeNull()
     expect(status?.querySelector('animate')).toBeNull()
     // The running bit clears before the Turn closes: the status keeps its slot unseen and unannounced.

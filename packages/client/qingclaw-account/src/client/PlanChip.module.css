@@ -1,0 +1,38 @@
+/* Plan chip in the New Session options row. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border: 0.5px solid var(--dsw-alias-border-l1);
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+button.chip:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}
+@media (hover: hover) and (pointer: fine) {
+  button.chip:hover {
+    color: var(--dsw-alias-label-primary);
+    border-color: var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+  button.warn:hover {
+    color: var(--dsw-alias-label-primary);
+    border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 60%, transparent);
+  }
+}
+.warn {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 10%, transparent);
+  color: var(--dsw-alias-state-warn-primary);
+}
+.static { cursor: default; }

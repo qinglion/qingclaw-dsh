@@ -10,6 +10,7 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 |---|---|---|
 | `@deepseek-ai/dsh-deepseek-account` | yes | Sign in to DeepSeek and manage account credentials and notifications |
 | `@deepseek-ai/dsh-deepseek-auth` | no | DeepSeek request authentication (ctx.deepseekAuth): choose between the API key and the account sign-in for one DeepSeek API request and release its headers |
+| `@qinglion/dsh-qingclaw-entitlement` | yes | QingClaw licence gate: remembers enabled workbenches, disables them when the professional licence lapses, restores them after renewal, and offers the upgrade prompt when a lapsed user tries to enable one |
 
 ## acp
 
@@ -58,6 +59,7 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 |---|---|---|
 | `@deepseek-ai/dsh-acp-app` | no | The dsh ACP profile bundle: automation-only JSON-RPC stdio and process lifecycle over dsh-base |
 | `@deepseek-ai/dsh-headless` | yes | The dsh one-shot bundle: a direct core Agent/Session runner over dsh-base with no Host, HTTP, or browser layer |
+| `@deepseek-ai/dsh-qingclaw-bundle` | no | QingClaw distribution layer over the DSH Web application bundle |
 | `@deepseek-ai/dsh-sdk-app` | yes | The dsh SDK profile bundle: stdio JSON-RPC serving and process lifecycle over dsh-base |
 | `@deepseek-ai/dsh-web-app` | yes | The dsh browser-surface bundle: the web patch layer over dsh-base plus the runtime glue plugin (frontend dist serving, bash runtime variables, URL line) |
 
@@ -84,6 +86,7 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 | `@deepseek-ai/dsh-client-ui-approval` | no | Approval composer takeover over the scoped Remote Event waterfall |
 | `@deepseek-ai/dsh-client-ui-attachment` | no | Dynamic attachment presentation plugin for conversation input, message-image, and trajectory image slots |
 | `@deepseek-ai/dsh-client-ui-brand-official` | no | Official DeepSeek Harness brand artwork and click-triggered home background |
+| `@deepseek-ai/dsh-client-ui-brand-qingclaw` | yes | QingClaw brand occupants for the DSH Web and Desktop shells |
 | `@deepseek-ai/dsh-client-ui-chat` | no | Chat Conversation target, node definitions, renderers, and details surface |
 | `@deepseek-ai/dsh-client-ui-commands` | no | Client command surface: global directory cache, '/' source, three command UI kinds, popupSelect registry |
 | `@deepseek-ai/dsh-client-ui-connector-account` | no | Connector account surfaces: the Host registry CLI app plugins and MCP connectors register their accounts with, and the Plugins page section, title tag, activation prompt, and notices it serves over one Remote |
@@ -139,6 +142,13 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 | `@deepseek-ai/dsh-client-ui-user-questions` | no | Web ask_user_question composer takeover and plan-review presentation UI |
 | `@deepseek-ai/dsh-client-ui-workflow-run` | no | Durable workflow-run Conversation Node and nested member disclosure for dsh web |
 | `@deepseek-ai/dsh-client-ui-workspace` | no | Workspace picker plugin: one WorkspacePicker registered into the sidebar and empty-state workspace slots |
+| `@qinglion/dsh-client-ui-qingclaw-account` | no | QingClaw credit quota banner and sidebar quota control, composed from upstream slots |
+| `@qinglion/dsh-client-ui-qingclaw-admin` | no | QingClaw registry package review and account administration |
+| `@qinglion/dsh-client-ui-qingclaw-feedback` | no | QingClaw account-menu feedback row with the founder's WeChat QR code |
+| `@qinglion/dsh-client-ui-qingclaw-platform` | no | QingClaw website pages opened inside the application's native Platform host |
+| `@qinglion/dsh-client-ui-qingclaw-plugin-hub` | no | QingClaw 插件集: one composer entry that collects platform plugin actions |
+| `@qinglion/dsh-qingclaw-creator` | no | QingClaw creator workspace, personal packages and plugin release panel |
+| `@qinglion/dsh-qingclaw-workbench` | yes | QingClaw workbench catalog with native plugin installation, favorites, and sidebar launchers |
 
 ## compaction
 
@@ -278,7 +288,7 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 
 | Package | Config | Description |
 |---|---|---|
-| `@deepseek-ai/dsh-command-feedback` | no | Log-only session feedback: the record event, the sessionFeedback Host Remote, and the human-facing slash command |
+| `@deepseek-ai/dsh-command-feedback` | yes | Log-only session feedback: the record event, the sessionFeedback Host Remote, and the human-facing slash command |
 | `@deepseek-ai/dsh-message-feedback` | yes | Canonical Session-log ratings and notes for finalized assistant messages |
 
 ## fs
@@ -353,6 +363,8 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 | `@deepseek-ai/dsh-llm-retry` | yes | Provider-routed LLM request retry policy for the DeepSeek Harness |
 | `@deepseek-ai/dsh-plugin-package-inventory-deepseek` | yes | Active Loader-backed plugin package inventory for official DeepSeek LLM API requests |
 | `@deepseek-ai/dsh-token-meter` | yes | Replay-aware token measurement service (ctx.tokenMeter) for the DeepSeek Harness |
+| `@qinglion/dsh-llm-openclacky` | yes | OpenClacky model provider: one route over the gateway's OpenAI and Bedrock Converse protocols |
+| `@qinglion/dsh-llm-qingclaw-account` | yes | QingClaw short-lived model authentication and discovery |
 
 ## lsp
 

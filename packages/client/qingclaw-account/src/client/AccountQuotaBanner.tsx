@@ -1,0 +1,40 @@
+/** Credit banner beside the composer, mounted from the conversation input dock. */
+import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { formatCredits } from './formatCredits.ts'
+import type { QuotaState } from './quota-store.ts'
+import { quotaWarning } from './quota-warning.ts'
+import css from './AccountNotice.module.css'
+
+/** Account facts the banner reads; every value arrives through the injected hook. */
+export interface AccountQuotaBannerInjected {
+  /** Shared quota facts. */
+  readonly hooks: { readonly account: HostObservable<QuotaState> }
+  /** Show the deployment's top-up page. */
+  readonly openTopUp: () => void
+}
+
+type AccountQuotaBannerProps = PropsRuntime<'conversation.input.dock'>
+  & PropsLocale<'qingclaw.account'>
+  & InjectFace<AccountQuotaBannerInjected>
+
+/**
+ * Show a credit warning beside the composer when the balance is empty or has
+ * reached 5% of the credits granted since the last recharge.
+ * @param props - composer geometry, quota hook and localized copy.
+ * @returns the banner, or null when the account has no low balance.
+ */
+export function AccountQuotaBanner({ useAccount, openTopUp, t }: AccountQuotaBannerProps) {
+  const profile = useAccount(state => state.profile)
+  const warning = quotaWarning(profile)
+  const remaining = profile?.quotaRemaining
+  if (warning === undefined || remaining == null) return null
+  const text = warning === 'empty'
+    ? t('quotaBannerEmpty')
+    : `${t('quotaBannerLow')} ${formatCredits(remaining)}`
+  return <div className={css.bar} role="status">
+    <span className={css.text}>{text}</span>
+    <button type="button" className={css.action} onClick={() => { openTopUp() }}>
+      {t('quotaBannerAction')}
+    </button>
+  </div>
+}

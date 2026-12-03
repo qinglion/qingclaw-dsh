@@ -78,6 +78,22 @@ it('advertises listed badges only while it follows the listing', async () => {
   expect((await other.ctx.llm.listModels('deepseek-official')).some(model => model.badge !== undefined)).toBe(false)
 })
 
+it('reloads the official listing on an explicit refresh', async () => {
+  const replies = [listing(FLASH), listing(FLASH, PRO)]
+  const requests = officialListing((_request, index) => replies[index]!())
+  const { ctx } = await host()
+  await ctx.plugin(DeepSeekAuth)
+  await ctx.plugin(ApiKey, {})
+  expect(await ids(ctx)).toEqual(['deepseek-flash'])
+  // The cache answers a second read with the listing it already has.
+  expect(await ids(ctx)).toEqual(['deepseek-flash'])
+  expect(requests).toHaveLength(1)
+
+  await ctx.llm.refreshModels('deepseek-official')
+  expect(await ids(ctx)).toEqual(['deepseek-flash', 'deepseek-v4-pro'])
+  expect(requests).toHaveLength(2)
+})
+
 it('keeps a customized catalog without requesting the listing', async () => {
   const requests = officialListing(listing(FLASH))
   const { ctx } = await host()
@@ -103,7 +119,7 @@ it('falls back to the built-in catalog when the listing fails', async () => {
   await ctx.plugin(DeepSeekAuth)
   await ctx.plugin(ApiKey, {})
   expect(await ids(ctx)).toEqual(BUILT_IN)
-  expect(warn).toHaveBeenCalledExactlyOnceWith('[llm-deepseek-api-key]', expect.stringContaining('using the bundled catalog') as string)
+  expect(warn).toHaveBeenCalledExactlyOnceWith('[llm-deepseek-api-key]', expect.stringContaining('no listing is available yet') as string)
 })
 
 it('refuses listed models this build cannot serve before any inference request', async () => {

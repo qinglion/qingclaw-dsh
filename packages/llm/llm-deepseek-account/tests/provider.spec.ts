@@ -111,6 +111,23 @@ it('advertises the badges its listing declares', async () => {
   ])
 })
 
+it('reloads the account listing on an explicit refresh instead of waiting for its age window', async () => {
+  let rows: object[] = [FLASH]
+  const server = await listing((request, response) => { json({ data: rows })(request, response) })
+  const ctx = await host(server.origin)
+  await ctx.plugin(DeepSeekAuth)
+  await ctx.plugin(Account, { baseURL: server.baseURL })
+  expect((await ctx.llm.listModels('deepseek-account')).map(row => row.id)).toEqual(['deepseek-flash'])
+  rows = [FLASH, PRO]
+  // The cache answers a second read with the listing it already has.
+  expect((await ctx.llm.listModels('deepseek-account')).map(row => row.id)).toEqual(['deepseek-flash'])
+  expect(server.requests).toHaveLength(1)
+
+  await ctx.llm.refreshModels('deepseek-account')
+  expect((await ctx.llm.listModels('deepseek-account')).map(row => row.id)).toEqual(['deepseek-flash', 'deepseek-v4-pro'])
+  expect(server.requests).toHaveLength(2)
+})
+
 it('publishes an account badge removal after the default idle refresh interval', async () => {
   let badge: { text: string } | undefined = { text: 'New' }
   const server = await listing((request, response) => {
@@ -147,7 +164,7 @@ it('falls back to the bundled catalog when the listing fails', async () => {
   await ctx.plugin(DeepSeekAuth)
   await ctx.plugin(Account, { baseURL: server.baseURL })
   expect((await ctx.llm.listModels('deepseek-account')).map(row => row.id)).toEqual(['deepseek-flash', 'deepseek-v4-pro'])
-  expect(warn).toHaveBeenCalledExactlyOnceWith('[llm-deepseek-account]', expect.stringContaining('using the bundled catalog') as string)
+  expect(warn).toHaveBeenCalledExactlyOnceWith('[llm-deepseek-account]', expect.stringContaining('no listing is available yet') as string)
   await expect(ctx.llm.resolveModelInfo('deepseek-account', 'deepseek-flash')).resolves.toMatchObject({ context: { contextWindow: 1_048_576 } })
 })
 

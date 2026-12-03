@@ -11,19 +11,33 @@ import type {
   ModelSelection,
 } from './types.ts'
 
+/** Inputs of one catalog read. */
+export interface ModelCatalogRequest {
+  /** Deployment default used before a Session selects a model. */
+  readonly defaultSelection?: ModelSelection
+  /** Reload each provider's discovery state before listing, for an explicit user refresh. */
+  readonly refresh?: boolean
+}
+
 /**
  * Build the browser model catalog without requiring a Session.
  * @param ctx - Host context carrying the live LLM registry.
- * @param defaultSelection - deployment default used before a Session selects a model.
+ * @param request - the deployment default, and whether to reload provider discovery first.
  * @returns successful non-empty provider groups and isolated provider failures.
  */
 export async function buildModelCatalog(
   ctx: Context,
-  defaultSelection: ModelSelection = ctx.agentDefaultModel.currentSelection(),
+  request: ModelCatalogRequest = {},
 ): Promise<ModelCatalog> {
+  const defaultSelection = request.defaultSelection ?? ctx.agentDefaultModel.currentSelection()
   const providers = ctx.llm.listProviders()
   const catalog = await Promise.all(providers.map(async (provider) => {
     try {
+      if (request.refresh === true) {
+        // A failed reload keeps the models this provider last advertised; a
+        // persistent listing failure still surfaces as the provider's failure.
+        try { await ctx.llm.refreshModels(provider.id) } catch (error) { ctx.logger.warn(`model catalog refresh for "${provider.id}" failed: %o`, error) }
+      }
       const models = await ctx.llm.listModels(provider.id)
       const entries = await Promise.all(models.map(async (model) => {
         const resolved = await ctx.llm.resolveModelInfo(provider.id, model.id)
@@ -45,6 +59,7 @@ export async function buildModelCatalog(
           ...(model.description === undefined ? {} : { description: model.description }),
           ...(reasoning === undefined ? {} : { reasoning }),
           ...(model.badge === undefined ? {} : { badge: model.badge }),
+          ...(model.rate === undefined ? {} : { rate: model.rate }),
         }
       }))
       return {

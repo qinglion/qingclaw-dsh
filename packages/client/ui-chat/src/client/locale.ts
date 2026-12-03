@@ -5,6 +5,9 @@ export const NS = 'chat'
 
 /** Simplified Chinese dictionary and key-set source of truth. */
 export const zh = {
+  'message.turnUsage.totalInput': '总输入',
+  'message.turnUsage.notReported': '未上报',
+  'message.turnUsage.atLeast': '≥ {count}',
   'message.stepProcess.thinking': '正在分析请求',
   'message.stepProcess.read': '正在读取文件',
   'message.stepProcess.readImage': '正在读取图片',
@@ -183,12 +186,16 @@ export const zh = {
   'message.retry.status': '{label}（{retry}/{maximum}） · {seconds}s',
   'message.retry.delay': '重试延迟：',
   'message.retry.failure': '失败原因：',
-  'message.failure.auth': 'API 密钥无效',
+  'message.failure.auth': '登录凭证无效。请重新登录青狮账号后再试。',
   'message.taskStopped': '任务已停止',
   'message.failure.accountSignedOut': '任务已因退出 DeepSeek 登录而停止。',
   'message.failure.interrupted': 'DSH 进程在本轮完成前退出（例如被强制结束、崩溃或关闭超时），重新启动后本轮已中止。未完成的工具调用结果未知。',
-  'message.failure.accountSignInRequired': '请先登录 DeepSeek，并确认请求地址支持账号认证。',
-  'message.failure.quota': '当前请求的额度已用尽',
+  'message.failure.accountSignInRequired': '登录状态已失效。请重新登录青狮账号，然后重新发送。',
+  'message.failure.quota': '额度不足。请前往对应模型提供商的充值页，然后重新发送。',
+  'message.failure.network': '网络连接失败。请检查网络或代理（VPN）是否正常，然后重新发送。',
+  'message.failure.rateLimit': '请求过于频繁，请稍等片刻后重新发送。',
+  'message.failure.server': '服务暂时不可用，请稍后重新发送。',
+  'message.failure.unknown': '请求失败，请重新发送这条消息。',
   'message.turnError': '本轮运行失败',
   'message.maxTokens': '已达到输出 token 上限',
   'message.maxTokens.hint': '回答被截断，已有输出保留在对话中。发送“继续”可让模型接着输出。',
@@ -222,6 +229,9 @@ export type ChatKey = keyof typeof zh
 
 /** English dictionary, checked against the Chinese key set. */
 export const en = {
+  'message.turnUsage.totalInput': 'Total input',
+  'message.turnUsage.notReported': 'Not reported',
+  'message.turnUsage.atLeast': '≥ {count}',
   'message.stepProcess.thinking': 'Analyzing the request',
   'message.stepProcess.read': 'Reading files',
   'message.stepProcess.readImage': 'Reading images',
@@ -400,12 +410,16 @@ export const en = {
   'message.retry.status': '{label} ({retry}/{maximum}) · {seconds}s',
   'message.retry.delay': 'Retry delay: ',
   'message.retry.failure': 'Failure reason: ',
-  'message.failure.auth': 'API key is invalid',
+  'message.failure.auth': 'The credential is invalid. Sign in to QingClaw again and retry.',
   'message.taskStopped': 'Task stopped',
   'message.failure.accountSignedOut': 'Stopped because you signed out of DeepSeek.',
   'message.failure.interrupted': 'The DSH process exited before this turn finished (for example, it was killed, crashed, or timed out while shutting down), so the turn was closed when DSH restarted. Unfinished tool calls have unknown outcomes.',
-  'message.failure.accountSignInRequired': 'Sign in to DeepSeek and ensure the request destination supports account authentication.',
-  'message.failure.quota': 'Request quota exhausted.',
+  'message.failure.accountSignInRequired': 'Your QingClaw sign-in expired. Sign in again, then resend the message.',
+  'message.failure.quota': 'Not enough credits. Top up with the model provider, then send the message again.',
+  'message.failure.network': 'Could not reach the service. Check your network or proxy, then send the message again.',
+  'message.failure.rateLimit': 'Too many requests. Wait a moment, then send the message again.',
+  'message.failure.server': 'The service is temporarily unavailable. Send the message again in a moment.',
+  'message.failure.unknown': 'The request failed. Send this message again.',
   'message.turnError': 'This turn failed',
   'message.maxTokens': 'Output token limit reached',
   'message.maxTokens.hint': 'The reply was cut off; earlier output is preserved in the conversation. Send "continue" to let the model resume.',
@@ -436,6 +450,9 @@ export const en = {
 
 /** Japanese copy, checked against the English keys. */
 export const ja = {
+  'message.turnUsage.totalInput': '入力合計',
+  'message.turnUsage.notReported': '未報告',
+  'message.turnUsage.atLeast': '≥ {count}',
   'message.stepProcess.thinking': 'リクエストを分析中',
   'message.stepProcess.read': 'ファイルを読み取り中',
   'message.stepProcess.readImage': '画像を読み取り中',
@@ -620,6 +637,10 @@ export const ja = {
   'message.failure.interrupted': 'このターンが完了する前にDSHプロセスが終了したため（強制終了、クラッシュ、シャットダウン中のタイムアウトなど）、DSHの再起動時にターンは閉じられました。未完了のツール呼び出しの結果は不明です。',
   'message.failure.accountSignInRequired': 'DeepSeekにログインし、リクエスト先がアカウント認証に対応していることを確認してください。',
   'message.failure.quota': 'リクエストのクォータを使い切りました。',
+  'message.failure.network': 'ネットワークに接続できませんでした。ネットワークまたはプロキシ（VPN）を確認してから、もう一度送信してください。',
+  'message.failure.rateLimit': 'リクエストが多すぎます。少し待ってから、もう一度送信してください。',
+  'message.failure.server': 'サービスが一時的に利用できません。しばらくしてからもう一度送信してください。',
+  'message.failure.unknown': 'リクエストに失敗しました。このメッセージをもう一度送信してください。',
   'message.turnError': 'このターンは失敗しました',
   'message.maxTokens': '出力トークンの上限に達しました',
   'message.maxTokens.hint': '応答が途中で打ち切られました。それまでの出力は会話に保持されています。「続けて」と送信するとモデルが再開します。',
@@ -650,6 +671,9 @@ export const ja = {
 
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
+  'message.turnUsage.totalInput': 'Entrada total',
+  'message.turnUsage.notReported': 'Sin datos',
+  'message.turnUsage.atLeast': '≥ {count}',
   'message.stepProcess.thinking': 'Analizando la solicitud',
   'message.stepProcess.read': 'Leyendo archivos',
   'message.stepProcess.readImage': 'Leyendo imágenes',
@@ -834,6 +858,10 @@ export const es = {
   'message.failure.interrupted': 'El proceso DSH salió antes de que terminara este turno (por ejemplo, se detuvo, se estrelló o se agotó el tiempo de espera mientras se apagaba), por lo que el turno se cerró cuando se reinició DSH. Las llamadas a herramientas inacabadas tienen resultados desconocidos.',
   'message.failure.accountSignInRequired': 'Inicie sesión en DeepSeek y asegúrese de que el destino de la solicitud admita la autenticación de la cuenta.',
   'message.failure.quota': 'Solicitud de cupo agotado.',
+  'message.failure.network': 'No se pudo conectar con el servicio. Comprueba tu red o proxy y vuelve a enviar el mensaje.',
+  'message.failure.rateLimit': 'Demasiadas solicitudes. Espera un momento y vuelve a enviar el mensaje.',
+  'message.failure.server': 'El servicio no está disponible temporalmente. Vuelve a enviar el mensaje en unos instantes.',
+  'message.failure.unknown': 'La solicitud falló. Vuelve a enviar este mensaje.',
   'message.turnError': 'Este turno falló',
   'message.maxTokens': 'Se alcanzó el límite del token de salida',
   'message.maxTokens.hint': 'La respuesta fue cortada; La salida anterior se conserva en la conversación. Envíe "continuar" para permitir que se reanude el modelo.',
@@ -864,6 +892,9 @@ export const es = {
 
 /** French dictionary, checked against the English keys. */
 export const fr = {
+  'message.turnUsage.totalInput': 'Entrée totale',
+  'message.turnUsage.notReported': 'Non renseigné',
+  'message.turnUsage.atLeast': '≥ {count}',
   'message.stepProcess.thinking': 'Analyser la demande',
   'message.stepProcess.read': 'Lecture de fichiers',
   'message.stepProcess.readImage': 'Lire des images',
@@ -1048,6 +1079,10 @@ export const fr = {
   'message.failure.interrupted': "Le processus DSH s'est terminé avant la fin de ce tour (par exemple, il a été arrêté, s'est écrasé ou a expiré lors de l'arrêt), de sorte que le tour a été fermé lorsque DSH a redémarré. Les appels d’outils inachevés ont des résultats inconnus.",
   'message.failure.accountSignInRequired': "Connectez-vous à DeepSeek et assurez-vous que la destination de la demande prend en charge l'authentification du compte.",
   'message.failure.quota': 'Quota de demandes épuisé.',
+  'message.failure.network': 'Impossible de joindre le service. Vérifiez votre réseau ou votre proxy, puis renvoyez le message.',
+  'message.failure.rateLimit': 'Trop de requêtes. Patientez un instant, puis renvoyez le message.',
+  'message.failure.server': 'Le service est temporairement indisponible. Renvoyez le message dans un instant.',
+  'message.failure.unknown': 'La requête a échoué. Renvoyez ce message.',
   'message.turnError': 'Ce tour a échoué',
   'message.maxTokens': 'Limite de jetons de sortie atteinte',
   'message.maxTokens.hint': 'La réponse fut coupée ; la sortie antérieure est conservée dans la conversation. Envoyez « continuer » pour laisser le modèle reprendre.',
@@ -1078,6 +1113,9 @@ export const fr = {
 
 /** German dictionary, checked against the English keys. */
 export const de = {
+  'message.turnUsage.totalInput': 'Eingabe gesamt',
+  'message.turnUsage.notReported': 'Nicht gemeldet',
+  'message.turnUsage.atLeast': '≥ {count}',
   'message.stepProcess.thinking': 'Analyse der Anfrage',
   'message.stepProcess.read': 'Dateien lesen',
   'message.stepProcess.readImage': 'Bilder lesen',
@@ -1262,6 +1300,10 @@ export const de = {
   'message.failure.interrupted': 'Der DSH-Prozess wurde beendet, bevor dieser Zug beendet war (z. B. wurde er beendet, stürzte ab oder es kam zu einer Zeitüberschreitung beim Herunterfahren), sodass der Zug geschlossen wurde, als DSH neu gestartet wurde. Unvollendete Werkzeugaufrufe haben unbekannte Ergebnisse.',
   'message.failure.accountSignInRequired': 'Melden Sie sich bei DeepSeek an und stellen Sie sicher, dass das Anforderungsziel die Kontoauthentifizierung unterstützt.',
   'message.failure.quota': 'Anforderungskontingent ausgeschöpft.',
+  'message.failure.network': 'Der Dienst ist nicht erreichbar. Prüfen Sie Netzwerk oder Proxy und senden Sie die Nachricht erneut.',
+  'message.failure.rateLimit': 'Zu viele Anfragen. Warten Sie einen Moment und senden Sie die Nachricht erneut.',
+  'message.failure.server': 'Der Dienst ist vorübergehend nicht verfügbar. Senden Sie die Nachricht gleich erneut.',
+  'message.failure.unknown': 'Die Anfrage ist fehlgeschlagen. Senden Sie diese Nachricht erneut.',
   'message.turnError': 'Diese Runde ist fehlgeschlagen',
   'message.maxTokens': 'Ausgabe-Token-Limit erreicht',
   'message.maxTokens.hint': 'Die Antwort wurde abgeschnitten; Frühere Ausgaben bleiben in der Konversation erhalten. Senden Sie „Weiter“, um das Modell fortzusetzen.',
@@ -1292,6 +1334,9 @@ export const de = {
 
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
+  'message.turnUsage.totalInput': 'Всего на входе',
+  'message.turnUsage.notReported': 'Нет данных',
+  'message.turnUsage.atLeast': '≥ {count}',
   'message.stepProcess.thinking': 'Анализ запроса',
   'message.stepProcess.read': 'Чтение файлов',
   'message.stepProcess.readImage': 'Чтение изображений',
@@ -1476,6 +1521,10 @@ export const ru = {
   'message.failure.interrupted': 'Процесс DSH завершился до завершения этого хода (например, был завершен, произошел сбой или истекло время ожидания при завершении работы), поэтому ход был закрыт при перезапуске DSH. Незавершенные вызовы инструментов имеют неизвестные результаты.',
   'message.failure.accountSignInRequired': 'Войдите в DeepSeek и убедитесь, что пункт назначения запроса поддерживает аутентификацию учетной записи.',
   'message.failure.quota': 'Квота запросов исчерпана.',
+  'message.failure.network': 'Не удалось подключиться к сервису. Проверьте сеть или прокси и отправьте сообщение ещё раз.',
+  'message.failure.rateLimit': 'Слишком много запросов. Подождите немного и отправьте сообщение ещё раз.',
+  'message.failure.server': 'Сервис временно недоступен. Отправьте сообщение ещё раз через мгновение.',
+  'message.failure.unknown': 'Запрос не выполнен. Отправьте это сообщение ещё раз.',
   'message.turnError': 'Этот ход завершился ошибкой',
   'message.maxTokens': 'Достигнут предел выходных токенов',
   'message.maxTokens.hint': 'Ответ был прерван; более ранний вывод сохраняется в разговоре. Отправьте «продолжить», чтобы модель возобновила работу.',
@@ -1506,6 +1555,9 @@ export const ru = {
 
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
+  'message.turnUsage.totalInput': 'Entrada total',
+  'message.turnUsage.notReported': 'Não informado',
+  'message.turnUsage.atLeast': '≥ {count}',
   'message.stepProcess.thinking': 'Analisando a solicitação',
   'message.stepProcess.read': 'Lendo arquivos',
   'message.stepProcess.readImage': 'Lendo imagens',
@@ -1690,6 +1742,10 @@ export const pt = {
   'message.failure.interrupted': 'O processo DSH foi encerrado antes do término deste turno (por exemplo, ele foi eliminado, travou ou expirou durante o desligamento), portanto, o turno foi encerrado quando DSH foi reiniciado. Chamadas de ferramentas inacabadas têm resultados desconhecidos.',
   'message.failure.accountSignInRequired': 'Faça login em DeepSeek e verifique se o destino da solicitação suporta autenticação de conta.',
   'message.failure.quota': 'Cota de solicitação esgotada.',
+  'message.failure.network': 'Não foi possível conectar ao serviço. Verifique sua rede ou proxy e envie a mensagem novamente.',
+  'message.failure.rateLimit': 'Muitas solicitações. Aguarde um momento e envie a mensagem novamente.',
+  'message.failure.server': 'O serviço está temporariamente indisponível. Envie a mensagem novamente em instantes.',
+  'message.failure.unknown': 'A solicitação falhou. Envie esta mensagem novamente.',
   'message.turnError': 'Este turno falhou',
   'message.maxTokens': 'Limite de token de saída atingido',
   'message.maxTokens.hint': 'A resposta foi cortada; a saída anterior é preservada na conversa. Envie "continuar" para permitir que o modelo seja retomado.',

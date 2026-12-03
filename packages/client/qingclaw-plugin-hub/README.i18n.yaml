@@ -1,0 +1,34 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/client/qingclaw-plugin-hub/README.md
+/:
+  en: f314f7802de79115
+  zh: 2bd46ca9ccb614a3
+/qingclaw-plugin-hub:
+  en: 96981f1188f193c8
+  zh: 863960b2368adcd1
+/qingclaw-plugin-hub/summary:
+  en: b3fc45a3a474399e
+  zh: e1ab0bf6b7051353
+/qingclaw-plugin-hub/table-of-contents:
+  en: 2417958cece9b49b
+  zh: 00d0ab80f1960eb9
+/qingclaw-plugin-hub/use-this-package:
+  en: eca58de7e0bf0a2f
+  zh: 9c363e5bd737f15d
+/qingclaw-plugin-hub/the-platform-plugin-entry-rule:
+  en: 1c6508d9d8ed03cb
+  zh: ae240e79866719bc
+/qingclaw-plugin-hub/migrating-a-composer-entry:
+  en: f58f846c95e8aaab
+  zh: fdd8c0b3e2afb18f
+/qingclaw-plugin-hub/model-experience:
+  en: 1f312953dfe5b372
+  zh: b3759c89b5edc970
+/qingclaw-plugin-hub/model-experience/kv-cache-effect:
+  en: ca3015e252db0114
+  zh: ebca9253cf15e8e9
+/qingclaw-plugin-hub/known-limitations-and-deferred-work:
+  en: 6c378baf9ee18f9a
+  zh: b08da73e4cdf1539

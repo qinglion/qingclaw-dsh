@@ -1,0 +1,94 @@
+---
+description: "QingClaw 插件 entry: one composer entry that collects platform plugin actions."
+kind: "package-reference"
+---
+
+# QingClaw plugin hub
+
+English | [中文](README.zh.md)
+
+## Summary
+
+The composer tool row has a fixed left region, and every platform plugin that wanted a one-click action used to add its own cell to `conversation.input.left`; each installation widened the row. This package claims one cell there — the 插件 trigger — and renders the rows other plugins register through the `qingclawPluginHub` client service. The row keeps a constant width however many platform plugins are installed, and a plugin contributes an entry without touching the host composer.
+
+## Table of Contents
+
+- [Use this package](#use-this-package)
+- [The platform plugin entry rule](#the-platform-plugin-entry-rule)
+- [Migrating a composer entry](#migrating-a-composer-entry)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+<a id="use-this-package"></a>
+## Use this package
+
+The plugin mounts `ctx.qingclawPluginHub` and one `conversation.input.left` cell with id `qingclaw-plugin-hub`. The cell renders nothing while no row is registered, so a profile without platform plugins shows no empty collection. The trigger reads as a chip with its glyph and the 插件 label while the composer row has room, and collapses to the glyph alone at the same row width where the neighbouring permission chip drops its text. It opens one menu above the composer; each row shows a 16px glyph, a label, and an optional description. Escape and an outside press dismiss the menu, Arrow keys, Home, and End move between rows, and picking a row closes the menu before its action runs, so an action opening a panel or dialog owns the next focus.
+
+A contributing plugin registers one data row per user-visible action. Rows carry no rendering: the hub owns the menu's markup, sizing, focus, and localization seat, which is what keeps every platform plugin reading as one collection.
+
+```ts
+import type {} from '@qinglion/dsh-client-ui-qingclaw-plugin-hub/client'
+
+ctx.inject(['qingclawPluginHub'], scope => {
+  scope.effect(() => scope.qingclawPluginHub.register({
+    id: 'my-plugin.open',
+    order: 100,
+    icon: MyGlyph,                       // any 16px node
+    label: () => t('hub.label'),          // read per render: follows the language
+    description: () => t('hub.hint'),
+    run: ({ sessionId }) => openMyPanel(sessionId),
+  }))
+})
+```
+
+`id` is unique across the hub and a duplicate or empty id throws at registration. `label` and `description` are thunks so a language switch relabels an already mounted menu. `run` receives the conversation that opened the hub; the hub disposes its registration with the contributing plugin's fiber and reports a rejected action to the console without reopening the menu. The ids `qingclaw-plugin-hub` and the `conversation.input.left` cell belong to this package.
+
+<a id="the-platform-plugin-entry-rule"></a>
+## The platform plugin entry rule
+
+A platform plugin contributes actions through the hub instead of occupying composer slots itself. The Creator Center's publish page follows the rule: its right-Sidebar page stays, and the composer reaches it through one hub row.
+
+1. Do not register a per-plugin action cell into `conversation.input.left`, `conversation.input.right`, `conversation.input.dock`, `conversation.composer.dock`, or `conversation.input.overlay`.
+2. Register one row per user-visible action through `ctx.qingclawPluginHub`; give every row a stable `id` and a resolved label.
+3. Keep first-class surfaces where they are: workbench pages (`sidebar.panellist`), right-pane tabs (`sidebar.right.pane.tab`), settings sections, and chat nodes are destinations, not hub rows.
+4. Register through the service, never into the hub's own slot; the hub owns that cell and its menu markup.
+
+<a id="migrating-a-composer-entry"></a>
+## Migrating a composer entry
+
+A plugin that currently claims a composer cell moves its action into one row.
+
+```ts
+// Before: one composer cell per plugin.
+ctx.slots.inject('conversation.input.left', () => ctx.slots.register(
+  { name: 'conversation.input.left', id: 'my-plugin', order: 30, locale: NS },
+  MyShortcut,
+))
+
+// After: one row in the shared collection.
+ctx.inject(['qingclawPluginHub'], scope => scope.effect(() => scope.qingclawPluginHub.register({
+  id: 'my-plugin.open',
+  label: () => t('label'),
+  run: ({ sessionId }) => openMyPanel(sessionId),
+})))
+```
+
+A plugin that also ships to a distribution without the hub keeps its slot cell for that host and adds the row where the service exists. `ctx.get('qingclawPluginHub')` returns undefined when the service is absent; the hub ships in the QingClaw distribution bundle, which composes before profile bundles, so a profile plugin sees the service during its own apply.
+
+<a id="model-experience"></a>
+## Model Experience
+
+None, as the hub only dispatches local UI actions and registers no model input.
+
+#### KV Cache effect
+
+No model request prefix changes.
+
+## Known Limitations and Deferred Work
+
+<a id="known-limitations-and-deferred-work"></a>
+
+- Rows are data, not UI: a contribution cannot render custom content inside the menu. A richer surface belongs to the plugin's own panel or tab.
+- A row's presence does not vary per conversation. An action that cannot run yet reports that from inside its own surface, and a row whose plugin unloaded while the menu was open is a silent no-op.
+- The menu offers no plugin-management entry and no per-row usage metadata.
+- The trigger is one cell in the composer's left region; a host that renders that region differently, such as a mobile compose bar, still gets the trigger but has no layout of its own for it.

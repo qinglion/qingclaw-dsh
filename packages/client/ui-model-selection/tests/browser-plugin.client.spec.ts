@@ -353,11 +353,15 @@ describe('ui-model-selection dual entry', () => {
     expect(faceA.directory).not.toBe(faceB.directory)
     // The service face resolves the same instance the seat inject handed out.
     expect(b.ctx.modelDirectories.directoryFor(sid('a')).store).toBe(faceA.directory)
-    await Promise.all([
+    const [optionsA, optionsB] = await Promise.all([
       b.popup().options(projection('a'), new AbortController().signal),
       b.popup().options(projection('b'), new AbortController().signal),
     ])
-    expect(b.calls.models).toBe(1)
+    expect(optionsA).toEqual(optionsB)
+    // Both sessions read the one shared Host catalog: the pair costs the
+    // apply-time load plus the single refresh an open asks for, not one read
+    // per session.
+    expect(b.calls.models).toBe(2)
   })
 
   it('drops a pending selection on connection reset and ignores its late settlement', async () => {

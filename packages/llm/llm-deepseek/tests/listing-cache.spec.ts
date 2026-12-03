@@ -47,6 +47,7 @@ function harness(timeoutMs = 60_000, honorsAbort = true) {
   // Every access passes the same configuration generation.
   const catalog = {
     view: (signal?: AbortSignal) => cache.view(settings, signal),
+    reload: () => cache.reload(),
     current: () => cache.current(),
     invalidate: () => { cache.invalidate() },
     dispose: () => cache.dispose(),
@@ -82,7 +83,7 @@ it('bounds the first wait by the request deadline and serves no listing after a 
   const { catalog, loads, warn } = harness(5)
   await expect(catalog.view()).resolves.toEqual({ authenticated: true, listing: undefined })
   expect(timeoutOf(loads[0]!.signal, LISTING_TIMEOUT)?.timeoutMs).toBe(5)
-  expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('using the bundled catalog'))
+  expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('no listing is available yet'))
 })
 
 it('abandons only the caller\'s wait when its signal aborts', async () => {
@@ -173,6 +174,73 @@ it('drops a successful result that settles after disposal', async () => {
   await disposal
   await waiting
   expect(catalog.current().listing).toBeUndefined()
+})
+
+it('reloads the current listing on demand and keeps it when the forced load fails', async () => {
+  const { catalog, loads, changed, flush } = harness()
+  const first = catalog.view()
+  await flush()
+  loads[0]!.settle.resolve(listing('a'))
+  await first
+  // The cache is still fresh, so an ordinary access answers without a request.
+  await catalog.view()
+  expect(loads).toHaveLength(1)
+
+  const reload = catalog.reload()
+  await flush()
+  expect(loads).toHaveLength(2)
+  loads[1]!.settle.resolve(listing('a', 'b'))
+  await reload
+  expect(catalog.current().listing).toEqual(listing('a', 'b'))
+  expect(changed).toHaveBeenCalledTimes(2)
+
+  const failed = catalog.reload()
+  await flush()
+  loads[2]!.settle.reject(new Error('offline'))
+  await failed
+  expect(catalog.current().listing).toEqual(listing('a', 'b'))
+  expect(changed).toHaveBeenCalledTimes(2)
+})
+
+it('rescopes a reload onto the credential it reads now', async () => {
+  const { catalog, loads, flush, credential } = harness()
+  const first = catalog.view()
+  await flush()
+  loads[0]!.settle.resolve(listing('a'))
+  await first
+  credential('token-b')
+  const reload = catalog.reload()
+  await flush()
+  expect(loads).toHaveLength(2)
+  expect(loads[1]!.token).toBe('token-b')
+  loads[1]!.settle.resolve(listing('b'))
+  await reload
+  expect(catalog.current()).toEqual({ authenticated: true, listing: listing('b') })
+})
+
+it('reloads nothing without a followed listing or a credential', async () => {
+  const unconfigured = harness()
+  unconfigured.resolveSettings.mockReturnValue(undefined)
+  await unconfigured.catalog.reload()
+  expect(unconfigured.loads).toEqual([])
+
+  const unauthenticated = harness()
+  unauthenticated.credential(undefined)
+  await unauthenticated.catalog.reload()
+  expect(unauthenticated.loads).toEqual([])
+})
+
+it('abandons a reload that a disposal overtakes and answers later reloads without reading', async () => {
+  const { catalog, loads, resolveCredential } = harness()
+  const pending = Promise.withResolvers<Readonly<Record<string, string>> | undefined>()
+  resolveCredential.mockReturnValue(pending.promise)
+  const abandoned = catalog.reload()
+  await catalog.dispose()
+  pending.resolve(headersOf('token-a'))
+  await abandoned
+  expect(loads).toEqual([])
+  await catalog.reload()
+  expect(loads).toEqual([])
 })
 
 it('discards the listing on invalidation, so the next access waits for a fresh load', async () => {

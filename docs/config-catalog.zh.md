@@ -74,6 +74,8 @@ export interface Config {
   model: Volatile<string>
   /** Adapter-owned reasoning effort; omission follows the provider default. */
   reasoningEffort: Volatile<string | undefined>
+  /** Whether an explicit user choice saved the selection; omission means deployment-owned. */
+  userSelected: Volatile<boolean | undefined>
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-agent-default-model -->
@@ -369,6 +371,8 @@ export interface Config {
 export interface Config {
   /** Override the system Documents directory with a fully qualified path. */
   documentsDirectory?: string
+  /** Directory under Documents that owns the first-use Workspace. */
+  defaultWorkspaceParent?: string
   /** Maximum duration of the operating system's Documents lookup. */
   documentsLookupTimeoutMs?: number
 }
@@ -689,6 +693,24 @@ export interface AccountNotificationsConfig {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-ui-account-notifications -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-client-ui-brand-qingclaw -->
+<a id="deepseek-aidsh-client-ui-brand-qingclaw"></a>
+
+## `@deepseek-ai/dsh-client-ui-brand-qingclaw`
+
+- `source`: [`packages/client/ui-brand-qingclaw/src/index.ts:13`](../packages/client/ui-brand-qingclaw/src/index.ts)
+
+```ts config-catalog
+/** Splash timing accepted from cordis.yml. */
+export interface Config {
+  /** Minimum time the splash stays on screen, in milliseconds. */
+  minVisibleMs: number
+  /** Absolute cap before the splash retires, in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-ui-brand-qingclaw -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-client-ui-context-menu -->
 <a id="deepseek-aidsh-client-ui-context-menu"></a>
 
@@ -762,6 +784,14 @@ export interface ContactConfig {
   contactFormUrl: string
   /** Questionnaire source option; empty until Harness is supported by the form. */
   contactSource: string
+  /** Whether Desktop shows the upstream multi-step first-run introduction. */
+  desktopOnboarding: boolean
+  /** Whether sign-in surfaces may hand off to the official API-key editor. */
+  allowApiKey: boolean
+  /** Whether the account menu offers the built-in questionnaire row. */
+  showContactItem: boolean
+  /** Whether the package registers its own settings section; a distribution may own that page. */
+  section: boolean
 }
 
 /** Persisted steps; a native top-up page leaves the durable step at credit. */
@@ -887,6 +917,23 @@ export interface Config {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-ui-trajectory -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-command-feedback -->
+<a id="deepseek-aidsh-command-feedback"></a>
+
+## `@deepseek-ai/dsh-command-feedback`
+
+- `inject`: `commands`
+- `source`: [`packages/feedback/command-feedback/src/index.ts:46`](../packages/feedback/command-feedback/src/index.ts)
+
+```ts config-catalog
+/** Session feedback options for application profiles. */
+export interface Config {
+  /** Register the human-facing /feedback command in the Host command registry. */
+  registerCommand: boolean
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-command-feedback -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-compaction-basic -->
 <a id="deepseek-aidsh-compaction-basic"></a>
@@ -5586,6 +5633,104 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-workspace-changes -->
 
+<!-- BEGIN GENERATED config-catalog:@qinglion/dsh-llm-openclacky -->
+<a id="qingliondsh-llm-openclacky"></a>
+
+## `@qinglion/dsh-llm-openclacky`
+
+- `inject`: `llm`
+- `refs`: `Volatile` (`@deepseek-ai/cordis`)
+- `source`: [`packages/llm/llm-openclacky/src/index.ts:55`](../packages/llm/llm-openclacky/src/index.ts)
+
+```ts config-catalog
+/** Deployment configuration for this provider route. */
+export interface Config {
+  /** Credential reference resolved per request; shared by every model in the catalog. */
+  apiKeyEnv: Volatile<string>
+  /** Gateway origin. */
+  baseURL: Volatile<string>
+  /** Total budget for one Converse request, in milliseconds. */
+  timeoutMs: Volatile<number>
+}
+```
+<!-- END GENERATED config-catalog:@qinglion/dsh-llm-openclacky -->
+
+<!-- BEGIN GENERATED config-catalog:@qinglion/dsh-llm-qingclaw-account -->
+<a id="qingliondsh-llm-qingclaw-account"></a>
+
+## `@qinglion/dsh-llm-qingclaw-account`
+
+- `inject`: `llm` · `deepseekAccount`
+- `refs`: [`ModelListingConfig`](../packages/llm/llm-deepseek/src/index.ts) · [`ModelOverride`](../packages/llm/llm-deepseek/src/index.ts) · [`ProtocolConfig`](../packages/llm/llm-deepseek/src/index.ts) · `Volatile` (`@deepseek-ai/cordis`)
+- `source`: [`packages/llm/llm-qingclaw-account/src/config.ts:21`](../packages/llm/llm-qingclaw-account/src/config.ts)
+
+```ts config-catalog
+/** QingClaw account route configuration; authentication comes from the account service. */
+export interface Config extends Omit<ProtocolConfig, 'models'>, ModelListingConfig {
+  /** Field overrides by model id, layered over the website catalog entry. */
+  modelOverrides: Volatile<Record<string, ModelOverride>>
+  /** Maximum duration of one device-session-to-model-token exchange. */
+  modelTokenTimeoutMs: Volatile<number>
+  /** Website-managed model catalog URL; empty derives it from the inference origin. */
+  catalogURL: Volatile<string>
+  /** Default image-generation model. */
+  imageModel: Volatile<string>
+  /** Default video-generation model. */
+  videoModel: Volatile<string>
+  /** Default speech-generation model. */
+  audioModel: Volatile<string>
+}
+```
+<!-- END GENERATED config-catalog:@qinglion/dsh-llm-qingclaw-account -->
+
+<!-- BEGIN GENERATED config-catalog:@qinglion/dsh-qingclaw-entitlement -->
+<a id="qingliondsh-qingclaw-entitlement"></a>
+
+## `@qinglion/dsh-qingclaw-entitlement`
+
+- `source`: [`packages/account/qingclaw-entitlement/src/index.ts:84`](../packages/account/qingclaw-entitlement/src/index.ts)
+
+```ts config-catalog
+/** Settings for the licence poll and its durable records. */
+export interface Config {
+  /** How often the licence is re-read; 0 disables the timer. */
+  readonly pollMs: number
+  /** Absolute file remembering the workbenches the lapse disabled. */
+  readonly lockedFile?: string
+  /** Absolute file caching the last observed licence for offline starts. */
+  readonly licenceFile?: string
+  /** Package-name prefix treated as a workbench when the catalog cannot answer. */
+  readonly fallbackPrefix: string
+}
+```
+<!-- END GENERATED config-catalog:@qinglion/dsh-qingclaw-entitlement -->
+
+<!-- BEGIN GENERATED config-catalog:@qinglion/dsh-qingclaw-workbench -->
+<a id="qingliondsh-qingclaw-workbench"></a>
+
+## `@qinglion/dsh-qingclaw-workbench`
+
+- `source`: [`packages/client/qingclaw-workbench/src/index.ts:54`](../packages/client/qingclaw-workbench/src/index.ts)
+
+```ts config-catalog
+/** Host settings for the public feed boundary and optional durable cache. */
+export interface Config {
+  /** Catalog feed the workbench market installs from; empty disables the market. */
+  readonly feedUrl: string
+  /** Private registry every catalog entry must name; deployment-specific, defaults to the official one. */
+  readonly registry: string
+  /** Absolute owner-private cache file; omission keeps only the process-local last good value. */
+  readonly cacheFile?: string
+  /** How long a durable catalog cache keeps answering before the next read. */
+  readonly cacheTtlMs: number
+  /** Deadline of one catalog read. */
+  readonly fetchTimeoutMs: number
+  /** Largest catalog response body the cache accepts. */
+  readonly maxResponseBytes: number
+}
+```
+<!-- END GENERATED config-catalog:@qinglion/dsh-qingclaw-workbench -->
+
 ## 无配置的可加载插件
 
 这些插件通过 `cordis.yml` 中不含 `config:` 块的条目加载；它们未声明任何配置接口。
@@ -5662,7 +5807,6 @@ export interface Config {
 | `@deepseek-ai/dsh-client-ui-workflow-run` | — | [`packages/client/ui-workflow-run/src/index.ts`](../packages/client/ui-workflow-run/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-workspace` | — | [`packages/client/ui-workspace/src/index.ts`](../packages/client/ui-workspace/src/index.ts) |
 | `@deepseek-ai/dsh-command-compact` | `commands` · `compaction` | [`packages/compaction/command-compact/src/index.ts`](../packages/compaction/command-compact/src/index.ts) |
-| `@deepseek-ai/dsh-command-feedback` | `commands` | [`packages/feedback/command-feedback/src/index.ts`](../packages/feedback/command-feedback/src/index.ts) |
 | `@deepseek-ai/dsh-command-goal` | `commands` · `goals` | [`packages/goal/command-goal/src/index.ts`](../packages/goal/command-goal/src/index.ts) |
 | `@deepseek-ai/dsh-commands` | — | [`packages/interaction/commands/src/index.ts`](../packages/interaction/commands/src/index.ts) |
 | `@deepseek-ai/dsh-compaction-image-offload` | `agents` · `sessions` | [`packages/compaction/compaction-image-offload/src/index.ts`](../packages/compaction/compaction-image-offload/src/index.ts) |
@@ -5695,6 +5839,7 @@ export interface Config {
 | `@deepseek-ai/dsh-message-quotes` | — | [`packages/session/message-quotes/src/index.ts`](../packages/session/message-quotes/src/index.ts) |
 | `@deepseek-ai/dsh-otel` | — | [`packages/telemetry/otel/src/index.ts`](../packages/telemetry/otel/src/index.ts) |
 | `@deepseek-ai/dsh-plugin-recommendations` | `pluginManager` · `agents` · `skills` · `actionCards` | [`packages/extensions/plugin-recommendations/src/index.ts`](../packages/extensions/plugin-recommendations/src/index.ts) |
+| `@deepseek-ai/dsh-qingclaw-bundle` | `agents` · `tools` | [`packages/bundle/qingclaw/src/index.ts`](../packages/bundle/qingclaw/src/index.ts) |
 | `@deepseek-ai/dsh-sandbox-ssh` | `ssh` | [`packages/ssh/sandbox-ssh/src/index.ts`](../packages/ssh/sandbox-ssh/src/index.ts) |
 | `@deepseek-ai/dsh-session` | — | [`packages/core/session/src/index.ts`](../packages/core/session/src/index.ts) |
 | `@deepseek-ai/dsh-session-checkpoint-policy` | `llm` · `sessionPersistence` · `sessions` · `tools` | [`packages/session/session-checkpoint-policy/src/index.ts`](../packages/session/session-checkpoint-policy/src/index.ts) |
@@ -5717,6 +5862,12 @@ export interface Config {
 | `@deepseek-ai/dsh-user-questions` | — | [`packages/interaction/user-questions/src/index.ts`](../packages/interaction/user-questions/src/index.ts) |
 | `@deepseek-ai/dsh-webhook` | `agents` · `agentDefaultModel` · `agentPresets` · `permissionPresets` · `sessionTitle` · `workspaceRegistry` | [`packages/experimental/webhook/src/index.ts`](../packages/experimental/webhook/src/index.ts) |
 | `@deepseek-ai/dsh-workspace` | `storageDomain` · `sessionPersistence` | [`packages/workspace/workspace/src/index.ts`](../packages/workspace/workspace/src/index.ts) |
+| `@qinglion/dsh-client-ui-qingclaw-account` | — | [`packages/client/qingclaw-account/src/index.ts`](../packages/client/qingclaw-account/src/index.ts) |
+| `@qinglion/dsh-client-ui-qingclaw-admin` | `connection` · `deepseekAccount` | [`packages/client/qingclaw-admin/src/index.ts`](../packages/client/qingclaw-admin/src/index.ts) |
+| `@qinglion/dsh-client-ui-qingclaw-feedback` | — | [`packages/client/qingclaw-feedback/src/index.ts`](../packages/client/qingclaw-feedback/src/index.ts) |
+| `@qinglion/dsh-client-ui-qingclaw-platform` | — | [`packages/client/qingclaw-platform/src/index.ts`](../packages/client/qingclaw-platform/src/index.ts) |
+| `@qinglion/dsh-client-ui-qingclaw-plugin-hub` | — | [`packages/client/qingclaw-plugin-hub/src/index.ts`](../packages/client/qingclaw-plugin-hub/src/index.ts) |
+| `@qinglion/dsh-qingclaw-creator` | `workspaceRegistry` · `sessions` · `deepseekAccount` · `connection` · `skills` · `tools` | [`packages/client/qingclaw-creator/src/index.ts`](../packages/client/qingclaw-creator/src/index.ts) |
 <!-- END GENERATED config-catalog:no-config -->
 
 ## Seam 包（不可直接加载）

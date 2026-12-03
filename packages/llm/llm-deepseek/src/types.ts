@@ -23,6 +23,11 @@ export interface DeepSeekCatalogModel {
   /** Accepted request modalities; omission is text-only. */
   inputModalities?: ModelModality[]
   /**
+   * Relative request cost the catalog owner advertises for this model, with
+   * its baseline at one; omission means no advertised multiple.
+   */
+  rate?: number
+  /**
    * Total-pixel budget replacing the published token-grid projection for one
    * deterministic request preview, or the 512-by-512 `low` preset; omission
    * projects onto the token grid.
@@ -116,6 +121,8 @@ export interface DeepSeekAdapterOptions<Connection extends DeepSeekConnectionOpt
   providerName?: string
   /** Provider-owned catalog availability; omission exposes no discovery entries. */
   discoverModels?: (provider: string) => Promise<LlmModelInfo[]>
+  /** Provider-owned discovery reload for an explicit catalog refresh; omission keeps the catalog as it is. */
+  refreshModels?: (provider: string) => Promise<void>
   /** Current validated connection facts; called once per operation. */
   options: () => Connection
   /**

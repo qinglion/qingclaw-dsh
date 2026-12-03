@@ -42,18 +42,26 @@ export class ModelCatalogDirectory {
 
   /**
    * Return the current generation's catalog, sharing its one in-flight load.
+   * @param refresh - re-read the Host catalog even when a value is loaded; the retained value stays visible while the new one loads.
    * @returns the loaded global catalog.
    */
-  load(): Promise<ModelCatalog> {
-    const state = this.store.getSnapshot()
-    if (state.status === 'ready' && state.value !== null) return Promise.resolve(state.value)
+  load(refresh = false): Promise<ModelCatalog> {
     if (this.inflight !== undefined) return this.inflight
+    const state = this.store.getSnapshot()
+    if (state.status === 'ready' && state.value !== null) {
+      // Reopening without an explicit refresh keeps the shared catalog. An
+      // explicit refresh re-reads it and asks the Host to reload its provider
+      // discovery first, so a model added upstream reaches the menu on this
+      // gesture instead of a later one or an app restart.
+      if (!refresh) return Promise.resolve(state.value)
+      this.invalidate()
+    }
     const generation = this.generation
     this.store.update((draft) => {
       draft.status = 'loading'
       draft.error = null
     })
-    const operation = this.ctx.remote.session.modelCatalog().then((response) => {
+    const operation = this.ctx.remote.session.modelCatalog(refresh).then((response) => {
       if (!response.ok) {
         throw new Error(`${response.error.code}: ${response.error.message}`)
       }

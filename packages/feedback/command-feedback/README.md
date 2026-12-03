@@ -68,7 +68,9 @@ Feedback does not have to come from the slash command or the dialog: any UI, hoo
   name: '@deepseek-ai/dsh-command-feedback'
 ```
 
-The Web client ships the command. Headless mode, ACP automation, and JSON-RPC provide no slash commands, so `/feedback` is unavailable there.
+Set `registerCommand: false` in the plugin config to omit `/feedback` from the command registry while keeping `sessionFeedback.record` available. The default is `true`.
+
+The standard Web client ships the command. Headless mode, ACP automation, and JSON-RPC provide no slash commands, so `/feedback` is unavailable there.
 
 -----
 

@@ -573,6 +573,13 @@ interface LlmModelInfo {
    * omits it, and no model request or Session event carries it.
    */
   badge?: LlmModelBadge
+  /**
+   * Relative request cost a catalog advertises for this model, as the catalog
+   * owner's price multiple with its baseline at one. Display data only: no
+   * model request or Session event carries it, and an absent value means the
+   * catalog prices no multiple.
+   */
+  rate?: number
 }
 ```
 
@@ -956,6 +963,14 @@ declare abstract class LlmAdapter {
    * @returns discoverable models in adapter-preferred order.
    */
   listModels(_provider: string): Promise<readonly LlmModelInfo[]>;
+  /**
+   * Reload the discovery state this adapter keeps for one owned provider, for
+   * a caller-triggered catalog refresh. The default keeps no state and
+   * reloads nothing.
+   * @param _provider - one provider route owned by this adapter.
+   * @returns after the reload settles; a failure leaves the previous results in place.
+   */
+  refreshModels(_provider: string): Promise<void>;
   /**
    * Resolve all metadata available for one exact model. This query is
    * independent of the advisory catalog and does not validate request routing.
