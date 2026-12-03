@@ -17,6 +17,7 @@ The desktop client sends text, images, tool calls and tool results to the OpenAI
 
 - [Use this package](#use-this-package)
 - [Web retrieval](#web-retrieval)
+- [Document and audio tools](#document-and-audio-tools)
 - [Media tools](#media-tools)
 - [Security and failure boundaries](#security-and-failure-boundaries)
 - [Dev Note](#dev-note)
@@ -58,6 +59,13 @@ The listing's `default` entry becomes the deployment default only while the save
 ## Web retrieval
 
 With `ctx.web` mounted, the plugin also registers the `qingclaw-tools` search and fetch provider. Each call posts to the website's `/auth-api/v0/dsh/tools/search` or `/fetch` route derived from the catalog origin and carries the same short model JWT as inference plus `X-QingClaw-Request-Id` for idempotency. The website prices one successful call to the account and returns the provider payload; the plugin maps sources and page Markdown into the provider-neutral seam, so every model route renders the same tool cards. A signed-out call fails with `WEB_PROVIDER_CREDENTIAL_MISSING` and never sends the device grant.
+
+<a id="document-and-audio-tools"></a>
+## Document and audio tools
+
+`parse_document` (up to 20 MiB) and `transcribe_audio` (up to 8 MiB) read files relative to the current session directory and send them to the QingClaw website with a short-lived model token.
+
+For a book or another document whose pages must be preserved, pass `output_path` to `parse_document`. The tool saves the full paginated JSON, including blank pages, and reports an error if the page count, page indexes or recognition status indicate an incomplete result. Without `output_path` it returns up to 200,000 UTF-16 code units of joined page text.
 
 <a id="media-tools"></a>
 ## Media tools

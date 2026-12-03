@@ -4,6 +4,9 @@ import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type { Context } from '@deepseek-ai/cordis'
 import { APP_IDENTITY, attributionHeaders, LlmError } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-deepseek-account'
+import type { FileSystem } from '@deepseek-ai/dsh-fs'
+import type { ToolExecution } from '@deepseek-ai/dsh-tools'
+import type {} from '@deepseek-ai/dsh-working-directory'
 import {
   catalogModelInfo, createModelListingCache, listedRate, refuseListedModel,
   resolveAdapterOptions, resolveListedCatalog,
@@ -20,6 +23,7 @@ import {
 import type { MediaItem, MediaType, VideoArgs } from './media.ts'
 import { ModelKeyCache } from './model-key.ts'
 import { ModelTokenCache } from './model-token.ts'
+import { prepareOcrOutput } from './ocr-output.ts'
 import { installTurnUsageRefresh } from './turn-usage.ts'
 import { installUsageReport } from './usage-report.ts'
 import { QingclawWebTools } from './web-tools.ts'
@@ -38,11 +42,7 @@ interface AccountConnection extends ResolvedDeepSeekOptions {
   readonly catalog: ListedCatalog
 }
 
-/** Filesystem operations the media tools need, declared structurally to keep the dependency optional. */
-interface MediaFileSystem {
-  resolve(path: string, options: { signal?: AbortSignal }): Promise<object>
-  readBytes(target: object, signal: AbortSignal | undefined, maxBytes: number): Promise<Uint8Array>
-}
+type FileToolExecution = Pick<ToolExecution, 'agent' | 'signal'>
 
 /** A whole positive token count the catalog declares; anything else declares nothing. */
 function listedCapacity(value: unknown): number | undefined {
@@ -316,19 +316,19 @@ export function apply(ctx: Context, config: Config): void {
         return undefined
       }
     }
-    const files = ctx.get('fs') as MediaFileSystem | undefined
     /** One paid tool call authenticated by the short model JWT, never the device grant. */
     const toolRequest = async (
       path: string,
       form: FormData,
       signal?: AbortSignal,
     ): Promise<Record<string, unknown>> => {
-      const token = await tokens.resolve()
-      if (token === undefined) throw new LlmError('Sign in to QingClaw to use this tool.', 'ACCOUNT_SIGN_IN_REQUIRED')
-      const origin = new URL(settings().protocol.baseURL).origin
-      const response = await fetch(`${origin}/auth-api/v0/dsh/tools/${path}`, {
+      const credential = await tokens.resolveWithOrigin()
+      if (credential === undefined) throw new LlmError('Sign in to QingClaw to use this tool.', 'ACCOUNT_SIGN_IN_REQUIRED')
+      const url = new URL(`/auth-api/v0/dsh/tools/${path}`, credential.origin)
+      const response = await fetch(url, {
         method: 'POST',
-        headers: { authorization: `Bearer ${token}` },
+        redirect: 'error',
+        headers: { authorization: `Bearer ${credential.token}` },
         body: form,
         ...signal === undefined ? {} : { signal },
       })
@@ -349,13 +349,21 @@ export function apply(ctx: Context, config: Config): void {
         throw new LlmError('QingClaw tool request returned invalid JSON.', 'INVALID_RESPONSE', { cause: error })
       }
     }
-    /** Read one local file for a paid tool call, bounded before upload. */
-    const readLocalFile = async (path: string, maxBytes: number, signal?: AbortSignal): Promise<Uint8Array> => {
+    /** Bind filesystem resolution to the calling agent's active directory for this operation. */
+    const sessionFiles = async (exec?: FileToolExecution): Promise<{
+      files: FileSystem
+      options: { cwd?: string; signal?: AbortSignal }
+    }> => {
+      const files = ctx.get('fs')
       if (files === undefined) throw new MediaArgumentError('local files need the session filesystem service')
-      const target = await files.resolve(path, signal === undefined ? {} : { signal })
-      return files.readBytes(target, signal, maxBytes)
+      const options = exec === undefined ? {} : { signal: exec.signal }
+      if (exec?.agent === undefined) return { files, options }
+      const directory = ctx.get('workingDirectory')
+      if (directory === undefined) throw new MediaArgumentError('local files need the session working directory')
+      return { files, options: { ...options, cwd: await directory.ensure(exec.agent, exec.signal) } }
     }
-    const fileNameOf = (path: string): string => path.split(/[\\/]/u).pop() || 'upload'    /**
+    const fileNameOf = (path: string): string => path.split(/[\\/]/u).pop() || 'upload'
+    /**
      * Turn one media argument into a reference the gateway fetches or decodes.
      * @param value - hosted URL, data URL, or local path.
      * @param type - media slot the value fills.
@@ -371,6 +379,7 @@ export function apply(ctx: Context, config: Config): void {
       if (mediaType === undefined) {
         throw new MediaArgumentError('image must be an https URL, an oss:// URL, a data URL, or a local .jpg/.png/.webp/.bmp file')
       }
+      const files = ctx.get('fs')
       if (files === undefined) throw new MediaArgumentError('local images need the session filesystem service')
       const target = await files.resolve(value, signal === undefined ? {} : { signal })
       return dataUrlOf(await files.readBytes(target, signal, MAX_IMAGE_BYTES), mediaType)
@@ -546,6 +555,10 @@ export function apply(ctx: Context, config: Config): void {
             type: 'object',
             properties: {
               path: { type: 'string', description: 'Local path to the document or image.' },
+              output_path: {
+                type: 'string',
+                description: 'New JSON file for the full OCR response, including all indexed pages. Returns its path and page count. Omit for a text preview of up to 200,000 characters.',
+              },
               purpose: {
                 type: 'string',
                 enum: ['text_recognition', 'rich_layout_recognition'],
@@ -557,13 +570,18 @@ export function apply(ctx: Context, config: Config): void {
           },
           output: textOutput,
           timeoutMs: 240_000,
-          execute: async (args: { path: string; purpose?: string }, exec?: { signal?: AbortSignal }) => {
+          execute: async (args: { path: string; purpose?: string; output_path?: string }, exec?: FileToolExecution) => {
             const purpose = args.purpose === 'rich_layout_recognition' ? 'rich_layout_recognition' : 'text_recognition'
-            const bytes = await readLocalFile(args.path, 20 * 1024 * 1024, exec?.signal)
+            const { files, options } = await sessionFiles(exec)
+            const input = await files.resolve(args.path, options)
+            const save = args.output_path === undefined ? undefined
+              : await prepareOcrOutput(files, input, args.output_path, options, ctx.get('sandboxPolicy'), exec?.agent?.session)
+            const bytes = await files.readBytes(input, exec?.signal, 20 * 1024 * 1024)
             const form = new FormData()
-            form.append('file', new Blob([bytes.slice().buffer]), fileNameOf(args.path))
+            form.append('file', new Blob([new Uint8Array(bytes)]), fileNameOf(args.path))
             form.append('purpose', purpose)
             const result = await toolRequest('ocr', form, exec?.signal)
+            if (save !== undefined) return save(result)
             const pages = Array.isArray(result.pages) ? result.pages : []
             const text = pages.flatMap((page) => {
               if (typeof page !== 'object' || page === null) return []
@@ -584,10 +602,12 @@ export function apply(ctx: Context, config: Config): void {
           },
           output: textOutput,
           timeoutMs: 180_000,
-          execute: async (args: { path: string }, exec?: { signal?: AbortSignal }) => {
-            const bytes = await readLocalFile(args.path, 8 * 1024 * 1024, exec?.signal)
+          execute: async (args: { path: string }, exec?: FileToolExecution) => {
+            const { files, options } = await sessionFiles(exec)
+            const target = await files.resolve(args.path, options)
+            const bytes = await files.readBytes(target, exec?.signal, 8 * 1024 * 1024)
             const form = new FormData()
-            form.append('file', new Blob([bytes.slice().buffer]), fileNameOf(args.path))
+            form.append('file', new Blob([new Uint8Array(bytes)]), fileNameOf(args.path))
             const result = await toolRequest('asr', form, exec?.signal)
             return typeof result.text === 'string' ? result.text : ''
           },

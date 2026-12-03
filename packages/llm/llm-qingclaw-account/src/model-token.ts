@@ -134,12 +134,24 @@ export class ModelTokenCache {
    * @returns a short-lived JWT, or `undefined` while signed out.
    */
   async resolve(): Promise<string | undefined> {
+    return (await this.resolveWithOrigin())?.token
+  }
+
+  /**
+   * Resolve a JWT and the website that issued it from a single account session.
+   * @returns the short-lived credential and website origin, or undefined while signed out.
+   */
+  async resolveWithOrigin(): Promise<{ origin: string; token: string } | undefined> {
     if (this.closed) throw new LlmError('QingClaw model-token cache is disposed.', 'ABORTED')
     const session = await this.account.getPlatformSession()
     if (session === null) {
       this.clear()
       return undefined
     }
+    return { origin: session.origin, token: await this.tokenFor(session) }
+  }
+
+  private async tokenFor(session: PlatformSession): Promise<string> {
     const key = sessionKey(session)
     if (this.cached?.sessionKey === key && this.now() < this.cached.usableUntil) return this.cached.token
     if (this.inflight?.sessionKey === key) return (await this.inflight.promise).token
