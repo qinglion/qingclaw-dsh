@@ -64,7 +64,7 @@ describe('QingClaw distribution bundle', () => {
       'llm-qingclaw-account', 'plugin-market', 'qingclaw-creator', 'qingclaw-distribution', 'qingclaw-entitlement',
       'qingclaw-workbench',
       'ui-brand-qingclaw', 'ui-plugin-market', 'ui-qingclaw-account', 'ui-qingclaw-admin', 'ui-qingclaw-feedback',
-      'ui-qingclaw-platform',
+      'ui-qingclaw-platform', 'ui-qingclaw-plugin-hub',
     ])
     expect(composed.find(row => row.id === 'ui-brand-official')).toMatchObject({
       name: '@deepseek-ai/dsh-client-ui-brand-official',
@@ -186,15 +186,25 @@ describe('QingClaw distribution bundle', () => {
     expect(minimalConfig?.plugins?.some(row => row.id === 'tool-web')).toBe(false)
   })
 
-  it('withdraws the upstream browser feedback surface until QingClaw delivers feedback', () => {
+  it('disables the upstream feedback command and dialog while keeping QingClaw sidebar feedback enabled', () => {
     const upstream = composeEntries([bundle('base'), bundle('web-app')])
     const qingclaw = composeEntries([bundle('base'), bundle('web-app'), bundle('qingclaw')])
-    const row = 'ui-message-feedback'
-    const name = '@deepseek-ai/dsh-client-ui-message-feedback'
 
-    expect(upstream.find(entry => entry.id === row)).toMatchObject({ name })
-    expect(upstream.find(entry => entry.id === row)?.disabled).not.toBe(true)
-    expect(qingclaw.find(entry => entry.id === row)).toMatchObject({ name, disabled: true })
+    const command = qingclaw.find(row => row.id === 'command-feedback')
+    expect(command).toMatchObject({
+      name: '@deepseek-ai/dsh-command-feedback',
+      config: { registerCommand: false },
+    })
+    expect(command?.disabled).not.toBe(true)
+
+    const upstreamUi = upstream.find(row => row.id === 'ui-message-feedback')
+    expect(upstreamUi).toMatchObject({ name: '@deepseek-ai/dsh-client-ui-message-feedback' })
+    expect(upstreamUi?.disabled).not.toBe(true)
+    expect(qingclaw.find(row => row.id === 'ui-message-feedback')?.disabled).toBe(true)
+
+    const sidebar = qingclaw.find(entry => entry.id === 'ui-qingclaw-feedback')
+    expect(sidebar).toMatchObject({ name: '@qinglion/dsh-client-ui-qingclaw-feedback' })
+    expect(sidebar?.disabled).not.toBe(true)
   })
 
   it('disables upstream DeepSeek telemetry and request metadata only in QingClaw', () => {
