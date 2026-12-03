@@ -1,23 +1,16 @@
 /** Sealing for the persisted phone pairing, which carries a remote-access credential. */
 import { safeStorage } from 'electron'
-
-/** Seals and unseals the pairing record with the platform key store when it is available. */
-export type PairingCipher = {
-  /** @param plaintext - record to protect. @returns the stored representation. */
-  seal(plaintext: string): string
-  /** @param value - stored representation. @returns the record, or undefined when the key is gone. */
-  unseal(value: string): string | undefined
-}
+import type { PairingCipher } from './pairing-store.ts'
 
 /**
  * Choose the strongest sealing the platform offers.
  *
  * The platform key store seals the credential when available; otherwise the
- * owner-only file mode is the only protection, and the next launch after a
- * key-store change starts a fresh pairing.
- * @returns sealing helpers for the pairing store.
+ * existing owner-only storage remains available on platforms other than macOS.
+ * @param platform - macOS requires Keychain encryption for persisted pairings.
+ * @returns sealing helpers, or null when macOS cannot protect a saved pairing.
  */
-export function pairingCipher(): PairingCipher {
+export function pairingCipher(platform: NodeJS.Platform): PairingCipher | null {
   if (safeStorage.isEncryptionAvailable()) {
     return {
       seal: plaintext => 'encrypted:' + safeStorage.encryptString(plaintext).toString('base64'),
@@ -32,6 +25,7 @@ export function pairingCipher(): PairingCipher {
       },
     }
   }
+  if (platform === 'darwin') return null
   return {
     seal: plaintext => 'plain:' + Buffer.from(plaintext, 'utf8').toString('base64'),
     unseal: value => value.startsWith('plain:')
