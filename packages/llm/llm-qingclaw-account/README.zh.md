@@ -61,9 +61,17 @@ kind: "package-reference"
 <a id="document-and-audio-tools"></a>
 ## 文档识别与音频转写
 
-`parse_document` 支持最大 20 MiB 的文档，`transcribe_audio` 支持最大 8 MiB 的音频。两个工具都按当前会话工作目录解析相对路径，并使用短期模型令牌将文件发送到青狮官网。
+这两个工具都按当前会话工作目录解析相对路径。读取最大 20 MiB 的 PDF 或图片时，可以直接把 `path` 传给 `parse_document`。省略 `source` 即使用 `auto`。工具先逐页提取 PDF 文字层，在 macOS 上还可以调用 Apple Vision 在本地识别图片和扫描页。对于 Word、PowerPoint 和 Excel，可先通过 [Office 技能](../../skill/skill-office/README.zh.md)在本地读取原文件。
 
-导入整本书或其他需要保留分页的文档时，给 `parse_document` 传入 `output_path`。工具将包含空白页的完整分页 JSON 写入文件。页数不符、页码不连续或识别未完成时，工具会报错。省略 `output_path` 时，工具拼接各页文本并返回前 200,000 个 UTF-16 码元。
+| `source` | 处理方式与 OCR 费用 |
+|---|---|
+| `auto`（默认） | 保留本机已读出的页，自动将 PDF 中仍未识别的页送到青狮云端 OCR。对于云端支持但本地无法打开的文件，工具会发送整份文件。只有云端处理的页可能产生 OCR 费用。 |
+| `local` | 用户要求仅在本机处理时使用。工具报告未读页，不发起云端 OCR 请求。 |
+| `cloud` | 用户指定云端识别时使用。工具先将整份文件发送到青狮官网按页识别计费。云端识别失败或某页未完成时，尝试用本地可读的文字补全。 |
+
+向用户简述通过文字层、本地 OCR 和云端 OCR 各读取了多少页，并列出仍未识别的页码。如果云端页数为 `null`，表示服务没有确认实际处理页数。导入整本书时，通过 `output_path` 指定新的 JSON 文件。工具核对页数、页码和识别状态后，保存包含空白页的完整结果。省略 `output_path` 时，工具返回最多 200,000 个 UTF-16 码元的文本预览。
+
+`transcribe_audio` 使用短期模型令牌，将最大 8 MiB 的音频文件上传至青狮官网。
 
 <a id="media-tools"></a>
 ## 媒体工具

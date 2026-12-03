@@ -36,6 +36,7 @@
     "@deepseek-ai/dsh-anonymous-user-id": "workspace:*",
     "@deepseek-ai/dsh-llm-pi-ai": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
+    "pdfjs-dist": "6.3.289",
     "zod": "4.6.6"
   },
   "peerDependencies": {

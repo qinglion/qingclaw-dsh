@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.3-alpha.2/qingclaw-document-reading/guide.md
+/:
+  en: c0fb24046b69fee1
+  zh: e5538b20590e6ff2
+/qingclaw-automatically-selects-ocr-for-unread-pages:
+  en: ce7e3e2da80118a9
+  zh: 337705b3c89fae13
+/qingclaw-automatically-selects-ocr-for-unread-pages/change:
+  en: c70cb0f70c9c7377
+  zh: b14420569fe78fd2
+/qingclaw-automatically-selects-ocr-for-unread-pages/migration:
+  en: 974189422c84d54a
+  zh: a10defcf66920457
