@@ -9,8 +9,8 @@
   en: 043d17f16ab13f4b
   zh: e91c69d302e4b150
 /deepseek-ai-dsh-qingclaw-bundle/summary:
-  en: cfd5e86486832292
-  zh: db80bfd89ee5bf78
+  en: f4f19fa2a775f48b
+  zh: 739df7d7220bb68f
 /deepseek-ai-dsh-qingclaw-bundle/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
@@ -18,8 +18,8 @@
   en: d61df81e5e85b184
   zh: f50d421323ef020d
 /deepseek-ai-dsh-qingclaw-bundle/understand-the-implementation:
-  en: dd8d17c65a2bbbcb
-  zh: c13cca1ea1749602
+  en: 009379023f694fb2
+  zh: c20964312011f7a1
 /deepseek-ai-dsh-qingclaw-bundle/further-exploration:
   en: 16f8d9698c006d3b
   zh: e6e8a1cc853862c6
@@ -30,17 +30,17 @@
   en: 3463c9547143a490
   zh: 3f96b488d756f120
 /deepseek-ai-dsh-qingclaw-bundle/model-experience/qingclaw-distribution-layer/what-the-model-sees:
-  en: 2c3fecc110b1c086
-  zh: c52a15b9d4de3fe1
+  en: 0cd0ffee6475fc38
+  zh: de813c9d3e56c063
 /deepseek-ai-dsh-qingclaw-bundle/model-experience/qingclaw-distribution-layer/token-effect:
-  en: 4ad2d90e0943b39e
-  zh: 7acd809d40752a44
+  en: a468fa2b3794ee81
+  zh: 83b34f445209d5c4
 /deepseek-ai-dsh-qingclaw-bundle/model-experience/qingclaw-distribution-layer/kv-cache-effect:
-  en: 90f1dce24ebc2767
-  zh: 6d3930584c76a42a
+  en: f900caf5b4257ee7
+  zh: f25158d9a6c03b4e
 /deepseek-ai-dsh-qingclaw-bundle/known-limitations-and-deferred-work:
-  en: 2f3777e171be8d04
-  zh: e4d38ad0fa36ae2a
+  en: ecf4c3bd43979676
+  zh: 0dc260052be65ed1
 /deepseek-ai-dsh-qingclaw-bundle/known-limitations-and-deferred-work/dev-note:
   en: 05b63bdc5de4ebde
   zh: 319fc1abddd7c8c4
