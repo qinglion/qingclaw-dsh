@@ -61,7 +61,10 @@ async function mount(options: { fs?: FakeFileSystem; imageModel?: string } = {})
     },
   })
   if (options.fs !== undefined) ctx.provide('fs', options.fs)
-  await ctx.plugin(QingClawAccount, { baseURL: 'https://gateway.test/v1', imageModel: options.imageModel })
+  await ctx.plugin(QingClawAccount, {
+    baseURL: 'https://gateway.test/v1',
+    ...(options.imageModel === undefined ? {} : { imageModel: options.imageModel }),
+  })
   const video = registered.find(tool => tool.name === 'video_generate')
   if (video === undefined) throw new Error('video_generate was not registered')
   return { ctx, video, registered }
