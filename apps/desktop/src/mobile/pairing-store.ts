@@ -19,7 +19,9 @@ export interface PairingCipher {
 }
 
 /** Storage location and the Platform identity the record belongs to. */
-export interface PairingStoreOptions extends PairingCipher {
+export interface PairingStoreOptions {
+  /** Resolves on first use. A session-only pairing has no persistent cipher. */
+  cipher(): Promise<PairingCipher | null>
   path: string
   origin: string
   accountId: string | null
@@ -69,7 +71,8 @@ export class PairingStore implements PairingVault {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
       throw error
     }
-    const plaintext = this.options.unseal(sealed)
+    const cipher = await this.options.cipher()
+    const plaintext = cipher?.unseal(sealed)
     if (plaintext === undefined) return undefined
     let document: unknown
     try {
@@ -87,8 +90,11 @@ export class PairingStore implements PairingVault {
   }
 
   async save(room: RemoteRoom): Promise<void> {
+    const cipher = await this.options.cipher()
+    // Issuing a replacement room invalidates any older saved room at the platform.
+    if (!cipher) return this.clear()
     const document = { version: 1 as const, origin: this.options.origin, accountId: this.options.accountId, room }
-    await writeFileAtomic(this.options.path, this.options.seal(JSON.stringify(document)),
+    await writeFileAtomic(this.options.path, cipher.seal(JSON.stringify(document)),
       { mode: 0o600, dirMode: 0o700, durable: true })
   }
 

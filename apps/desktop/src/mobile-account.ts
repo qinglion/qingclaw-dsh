@@ -41,23 +41,24 @@ export interface DesktopMobilePairing {
 /**
  * Owns the phone pairing of the signed-in account.
  *
- * The pairing outlives a window and an application restart: only signing out, an explicit
- * disconnect, or the room's own expiry revokes it. A replacement session (a refreshed Platform
- * token, a Host restart, or another account) keeps the stored room so the link stays fixed.
+ * A saved pairing can resume after the application restarts. A temporary pairing ends when
+ * its desktop session closes. Signing out or explicitly disconnecting revokes a live room.
  */
 export class DesktopMobileAccount {
   private account: PlatformSession | null = null
   private pairing: DesktopMobilePairing | undefined
   private closing: Promise<void> = Promise.resolve()
   private generation = 0
+  private lifetime: AbortController | undefined
 
-  constructor(private readonly createPairing: (account: PlatformSession) => DesktopMobilePairing) {}
+  constructor(private readonly createPairing: (account: PlatformSession, signal: AbortSignal) => DesktopMobilePairing) {}
 
-  setSession(next: PlatformSession | null): void {
+  setSession(next: PlatformSession | null): Promise<void> {
     const previous = this.account
     this.account = next
     if (previous?.token === next?.token && previous?.origin === next?.origin
-      && (!previous?.userId || !next?.userId || previous.userId === next.userId)) return
+      && (!previous?.userId || !next?.userId || previous.userId === next.userId)) return this.closing
+    this.lifetime?.abort()
     const generation = ++this.generation
     const pairing = this.pairing
     const pending = this.closing
@@ -67,10 +68,12 @@ export class DesktopMobileAccount {
       // Signing out revokes the phone; any other replacement only detaches this process.
       await pairing?.dispose({ preserveRoom: next !== null }).catch(() => undefined)
       if (generation !== this.generation || this.account === null) return
-      const created = this.createPairing(this.account)
+      this.lifetime = new AbortController()
+      const created = this.createPairing(this.account, this.lifetime.signal)
       this.pairing = created
       await created.restore().catch(() => undefined)
     })()
+    return this.closing
   }
 
   async open(parent: BrowserWindow, title: string): Promise<void> {
@@ -88,6 +91,7 @@ export class DesktopMobileAccount {
    * @returns resolution once the pairing detached.
    */
   close(options?: { preserveRoom?: boolean }): Promise<void> {
+    this.lifetime?.abort()
     this.generation++
     const pairing = this.pairing
     const previous = this.closing

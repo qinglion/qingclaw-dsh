@@ -2,7 +2,7 @@ import { readFile, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { PairingStore, type PairingStoreOptions } from '../src/mobile/pairing-store.ts'
+import { PairingStore, type PairingCipher, type PairingStoreOptions } from '../src/mobile/pairing-store.ts'
 import type { RemoteRoom } from '../src/mobile/mobile-relay.ts'
 
 const directories: string[] = []
@@ -10,7 +10,7 @@ afterEach(async () => {
   await Promise.all(directories.splice(0).map(directory => rm(directory, { recursive: true, force: true })))
 })
 
-const cipher: Pick<PairingStoreOptions, 'seal' | 'unseal'> = {
+const cipher: PairingCipher = {
   seal: plaintext => 'sealed:' + Buffer.from(plaintext, 'utf8').toString('base64'),
   unseal: value => value.startsWith('sealed:')
     ? Buffer.from(value.slice('sealed:'.length), 'base64').toString('utf8')
@@ -30,7 +30,7 @@ async function fixture(options: Partial<PairingStoreOptions> = {}) {
   const path = join(directory, 'desktop', 'mobile-pairing.json')
   return {
     path,
-    store: new PairingStore({ path, origin: 'https://beta.qingclaw.com', accountId: 'user-1', ...cipher, ...options }),
+    store: new PairingStore({ path, origin: 'https://beta.qingclaw.com', accountId: 'user-1', cipher: async () => cipher, ...options }),
   }
 }
 

@@ -59,6 +59,8 @@ Desktop microphone access is restricted to audio requests from the primary `dsh-
 
 Press F12 (Fn+F12 on media-key keyboards), Command+Option+I on macOS, or Ctrl+Shift+I on Windows to toggle DevTools for the focused application page, including in packaged builds. The application menu shows a localized “Developer tools” command in a separate group before Hide and Quit (before Exit on Windows). Windows exposes it in the titlebar application popup; its hidden native application menu registers the shortcuts. macOS and Linux keep a hidden F12 shortcut alias in their application menus. Update overlays and packaged embedded browser guests disable DevTools.
 
+On macOS, QingClaw asks for permission before it accesses the login keychain to save or restore a phone pairing. Your choice applies until you quit QingClaw. If you have no saved pairing, you will only see this prompt when you open **Connect phone**. If you skip, open **Connect phone** and scan a new code to pair for this run. After you quit and reopen QingClaw, scan again to reconnect.
+
 <a id="terminal-command"></a>
 
 ## Terminal command

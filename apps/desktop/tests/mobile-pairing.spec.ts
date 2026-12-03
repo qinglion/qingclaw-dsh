@@ -263,6 +263,40 @@ it('keeps the room and its link across a restart and revokes it only on disconne
   await restarted.stop()
 })
 
+it('keeps a detached relay closed when its pairing record finishes loading', async () => {
+  const pending = Promise.withResolvers<RemoteRoom>()
+  const storage = vault()
+  storage.load.mockReturnValueOnce(pending.promise)
+  const createRoom = vi.fn(async () => room())
+  const bridge = fixture(createRoom, storage)
+  const restoring = bridge.restore()
+  await bridge.stop({ preserveRoom: true })
+  pending.resolve(parseRoom(room()))
+  await restoring
+  expect(cables).toHaveLength(0)
+  expect(createRoom).not.toHaveBeenCalled()
+  expect(storage.clear).not.toHaveBeenCalled()
+})
+
+it('revokes a newly issued room if the desktop stops while its pairing is being saved', async () => {
+  const saving = Promise.withResolvers<undefined>()
+  const saved = Promise.withResolvers<undefined>()
+  const storage = vault()
+  storage.save.mockImplementationOnce(() => { saving.resolve(undefined); return saved.promise })
+  const release = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }))
+  vi.stubGlobal('fetch', release)
+  const bridge = fixture(undefined, storage)
+  await bridge.start()
+  await saving.promise
+  const connecting = bridge.restore()
+  const stopped = bridge.stop()
+  saved.resolve(undefined)
+  await Promise.all([connecting, stopped])
+  expect(cables).toHaveLength(0)
+  expect(release).toHaveBeenCalledExactlyOnceWith(new URL('/auth-api/v0/dsh/mobile/rooms/room-1', origin),
+    expect.objectContaining({ method: 'DELETE' }))
+})
+
 it('forgets the stored room when the Platform revokes it', async () => {
   const storage = vault(parseRoom(room()))
   const bridge = fixture(undefined, storage)

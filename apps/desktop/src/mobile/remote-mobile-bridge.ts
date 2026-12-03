@@ -15,6 +15,8 @@ export interface RemoteMobileBridgeOptions extends MobileHostOptions {
   locale?: 'en' | 'zh' | (() => 'en' | 'zh')
   /** Keeps the room credential across restarts so a phone that already paired keeps its link. */
   pairing?: PairingVault
+  /** True when the current pairing ends when the desktop quits. */
+  sessionOnly?: () => boolean
 }
 export interface RemoteMobileBridgeSnapshot {
   running: boolean
@@ -123,7 +125,7 @@ export class RemoteMobileBridge {
     const relay = this.detach()
     const preserve = options?.preserveRoom === true
     const cleanup = (async () => {
-      if (preserve) return
+      if (preserve && (!relay || !this.options.sessionOnly?.())) return
       await this.options.pairing?.clear().catch(() => undefined)
       if (relay) await this.release(relay.room)
     })()
@@ -201,9 +203,10 @@ export class RemoteMobileBridge {
     this.refreshing = true
     try {
       const relay = this.detach()
+      const epoch = this.epoch
       await this.options.pairing?.clear().catch(() => undefined)
       if (relay) await this.release(relay.room)
-      await this.create()
+      await this.create(epoch)
     } finally {
       this.refreshing = false
     }
@@ -219,36 +222,35 @@ export class RemoteMobileBridge {
   private async attach(): Promise<void> {
     if (this.relay) return
     if (this.phase === 'disconnected') this.phase = 'loading'
-    if (await this.restoreStored()) return
+    const epoch = this.epoch
+    if (await this.restoreStored(epoch)) return
     // Without a management page nobody is waiting for a code; a room created here
     // would only be an unreachable invitation.
-    if (this.server) await this.create()
+    if (this.server) await this.create(epoch)
   }
-  private async restoreStored(): Promise<boolean> {
+  private async restoreStored(epoch: number): Promise<boolean> {
     const vault = this.options.pairing
     if (!vault) return false
     const room = await vault.load().catch((error: unknown) => {
+      if (error instanceof Error && error.name === 'AbortError') throw error
       // An unreadable record degrades to a fresh pairing instead of a stuck window.
       console.error('desktop: could not read the phone pairing record', error)
       return undefined
     })
-    if (!room) return false
+    if (!room || epoch !== this.epoch) return false
     if (room.expiresAt <= Date.now()) {
       await vault.clear().catch(() => undefined)
       return false
     }
-    return this.install(room)
+    return this.install(room, epoch)
   }
-  private async create(): Promise<void> {
-    const epoch = this.epoch
+  private async create(epoch: number): Promise<void> {
+    if (epoch !== this.epoch) return
     this.phase = 'loading'
     let issued: RemoteRoom | undefined
     try {
       issued = parseRoom(await this.options.createRoom(AbortSignal.timeout(12_000)))
-      if (epoch !== this.epoch) {
-        await this.release(issued)
-        return
-      }
+      if (epoch !== this.epoch) return
       const vault = this.options.pairing
       if (vault) {
         // A failed write keeps this session's pairing; only resumption after a
@@ -257,18 +259,16 @@ export class RemoteMobileBridge {
           console.error('desktop: could not store the phone pairing', error)
         })
       }
-      const room = issued
-      issued = undefined
-      await this.install(room)
+      if (await this.install(issued, epoch)) issued = undefined
     } catch (error) {
       if (epoch !== this.epoch) return
       const reason = error instanceof Error ? error.message : ''
       this.phase = reason === 'Service unavailable' ? 'unavailable' : reason === 'Sign in required' ? 'signin' : 'failed'
+    } finally {
       if (issued) await this.release(issued)
     }
   }
-  private async install(room: RemoteRoom): Promise<boolean> {
-    const epoch = this.epoch
+  private async install(room: RemoteRoom, epoch: number): Promise<boolean> {
     const pairing = new URL('/mobile', this.issuer)
     pairing.hash = room.id + '.' + room.pairingSecret
     const qr = await QRCode.toDataURL(pairing.href, { width: 256, margin: 2 })
@@ -365,7 +365,7 @@ export class RemoteMobileBridge {
     if (req.method === 'GET' && url.pathname === '/desktop') {
       const lang = this.options.locale
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-      res.end(desktopPairingPage(typeof lang === 'function' ? lang() : (lang ?? 'en'), this.options.desktopTheme))
+      res.end(desktopPairingPage(typeof lang === 'function' ? lang() : (lang ?? 'en'), this.options.desktopTheme, this.options.sessionOnly?.()))
     } else if (req.method === 'GET' && url.pathname === '/desktop/status') {
       const room = this.relay?.room
       if (room && this.relay?.ready && !this.relay.denied && !this.relay.paired && room.pairingExpiresAt <= Date.now()) void this.refresh()

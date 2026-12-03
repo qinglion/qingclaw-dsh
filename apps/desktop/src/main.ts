@@ -579,6 +579,7 @@ async function main(): Promise<void> {
   const resolvePlatformOrigin = (): string => sealedDeployment?.platformOrigin ?? hostEnvironment.QINGCLAW_PLATFORM_ORIGIN
     ?? QINGCLAW_DESKTOP_DISTRIBUTION.services.platformOrigins.test
   const phoneAccount = createPhoneAccount({
+    mainWindow: currentMainWindow,
     platformOrigin: resolvePlatformOrigin,
     pairingPath: join(app.getPath('userData'), 'desktop', 'mobile-pairing.json'),
     designCss: () => readFileSync(join(app.getAppPath(), 'lib/welcome/design-platform.css'), 'utf8'),
@@ -597,7 +598,7 @@ async function main(): Promise<void> {
       primaryRuntime,
       resources, (next) => {
         platformView.setSession(next)
-        phoneAccount.setSession(next)
+        void phoneAccount.setSession(next)
       }, (record) => {
         operationJournal ??= new OperationJournal(join(app.getPath('userData'), 'plugin-operations'), {
           segmentBytes: 256 * 1024, recordBytes: 4096, queuedBytes: 64 * 1024,
@@ -633,7 +634,7 @@ async function main(): Promise<void> {
           }
           if (state.status === 'credential-stored' && attempt?.phase === 'succeeded' && welcomeWindow !== undefined) void enterWorkspace({ activate: false }).catch(() => undefined)
           if (previousAccountStatus === 'credential-stored' && state.status === 'signed-out') {
-            phoneAccount.setSession(null)
+            void phoneAccount.setSession(null)
             void readWelcomeState().then(async (value) => {
               if (needsWelcome(value) && !quitting) {
                 if (enteredWorkspace) {
@@ -650,7 +651,7 @@ async function main(): Promise<void> {
         }, () => {
           // The stream reconnects; a transport failure does not change account state.
         }, () => {
-          phoneAccount.setSession(null)
+          void phoneAccount.setSession(null)
           void readWelcomeState().then(async (value) => {
             if (!needsWelcome(value) || quitting) return
             pendingWelcomeNotice = 'session-expired'
