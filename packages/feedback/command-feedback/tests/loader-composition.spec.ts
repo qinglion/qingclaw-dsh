@@ -54,7 +54,7 @@ async function agent(ctx: Context): Promise<Agent> {
 }
 
 describe('/feedback real Loader composition through cordis.yml', () => {
-  it('boots cordis.yml and records feedback without model-visible output', async () => {
+  async function boot(config?: CommandFeedback.Config): Promise<Context> {
     root = await mkdtemp(join(tmpdir(), 'dsh-command-feedback-loader-'))
     vi.stubEnv('DSH_HOME', root)
     const configPath = join(root, 'cordis.yml')
@@ -65,6 +65,7 @@ describe('/feedback real Loader composition through cordis.yml', () => {
       "- name: '@deepseek-ai/dsh-session'",
       "- name: '@deepseek-ai/dsh-commands'",
       "- name: '@deepseek-ai/dsh-command-feedback'",
+      ...(config === undefined ? [] : [`  config: ${JSON.stringify(config)}`]),
       '',
     ].join('\n'))
 
@@ -89,7 +90,24 @@ describe('/feedback real Loader composition through cordis.yml', () => {
     } as unknown as NonNullable<typeof context.loader.internal>
     await context.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(configPath).href } })
     await context.loader.await()
+    return context
+  }
 
+  it('keeps the recording Remote available when the slash command is disabled', async () => {
+    const ctx = await boot({ registerCommand: false })
+    const owner = await agent(ctx)
+    expect(ctx.commands.list(owner).map(command => command.name)).not.toContain('feedback')
+    await expect(ctx.commands.execute(owner, '/feedback test', [], new AbortController().signal))
+      .resolves.toBeUndefined()
+    expect(owner.session.snapshotEvents()).toEqual([])
+
+    await expect(ctx.sessionFeedback.record({ sessionId: owner.id, text: 'direct feedback' }))
+      .resolves.toEqual({ ok: true, value: { recorded: true } })
+    expect(owner.session.snapshotEvents()).toMatchObject([{ type: 'feedback/record', data: { text: 'direct feedback' } }])
+  })
+
+  it('boots cordis.yml and records feedback without model-visible output', async () => {
+    const context = await boot()
     const owner = await agent(context)
     const signal = new AbortController().signal
 

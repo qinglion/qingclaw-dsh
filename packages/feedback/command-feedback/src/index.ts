@@ -9,6 +9,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import z from '@deepseek-ai/schemastery'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { CommandDefinitionId } from '@deepseek-ai/dsh-commands/types'
 import type { CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands'
@@ -40,6 +41,17 @@ export const FEEDBACK_CATEGORIES = [
 
 export const name = 'command-feedback'
 export const inject = ['commands']
+
+/** Session feedback options for application profiles. */
+export interface Config {
+  /** Register the human-facing /feedback command in the Host command registry. */
+  registerCommand: boolean
+}
+
+/** Register the command by default in profiles that mount this plugin. */
+export const Config: z<Partial<Config>, Config> = z.object({
+  registerCommand: z.boolean().default(true),
+})
 
 const USAGE = 'Usage: /feedback <text>'
 
@@ -111,12 +123,13 @@ export class SessionFeedbackService extends TypertRemoteService {
 }
 
 /**
- * Register the global `/feedback` command for every composed command adapter
- * and mount the `sessionFeedback` Remote.
+ * Mount the `sessionFeedback` Remote and register the optional global command.
  * @param ctx - Host context.
+ * @param config - Command registration policy for this profile.
  */
-export function apply(ctx: Context): void {
+export function apply(ctx: Context, config: Config): void {
   ctx.plugin(SessionFeedbackService)
+  if (!config.registerCommand) return
   ctx.commands.register({
     definitionId: brandString<CommandDefinitionId>('@deepseek-ai/dsh-command-feedback'),
     name: 'feedback',

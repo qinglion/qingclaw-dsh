@@ -68,7 +68,9 @@ kind: "package-reference"
   name: '@deepseek-ai/dsh-command-feedback'
 ```
 
-Web 客户端随附该命令。无头模式、ACP 自动化和 JSON-RPC 不提供斜杠命令，因此 `/feedback` 在那里不可用。
+在插件配置中设置 `registerCommand: false` 即可关闭 `/feedback` 命令，并继续通过 `sessionFeedback.record` 记录反馈。默认值为 `true`。
+
+标准 Web 客户端随附该命令。无头模式、ACP 自动化和 JSON-RPC 不提供斜杠命令，因此 `/feedback` 在那里不可用。
 
 -----
 
