@@ -43,24 +43,6 @@ export function websiteMedia(ctx: Context, tokens: ModelTokenCache, namespace: s
     return current
   }
 
-  ctx.inject(['connection'], (child) => {
-    child.effect(() => child.connection.fetch.register({
-      path: '/api/qingclaw-media/result', methods: ['GET'], requestBody: 'buffered',
-      fetch: async (req) => {
-        const id = new URL(req.url).searchParams.get('id')
-        if (!id || !/^mc_[A-Za-z0-9_-]{1,64}$/u.test(id)) return new Response(null, { status: 400 })
-        const headers = { 'cache-control': 'no-store' }
-        try {
-          const result = await request(generationsPath + '/' + id, undefined, req.signal)
-          return Response.json(result, { headers })
-        } catch (error) {
-          const status = error instanceof LlmError ? error.failure.status : undefined
-          return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: status ?? 502, headers })
-        }
-      },
-    }), 'qingclaw: media result for the signed-in device')
-  })
-
   ctx.inject(['connection', 'settings'], (child) => {
     child.effect(() => child.connection.fetch.register({
       path: '/api/qingclaw-media/models', methods: ['GET', 'POST'], requestBody: 'buffered',

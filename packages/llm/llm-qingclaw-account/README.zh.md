@@ -76,8 +76,6 @@ kind: "package-reference"
 <a id="media-tools"></a>
 ## 媒体工具
 
-在会话输入区选择「图片生成」「视频生成」或「语音合成」，输入描述后发送。也可以直接输入 `/image 描述`、`/video 描述` 或 `/speech 文本`。视频任务提交后，会话卡片会等待成片；重新打开会话后也能继续查看。
-
 在 **设置 → 媒体模型** 可分别选择图片、视频和语音模型，也可跟随官网默认模型。保存后各会话的 `image_generate`、`video_generate` 和 `audio_generate` 会使用新选择。插件通过 `/auth-api/v0/dsh/models?kind=image|video|audio` 读取各类型已上架的目录。
 
 生成请求携带设备会话凭据发往官网 `/auth-api/v0/dsh/media/generations`。官网选择上游协议、计费并返回任务结果。`video_get` 通过返回的任务 ID 查询进度，兼容旧版任务 ID。生成完成后返回文件 URL，二进制响应会保存到本地临时目录并返回文件路径。

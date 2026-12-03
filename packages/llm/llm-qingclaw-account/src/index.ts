@@ -1,8 +1,8 @@
 /** QingClaw short-token authentication, model discovery, and model gating. */
 import { createHash, randomUUID } from 'node:crypto'
+import { setTimeout as pause } from 'node:timers/promises'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type { Context } from '@deepseek-ai/cordis'
-import type { CommandResult } from '@deepseek-ai/dsh-commands'
 import { APP_IDENTITY, attributionHeaders, LlmError } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-deepseek-account'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
@@ -45,7 +45,7 @@ interface AccountConnection extends ResolvedDeepSeekOptions {
   readonly catalog: ListedCatalog
 }
 
-type FileToolExecution = Pick<ToolExecution, 'agent' | 'signal'> & { readonly callId?: string }
+type FileToolExecution = Pick<ToolExecution, 'agent' | 'signal'> & Partial<Pick<ToolExecution, 'callId'>>
 
 /** Give a replayed tool call the same website billing key, including each image in a batch. */
 function mediaRequestId(exec: FileToolExecution | undefined, index = 0): string {
@@ -334,33 +334,6 @@ export function apply(ctx: Context, config: Config): void {
       }
       return generate('video', model.id, { prompt: call.prompt, seconds, resolution, ratio: call.ratio, sound: call.sound, media }, exec)
     }
-    // Slash commands use the same model resolution, submission and device authentication as agent tools.
-    // The command result persists the website task ID so a session can resume playback after reopening.
-    ctx.inject(['commands'], (scope) => {
-      for (const [kind, command, description] of [
-        ['image', 'image', 'Generate an image · 生成图片'],
-        ['video', 'video', 'Generate a video · 生成视频'],
-        ['audio', 'speech', 'Synthesize speech · 合成语音'],
-      ] as const) {
-        scope.commands.register({
-          name: command, description, input: { hint: kind === 'audio' ? '<text / 文本>' : '<prompt / 描述>' },
-          handler: async ({ agent, commandId, rawInput, signal }): Promise<CommandResult> => {
-            const prompt = rawInput.trimStart()
-            if (!prompt) return { kind: 'error', text: 'Enter a prompt / 请输入生成内容。' }
-            const exec = { agent, signal, callId: 'command:' + commandId }
-            try {
-              if (kind === 'video') return { kind: 'success', text: await generateVideo({ prompt }, exec) }
-              const model = await website.model(kind, signal)
-              const body = kind === 'image' ? { prompt, n: 1 } : { input: prompt }
-              return { kind: 'success', text: await generate(kind, model.id, body, exec) }
-            } catch (error) {
-              signal.throwIfAborted()
-              return { kind: 'error', text: error instanceof Error ? error.message : String(error) }
-            }
-          },
-        })
-      }
-    })
     const textOutput = {
       schema: { type: 'string' as const },
       render: (_args: unknown, value: string) => [{ type: 'text' as const, text: value }],
@@ -369,7 +342,7 @@ export function apply(ctx: Context, config: Config): void {
       const dispose = [
         toolRegistry.register({
           name: 'image_generate',
-          description: 'Generate an image with the selected QingClaw image model and return its file or URL.',
+          description: 'Generate an image using the selected QingClaw image model. Show it in your reply using Markdown image syntax with the returned URL or local file path. If asked to save it, save to the requested destination first.',
           parameters: {
             type: 'object', required: ['prompt'], additionalProperties: false,
             properties: {
@@ -459,7 +432,7 @@ export function apply(ctx: Context, config: Config): void {
         }),
         toolRegistry.register({
           name: 'audio_generate',
-          description: 'Generate speech with the selected QingClaw speech model and return its file or URL.',
+          description: 'Generate speech using the selected QingClaw speech model. Include a link to the returned audio URL or local file path in your response.',
           parameters: {
             type: 'object', required: ['text'], additionalProperties: false,
             properties: {
@@ -540,16 +513,24 @@ export function apply(ctx: Context, config: Config): void {
         }),
         toolRegistry.register({
           name: 'video_get',
-          description: 'Read one QingClaw video task by id.',
+          description: 'Check the existing video job by id. While queued or in progress, continue polling this same id. Once complete, include a clickable Markdown link to the returned video in your reply. If asked to save it, save it to the requested destination first. Never submit another generation just to check progress.',
           parameters: {
             type: 'object', required: ['id'], additionalProperties: false,
             properties: { id: { type: 'string', description: 'Video task id.' } },
           },
           output: textOutput,
-          timeoutMs: 30_000,
+          timeoutMs: 90_000,
           execute: async (args: { id: string }, exec?: FileToolExecution) => {
             if (args.id.startsWith('mc_')) {
-              return mediaReceipt(await website.request(generationsPath + '/' + encodeURIComponent(args.id), undefined, exec?.signal))
+              const path = generationsPath + '/' + encodeURIComponent(args.id)
+              const until = Date.now() + 45_000
+              let result = await website.request(path, undefined, exec?.signal)
+              // Multiple status reads share a single tool turn and never start another paid job.
+              while ((result.status === 'queued' || result.status === 'in_progress') && Date.now() < until) {
+                await pause(Math.min(4_000, until - Date.now()), undefined, { signal: exec?.signal })
+                result = await website.request(path, undefined, exec?.signal)
+              }
+              return mediaReceipt(result)
             }
             // Finish videos submitted by clients that returned the upstream DashScope task ID.
             const apiKey = await keys.resolve()
