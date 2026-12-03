@@ -56,11 +56,13 @@ The QingClaw account plugin registers the `qingclaw-tools` search and fetch prov
 
 #### What the model sees
 
-The model sees no extra prompt text. The standard, PTC, and Cordis presets expose `web_search` while the QingClaw retrieval provider is registered, plus `web_fetch`; the minimal preset has neither Web tool. The selected account provider sends its requests through the QingClaw inference origin, keeping authentication in the `Authorization` header, and receives the website’s model catalog.
+The standard, PTC, and Cordis presets expose `web_search` while the QingClaw retrieval provider is registered, plus `web_fetch`; the minimal preset has neither Web tool. The selected account provider sends its requests through the QingClaw inference origin, keeping authentication in the `Authorization` header, and receives the website’s model catalog.
+
+When an assistant finishes its answer with items still open on the current checklist and can use `todo_write`, QingClaw sends the model that checklist once for review. The instruction asks the model to update the entire list from the work it actually completed and keep unfinished items open. When the review runs on its own, the agent can write the checklist and finish after the tool call without a second answer.
 
 #### Token effect
 
-The layer adds no prompt text. Each model's catalog entry carries the gateway card's `max_output_tokens` and `context_window`, and the route's own cap stays at the plugin default, so one request's output is bounded by whichever of the two is smaller. Inference usage still depends on the selected model and request.
+A checklist review adds one instruction containing the current list to the conversation and needs a model request. Each model's catalog entry carries the gateway card's `max_output_tokens` and `context_window`, and the route's own cap stays at the plugin default, so one request's output is bounded by whichever of the two is smaller. Inference usage still depends on the selected model and request.
 
 #### KV Cache effect
 

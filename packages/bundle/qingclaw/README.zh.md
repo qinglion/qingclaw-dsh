@@ -56,11 +56,13 @@ patch 定位已有的账号、模型、网页、通知、官方品牌与 Agent p
 
 #### 模型看到什么
 
-模型不会看到额外的提示词。standard、PTC 与 Cordis preset 在青狮检索提供方已注册时会公开 `web_search`，并保留 `web_fetch`；minimal preset 则不含这两个网页工具。选中的账号 provider 会通过青狮推理源发送请求，把鉴权保留在 `Authorization` 请求头中，并读取官网配置的模型目录。
+standard、PTC 与 Cordis preset 在青狮检索提供方已注册时会公开 `web_search`，并保留 `web_fetch`；minimal preset 则不含这两个网页工具。选中的账号 provider 会通过青狮推理源发送请求，把鉴权保留在 `Authorization` 请求头中，并读取官网配置的模型目录。
+
+模型答复结束时，如果本轮任务清单仍有未完成项，且模型可以调用 `todo_write`，青狮会把当前清单发给模型复核一次。复核指令要求模型按实际完成的工作更新整张清单，保留尚未完成的事项。仅复核清单时，模型写入清单即可结束轮次，无需再次答复。
 
 #### Token 影响
 
-本层不会增加提示词文本。每个模型的目录条目带有网关卡片的 `max_output_tokens` 与 `context_window`，路由自身沿用插件默认上限，因此单次请求的输出由两者中较小者决定。实际推理用量仍由所选模型与请求决定。
+清单复核会向对话追加一条含当前清单的指令，并需要一次模型请求。每个模型的目录条目带有网关卡片的 `max_output_tokens` 与 `context_window`，路由自身沿用插件默认上限，因此单次请求的输出由两者中较小者决定。实际推理用量仍由所选模型与请求决定。
 
 #### KV Cache 影响
 
