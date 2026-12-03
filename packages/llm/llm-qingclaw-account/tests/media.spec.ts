@@ -3,6 +3,8 @@ import { Buffer } from 'node:buffer'
 import { readFile, rm } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
+import type { CommandDefinition, CommandInvocation } from '@deepseek-ai/dsh-commands'
+import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import type { AccountRequestCredential, DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { LlmRuntime } from '@deepseek-ai/dsh-llm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -35,6 +37,8 @@ interface FakeFileSystem {
 
 async function mount(options: { fs?: FakeFileSystem; imageModel?: string } = {}) {
   const registered: RegisteredTool[] = []
+  const commands = new Map<string, CommandDefinition>()
+  const routes = new Map<string, ConnectionFetchRoute>()
   const session: PlatformSession = {
     origin: 'https://platform.test',
     token: 'long-lived-device-session',
@@ -60,6 +64,11 @@ async function mount(options: { fs?: FakeFileSystem; imageModel?: string } = {})
       return () => {}
     },
   })
+  ctx.provide('commands', { register: (command: CommandDefinition) => { commands.set(command.name, command) } })
+  ctx.provide('connection', { fetch: { register: (route: ConnectionFetchRoute) => {
+    routes.set(route.path, route)
+    return async () => { routes.delete(route.path) }
+  } } })
   if (options.fs !== undefined) ctx.provide('fs', options.fs)
   await ctx.plugin(QingClawAccount, {
     baseURL: 'https://gateway.test/v1',
@@ -67,7 +76,7 @@ async function mount(options: { fs?: FakeFileSystem; imageModel?: string } = {})
   })
   const video = registered.find(tool => tool.name === 'video_generate')
   if (video === undefined) throw new Error('video_generate was not registered')
-  return { ctx, video, registered }
+  return { ctx, video, registered, commands, routes }
 }
 
 const payload = (result: Record<string, unknown>) => Response.json({ code: 0, data: { biz_code: 0, biz_data: result } })
@@ -92,6 +101,59 @@ function mediaWebsite(generate: (request: Request) => Promise<Response> | Respon
     return generate(request)
   })
 }
+
+describe('explicit composer generation', () => {
+  const invocation = (text: string) => ({
+    rawInput: text, commandId: 'cmd-123', signal: new AbortController().signal, agent: { session: { id: 'session-123' } },
+  }) as unknown as CommandInvocation
+
+  it('sends each selected mode to the matching website model without a language-model turn', async () => {
+    const calls: Record<string, unknown>[] = []
+    mediaWebsite(async (req) => {
+      const body = await req.json() as Record<string, unknown>
+      calls.push(body)
+      return payload({ model: body.model, id: 'mc_example', status: body.kind === 'video' ? 'queued' : 'completed' })
+    })
+    const { commands, registered } = await mount({ imageModel: 'image-second' })
+    const outcomes = []
+    for (const name of ['image', 'video', 'speech']) {
+      outcomes.push(await commands.get(name)!.handler(invocation(' 云朵')))
+    }
+    expect(calls).toMatchObject([
+      { kind: 'image', model: 'image-second', prompt: '云朵', n: 1 },
+      { kind: 'video', model: 'video-first', prompt: '云朵', seconds: 5, resolution: '720P' },
+      { kind: 'audio', model: 'audio-first', input: '云朵' },
+    ])
+    expect(calls[1]).not.toHaveProperty('sound')
+    expect(outcomes.every(item => item.kind === 'success')).toBe(true)
+    expect(JSON.parse(outcomes[1]!.text!)).toMatchObject({ id: 'mc_example', status: 'queued' })
+    for (const [name, property] of [['image_generate', 'prompt'], ['video_get', 'id'], ['audio_generate', 'text']]) {
+      expect(registered.find(tool => tool.name === name)?.parameters).toMatchObject({
+        type: 'object', required: [property], properties: { [property!]: { type: 'string' } },
+      })
+    }
+    const empty = await commands.get('image')!.handler(invocation('  '))
+    expect(empty.kind).toBe('error')
+    expect(calls).toHaveLength(3)
+  })
+
+  it('resumes the queued website task via the owner route without posting a new generation', async () => {
+    const upstream = mediaWebsite((req) => {
+      expect(req.method).toBe('GET')
+      expect(new URL(req.url).pathname).toBe('/auth-api/v0/dsh/media/generations/mc_example')
+      return payload({ id: 'mc_example', status: 'completed', data: [{ url: 'https://cdn.example/film.mp4' }] })
+    })
+    const { routes } = await mount()
+    const result = routes.get('/api/qingclaw-media/result')!
+    const read = (id: string) => result.fetch(new Request('http://localhost/api/qingclaw-media/result?id=' + encodeURIComponent(id)))
+    expect((await read('../external')).status).toBe(400)
+    expect(upstream).not.toHaveBeenCalled()
+    const response = await read('mc_example')
+    expect(await response.json()).toMatchObject({ status: 'completed', data: [{ url: 'https://cdn.example/film.mp4' }] })
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(upstream).toHaveBeenCalledTimes(1)
+  })
+})
 
 describe('video generation arguments', () => {
   it('defaults the clip to five seconds at 480P with no media', () => {

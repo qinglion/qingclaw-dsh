@@ -81,6 +81,8 @@ it('registers the account page over the shipped one, the credit surfaces, and th
     expect(c.ctx.slots.entries('conversation.input.dock').some(entry => entry.options.id === 'qingclaw-account-quota')).toBe(true)
     expect(c.ctx.slots.entries('conversation.input.dock').some(entry => entry.options.id === 'qingclaw-account-plan-expiry')).toBe(true)
     expect(c.ctx.slots.entries('conversation.hero.options').some(entry => entry.options.id === 'qingclaw-account-plan')).toBe(true)
+    expect(c.ctx.slots.entries('conversation.input.left').some(entry => entry.options.id === 'qingclaw-media-mode')).toBe(true)
+    expect(c.ctx.slots.entries('conversation.chat.commandview').map(entry => entry.options.key)).toEqual(expect.arrayContaining(['image', 'video', 'speech']))
   })
   expect(c.ctx.slots.entries('sidebar.footer.action').some(entry => entry.options.id === 'qingclaw-account-quota')).toBe(true)
   // The usage shortcut sits immediately after feedback in the footer row.

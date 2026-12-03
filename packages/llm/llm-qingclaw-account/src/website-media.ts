@@ -43,6 +43,24 @@ export function websiteMedia(ctx: Context, tokens: ModelTokenCache, namespace: s
     return current
   }
 
+  ctx.inject(['connection'], (child) => {
+    child.effect(() => child.connection.fetch.register({
+      path: '/api/qingclaw-media/result', methods: ['GET'], requestBody: 'buffered',
+      fetch: async (req) => {
+        const id = new URL(req.url).searchParams.get('id')
+        if (!id || !/^mc_[A-Za-z0-9_-]{1,64}$/u.test(id)) return new Response(null, { status: 400 })
+        const headers = { 'cache-control': 'no-store' }
+        try {
+          const result = await request(generationsPath + '/' + id, undefined, req.signal)
+          return Response.json(result, { headers })
+        } catch (error) {
+          const status = error instanceof LlmError ? error.failure.status : undefined
+          return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: status ?? 502, headers })
+        }
+      },
+    }), 'qingclaw: media result for the signed-in device')
+  })
+
   ctx.inject(['connection', 'settings'], (child) => {
     child.effect(() => child.connection.fetch.register({
       path: '/api/qingclaw-media/models', methods: ['GET', 'POST'], requestBody: 'buffered',
@@ -70,7 +88,7 @@ export function websiteMedia(ctx: Context, tokens: ModelTokenCache, namespace: s
 
   async function request(path: string, body?: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
     const session = await ctx.deepseekAccount.getPlatformSession()
-    if (!session) throw new LlmError('请先登录青狮账号。', 'ACCOUNT_SIGN_IN_REQUIRED')
+    if (!session) throw new LlmError('请先登录青狮账号。', 'ACCOUNT_SIGN_IN_REQUIRED', { status: 401 })
     const response = await fetch(new URL(path, session.origin), {
       method: body === undefined ? 'GET' : 'POST', redirect: 'error', signal: signal ?? null,
       headers: { ...session.requestHeaders, 'x-dsh-auth-token': session.token, 'content-type': 'application/json' },
@@ -80,7 +98,7 @@ export function websiteMedia(ctx: Context, tokens: ModelTokenCache, namespace: s
       data?: { biz_code?: number; biz_msg?: string; biz_data?: Record<string, unknown> }
     } | undefined
     const data = envelope?.data
-    if (response.status === 401) throw new LlmError('请重新登录青狮账号。', 'ACCOUNT_SIGN_IN_REQUIRED')
+    if (response.status === 401) throw new LlmError('请重新登录青狮账号。', 'ACCOUNT_SIGN_IN_REQUIRED', { status: 401 })
     if (response.status === 402) {
       const message = data?.biz_data?.message
       throw new LlmError(typeof message === 'string' ? message : '额度不足，请升级专业版或购买更多额度。', 'ACCOUNT_QUOTA', { status: 402 })

@@ -78,6 +78,8 @@ Report the page counts from embedded text, local OCR, and cloud OCR, and identif
 <a id="media-tools"></a>
 ## Media tools
 
+The conversation composer also offers **Image generation**, **Video generation** and **Speech synthesis**. Choose a mode and send your prompt, or type `/image`, `/video` or `/speech` followed by your prompt. The video result card tracks the website task until the clip is available, including after you reopen the conversation.
+
 The account plugin registers `image_generate`, `audio_generate`, `video_generate` and `video_get`. In **Settings → Media models**, select a model for each tool or follow the website default. Each selection applies immediately across conversations. The website lists available models at `/auth-api/v0/dsh/models?kind=image|video|audio`.
 
 New requests use the device session at `/auth-api/v0/dsh/media/generations`. The website chooses the upstream protocol, charges and settles the request, and returns a generation receipt. Poll the returned video ID with `video_get`. Completed media carries a URL or a local temporary file path for binary responses. Older video task IDs still use their original gateway status endpoint.

@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type { Context } from '@deepseek-ai/cordis'
+import type { CommandResult } from '@deepseek-ai/dsh-commands'
 import { APP_IDENTITY, attributionHeaders, LlmError } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-deepseek-account'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
@@ -44,7 +45,7 @@ interface AccountConnection extends ResolvedDeepSeekOptions {
   readonly catalog: ListedCatalog
 }
 
-type FileToolExecution = Pick<ToolExecution, 'agent' | 'signal'> & Partial<Pick<ToolExecution, 'callId'>>
+type FileToolExecution = Pick<ToolExecution, 'agent' | 'signal'> & { readonly callId?: string }
 
 /** Give a replayed tool call the same website billing key, including each image in a batch. */
 function mediaRequestId(exec: FileToolExecution | undefined, index = 0): string {
@@ -212,7 +213,7 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   const website = websiteMedia(ctx, tokens, ctx.fiber.entry?.options.id ?? name, kind => settings()[`${kind}Model`])
-  const generate = async (kind: 'image' | 'audio', model: string, parameters: Record<string, unknown>,
+  const generate = async (kind: 'image' | 'video' | 'audio', model: string, parameters: Record<string, unknown>,
     exec?: FileToolExecution, index = 0) => mediaReceipt(await website.request(generationsPath, {
     request_id: mediaRequestId(exec, index), kind, model, ...parameters,
   }, exec?.signal))
@@ -321,6 +322,45 @@ export function apply(ctx: Context, config: Config): void {
       for (const slot of slots) media.push({ type: slot.type, url: await mediaReference(slot.value, slot.type, exec) })
       return media
     }
+    const generateVideo = async (args: unknown, exec?: FileToolExecution): Promise<string> => {
+      const call = readVideoArgs(args)
+      const media = await collectMedia(call, exec)
+      const model = await website.model('video', exec?.signal)
+      const seconds = call.seconds === SMART_DURATION ? DEFAULT_VIDEO_SECONDS : call.seconds
+      const explicitSize = typeof args === 'object' && args !== null && Reflect.get(args, 'size')
+      const resolution = explicitSize ? call.resolution : model.resolutions?.[0] ?? call.resolution
+      if (model.resolutions?.length && !model.resolutions.includes(resolution)) {
+        throw new MediaArgumentError('该模型支持的分辨率为 ' + model.resolutions.join('、'))
+      }
+      return generate('video', model.id, { prompt: call.prompt, seconds, resolution, ratio: call.ratio, sound: call.sound, media }, exec)
+    }
+    // Slash commands use the same model resolution, submission and device authentication as agent tools.
+    // The command result persists the website task ID so a session can resume playback after reopening.
+    ctx.inject(['commands'], (scope) => {
+      for (const [kind, command, description] of [
+        ['image', 'image', 'Generate an image · 生成图片'],
+        ['video', 'video', 'Generate a video · 生成视频'],
+        ['audio', 'speech', 'Synthesize speech · 合成语音'],
+      ] as const) {
+        scope.commands.register({
+          name: command, description, input: { hint: kind === 'audio' ? '<text / 文本>' : '<prompt / 描述>' },
+          handler: async ({ agent, commandId, rawInput, signal }): Promise<CommandResult> => {
+            const prompt = rawInput.trimStart()
+            if (!prompt) return { kind: 'error', text: 'Enter a prompt / 请输入生成内容。' }
+            const exec = { agent, signal, callId: 'command:' + commandId }
+            try {
+              if (kind === 'video') return { kind: 'success', text: await generateVideo({ prompt }, exec) }
+              const model = await website.model(kind, signal)
+              const body = kind === 'image' ? { prompt, n: 1 } : { input: prompt }
+              return { kind: 'success', text: await generate(kind, model.id, body, exec) }
+            } catch (error) {
+              signal.throwIfAborted()
+              return { kind: 'error', text: error instanceof Error ? error.message : String(error) }
+            }
+          },
+        })
+      }
+    })
     const textOutput = {
       schema: { type: 'string' as const },
       render: (_args: unknown, value: string) => [{ type: 'text' as const, text: value }],
@@ -331,9 +371,12 @@ export function apply(ctx: Context, config: Config): void {
           name: 'image_generate',
           description: 'Generate an image with the selected QingClaw image model and return its file or URL.',
           parameters: {
-            prompt: { type: 'string', required: true, description: 'Complete visual description.' },
-            size: { type: 'string', description: 'Image size, for example 1024x1024.' },
-            n: { type: 'integer', description: 'Number of images, 1-4.' },
+            type: 'object', required: ['prompt'], additionalProperties: false,
+            properties: {
+              prompt: { type: 'string', description: 'Complete visual description.' },
+              size: { type: 'string', description: 'Image dimensions supported by the selected model; omit to use its default.' },
+              n: { type: 'integer', description: 'Number of images, 1-4.' },
+            },
           },
           output: textOutput,
           timeoutMs: 180_000,
@@ -381,7 +424,7 @@ export function apply(ctx: Context, config: Config): void {
               },
               sound: {
                 type: 'boolean',
-                description: 'Whether the clip carries an audio track. Defaults to true.',
+                description: 'Omit unless an audio track setting was requested and the selected model supports it.',
               },
               firstFrame: {
                 type: 'string',
@@ -412,28 +455,17 @@ export function apply(ctx: Context, config: Config): void {
           },
           output: textOutput,
           timeoutMs: 60_000,
-          execute: async (args: unknown, exec?: FileToolExecution) => {
-            const call = readVideoArgs(args)
-            const media = await collectMedia(call, exec)
-            const model = await website.model('video', exec?.signal)
-            const seconds = call.seconds === SMART_DURATION ? DEFAULT_VIDEO_SECONDS : call.seconds
-            const explicitSize = typeof args === 'object' && args !== null && Reflect.get(args, 'size')
-            const resolution = explicitSize ? call.resolution : model.resolutions?.[0] ?? call.resolution
-            if (model.resolutions?.length && !model.resolutions.includes(resolution)) {
-              throw new MediaArgumentError('该模型支持的分辨率为 ' + model.resolutions.join('、'))
-            }
-            return mediaReceipt(await website.request(generationsPath, {
-              request_id: mediaRequestId(exec), kind: 'video', model: model.id, prompt: call.prompt,
-              seconds, resolution, ratio: call.ratio, sound: call.sound, media,
-            }, exec?.signal))
-          },
+          execute: generateVideo,
         }),
         toolRegistry.register({
           name: 'audio_generate',
           description: 'Generate speech with the selected QingClaw speech model and return its file or URL.',
           parameters: {
-            text: { type: 'string', required: true, description: 'Text to synthesize.' },
-            voice: { type: 'string', description: 'Optional voice supported by the selected model.' },
+            type: 'object', required: ['text'], additionalProperties: false,
+            properties: {
+              text: { type: 'string', description: 'Text to synthesize.' },
+              voice: { type: 'string', description: 'Optional voice supported by the selected model.' },
+            },
           },
           output: textOutput,
           timeoutMs: 120_000,
@@ -509,7 +541,10 @@ export function apply(ctx: Context, config: Config): void {
         toolRegistry.register({
           name: 'video_get',
           description: 'Read one QingClaw video task by id.',
-          parameters: { id: { type: 'string', required: true, description: 'Video task id.' } },
+          parameters: {
+            type: 'object', required: ['id'], additionalProperties: false,
+            properties: { id: { type: 'string', description: 'Video task id.' } },
+          },
           output: textOutput,
           timeoutMs: 30_000,
           execute: async (args: { id: string }, exec?: FileToolExecution) => {

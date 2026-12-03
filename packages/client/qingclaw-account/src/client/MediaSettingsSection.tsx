@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { mediaApi } from './media-api.ts'
 import css from './AccountSettingsSection.module.css'
 
 const kinds = ['image', 'video', 'audio'] as const
@@ -13,11 +14,7 @@ interface Catalog {
 }
 
 async function catalogRequest(kind: Kind, signal?: AbortSignal, id?: string): Promise<Catalog> {
-  const url = new URL('api/qingclaw-media/models', document.baseURI)
-  url.searchParams.set('kind', kind)
-  const shell = globalThis as typeof globalThis & { __DSH_TRANSPORT__?: { fetch?: typeof fetch } }
-  const send = shell.__DSH_TRANSPORT__?.fetch ?? globalThis.fetch
-  const response = await send(url, {
+  const response = await mediaApi('models', { kind }, {
     method: id === undefined ? 'GET' : 'POST', signal: signal ?? null,
     ...(id === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) }),
   })
