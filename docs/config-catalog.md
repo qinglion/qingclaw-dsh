@@ -5631,6 +5631,28 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-workspace-changes -->
 
+<!-- BEGIN GENERATED config-catalog:@qinglion/dsh-llm-openclacky -->
+<a id="qingliondsh-llm-openclacky"></a>
+
+## `@qinglion/dsh-llm-openclacky`
+
+- `inject`: `llm`
+- `refs`: `Volatile` (`@deepseek-ai/cordis`)
+- `source`: [`packages/llm/llm-openclacky/src/index.ts:55`](../packages/llm/llm-openclacky/src/index.ts)
+
+```ts config-catalog
+/** Deployment configuration for this provider route. */
+export interface Config {
+  /** Credential reference resolved per request; shared by every model in the catalog. */
+  apiKeyEnv: Volatile<string>
+  /** Gateway origin. */
+  baseURL: Volatile<string>
+  /** Total budget for one Converse request, in milliseconds. */
+  timeoutMs: Volatile<number>
+}
+```
+<!-- END GENERATED config-catalog:@qinglion/dsh-llm-openclacky -->
+
 <!-- BEGIN GENERATED config-catalog:@qinglion/dsh-llm-qingclaw-account -->
 <a id="qingliondsh-llm-qingclaw-account"></a>
 

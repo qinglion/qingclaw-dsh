@@ -61,7 +61,7 @@ describe('QingClaw distribution bundle', () => {
     // unmirrored addition fails here instead of shipping unnoticed.
     const added = composed.filter(row => !web.some(upstream => upstream.id === row.id)).map(row => row.id)
     expect(added.sort()).toEqual([
-      'llm-qingclaw-account', 'plugin-market', 'qingclaw-creator', 'qingclaw-distribution', 'qingclaw-entitlement',
+      'llm-openclacky', 'llm-qingclaw-account', 'plugin-market', 'qingclaw-creator', 'qingclaw-distribution', 'qingclaw-entitlement',
       'qingclaw-workbench',
       'ui-brand-qingclaw', 'ui-plugin-market', 'ui-qingclaw-account', 'ui-qingclaw-admin', 'ui-qingclaw-feedback',
       'ui-qingclaw-platform', 'ui-qingclaw-plugin-hub',
