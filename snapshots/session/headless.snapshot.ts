@@ -357,17 +357,17 @@ function taskFromSession(log: string): string | undefined {
 }
 
 function finalTextFromSession(log: string): string {
-  const messages = records(log).flatMap((record) => {
-    if (record.type !== 'assistant/message') return []
+  for (const record of records(log).reverse()) {
+    if (record.type !== 'assistant/message') continue
     const data = record.data as JsonObject | undefined
     const message = data?.message as JsonObject | undefined
-    return message === undefined ? [] : [message]
-  })
-  const content = messages.at(-1)?.content
-  if (!Array.isArray(content)) return ''
-  return (content as JsonObject[])
-    .flatMap(block => block.type === 'text' && typeof block.text === 'string' ? [block.text] : [])
-    .join('')
+    if (!Array.isArray(message?.content)) continue
+    const text = (message.content as JsonObject[])
+      .flatMap(block => block.type === 'text' && typeof block.text === 'string' ? [block.text] : [])
+      .join('')
+    if (text !== '') return text
+  }
+  return ''
 }
 
 function turnReasonFromSession(log: string): JsonObject | undefined {

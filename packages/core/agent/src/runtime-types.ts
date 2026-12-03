@@ -143,6 +143,8 @@ export type PreStepDecision =
     messages: UserMessage[]
     /** Start a distinct model-message series before this step's admitted messages. */
     startsRequestSeries?: true
+    /** End the turn after this step settles its tools unless new input is waiting. */
+    concludeAfterTools?: true
   }
 
 /** Action returned by a listener that owns model-request recovery. */
