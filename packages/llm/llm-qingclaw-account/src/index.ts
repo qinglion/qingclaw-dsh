@@ -82,6 +82,8 @@ async function requestQingclawListing(
     if (typeof item !== 'object' || item === null) { skipped += 1; continue }
     const id: unknown = Reflect.get(item, 'id')
     if (typeof id !== 'string' || id.length === 0) { skipped += 1; continue }
+    const rawName: unknown = Reflect.get(item, 'name')
+    const name = typeof rawName === 'string' ? rawName.trim() : ''
     const isDefault = Reflect.get(item, 'default') === true
     const rawModalities: unknown = Reflect.get(item, 'input_modalities')
     const inputModalities = Array.isArray(rawModalities)
@@ -97,6 +99,7 @@ async function requestQingclawListing(
     const contextWindow = listedCapacity(Reflect.get(item, 'context_window'))
     entries.push({
       id,
+      ...(name ? { name } : {}),
       ...(isDefault ? { default: true } : {}),
       ...(rate === undefined ? {} : { rate }),
       requirement: { kind: 'none' },
@@ -146,10 +149,7 @@ export function apply(ctx: Context, config: Config): void {
     }, 'llm-qingclaw-account: web retrieval')
   }
 
-  // The website catalog is the only model source: it decides which models exist,
-  // their order, and which one is the default, so adding or retiring a model
-  // needs no client release. A model is displayed under its catalog id; the
-  // provider keeps no display names of its own.
+  // The website owns the available model IDs, their display names, order and default.
   const supportedFor = (view: ListingView) => resolveAdapterOptions({
     models: (view.listing?.entries ?? []).map(entry => ({ id: entry.id })),
   }).models

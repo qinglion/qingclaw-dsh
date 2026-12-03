@@ -43,7 +43,7 @@ function keyGrant(sequence: number): Response {
 
 /** Website listing shared by the default-follow tests: one plain model and the marked default. */
 const DEFAULT_FOLLOW_LISTING = [
-  { id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', input_modalities: ['text'], rate: 1 },
+  { id: 'deepseek-v4.1-flash', name: '  青狮快答  ', input_modalities: ['text'], rate: 1 },
   { id: 'new-upstream-model', name: 'New Upstream Model', default: true, rate: 0.4 },
 ]
 
@@ -189,7 +189,7 @@ describe('QingClaw account provider', () => {
         case '/auth-api/v0/dsh/model_token': return grant(jwt(1))
         case '/auth-api/v0/dsh/model_key': return keyGrant(1)
         case '/auth-api/v0/dsh/models':
-          return Response.json({ data: [{ id: model, input_modalities: ['text', 'image'] }] })
+          return Response.json({ data: [{ id: model, name: '视觉模型', input_modalities: ['text', 'image'] }] })
         case '/test/v1/chat/completions':
           messagesRequests.push(request)
           return completionStream(undefined, 'stop', model)
@@ -208,7 +208,9 @@ describe('QingClaw account provider', () => {
     ]
     await expect(finishOf(ctx, { model, messages })).resolves.toMatchObject({ kind: 'stop' })
     expect(messagesRequests).toHaveLength(1)
-    const { messages: sent } = await messagesRequests[0]!.json() as ChatCompletionRequest
+    const requestBody = await messagesRequests[0]!.json() as ChatCompletionRequest
+    expect(requestBody).toMatchObject({ model })
+    const sent = requestBody.messages
     expect(sent).toMatchObject([{ role: 'user' }, { role: 'assistant', content: 'I see it.' }, { role: 'user' }])
     const original = sent[0]!.content
     const imagePart = Array.isArray(original) && original.find(part => part.type === 'image_url')
@@ -216,7 +218,7 @@ describe('QingClaw account provider', () => {
     expect(JSON.stringify(sent[2]!.content)).toContain(followUp.text)
   })
 
-  it('offers exactly the website catalog and names each model by its catalog id', async () => {
+  it('displays website aliases while keeping catalog IDs for selection', async () => {
     const { ctx } = await mount(listingFetch())
     const saveSelection = vi.fn(async (_selection: { provider: string; model: string }) => {})
     ctx.provide('agentDefaultModel', {
@@ -228,7 +230,7 @@ describe('QingClaw account provider', () => {
     const models = await ctx.llm.listModels('deepseek-account')
     expect(saveSelection).toHaveBeenCalledWith({ provider: 'deepseek-account', model: 'new-upstream-model' })
     expect(models.map(model => model.id)).toEqual(['deepseek-v4.1-flash', 'new-upstream-model'])
-    expect(models.map(model => model.name)).toEqual(['deepseek-v4.1-flash', 'new-upstream-model'])
+    expect(models.map(model => model.name)).toEqual(['青狮快答', 'New Upstream Model'])
     expect(models[0]?.inputModalities).toEqual(['text'])
     expect(models.map(model => model.rate)).toEqual([1, 0.4])
   })
@@ -241,7 +243,9 @@ describe('QingClaw account provider', () => {
       if (path === '/auth-api/v0/dsh/model_token') return grant(jwt(1))
       if (path === '/auth-api/v0/dsh/models') {
         listed += 1
-        return Response.json({ data: listed === 1 ? [] : [{ id: 'synced-model' }] })
+        return Response.json({ data: listed === 1 ? [] : [
+          { id: 'synced-model' }, { id: 'blank-alias', name: '  ' }, { id: 'invalid-alias', name: false },
+        ] })
       }
       throw new Error(`unexpected request ${request.method} ${request.url}`)
     })
@@ -253,7 +257,9 @@ describe('QingClaw account provider', () => {
 
     await ctx.llm.refreshModels('deepseek-account')
     await expect(ctx.llm.listModels('deepseek-account')).resolves.toEqual([
-      expect.objectContaining({ id: 'synced-model' }),
+      expect.objectContaining({ id: 'synced-model', name: 'synced-model' }),
+      expect.objectContaining({ id: 'blank-alias', name: 'blank-alias' }),
+      expect.objectContaining({ id: 'invalid-alias', name: 'invalid-alias' }),
     ])
     expect(listed).toBe(2)
   })
