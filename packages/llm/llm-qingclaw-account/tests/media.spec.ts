@@ -1,5 +1,7 @@
 /** Video tool arguments, media slots, and the request body the gateway receives. */
 import { Buffer } from 'node:buffer'
+import { readFile, rm } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import type { AccountRequestCredential, DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { LlmRuntime } from '@deepseek-ai/dsh-llm'
@@ -31,7 +33,7 @@ interface FakeFileSystem {
   readBytes(target: object, signal: AbortSignal | undefined, maxBytes: number): Promise<Uint8Array>
 }
 
-async function mount(options: { fs?: FakeFileSystem } = {}) {
+async function mount(options: { fs?: FakeFileSystem; imageModel?: string } = {}) {
   const registered: RegisteredTool[] = []
   const session: PlatformSession = {
     origin: 'https://platform.test',
@@ -59,32 +61,33 @@ async function mount(options: { fs?: FakeFileSystem } = {}) {
     },
   })
   if (options.fs !== undefined) ctx.provide('fs', options.fs)
-  await ctx.plugin(QingClawAccount, { baseURL: 'https://gateway.test/v1' })
+  await ctx.plugin(QingClawAccount, { baseURL: 'https://gateway.test/v1', imageModel: options.imageModel })
   const video = registered.find(tool => tool.name === 'video_generate')
   if (video === undefined) throw new Error('video_generate was not registered')
   return { ctx, video, registered }
 }
 
-/** Answer the key exchange so media requests can authenticate. */
-function keyExchange(): Response {
-  return Response.json({ code: 0, data: { biz_code: 0, biz_data: { api_key: 'gateway-key-1' } } })
-}
-
-/** Answer the website's media authorization and settlement calls. */
-function platformResponse(path: string): Response | undefined {
-  if (path === '/auth-api/v0/dsh/media/authorize') {
-    return Response.json({
-      code: 0,
-      data: { biz_code: 0, biz_data: { charge_id: 'mc_test', ticket: 'media-ticket', remaining: 1_000 } },
-    })
-  }
-  if (path.endsWith('/media/settle') || path.endsWith('/media/refund')) {
-    return Response.json({
-      code: 0,
-      data: { biz_code: 0, biz_data: { charge_id: 'mc_test', status: 'charged', remaining: 1_000 } },
-    })
-  }
-  return undefined
+const payload = (result: Record<string, unknown>) => Response.json({ code: 0, data: { biz_code: 0, biz_data: result } })
+function mediaWebsite(generate: (request: Request) => Promise<Response> | Response) {
+  const exp = Math.floor(Date.now() / 1000) + 900
+  const token = 'header.' + Buffer.from(JSON.stringify({ exp })).toString('base64url') + '.sig'
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const request = new Request(input, init)
+    const url = new URL(request.url)
+    expect(url.origin).toBe('https://platform.test')
+    if (url.pathname.endsWith('/model_token')) return payload({ token, token_type: 'Bearer', expires_in: 900, expires_at: exp })
+    if (url.pathname.endsWith('/models')) {
+      expect(request.headers.get('x-dsh-auth-token')).toBe('Bearer ' + token)
+      const kind = url.searchParams.get('kind')
+      return Response.json({ data: [
+        { id: kind + '-first', kind, default: true, resolutions: ['720P','1080P'] },
+        { id: kind + '-second', kind },
+      ] })
+    }
+    expect(url.pathname).toContain('/auth-api/v0/dsh/media/generations')
+    expect(request.headers.get('x-dsh-auth-token')).toBe('long-lived-device-session')
+    return generate(request)
+  })
 }
 
 describe('video generation arguments', () => {
@@ -115,12 +118,14 @@ describe('video generation arguments', () => {
     ['1920x1080', '1080P'],
     ['720p', '720P'],
     ['640x480', '480P'],
+    ['4k', '4K'],
+    ['2048x1440', '1440P'],
   ])('maps %s onto the %s tier', (size, expected) => {
     expect(resolutionOf(size)).toBe(expected)
   })
 
   it('rejects a size that names no tier', () => {
-    expect(() => resolutionOf('wide')).toThrow('480, 720, or 1080')
+    expect(() => resolutionOf('wide')).toThrow('size must be a resolution tier')
   })
 
   it.each(VIDEO_RATIOS)('accepts the ratio %s', (ratio) => {
@@ -237,30 +242,49 @@ describe('media references', () => {
 })
 
 describe('video_generate tool', () => {
-  it('sends the exact gateway body for a text-only clip', async () => {
+  it('sends the selected generation to the website and polls its returned id', async () => {
     const bodies: Record<string, unknown>[] = []
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-      const request = new Request(input, init)
-      const path = new URL(request.url).pathname
-      if (path === '/auth-api/v0/dsh/model_key') return keyExchange()
-      const platform = platformResponse(path)
-      if (platform !== undefined) return platform
-      if (path === '/video/api/v1/services/aigc/video-generation/video-synthesis') {
-        expect(request.headers.get('x-dashscope-async')).toBe('enable')
-        expect(request.headers.get('x-qingclaw-media-ticket')).toBe('Bearer media-ticket')
-        bodies.push(await request.json() as Record<string, unknown>)
-        return Response.json({ output: { task_id: 'task-1', task_status: 'PENDING' } })
+    mediaWebsite(async (request) => {
+      if (request.method === 'GET') {
+        expect(new URL(request.url).pathname).toMatch(/mc_video$/u)
+        return payload({ id: 'mc_video', status: 'completed', data: [{ url: 'https://cdn.test/video.mp4' }] })
       }
-      throw new Error('unexpected request ' + request.url)
+      bodies.push(await request.json())
+      return payload({ id: 'mc_video', status: 'queued' })
     })
-    const { video } = await mount()
-    const answer = await video.execute({ prompt: 'a whale runs along the shore', seconds: '7', size: '1920x1080' })
-    expect(bodies).toEqual([{
-      model: 'wan3.0-video-prime',
-      input: { prompt: 'a whale runs along the shore' },
-      parameters: { resolution: '1080P', duration: 7 },
-    }])
-    expect(JSON.parse(String(answer))).toMatchObject({ output: { task_id: 'task-1' } })
+    const { video, registered } = await mount()
+    const answer = JSON.parse(String(await video.execute({ prompt: 'whale', seconds: 'auto', sound: false })))
+    expect(bodies).toEqual([{ request_id: expect.any(String), kind: 'video', model: 'video-first', prompt: 'whale',
+      seconds: 5, resolution: '720P', sound: false, media: [] }])
+    expect(answer.id).toBe('mc_video')
+    const finish = await registered.find(item => item.name === 'video_get')!.execute({ id: answer.id })
+    expect(JSON.parse(String(finish)).data[0].url).toBe('https://cdn.test/video.mp4')
+  })
+  it('sends the configured image model and refuses a delisted preference', async () => {
+    mediaWebsite(async (request) => {
+      expect(await request.json()).toMatchObject({ kind: 'image', model: 'image-second', n: 1 })
+      return payload({ id: 'mc_image', status: 'completed', data: [{ url: 'https://cdn.test/image.png' }] })
+    })
+    const first = await mount({ imageModel: 'image-second' })
+    const tool = first.registered.find(item => item.name === 'image_generate')!
+    expect(await tool.execute({ prompt:'wave',n:2 })).toContain('image.png')
+    const second = await mount({ imageModel:'retired' })
+    await expect(second.registered.find(item => item.name === 'image_generate')!.execute({ prompt:'wave' })).rejects.toThrow('已下架')
+  })
+  it('materializes binary speech and returns an actionable provider error', async () => {
+    const website = mediaWebsite(async (request) => {
+      expect(await request.json()).toMatchObject({ kind: 'audio', model: 'audio-first', input: 'hello' })
+      return payload({ id:'mc_audio', status:'completed', data:[{ content_type:'audio/mpeg',audio_base64:'bXAz' }] })
+    })
+    const { registered } = await mount()
+    const tool = registered.find(item => item.name === 'audio_generate')!
+    const result = JSON.parse(String(await tool.execute({ text:'hello' })))
+    expect(await readFile(result.data[0].path,'utf8')).toBe('mp3')
+    expect(result.data[0].audio_base64).toBeUndefined()
+    await rm(dirname(result.data[0].path), { recursive:true })
+    website.mockRestore()
+    mediaWebsite(() => payload({ id:'mc_failed', status:'failed',error:'音色不可用' }))
+    await expect(tool.execute({ text:'hello' })).rejects.toThrow('音色不可用')
   })
 
   it('reads a local first frame and sends it as a first_frame data URL', async () => {
@@ -277,19 +301,14 @@ describe('video_generate tool', () => {
       },
     }
     const bodies: Record<string, unknown>[] = []
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-      const request = new Request(input, init)
-      const path = new URL(request.url).pathname
-      if (path === '/auth-api/v0/dsh/model_key') return keyExchange()
-      const platform = platformResponse(path)
-      if (platform !== undefined) return platform
-      bodies.push(await request.json() as Record<string, unknown>)
-      return Response.json({ output: { task_id: 'task-2', task_status: 'PENDING' } })
+    mediaWebsite(async (request) => {
+      bodies.push(await request.json())
+      return payload({ id:'mc_test',status:'queued' })
     })
     const { video } = await mount({ fs })
     await video.execute({ prompt: 'the character runs', firstFrame: '/tmp/character.jpg' })
     expect(reads).toEqual([MAX_IMAGE_BYTES])
-    const input = bodies[0]?.input as Record<string, unknown>
+    const input = bodies[0]!
     expect(input.media).toEqual([{
       type: 'first_frame',
       url: 'data:image/jpeg;base64,' + Buffer.from(bytes).toString('base64'),
@@ -297,32 +316,16 @@ describe('video_generate tool', () => {
   })
 
   it("surfaces the website's insufficient-credit message without calling the gateway", async () => {
-    const requests: string[] = []
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-      const request = new Request(input, init)
-      const path = new URL(request.url).pathname
-      requests.push(path)
-      if (path === '/auth-api/v0/dsh/model_key') return keyExchange()
-      if (path === '/auth-api/v0/dsh/media/authorize') {
-        return Response.json({
-          code: 0,
-          data: {
-            biz_code: 1,
-            biz_msg: 'insufficient_credits',
-            biz_data: { required: 2_250, available: 1_000, message: '额度不足，无法生成。请升级专业版或购买更多额度。' },
-          },
-        }, { status: 402 })
-      }
-      throw new Error('unexpected request ' + request.url)
-    })
+    mediaWebsite(() => Response.json({ code: 1, data: {
+      biz_code: 1, biz_msg: 'insufficient_credits', biz_data: { message: '额度不足，无法生成。请购买更多额度。' },
+    } }, { status: 402 }))
     const { video } = await mount()
     await expect(video.execute({ prompt: 'a whale', seconds: 5 }))
       .rejects.toThrow('额度不足，无法生成')
-    expect(requests).not.toContain('/video/api/v1/services/aigc/video-generation/video-synthesis')
   })
 
   it('refuses a local reference video, which the gateway fetches by URL only', async () => {
-    const request = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => keyExchange())
+    const request = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => { throw new Error('unexpected request') })
     const { video } = await mount()
     await expect(video.execute({ prompt: 'restyle the shot', videos: ['/tmp/shot.mp4'] }))
       .rejects.toThrow('only images are read from local files')
@@ -330,7 +333,7 @@ describe('video_generate tool', () => {
   })
 
   it('rejects a local image without a supported extension before any request', async () => {
-    const request = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => keyExchange())
+    const request = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => { throw new Error('unexpected request') })
     const { video } = await mount()
     await expect(video.execute({ prompt: 'the character runs', firstFrame: '/tmp/character.tiff' }))
       .rejects.toThrow('local .jpg/.png/.webp/.bmp file')

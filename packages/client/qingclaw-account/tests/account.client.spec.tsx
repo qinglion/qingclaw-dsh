@@ -10,6 +10,7 @@ import { AccountOnboardingPrompt } from '../src/client/AccountOnboardingPrompt.t
 import { AccountUsageAction } from '../src/client/AccountUsageAction.tsx'
 import { AccountQuotaBanner } from '../src/client/AccountQuotaBanner.tsx'
 import { AccountSettingsSection, planTier } from '../src/client/AccountSettingsSection.tsx'
+import { MediaSettingsSection } from '../src/client/MediaSettingsSection.tsx'
 import { PlanChip } from '../src/client/PlanChip.tsx'
 import { PlanExpiryBanner } from '../src/client/PlanExpiryBanner.tsx'
 import * as platformPlugin from '@qinglion/dsh-client-ui-qingclaw-platform/client'
@@ -86,6 +87,7 @@ it('registers the account page over the shipped one, the credit surfaces, and th
   const usage = c.ctx.slots.entries('sidebar.footer.action').find(entry => entry.options.id === 'qingclaw-account-usage')
   expect(usage?.options.order).toBe(41)
   const section = c.ctx.slots.entries('settings.section').filter(entry => entry.options.id === 'account')
+  expect(c.ctx.slots.entries('settings.section').some(entry => entry.options.id === 'qingclaw-media')).toBe(true)
   expect(section.some(entry => entry.options.priority === -10)).toBe(true)
   expect(c.ctx.slots.entries('settings.onboarding').some(entry => entry.options.id === 'qingclaw-account-sign-in')).toBe(true)
 }, 120_000)
@@ -258,4 +260,26 @@ it('keeps the credit bar to the empty and nearly-empty balances', () => {
     profile: planProfile({ quotaRemaining: 4000 }),
   })} />)
   expect(healthy.container.textContent).toBe('')
+})
+
+it('saves a media choice independently and reads it back when settings reopens', async () => {
+  const preferences = new Map<string, string>()
+  const send = vi.fn(async (url: URL, init: RequestInit) => {
+    expect(url.pathname).toBe('/api/qingclaw-media/models')
+    const kind = url.searchParams.get('kind')!
+    if (init.method === 'POST') preferences.set(kind, JSON.parse(String(init.body)).id)
+    return Response.json({ selected: preferences.get(kind) ?? '', models: [
+      { id: kind + '-a', default: true }, { id: kind + '-b' },
+    ] })
+  })
+  vi.stubGlobal('__DSH_TRANSPORT__', { fetch: send })
+  const first = render(<MediaSettingsSection {...props(signedIn)} />)
+  await screen.findByRole('option', { name: 'video-b' })
+  fireEvent.change(screen.getByLabelText('video'), { target: { value: 'video-b' } })
+  await waitFor(() => { expect(preferences.get('video')).toBe('video-b') })
+  first.unmount()
+  render(<MediaSettingsSection {...props(signedIn)} />)
+  await screen.findByRole('option', { name: 'video-b' })
+  expect((screen.getByLabelText('video') as HTMLSelectElement).value).toBe('video-b')
+  expect((screen.getByLabelText('image') as HTMLSelectElement).value).toBe('')
 })

@@ -114,7 +114,7 @@ describe('QingClaw distribution bundle', () => {
     const model = composed.find(row => row.id === 'llm-qingclaw-account')
     expect(model?.name).toBe('@qinglion/dsh-llm-qingclaw-account')
     const modelConfig = model?.config as Record<string, unknown> | undefined
-    expect(Object.keys(modelConfig ?? {}).sort()).toEqual(['audioModel', 'baseURL', 'catalogURL', 'imageModel', 'videoModel'])
+    expect(Object.keys(modelConfig ?? {}).sort()).toEqual(['baseURL', 'catalogURL'])
     expect(modelConfig?.baseURL).toEqual({
       __jsExpr: "(process.env.QINGCLAW_INFERENCE_ORIGIN || 'https://api.qingclaw.com').replace(/\\/+$/, '') + '/v1'",
     })

@@ -6,7 +6,7 @@ import { HarnessError } from '@deepseek-ai/dsh-llm'
 export const VIDEO_SYNTHESIS_PATH = '/video/api/v1/services/aigc/video-generation/video-synthesis'
 
 /** Resolution tier the gateway bills per delivered second. */
-export type VideoResolution = '480P' | '720P' | '1080P'
+export type VideoResolution = string
 
 /** Frame ratio of the rendered clip; `adaptive` follows the media it is given. */
 export type VideoRatio = 'adaptive' | '21:9' | '16:9' | '4:3' | '1:1' | '3:4' | '9:16'
@@ -142,11 +142,15 @@ function readSeconds(args: object): number {
  */
 export function resolutionOf(size: string | undefined): VideoResolution {
   if (size === undefined) return DEFAULT_RESOLUTION
-  const match = /(1080|720|480)/u.exec(size)
-  if (match === null) {
-    throw new MediaArgumentError('size must name a 480, 720, or 1080 pixel tier, for example 1280x720')
+  const value = size.trim().toUpperCase()
+  const tier = /^(\d{1,5})(P|K)?$/u.exec(value)
+  if (tier && Number(tier[1]) > 0) return tier[1] + (tier[2] ?? 'P')
+  const dimensions = /^(\d{1,5})[X×](\d{1,5})$/u.exec(value)
+  if (dimensions) {
+    const shortEdge = Math.min(Number(dimensions[1]), Number(dimensions[2]))
+    if (shortEdge > 0) return String(shortEdge) + 'P'
   }
-  return `${match[1]}P` as VideoResolution
+  throw new MediaArgumentError('size must be a resolution tier or pixel dimensions, for example 720P or 1280x720')
 }
 
 /**

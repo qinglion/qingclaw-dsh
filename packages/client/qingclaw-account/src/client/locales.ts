@@ -3,6 +3,10 @@
 export const en = {
   planEndsAt: 'Ends {date}',
   nav: 'QingClaw account',
+  mediaNav: 'Media models',
+  mediaHint: 'New image, video and speech requests in all conversations use these models.',
+  image: 'Image generation', video: 'Video generation', audio: 'Speech synthesis',
+  mediaDefault: 'Website default', mediaEmpty: 'No models available', mediaRemoved: 'Unavailable', mediaLoading: 'Loading…',
   signedOutTitle: 'Sign in to QingClaw',
   signedOutHint: 'Sign in with your QingClaw website account to use the built-in models and credits.',
   signIn: 'Sign in',
@@ -39,6 +43,10 @@ export type AccountKey = keyof typeof en
 export const zh: Record<AccountKey, string> = {
   planEndsAt: '到期 {date}',
   nav: '青狮账号',
+  mediaNav: '媒体模型',
+  mediaHint: '所有会话中的图片、视频和语音生成工具都会使用这里选择的模型。',
+  image: '图片生成', video: '视频生成', audio: '语音合成',
+  mediaDefault: '官网默认', mediaEmpty: '暂无上架模型', mediaRemoved: '已下架', mediaLoading: '正在读取…',
   signedOutTitle: '登录青狮账号',
   signedOutHint: '用青狮官网账号登录后即可使用内置模型与额度。',
   signIn: '登录',

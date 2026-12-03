@@ -1,5 +1,5 @@
 /** QingClaw short-token authentication, model discovery, and model gating. */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type { Context } from '@deepseek-ai/cordis'
 import { APP_IDENTITY, attributionHeaders, LlmError } from '@deepseek-ai/dsh-llm'
@@ -18,9 +18,10 @@ import { registerAccountAdapter } from './gateway-adapter.ts'
 import { Config, plainOptions, resolveOptions } from './config.ts'
 import {
   dataUrlOf, DEFAULT_VIDEO_SECONDS, imageMediaTypeOf, isHostedReference, MAX_IMAGE_BYTES, mediaKindOf,
-  MediaArgumentError, readVideoArgs, SMART_DURATION, VIDEO_SYNTHESIS_PATH, videoSynthesisRequest,
+  MediaArgumentError, readVideoArgs, SMART_DURATION,
 } from './media.ts'
 import type { MediaItem, MediaType, VideoArgs } from './media.ts'
+import { generationsPath, mediaReceipt, websiteMedia } from './website-media.ts'
 import { ModelKeyCache } from './model-key.ts'
 import { ModelTokenCache } from './model-token.ts'
 import { readDocument } from './document-routing.ts'
@@ -43,7 +44,14 @@ interface AccountConnection extends ResolvedDeepSeekOptions {
   readonly catalog: ListedCatalog
 }
 
-type FileToolExecution = Pick<ToolExecution, 'agent' | 'signal'>
+type FileToolExecution = Pick<ToolExecution, 'agent' | 'signal'> & Partial<Pick<ToolExecution, 'callId'>>
+
+/** Give a replayed tool call the same website billing key, including each image in a batch. */
+function mediaRequestId(exec: FileToolExecution | undefined, index = 0): string {
+  return exec?.agent && exec.callId
+    ? createHash('sha256').update(JSON.stringify([exec.agent.session.id, exec.callId, index])).digest('hex')
+    : randomUUID()
+}
 
 /** A whole positive token count the catalog declares; anything else declares nothing. */
 function listedCapacity(value: unknown): number | undefined {
@@ -203,110 +211,21 @@ export function apply(ctx: Context, config: Config): void {
     return { ...resolved.protocol, models: result.resolution, catalog: result }
   }
 
+  const website = websiteMedia(ctx, tokens, ctx.fiber.entry?.options.id ?? name, kind => settings()[`${kind}Model`])
+  const generate = async (kind: 'image' | 'audio', model: string, parameters: Record<string, unknown>,
+    exec?: FileToolExecution, index = 0) => mediaReceipt(await website.request(generationsPath, {
+    request_id: mediaRequestId(exec, index), kind, model, ...parameters,
+  }, exec?.signal))
+
   const toolRegistry = ctx.get('tools') as {
     register(definition: Record<string, unknown>): () => void
   } | undefined
   if (toolRegistry !== undefined) {
-    const mediaRequest = async (
-      path: string,
-      body: Record<string, unknown>,
-      headers: Record<string, string> = {},
-      signal?: AbortSignal,
-    ): Promise<string> => {
-      const apiKey = await keys.resolve()
-      if (apiKey === undefined) throw new LlmError('Sign in to QingClaw to generate media.', 'ACCOUNT_SIGN_IN_REQUIRED')
-      const origin = new URL(settings().protocol.baseURL).origin
-      const response = await fetch(`${origin}${path}`, {
-        method: 'POST',
-        headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', ...headers },
-        body: JSON.stringify(body),
-        ...(signal === undefined ? {} : { signal }),
-      })
-      const text = await response.text()
-      if (!response.ok) throw new LlmError(`QingClaw media request failed: ${response.status} ${text.slice(0, 300)}`, 'UNKNOWN')
-      return text
-    }
-    const platformRequest = async (
-      path: string,
-      body: Record<string, unknown>,
-    ): Promise<Record<string, unknown>> => {
-      const session = await ctx.deepseekAccount.getPlatformSession()
-      if (session === null) {
-        throw new LlmError('Sign in to QingClaw to generate media.', 'ACCOUNT_SIGN_IN_REQUIRED')
-      }
-      const response = await fetch(`${session.origin}${path}`, {
-        method: 'POST',
-        headers: { 'x-dsh-auth-token': session.token, 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      const text = await response.text()
-      let parsed: { data?: { biz_code?: number; biz_msg?: string; biz_data?: Record<string, unknown> } }
-      try {
-        parsed = JSON.parse(text) as typeof parsed
-      } catch {
-        throw new LlmError(`QingClaw media billing failed: ${response.status}`, 'UNKNOWN', { status: response.status })
-      }
-      const data = parsed.data
-      if (response.status === 402) {
-        // The platform may name the shortfall in `biz_data.message`; anything
-        // other than a string leaves the localized default in place.
-        const declared = data?.biz_data?.message
-        const message = typeof declared === 'string' && declared.length > 0
-          ? declared
-          : '额度不足，无法生成。请升级专业版或购买更多额度。'
-        throw new LlmError(message, 'ACCOUNT_QUOTA', { status: 402 })
-      }
-      if (response.status === 401) {
-        throw new LlmError('Sign in to QingClaw to generate media.', 'ACCOUNT_SIGN_IN_REQUIRED')
-      }
-      if (!response.ok || data?.biz_code !== 0) {
-        throw new LlmError(
-          `QingClaw media billing failed: ${response.status} ${data?.biz_msg ?? ''}`.trim(),
-          'UNKNOWN',
-          { status: response.status },
-        )
-      }
-      return data.biz_data ?? {}
-    }
-    const authorizeMedia = async (
-      kind: 'image' | 'video' | 'audio',
-      model: string,
-      units: number,
-      metadata: Record<string, unknown>,
-    ): Promise<{ charge_id: string; ticket: string; remaining?: number }> => await platformRequest(
-      '/auth-api/v0/dsh/media/authorize',
-      { request_id: randomUUID(), kind, model, units, metadata },
-    ) as { charge_id: string; ticket: string; remaining?: number }
-    const settleMedia = async (chargeId: string, providerTaskId?: string): Promise<void> => {
-      try {
-        await platformRequest('/auth-api/v0/dsh/media/settle', {
-          charge_id: chargeId,
-          ...(providerTaskId === undefined ? {} : { provider_task_id: providerTaskId }),
-        })
-      } catch (error) {
-        console.warn(LOG_TAG, `media settle failed: ${String(error)}`)
-      }
-    }
-    const refundMedia = async (chargeId: string, reason: string): Promise<void> => {
-      try {
-        await platformRequest('/auth-api/v0/dsh/media/refund', { charge_id: chargeId, reason })
-      } catch (error) {
-        console.warn(LOG_TAG, `media refund failed: ${String(error)}`)
-      }
-    }
     const refundVideoTask = async (taskId: string): Promise<void> => {
       try {
-        await platformRequest('/auth-api/v0/dsh/media/refund', { provider_task_id: taskId, reason: 'provider_failed' })
+        await website.request('/auth-api/v0/dsh/media/refund', { provider_task_id: taskId, reason: 'provider_failed' })
       } catch (error) {
         console.warn(LOG_TAG, `media refund failed: ${String(error)}`)
-      }
-    }
-    const taskIdOf = (text: string): string | undefined => {
-      try {
-        const parsed = JSON.parse(text) as { id?: string; output?: { task_id?: string } }
-        return parsed.output?.task_id ?? parsed.id
-      } catch {
-        return undefined
       }
     }
     const videoStatusOf = (text: string): string | undefined => {
@@ -368,10 +287,10 @@ export function apply(ctx: Context, config: Config): void {
      * Turn one media argument into a reference the gateway fetches or decodes.
      * @param value - hosted URL, data URL, or local path.
      * @param type - media slot the value fills.
-     * @param signal - cancels a local read.
+     * @param exec - active session and cancellation signal.
      * @returns the value to send in the request body.
      */
-    const mediaReference = async (value: string, type: MediaType, signal?: AbortSignal): Promise<string> => {
+    const mediaReference = async (value: string, type: MediaType, exec?: FileToolExecution): Promise<string> => {
       if (isHostedReference(value)) return value
       if (mediaKindOf(type) !== 'image') {
         throw new MediaArgumentError(type + ' must be an https or oss:// URL; only images are read from local files')
@@ -380,18 +299,17 @@ export function apply(ctx: Context, config: Config): void {
       if (mediaType === undefined) {
         throw new MediaArgumentError('image must be an https URL, an oss:// URL, a data URL, or a local .jpg/.png/.webp/.bmp file')
       }
-      const files = ctx.get('fs')
-      if (files === undefined) throw new MediaArgumentError('local images need the session filesystem service')
-      const target = await files.resolve(value, signal === undefined ? {} : { signal })
-      return dataUrlOf(await files.readBytes(target, signal, MAX_IMAGE_BYTES), mediaType)
+      const { files, options } = await sessionFiles(exec)
+      const target = await files.resolve(value, options)
+      return dataUrlOf(await files.readBytes(target, exec?.signal, MAX_IMAGE_BYTES), mediaType)
     }
     /**
      * Resolve every media slot of one call into the array the gateway routes on.
      * @param call - validated arguments.
-     * @param signal - cancels local reads.
+     * @param exec - active session and cancellation signal.
      * @returns media slots in prompt-reference order.
      */
-    const collectMedia = async (call: VideoArgs, signal?: AbortSignal): Promise<MediaItem[]> => {
+    const collectMedia = async (call: VideoArgs, exec?: FileToolExecution): Promise<MediaItem[]> => {
       const slots: { type: MediaType; value: string }[] = [
         ...(call.firstFrame === undefined ? [] : [{ type: 'first_frame' as const, value: call.firstFrame }]),
         ...(call.lastFrame === undefined ? [] : [{ type: 'last_frame' as const, value: call.lastFrame }]),
@@ -400,7 +318,7 @@ export function apply(ctx: Context, config: Config): void {
         ...call.referenceAudios.map(value => ({ type: 'reference_audio' as const, value })),
       ]
       const media: MediaItem[] = []
-      for (const slot of slots) media.push({ type: slot.type, url: await mediaReference(slot.value, slot.type, signal) })
+      for (const slot of slots) media.push({ type: slot.type, url: await mediaReference(slot.value, slot.type, exec) })
       return media
     }
     const textOutput = {
@@ -411,7 +329,7 @@ export function apply(ctx: Context, config: Config): void {
       const dispose = [
         toolRegistry.register({
           name: 'image_generate',
-          description: 'Generate an image with the default QingClaw image model and return the gateway result.',
+          description: 'Generate an image with the selected QingClaw image model and return its file or URL.',
           parameters: {
             prompt: { type: 'string', required: true, description: 'Complete visual description.' },
             size: { type: 'string', description: 'Image size, for example 1024x1024.' },
@@ -419,29 +337,27 @@ export function apply(ctx: Context, config: Config): void {
           },
           output: textOutput,
           timeoutMs: 180_000,
-          execute: async (args: { prompt: string; size?: string; n?: number }) => {
-            const model = settings().imageModel
-            const charge = await authorizeMedia('image', model, args.n ?? 1, {
-              ...(args.size === undefined ? {} : { size: args.size }),
-            })
-            try {
-              const result = await mediaRequest('/v1/images/generations', {
-                model,
-                prompt: args.prompt,
-                ...(args.size === undefined ? {} : { size: args.size }),
-                ...(args.n === undefined ? {} : { n: args.n }),
-              }, { 'x-qingclaw-media-ticket': `Bearer ${charge.ticket}` })
-              await settleMedia(charge.charge_id)
-              return result
-            } catch (error) {
-              await refundMedia(charge.charge_id, 'provider_error')
-              throw error
+          execute: async (args: { prompt: string; size?: string; n?: number }, exec?: FileToolExecution) => {
+            const count = args.n ?? 1
+            if (!Number.isInteger(count) || count < 1 || count > 4) throw new MediaArgumentError('n must be 1 to 4')
+            const model = await website.model('image', exec?.signal)
+            const results: Record<string, unknown>[] = []
+            for (let index = 0; index < count; index++) {
+              try {
+                const receipt = await generate('image', model.id, { prompt: args.prompt, size: args.size, n: 1 }, exec, index)
+                if (count === 1) return receipt
+                results.push(JSON.parse(receipt))
+              } catch (error) {
+                if (!results.length) throw error
+                return JSON.stringify({ status: 'partial', results, error: error instanceof Error ? error.message : String(error) })
+              }
             }
+            return JSON.stringify({ status: 'completed', results })
           },
         }),
         toolRegistry.register({
           name: 'video_generate',
-          description: 'Create a QingClaw video task with the default video model. '
+          description: 'Create a QingClaw video task with the selected video model. Poll the returned id with video_get until completed. '
             + 'Pass firstFrame to animate a picture, or images/videos/audios to compose from references.',
           parameters: {
             type: 'object',
@@ -453,11 +369,11 @@ export function apply(ctx: Context, config: Config): void {
               },
               seconds: {
                 type: 'string',
-                description: 'Whole seconds from 2 to 30, or "auto" for the model-chosen length. Defaults to 5.',
+                description: 'Whole seconds from 2 to 30, or "auto" to use the default of 5.',
               },
               size: {
                 type: 'string',
-                description: 'Output size such as 1280x720; 480, 720, and 1080 name the resolution tier. Defaults to 480P.',
+                description: 'Output size such as 1280x720; omit to use the model’s first configured resolution.',
               },
               ratio: {
                 type: 'string',
@@ -496,57 +412,34 @@ export function apply(ctx: Context, config: Config): void {
           },
           output: textOutput,
           timeoutMs: 60_000,
-          execute: async (args: unknown, exec?: { signal?: AbortSignal }) => {
+          execute: async (args: unknown, exec?: FileToolExecution) => {
             const call = readVideoArgs(args)
-            const media = await collectMedia(call, exec?.signal)
-            const model = settings().videoModel
-            const billedSeconds = call.seconds === SMART_DURATION ? DEFAULT_VIDEO_SECONDS : call.seconds
-            const charge = await authorizeMedia('video', model, billedSeconds, {
-              resolution: call.resolution,
-              seconds: billedSeconds,
-            })
-            try {
-              const result = await mediaRequest(
-                VIDEO_SYNTHESIS_PATH,
-                videoSynthesisRequest(call, media, model),
-                { 'X-DashScope-Async': 'enable', 'x-qingclaw-media-ticket': `Bearer ${charge.ticket}` },
-                exec?.signal,
-              )
-              await settleMedia(charge.charge_id, taskIdOf(result))
-              return result
-            } catch (error) {
-              await refundMedia(charge.charge_id, 'provider_error')
-              throw error
+            const media = await collectMedia(call, exec)
+            const model = await website.model('video', exec?.signal)
+            const seconds = call.seconds === SMART_DURATION ? DEFAULT_VIDEO_SECONDS : call.seconds
+            const explicitSize = typeof args === 'object' && args !== null && Reflect.get(args, 'size')
+            const resolution = explicitSize ? call.resolution : model.resolutions?.[0] ?? call.resolution
+            if (model.resolutions?.length && !model.resolutions.includes(resolution)) {
+              throw new MediaArgumentError('该模型支持的分辨率为 ' + model.resolutions.join('、'))
             }
+            return mediaReceipt(await website.request(generationsPath, {
+              request_id: mediaRequestId(exec), kind: 'video', model: model.id, prompt: call.prompt,
+              seconds, resolution, ratio: call.ratio, sound: call.sound, media,
+            }, exec?.signal))
           },
         }),
         toolRegistry.register({
           name: 'audio_generate',
-          description: 'Generate speech with the default QingClaw speech model and return the gateway result.',
+          description: 'Generate speech with the selected QingClaw speech model and return its file or URL.',
           parameters: {
             text: { type: 'string', required: true, description: 'Text to synthesize.' },
-            voice: { type: 'string', description: 'Voice name, default Cherry.' },
+            voice: { type: 'string', description: 'Optional voice supported by the selected model.' },
           },
           output: textOutput,
           timeoutMs: 120_000,
-          execute: async (args: { text: string; voice?: string }) => {
-            const model = settings().audioModel
-            const charge = await authorizeMedia('audio', model, args.text.length, { characters: args.text.length })
-            try {
-              const result = await mediaRequest(
-                '/audio/api/v1/services/aigc/multimodal-generation/generation',
-                {
-                  model,
-                  input: { text: args.text, voice: args.voice ?? 'Cherry' },
-                },
-                { 'x-qingclaw-media-ticket': `Bearer ${charge.ticket}` },
-              )
-              await settleMedia(charge.charge_id)
-              return result
-            } catch (error) {
-              await refundMedia(charge.charge_id, 'provider_error')
-              throw error
-            }
+          execute: async (args: { text: string; voice?: string }, exec?: FileToolExecution) => {
+            const model = await website.model('audio', exec?.signal)
+            return generate('audio', model.id, { input: args.text, voice: args.voice }, exec)
           },
         }),
         toolRegistry.register({
@@ -619,7 +512,11 @@ export function apply(ctx: Context, config: Config): void {
           parameters: { id: { type: 'string', required: true, description: 'Video task id.' } },
           output: textOutput,
           timeoutMs: 30_000,
-          execute: async (args: { id: string }) => {
+          execute: async (args: { id: string }, exec?: FileToolExecution) => {
+            if (args.id.startsWith('mc_')) {
+              return mediaReceipt(await website.request(generationsPath + '/' + encodeURIComponent(args.id), undefined, exec?.signal))
+            }
+            // Finish videos submitted by clients that returned the upstream DashScope task ID.
             const apiKey = await keys.resolve()
             if (apiKey === undefined) throw new LlmError('Sign in to QingClaw to read media.', 'ACCOUNT_SIGN_IN_REQUIRED')
             const origin = new URL(settings().protocol.baseURL).origin

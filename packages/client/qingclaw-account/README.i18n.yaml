@@ -3,20 +3,20 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/qingclaw-account/README.md
 /:
-  en: c31b59a5499c80ec
-  zh: f611ecd2f82316be
+  en: d7fba7e6e7ed47e1
+  zh: 31dc496406a7574b
 /qingclaw-account-credits:
   en: 4ca945a06ba2b47b
   zh: b25406b45b190b41
 /qingclaw-account-credits/summary:
-  en: f4eedefadc4502ee
-  zh: 6d320414cae1458f
+  en: 90a38303355c0fa4
+  zh: 61fa6eb789b3af3d
 /qingclaw-account-credits/table-of-contents:
   en: 2e89ddb1e73218cb
   zh: a70afa71a4f6f2ee
 /qingclaw-account-credits/use-this-package:
-  en: b2a33c47a76fa5a4
-  zh: dd8dfe08e8074f31
+  en: 6b1bd3998ffdf428
+  zh: 4b154809341df6aa
 /qingclaw-account-credits/model-experience:
   en: 6387676c49848cd1
   zh: b5c3e191a7d5bc37
@@ -24,8 +24,8 @@
   en: ca3015e252db0114
   zh: d187c6e8c66e69cb
 /qingclaw-account-credits/known-limitations-and-deferred-work:
-  en: 0759055aa7c2bcb6
-  zh: 6d36f423006ebd1d
+  en: 311dd139453c7ead
+  zh: ce4fe1b7c98d97c5
 /qingclaw-account-credits/known-limitations-and-deferred-work/dev-note:
-  en: 993e3574ae1c2408
-  zh: e27787c00ebcccad
+  en: 54eeb22d05ad7304
+  zh: b2e0228c03573201

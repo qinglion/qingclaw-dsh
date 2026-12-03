@@ -21,6 +21,8 @@ QingClaw shows how many credits an account has left in two places: a warning ban
 <a id="use-this-package"></a>
 ## Use this package
 
+**Settings → Media models** lists the enabled website models for image, video and speech generation. Each selector saves its own preference. Choose **Website default** to follow the catalog automatically.
+
 The plugin reads the signed-in account from the account service: `accountUi` publishes the grant state and the Platform links, and the `deepseek-account` remote supplies the profile that carries `quotaRemaining`, `quotaTotal`, `trialTokens`, and `topupTokens`. It re-reads after every `account-ui/change` frame and whenever the ring menu opens; a failed read keeps the previous facts.
 
 The banner appears while the balance is empty or at 5% of the credits granted since the last recharge, and its action opens the Platform top-up page. The ring shows the remaining share and opens a menu headed Credits with the total, the remaining amount, and the usage page; the offer shortcut opens that page in one click and uses the `offerEntry` label. Both footer controls appear only while a grant is stored. Copy comes from the `qingclaw.account` dictionary; Japanese, Spanish, French, German, Russian, and Portuguese fall back to English.

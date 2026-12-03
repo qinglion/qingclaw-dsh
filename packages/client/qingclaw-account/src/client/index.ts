@@ -13,6 +13,7 @@ import { AccountQuotaBanner, type AccountQuotaBannerInjected } from './AccountQu
 import { AccountOnboardingPrompt, type AccountOnboardingPromptInjected } from './AccountOnboardingPrompt.tsx'
 import { AccountSettingsSection, type AccountSettingsInjected } from './AccountSettingsSection.tsx'
 import { AccountUsageAction, type AccountUsageActionInjected } from './AccountUsageAction.tsx'
+import { MediaSettingsSection } from './MediaSettingsSection.tsx'
 import { PlanChip, type PlanChipInjected } from './PlanChip.tsx'
 import { PlanExpiryBanner, type PlanExpiryBannerInjected } from './PlanExpiryBanner.tsx'
 import { de, en, es, fr, ja, pt, ru, zh, type AccountKey } from './locales.ts'
@@ -79,6 +80,9 @@ export function apply(ctx: Context): void {
       },
     }),
   }, AccountSettingsSection)))
+  ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section', id: 'qingclaw-media', order: 60, label: () => t('mediaNav'), locale: NS,
+  }, MediaSettingsSection)))
   // The upstream introduction is disabled in this distribution, so the first run asks for the
   // account instead; the prompt completes itself once the grant is stored.
   if ((globalThis as typeof globalThis & { dshDesktop?: unknown }).dshDesktop !== undefined) {

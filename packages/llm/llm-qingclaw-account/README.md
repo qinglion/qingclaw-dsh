@@ -78,17 +78,15 @@ Report the page counts from embedded text, local OCR, and cloud OCR, and identif
 <a id="media-tools"></a>
 ## Media tools
 
-The plugin registers `image_generate`, `video_generate`, and `video_get` whenever the composition provides a tool registry. They authenticate with the same gateway key as Chat Completions and return the gateway's JSON answer unchanged.
+The account plugin registers `image_generate`, `audio_generate`, `video_generate` and `video_get`. In **Settings → Media models**, select a model for each tool or follow the website default. Each selection applies immediately across conversations. The website lists available models at `/auth-api/v0/dsh/models?kind=image|video|audio`.
 
-Each generation first asks the website for a charge ticket through `/auth-api/v0/dsh/media/authorize`. The website debits the account and lowers its gateway quota by the exact cost, then returns a two-minute ticket. A 402 surfaces the website's insufficient-credit message and the gateway is never called. The gateway media route requires `X-QingClaw-Media-Ticket`; the plugin settles on success and refunds when the provider call fails.
-
-`video_generate` creates one asynchronous task on `/video/api/v1/services/aigc/video-generation/video-synthesis`. The model routes on the media slots, so this one route covers text-to-video, first-frame animation, reference composition, video editing, and extension:
+New requests use the device session at `/auth-api/v0/dsh/media/generations`. The website chooses the upstream protocol, charges and settles the request, and returns a generation receipt. Poll the returned video ID with `video_get`. Completed media carries a URL or a local temporary file path for binary responses. Older video task IDs still use their original gateway status endpoint.
 
 | Field | Meaning |
 |---|---|
 | `prompt` | Required description; address media as "image 1", "video 1", or "audio 1" in send order |
-| `seconds` | Whole seconds from 2 to 30, or `auto` for the model-chosen length; defaults to 5 |
-| `size` | Output pixels such as `1280x720`; 480, 720, and 1080 select the resolution tier; defaults to 480P |
+| `seconds` | Whole seconds from 2 to 30, or `auto` for the five-second default |
+| `size` | Output pixels such as `1280x720`; omit to use the model’s first available resolution tier |
 | `ratio` | `adaptive`, `21:9`, `16:9`, `4:3`, `1:1`, `3:4`, or `9:16`; omitted follows the media |
 | `sound` | Whether the clip carries an audio track; the gateway default is on |
 | `firstFrame` / `lastFrame` | Pictures the clip starts or ends on |

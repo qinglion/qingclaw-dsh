@@ -76,17 +76,15 @@ kind: "package-reference"
 <a id="media-tools"></a>
 ## 媒体工具
 
-组合提供了工具注册表时，插件注册 `image_generate`、`video_generate` 和 `video_get`。它们使用与 Chat Completions 相同的网关密钥鉴权，并原样返回网关的 JSON 应答。
+在 **设置 → 媒体模型** 可分别选择图片、视频和语音模型，也可跟随官网默认模型。保存后各会话的 `image_generate`、`video_generate` 和 `audio_generate` 会使用新选择。插件通过 `/auth-api/v0/dsh/models?kind=image|video|audio` 读取各类型已上架的目录。
 
-每次生成前先向官网申请计费票据（`/auth-api/v0/dsh/media/authorize`）。官网扣减账户额度并同步降低网关配额，再返回两分钟有效的票据。额度不足时官网返回 402，插件直接展示「额度不足，请升级或充值」，不会调用网关。网关媒体路由要求 `X-QingClaw-Media-Ticket`；调用成功后结算，失败时退款。
-
-`video_generate` 在 `/video/api/v1/services/aigc/video-generation/video-synthesis` 上创建一个异步任务。模型按素材槽位自动路由，因此同一条路由即可覆盖文生视频、首帧生视频、参考生视频、视频编辑和视频延长：
+生成请求携带设备会话凭据发往官网 `/auth-api/v0/dsh/media/generations`。官网选择上游协议、计费并返回任务结果。`video_get` 通过返回的任务 ID 查询进度，兼容旧版任务 ID。生成完成后返回文件 URL，二进制响应会保存到本地临时目录并返回文件路径。
 
 | 字段 | 含义 |
 |---|---|
 | `prompt` | 必填，描述主体、动作、运镜和风格；按发送顺序用「图1」「视频1」「音频1」指代素材 |
-| `seconds` | 2 到 30 之间的整数秒，或用 `auto` 交给模型决定时长，默认 5 |
-| `size` | 输出像素，例如 `1280x720`；480、720、1080 决定分辨率档位，默认 480P |
+| `seconds` | 2 到 30 之间的整数秒，或用 `auto` 使用默认的 5 秒 |
+| `size` | 输出像素，例如 `1280x720`；省略时使用该模型目录的第一个分辨率档位 |
 | `ratio` | `adaptive`、`21:9`、`16:9`、`4:3`、`1:1`、`3:4`、`9:16`；不填则跟随素材 |
 | `sound` | 成片是否带音轨；网关默认带声音 |
 | `firstFrame` / `lastFrame` | 成片的首帧和尾帧图片 |
