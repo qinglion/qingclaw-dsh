@@ -63,9 +63,17 @@ With `ctx.web` mounted, the plugin also registers the `qingclaw-tools` search an
 <a id="document-and-audio-tools"></a>
 ## Document and audio tools
 
-`parse_document` (up to 20 MiB) and `transcribe_audio` (up to 8 MiB) read files relative to the current session directory and send them to the QingClaw website with a short-lived model token.
+Both tools resolve paths relative to the current session directory. For a PDF or image of up to 20 MiB, call `parse_document` with its `path`. Omitting `source` selects `auto`. It first extracts each PDF page’s text layer. On macOS, Apple Vision can read images and scanned pages locally. For Word, PowerPoint, and Excel, use the [Office skill](../../skill/skill-office/README.md) to read the original document locally.
 
-For a book or another document whose pages must be preserved, pass `output_path` to `parse_document`. The tool saves the full paginated JSON, including blank pages, and reports an error if the page count, page indexes or recognition status indicate an incomplete result. Without `output_path` it returns up to 200,000 UTF-16 code units of joined page text.
+| `source` | Processing and OCR charges |
+|---|---|
+| `auto` (default) | Keeps readable local pages and automatically sends the remaining PDF pages to QingClaw cloud OCR. If the local reader cannot open a supported file, the tool sends the entire file. Only pages processed by the cloud service can incur OCR charges. |
+| `local` | Use when the user requests local-only processing. Reports any unread pages and makes no cloud OCR request. |
+| `cloud` | Use when the user requests cloud recognition. Sends the entire file to QingClaw for per-page OCR first. If recognition fails or a page is incomplete, the tool uses available local text to recover it. |
+
+Report the page counts from embedded text, local OCR, and cloud OCR, and identify any unread pages. A cloud count of `null` means the service did not confirm the number of pages processed. For a book import, provide a new JSON file path as `output_path`. The tool verifies page count, indexes, and recognition status before saving a complete result, including blank pages. Omitting `output_path` returns a text preview limited to 200,000 UTF-16 code units.
+
+`transcribe_audio` uploads audio files of up to 8 MiB to the QingClaw website using a short-lived model token.
 
 <a id="media-tools"></a>
 ## Media tools

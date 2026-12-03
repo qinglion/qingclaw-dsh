@@ -23,7 +23,8 @@ import {
 import type { MediaItem, MediaType, VideoArgs } from './media.ts'
 import { ModelKeyCache } from './model-key.ts'
 import { ModelTokenCache } from './model-token.ts'
-import { prepareOcrOutput } from './ocr-output.ts'
+import { readDocument } from './document-routing.ts'
+import { formatOcrPreview, prepareOcrOutput } from './ocr-output.ts'
 import { installTurnUsageRefresh } from './turn-usage.ts'
 import { installUsageReport } from './usage-report.ts'
 import { QingclawWebTools } from './web-tools.ts'
@@ -550,11 +551,16 @@ export function apply(ctx: Context, config: Config): void {
         }),
         toolRegistry.register({
           name: 'parse_document',
-          description: 'Extract text from a PDF, Word, PowerPoint, or image file on disk.',
+          description: 'Extract document text. Read visible images directly when sufficient and use the office skill for local Office reading. By default the tool reads locally, then automatically sends unread pages to paid cloud OCR. Report counts for embedded text, local OCR, cloud OCR, and any unread pages.',
           parameters: {
             type: 'object',
             properties: {
               path: { type: 'string', description: 'Local path to the document or image.' },
+              source: {
+                type: 'string',
+                enum: ['auto', 'local', 'cloud'],
+                description: 'Omit or use auto for local-first with automatic per-page billed cloud fallback. Use local when the user requires offline processing. Choose cloud only when the user requests cloud-first OCR for the whole file.',
+              },
               output_path: {
                 type: 'string',
                 description: 'New JSON file for the full OCR response, including all indexed pages. Returns its path and page count. Omit for a text preview of up to 200,000 characters.',
@@ -562,7 +568,7 @@ export function apply(ctx: Context, config: Config): void {
               purpose: {
                 type: 'string',
                 enum: ['text_recognition', 'rich_layout_recognition'],
-                description: 'text_recognition drops pictures; rich_layout_recognition keeps them with the text.',
+                description: 'Cloud OCR mode. text_recognition drops pictures; rich_layout_recognition keeps them with the text.',
               },
             },
             required: ['path'],
@@ -570,25 +576,20 @@ export function apply(ctx: Context, config: Config): void {
           },
           output: textOutput,
           timeoutMs: 240_000,
-          execute: async (args: { path: string; purpose?: string; output_path?: string }, exec?: FileToolExecution) => {
+          execute: async (args: { path: string; source?: 'auto' | 'local' | 'cloud'; purpose?: string; output_path?: string }, exec?: FileToolExecution) => {
             const purpose = args.purpose === 'rich_layout_recognition' ? 'rich_layout_recognition' : 'text_recognition'
             const { files, options } = await sessionFiles(exec)
             const input = await files.resolve(args.path, options)
             const save = args.output_path === undefined ? undefined
               : await prepareOcrOutput(files, input, args.output_path, options, ctx.get('sandboxPolicy'), exec?.agent?.session)
             const bytes = await files.readBytes(input, exec?.signal, 20 * 1024 * 1024)
-            const form = new FormData()
-            form.append('file', new Blob([new Uint8Array(bytes)]), fileNameOf(args.path))
-            form.append('purpose', purpose)
-            const result = await toolRequest('ocr', form, exec?.signal)
-            if (save !== undefined) return save(result)
-            const pages = Array.isArray(result.pages) ? result.pages : []
-            const text = pages.flatMap((page) => {
-              if (typeof page !== 'object' || page === null) return []
-              const value = (page as { text?: unknown }).text
-              return typeof value === 'string' && value.length > 0 ? [value] : []
-            }).join('\n\n---\n\n')
-            return text.slice(0, 200_000)
+            const document = await readDocument(bytes, args.path, args.source, async (payload) => {
+              const form = new FormData()
+              form.append('file', new Blob([new Uint8Array(payload)]), fileNameOf(args.path))
+              form.append('purpose', purpose)
+              return toolRequest('ocr', form, exec?.signal)
+            }, exec?.signal)
+            return save === undefined ? formatOcrPreview(document) : save(document)
           },
         }),
         toolRegistry.register({

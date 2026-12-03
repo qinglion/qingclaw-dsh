@@ -9,25 +9,79 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/** Check every page before publishing any of the OCR response. */
-function completePageCount(result: unknown): number {
-  if (!isRecord(result)) throw new LlmError('OCR returned an invalid document response.', 'INVALID_RESPONSE')
-  const { page_count: count, pages } = result
-  if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 1
-    || !Array.isArray(pages) || pages.length !== count) {
+/** One page in the original document, indexed from zero. */
+export interface OcrPage {
+  index: number
+  text: string
+  finish_reason: string
+  source: 'text_layer' | 'local_ocr' | 'cloud_ocr' | 'unresolved'
+}
+
+/** The cloud count is unknown when the request failed before a valid receipt arrived. */
+export interface OcrDocument {
+  page_count: number
+  pages: OcrPage[]
+  processing: {
+    text_layer_pages: number
+    local_ocr_pages: number
+    cloud_ocr_pages: number | null
+    unresolved_pages: number[]
+  }
+  note?: string
+  usage?: unknown
+}
+
+/**
+ * Count local page sources and retain the number processed by the cloud, including incomplete pages.
+ * @param pages - indexed results in original document order.
+ * @param cloudCount - page count reported by the cloud, zero before upload, or null on a failed request.
+ * @returns totals plus one-based page numbers requiring further work.
+ */
+export function processingTotals(pages: OcrPage[], cloudCount: number | null): OcrDocument['processing'] {
+  return {
+    text_layer_pages: pages.filter(page => page.source === 'text_layer').length,
+    local_ocr_pages: pages.filter(page => page.source === 'local_ocr').length,
+    cloud_ocr_pages: cloudCount,
+    unresolved_pages: pages.filter(page => page.finish_reason !== 'stop').map(page => page.index + 1),
+  }
+}
+
+/**
+ * Validate cloud page identity before relating the response to any source pages.
+ * @param result - provider response from the account site.
+ * @returns indexed pages with their original cloud metadata and processing totals.
+ */
+export function cloudOcrDocument(result: Record<string, unknown>): OcrDocument {
+  const count = result.page_count
+  if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 1 || !Array.isArray(result.pages) || result.pages.length !== count) {
     throw new LlmError('OCR page count does not match the returned pages.', 'INVALID_RESPONSE')
   }
-
-  for (const [index, page] of pages.entries()) {
+  const pages = result.pages.map((page: unknown, index): OcrPage => {
     if (!isRecord(page) || page.index !== index || typeof page.text !== 'string') {
       throw new LlmError(`OCR page ${index + 1} has an invalid index or text.`, 'INVALID_RESPONSE')
     }
-    if (page.finish_reason !== 'stop') {
-      const reason = page.finish_reason === 'length' ? 'was truncated' : 'has no successful finish reason'
-      throw new LlmError(`OCR page ${index + 1} ${reason}.`, 'INVALID_RESPONSE')
-    }
+    return { ...page, index, text: page.text, finish_reason: typeof page.finish_reason === 'string' ? page.finish_reason : 'unknown', source: 'cloud_ocr' }
+  })
+  return { ...result, page_count: count, pages, processing: processingTotals(pages, count) }
+}
+
+/**
+ * Keep processing totals and diagnostics ahead of the bounded plain-text preview.
+ * @param result - indexed document with page provenance.
+ * @returns model-readable summary and available page text.
+ */
+export function formatOcrPreview(result: OcrDocument): string {
+  const header = [JSON.stringify(result.processing), result.note].filter(Boolean).join('\n')
+  const chunks = [header]
+  let remaining = 200_000 - header.length
+  for (const page of result.pages) {
+    if (remaining <= 0) break
+    if (!page.text) continue
+    const chunk = (`\n\nPage ${page.index + 1}\n` + page.text).slice(0, remaining)
+    chunks.push(chunk)
+    remaining -= chunk.length
   }
-  return count
+  return chunks.join('').slice(0, 200_000)
 }
 
 /**
@@ -47,7 +101,7 @@ export async function prepareOcrOutput(
   options: { cwd?: string; signal?: AbortSignal },
   policies: SandboxPolicyService | undefined,
   session: Session | undefined,
-): Promise<(result: Record<string, unknown>) => Promise<string>> {
+): Promise<(result: OcrDocument) => Promise<string>> {
   if (typeof outputPath !== 'string' || outputPath.trim().length === 0) {
     throw new MediaArgumentError('output_path must name a new JSON file.')
   }
@@ -62,8 +116,10 @@ export async function prepareOcrOutput(
   if (policy?.mode === 'read-only') throw new MediaArgumentError('The session is read-only and cannot save OCR output.')
 
   return async (result) => {
-    const count = completePageCount(result)
+    if (result.processing.unresolved_pages.length > 0) {
+      throw new LlmError(`The complete output file was not written. ${JSON.stringify(result.processing)} ${result.note ?? 'Some pages have incomplete OCR results.'}`, 'INVALID_RESPONSE')
+    }
     await files.writeText(output, JSON.stringify(result), { kind: 'createIfAbsent' }, options.signal, policy)
-    return JSON.stringify({ output_path: output.displayPath, page_count: count })
+    return JSON.stringify({ output_path: output.displayPath, page_count: result.page_count, processing: result.processing })
   }
 }
