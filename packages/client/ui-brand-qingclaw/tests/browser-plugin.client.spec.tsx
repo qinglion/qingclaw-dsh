@@ -67,6 +67,17 @@ describe('QingClaw browser-brand plugin', () => {
     expect(subject.ctx.locale.bind(NS)('brandName')).toBe('brandName')
   })
 
+  it('labels the model picker account group while the brand plugin is loaded', async () => {
+    const { ctx } = await bench()
+    ctx.locale.setLocale('zh')
+    const t = ctx.locale.bind('model')
+    const fiber = ctx.plugin({ inject: [...inject], apply })
+    await fiber.await()
+    expect(t('provider.account')).toBe('青狮账号')
+    await fiber.dispose()
+    expect(t('provider.account')).toBe('provider.account')
+  })
+
   it('waits until every brand declaration exists', async () => {
     const subject = await bench(false)
     await subject.ctx.plugin({ inject: [...inject], apply }).await()
