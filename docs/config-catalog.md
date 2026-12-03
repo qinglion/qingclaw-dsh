@@ -786,6 +786,10 @@ export interface ContactConfig {
   desktopOnboarding: boolean
   /** Whether sign-in surfaces may hand off to the official API-key editor. */
   allowApiKey: boolean
+  /** Whether the account menu offers the built-in questionnaire row. */
+  showContactItem: boolean
+  /** Whether the package registers its own settings section; a distribution may own that page. */
+  section: boolean
 }
 
 /** Persisted steps; a native top-up page leaves the durable step at credit. */
@@ -911,6 +915,23 @@ export interface Config {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-ui-trajectory -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-command-feedback -->
+<a id="deepseek-aidsh-command-feedback"></a>
+
+## `@deepseek-ai/dsh-command-feedback`
+
+- `inject`: `commands`
+- `source`: [`packages/feedback/command-feedback/src/index.ts:46`](../packages/feedback/command-feedback/src/index.ts)
+
+```ts config-catalog
+/** Session feedback options for application profiles. */
+export interface Config {
+  /** Register the human-facing /feedback command in the Host command registry. */
+  registerCommand: boolean
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-command-feedback -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-compaction-basic -->
 <a id="deepseek-aidsh-compaction-basic"></a>
@@ -5638,6 +5659,28 @@ export interface Config extends Omit<ProtocolConfig, 'models'>, ModelListingConf
 ```
 <!-- END GENERATED config-catalog:@qinglion/dsh-llm-qingclaw-account -->
 
+<!-- BEGIN GENERATED config-catalog:@qinglion/dsh-qingclaw-entitlement -->
+<a id="qingliondsh-qingclaw-entitlement"></a>
+
+## `@qinglion/dsh-qingclaw-entitlement`
+
+- `source`: [`packages/account/qingclaw-entitlement/src/index.ts:84`](../packages/account/qingclaw-entitlement/src/index.ts)
+
+```ts config-catalog
+/** Settings for the licence poll and its durable records. */
+export interface Config {
+  /** How often the licence is re-read; 0 disables the timer. */
+  readonly pollMs: number
+  /** Absolute file remembering the workbenches the lapse disabled. */
+  readonly lockedFile?: string
+  /** Absolute file caching the last observed licence for offline starts. */
+  readonly licenceFile?: string
+  /** Package-name prefix treated as a workbench when the catalog cannot answer. */
+  readonly fallbackPrefix: string
+}
+```
+<!-- END GENERATED config-catalog:@qinglion/dsh-qingclaw-entitlement -->
+
 <!-- BEGIN GENERATED config-catalog:@qinglion/dsh-qingclaw-workbench -->
 <a id="qingliondsh-qingclaw-workbench"></a>
 
@@ -5740,7 +5783,6 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-client-ui-workflow-run` | — | [`packages/client/ui-workflow-run/src/index.ts`](../packages/client/ui-workflow-run/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-workspace` | — | [`packages/client/ui-workspace/src/index.ts`](../packages/client/ui-workspace/src/index.ts) |
 | `@deepseek-ai/dsh-command-compact` | `commands` · `compaction` | [`packages/compaction/command-compact/src/index.ts`](../packages/compaction/command-compact/src/index.ts) |
-| `@deepseek-ai/dsh-command-feedback` | `commands` | [`packages/feedback/command-feedback/src/index.ts`](../packages/feedback/command-feedback/src/index.ts) |
 | `@deepseek-ai/dsh-command-goal` | `commands` · `goals` | [`packages/goal/command-goal/src/index.ts`](../packages/goal/command-goal/src/index.ts) |
 | `@deepseek-ai/dsh-commands` | — | [`packages/interaction/commands/src/index.ts`](../packages/interaction/commands/src/index.ts) |
 | `@deepseek-ai/dsh-compaction-image-offload` | `agents` · `sessions` | [`packages/compaction/compaction-image-offload/src/index.ts`](../packages/compaction/compaction-image-offload/src/index.ts) |
@@ -5799,6 +5841,8 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@qinglion/dsh-client-ui-qingclaw-account` | — | [`packages/client/qingclaw-account/src/index.ts`](../packages/client/qingclaw-account/src/index.ts) |
 | `@qinglion/dsh-client-ui-qingclaw-admin` | `connection` · `deepseekAccount` | [`packages/client/qingclaw-admin/src/index.ts`](../packages/client/qingclaw-admin/src/index.ts) |
 | `@qinglion/dsh-client-ui-qingclaw-feedback` | — | [`packages/client/qingclaw-feedback/src/index.ts`](../packages/client/qingclaw-feedback/src/index.ts) |
+| `@qinglion/dsh-client-ui-qingclaw-platform` | — | [`packages/client/qingclaw-platform/src/index.ts`](../packages/client/qingclaw-platform/src/index.ts) |
+| `@qinglion/dsh-client-ui-qingclaw-plugin-hub` | — | [`packages/client/qingclaw-plugin-hub/src/index.ts`](../packages/client/qingclaw-plugin-hub/src/index.ts) |
 | `@qinglion/dsh-qingclaw-creator` | `workspaceRegistry` · `sessions` · `deepseekAccount` · `connection` · `skills` · `tools` | [`packages/client/qingclaw-creator/src/index.ts`](../packages/client/qingclaw-creator/src/index.ts) |
 <!-- END GENERATED config-catalog:no-config -->
 
