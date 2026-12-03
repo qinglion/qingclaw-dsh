@@ -46,6 +46,18 @@
     },
     {
       "path": "../../settings/settings"
+    },
+    {
+      "path": "../../fs/fs"
+    },
+    {
+      "path": "../../sandbox/sandbox-policy"
+    },
+    {
+      "path": "../../core/tools"
+    },
+    {
+      "path": "../../session/working-directory"
     }
   ]
 }

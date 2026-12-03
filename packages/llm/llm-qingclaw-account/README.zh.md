@@ -17,6 +17,7 @@ kind: "package-reference"
 
 - [使用此包](#use-this-package)
 - [网页检索](#web-retrieval)
+- [文档识别与音频转写](#document-and-audio-tools)
 - [媒体工具](#media-tools)
 - [安全与失败边界](#security-and-failure-boundaries)
 - [开发备注](#dev-note)
@@ -56,6 +57,13 @@ kind: "package-reference"
 ## 网页检索
 
 挂载 `ctx.web` 时，插件还注册 `qingclaw-tools` 搜索与抓取提供方。每次调用按目录源推导出的 `/auth-api/v0/dsh/tools/search` 或 `/fetch` 路由发往官网，携带与推理相同的短期模型 JWT，并用 `X-QingClaw-Request-Id` 保证幂等。官网按一次成功调用向该账号计费并返回提供方载荷；插件把来源和网页 Markdown 映射到提供方中立的 seam，因此所有模型路由渲染相同的工具卡片。未登录调用以 `WEB_PROVIDER_CREDENTIAL_MISSING` 失败，绝不会发送设备授权。
+
+<a id="document-and-audio-tools"></a>
+## 文档识别与音频转写
+
+`parse_document` 支持最大 20 MiB 的文档，`transcribe_audio` 支持最大 8 MiB 的音频。两个工具都按当前会话工作目录解析相对路径，并使用短期模型令牌将文件发送到青狮官网。
+
+导入整本书或其他需要保留分页的文档时，给 `parse_document` 传入 `output_path`。工具将包含空白页的完整分页 JSON 写入文件。页数不符、页码不连续或识别未完成时，工具会报错。省略 `output_path` 时，工具拼接各页文本并返回前 200,000 个 UTF-16 码元。
 
 <a id="media-tools"></a>
 ## 媒体工具
