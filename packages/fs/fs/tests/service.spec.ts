@@ -149,6 +149,16 @@ describe('FileSystem provider seam', () => {
     await expect(fs.readBytes(target, undefined, 1)).rejects.toMatchObject({ code: 'FS_TOO_LARGE' })
   })
 
+  it('rejects binary creation on providers without a binary writer', async () => {
+    const ctx = new Context()
+    await ctx.plugin(FakeFileSystem)
+    const fs = ctx.fs as FakeFileSystem
+    const target = await fs.resolve('image.png')
+    await expect(fs.createBytes(target, Uint8Array.of(0xff))).rejects.toMatchObject({ code: 'FS_IO_ERROR' })
+    await expect(fs.createBytes(target, Uint8Array.of(0xff), AbortSignal.abort())).rejects.toMatchObject({ code: 'FS_ABORTED' })
+    expect(fs.files.size).toBe(0)
+  })
+
   it('rejects watching when a provider does not implement observation', async () => {
     const ctx = new Context()
     await ctx.plugin(FakeFileSystem)

@@ -199,6 +199,14 @@ export class LocalFileSystem extends FileSystem {
     return readWholeBytes({ displayPath: target.displayPath, targetKey: target.targetKey }, signal, maxBytes, this.internals)
   }
 
+  override async createBytes(target: FsTarget, content: Uint8Array, signal?: AbortSignal): Promise<void> {
+    return this.withLock(target.targetKey, async () => {
+      await this.writeTarget(target, { kind: 'createIfAbsent' })
+      await writeFileAtomic(target.targetKey, content, undefined, signal, this.internals,
+        { displayPath: target.displayPath, createIfAbsent: true })
+    })
+  }
+
   override async readByteRange(target: FsTarget, range: { offset: number; length: number }, signal?: AbortSignal): Promise<Uint8Array> {
     return readByteWindow({ displayPath: target.displayPath, targetKey: target.targetKey }, range, signal)
   }

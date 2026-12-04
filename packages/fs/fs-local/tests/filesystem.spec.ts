@@ -449,6 +449,31 @@ describe('listDir', () => {
   })
 })
 
+describe('createBytes', () => {
+  it('creates nested files byte for byte and preserves the first file on retries', async () => {
+    const target = await fs.resolve('media/image.png')
+    const bytes = Uint8Array.of(0, 0xff, 0x80, 13, 10)
+    await fs.createBytes(target, bytes)
+    await expect(fs.createBytes(target, Uint8Array.of(1))).rejects.toMatchObject({ code: 'FS_NOT_OBSERVED' })
+    expect(await readFile(target.displayPath)).toEqual(Buffer.from(bytes))
+  })
+
+  it('preserves a competing file created while binary output is staged', async () => {
+    const target = await fs.resolve('video.mp4')
+    fs.internals.inspectTemp = async () => { await writeFile(target.displayPath, 'theirs') }
+    await expect(fs.createBytes(target, Uint8Array.of(0xff))).rejects.toMatchObject({ code: 'FS_NOT_OBSERVED' })
+    expect(await readFile(target.displayPath, 'utf8')).toBe('theirs')
+  })
+
+  it('leaves no output when cancelled before publication', async () => {
+    const target = await fs.resolve('speech.mp3')
+    const controller = new AbortController()
+    fs.internals.inspectTemp = async () => { controller.abort() }
+    await expect(fs.createBytes(target, Uint8Array.of(1), controller.signal)).rejects.toMatchObject({ code: 'FS_ABORTED' })
+    expect(await fs.stat(target)).toBeUndefined()
+  })
+})
+
 describe('writeText', () => {
   it('createIfAbsent creates a new file', async () => {
     const target = await fs.resolve('new.txt')

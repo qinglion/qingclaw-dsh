@@ -245,6 +245,23 @@ export abstract class FileSystem extends Service {
   abstract readBytes(target: FsTarget, signal: AbortSignal | undefined, maxBytes: number): Promise<Uint8Array>
 
   /**
+   * Create a binary file and any missing parent directories. An existing file
+   * reports `FS_NOT_OBSERVED`; a provider without binary creation rejects with
+   * `FS_IO_ERROR` before writing anything.
+   * @param target - the resolved destination in this provider's filesystem.
+   * @param content - the exact bytes to publish.
+   * @param signal - cancels before atomic publication.
+   * @param sandboxPolicy - the calling session's write policy.
+   * @returns a promise that resolves once the complete file is visible.
+   */
+  async createBytes(
+    _target: FsTarget, _content: Uint8Array, signal?: AbortSignal, _sandboxPolicy?: SandboxExecutionPolicy,
+  ): Promise<void> {
+    if (signal?.aborted) throw new FsError('write aborted', 'FS_ABORTED')
+    throw new FsError('Binary file creation is not supported by this provider.', 'FS_IO_ERROR')
+  }
+
+  /**
    * Read one byte window of the regular file as raw bytes with no decoding or
    * binary rejection: the bytes at `[offset, offset + length)`, shorter when
    * the file ends inside the window and empty when `offset` lies at or past

@@ -75,6 +75,12 @@ describe('read-only', () => {
     expect(existsSync(path)).toBe(false)
   })
 
+  it('denies creating a binary file before making its parent directories', async () => {
+    const path = join(workspace, 'media', 'image.png')
+    await expect(fs.createBytes(await target(path), Uint8Array.of(0xff))).rejects.toMatchObject({ code: 'FS_SANDBOX_DENIED' })
+    expect(existsSync(join(workspace, 'media'))).toBe(false)
+  })
+
   it('denies edit of an existing file (the content is unchanged)', async () => {
     const path = join(workspace, 'file.txt')
     await writeFile(path, 'original')
@@ -92,6 +98,19 @@ describe('read-only', () => {
 
 describe('workspace-write containment', () => {
   beforeEach(() => boot('workspace-write'))
+
+  it('creates binary artifacts inside the workspace and checks symlinks again before publishing', async () => {
+    const bytes = Uint8Array.of(0, 0xff)
+    const inside = await target(join(workspace, 'media', 'speech.mp3'))
+    await fs.createBytes(inside, bytes)
+    expect(await readFile(inside.displayPath)).toEqual(Buffer.from(bytes))
+    const escaped = await target(join(workspace, 'new', 'image.png'))
+    await symlink(outside, join(workspace, 'new'), 'dir')
+    await expect(fs.createBytes(escaped, bytes)).rejects.toMatchObject({ code: 'FS_SANDBOX_DENIED' })
+    expect(existsSync(join(outside, 'image.png'))).toBe(false)
+    await expect(fs.createBytes(await target(join(workspace, 'denied.mp3')), bytes, undefined, { mode: 'read-only', workspaceRoot: workspace }))
+      .rejects.toMatchObject({ code: 'FS_SANDBOX_DENIED' })
+  })
 
   it('applies session grants to writes and edits until their plugin unloads', async ({ onTestFinished }) => {
     onTestFinished(() => ctx.fiber.dispose())
