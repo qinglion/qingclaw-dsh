@@ -1,0 +1,13 @@
+version: 1
+scenario: qingclaw-media-workspace
+profile: headless
+composition: qingclaw-media-workspace
+recording: authored
+permission: workspace-write
+header:
+  class: qingclaw-media-workspace
+  pin: true
+  systemPromptSource: web-search-account-billing
+workspace:
+  final: true
+  parent: outside-temp
