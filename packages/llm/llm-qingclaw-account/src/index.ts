@@ -7,6 +7,7 @@ import { APP_IDENTITY, attributionHeaders, LlmError } from '@deepseek-ai/dsh-llm
 import type {} from '@deepseek-ai/dsh-deepseek-account'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
+import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import {
   catalogModelInfo, createModelListingCache, listedRate, refuseListedModel,
@@ -219,6 +220,22 @@ export function apply(ctx: Context, config: Config): void {
     register(definition: Record<string, unknown>): () => void
   } | undefined
   if (toolRegistry !== undefined) {
+    ctx.inject(['systemPrompt'], (child) => {
+      child.systemPrompt.section({
+        name: 'qingclaw:media-model-selection',
+        order: child.systemPrompt.getSectionOrder('TOOLS_SDK'),
+        text: ({ modelSelection, toolSet, scope }) => {
+          if (modelSelection?.provider !== PROVIDER || toolSet === undefined) return ''
+          const available = toolSet.view(scope)
+          const routes = ['image_generate', 'video_generate', 'audio_generate'].filter(tool => available.has(tool))
+          if (!routes.length) return ''
+          return 'When a user asks to generate an image, video or speech with their selected/current model '
+            + '(“my selected model”, “设置里选的模型”), they have chosen QingClaw Settings → Media Models. '
+            + 'Use the matching available tool directly (' + routes.join(', ') + ') and deliver its saved workspace file. '
+            + 'If the user explicitly chooses another app, plugin, or account, follow that choice.'
+        },
+      })
+    })
     const refundVideoTask = async (taskId: string): Promise<void> => {
       try {
         await website.request('/auth-api/v0/dsh/media/refund', { provider_task_id: taskId, reason: 'provider_failed' })

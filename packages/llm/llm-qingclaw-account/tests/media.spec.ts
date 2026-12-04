@@ -7,6 +7,9 @@ import { LocalFileSystem } from '../../../fs/fs-local/src/index.ts'
 import { Context } from '@deepseek-ai/cordis'
 import type { AccountRequestCredential, DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { LlmRuntime } from '@deepseek-ai/dsh-llm'
+import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
+import { renderPrompt, SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as QingClawAccount from '../src/index.ts'
 import {
@@ -35,6 +38,7 @@ async function mount(options: { root?: string; readOnly?: boolean; imageModel?: 
   const root = options.root ?? await mkdtemp(join(tmpdir(), 'qingclaw-media-test-'))
   if (!options.root) workspaces.push(root)
   const registered: RegisteredTool[] = []
+  const definitions = new Map<string, ToolDefinition>()
   const session: PlatformSession = {
     origin: 'https://platform.test',
     token: 'long-lived-device-session',
@@ -55,7 +59,8 @@ async function mount(options: { root?: string; readOnly?: boolean; imageModel?: 
   await ctx.plugin(LlmRuntime)
   ctx.provide('deepseekAccount', account as DeepSeekAccount)
   ctx.provide('tools', {
-    register: (definition: RegisteredTool) => {
+    register: (definition: RegisteredTool & ToolDefinition) => {
+      definitions.set(definition.name, definition)
       const execute = definition.execute.bind(definition)
       registered.push({ ...definition, execute: (args, exec) => execute(args, {
         signal: new AbortController().signal, agent: { session: { id: 'same-session' } }, ...exec,
@@ -72,7 +77,7 @@ async function mount(options: { root?: string; readOnly?: boolean; imageModel?: 
   })
   const video = registered.find(tool => tool.name === 'video_generate')
   if (video === undefined) throw new Error('video_generate was not registered')
-  return { ctx, video, registered, root }
+  return { ctx, video, registered, definitions, root }
 }
 
 const payload = (result: Record<string, unknown>) => Response.json({ code: 0, data: { biz_code: 0, biz_data: result } })
@@ -116,6 +121,32 @@ it('advertises the media arguments to both native and PTC chat models', async ()
       type: 'object', required: [field], properties: { [field]: { type: 'string' } },
     })
   }
+})
+
+it('guides explicit media-model selections only on the QingClaw account and for admitted tools', async () => {
+  const { ctx, definitions } = await mount()
+  await ctx.plugin(SessionProjectionRegistry)
+  await ctx.plugin(SystemPrompt)
+  const prompt = async (provider: string, tools: string[]) => {
+    const visible = new Map([...definitions].filter(([name]) => tools.includes(name)))
+    return renderPrompt(await ctx.systemPrompt.assemble({
+      modelSelection: { provider, model: 'chat' },
+      toolSet: { dispose: () => {}, view: () => visible },
+    }))
+  }
+
+  const selection = 'QingClaw Settings → Media Models'
+  const all = ['image_generate', 'video_generate', 'audio_generate']
+  const active = await prompt('deepseek-account', all)
+  expect(active).toContain(selection)
+  expect(active).toContain(all.join(', '))
+  expect(active).toContain('explicitly chooses another app, plugin, or account, follow that choice')
+  const restricted = await prompt('deepseek-account', ['image_generate'])
+  expect(restricted).toContain('image_generate')
+  expect(restricted).not.toContain('video_generate')
+  expect(await prompt('deepseek-account', [])).not.toContain(selection)
+  expect(await prompt('third-party', all)).not.toContain(selection)
+  expect(renderPrompt(await ctx.systemPrompt.assemble())).not.toContain(selection)
 })
 
 describe('video generation arguments', () => {
