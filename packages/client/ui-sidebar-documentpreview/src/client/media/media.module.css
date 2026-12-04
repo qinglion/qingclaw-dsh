@@ -1,0 +1,2 @@
+.player { display: grid; gap: 12px; padding: 12px; }
+.player video, .player audio { width: 100%; min-width: 0; max-height: 75vh; }
