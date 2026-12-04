@@ -13,6 +13,7 @@
     "INSTALLER_BROWSE": "Procurar",
     "INSTALLER_LAUNCH": "Lançar agora",
     "INSTALLER_LAUNCH_FAILED": "DeepSeek Harness não pôde ser iniciado. Tente novamente ou desmarque Iniciar agora e feche o instalador.",
+    "INSTALLER_RESTART_FAILED": "A atualização foi instalada, mas o aplicativo não pôde ser iniciado. Abra este arquivo para iniciá-lo manualmente.",
     "INSTALLER_UI_ERROR": "O instalador não conseguiu inicializar sua janela. Feche-o e tente novamente.",
     "INSTALLER_THEME_ERROR": "Use /THEME=auto, /THEME=light ou /THEME=dark.",
     "INSTALLER_FAILED": "A instalação não foi concluída. Feche este instalador e tente novamente. Se o problema persistir, baixe o instalador novamente.",

@@ -167,23 +167,30 @@ try {
 
     $lockedFile = [IO.File]::Open($appPath, 'Open', 'Read', 'Read')
     try {
-        $process = Start-Setup light
-        Click-Control $process $copy.INSTALLER_INSTALL
-        $copyButton = Wait-Control $process $copy.INSTALLER_EXTRACT_COPY
-        $dialog = [InstallerCapture]::TopLevel($copyButton)
-        $automation = [Windows.Automation.AutomationElement]::FromHandle($dialog)
-        $heading = $automation.FindFirst([Windows.Automation.TreeScope]::Descendants,
-            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $copy.INSTALLER_DIRECTORY_FAILED))
-        if ($null -eq $heading) { throw 'Directory failure dialog lacks its localized heading' }
-        [void][InstallerCapture]::SaveNative($dialog, (Join-Path $OutputDirectory 'directory-failure.png'), $false)
-        [void][InstallerCapture]::SendMessage($dialog, (0x400 + 102), [IntPtr]1, [IntPtr]::Zero)
-        if (-not $process.WaitForExit(10000) -or $process.ExitCode -ne 2 -or -not (Test-Path -LiteralPath $appPath)) {
-            throw 'Directory failure did not exit with the old installation intact'
+        foreach ($fromApp in @($false, $true)) {
+            if ($fromApp) {
+                $process = Start-Process -FilePath $Installer -ArgumentList '--updated /S --force-run' -PassThru
+                $processes.Add($process)
+            } else {
+                $process = Start-Setup light
+                Click-Control $process $copy.INSTALLER_INSTALL
+            }
+            $copyButton = Wait-Control $process $copy.INSTALLER_EXTRACT_COPY
+            $dialog = [InstallerCapture]::TopLevel($copyButton)
+            $automation = [Windows.Automation.AutomationElement]::FromHandle($dialog)
+            $heading = $automation.FindFirst([Windows.Automation.TreeScope]::Descendants,
+                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $copy.INSTALLER_DIRECTORY_FAILED))
+            if ($null -eq $heading) { throw 'Directory failure dialog lacks its localized heading' }
+            if (-not $fromApp) { [void][InstallerCapture]::SaveNative($dialog, (Join-Path $OutputDirectory 'directory-failure.png'), $false) }
+            [void][InstallerCapture]::SendMessage($dialog, (0x400 + 102), [IntPtr]1, [IntPtr]::Zero)
+            if (-not $process.WaitForExit(10000) -or $process.ExitCode -ne 2 -or -not (Test-Path -LiteralPath $appPath)) {
+                throw 'Directory failure did not exit with the old installation intact'
+            }
         }
     } finally {
         $lockedFile.Dispose()
     }
-    $results.Add('locked-directory-shows-error-and-copy-control-and-preserves-installation')
+    $results.Add('manual-install-and-forced-update-show-directory-error-and-preserve-installation')
 
     $process = Start-Setup dark ''
     Click-Control $process $copy.INSTALLER_CHOOSE_PATH
@@ -225,6 +232,10 @@ try {
     if ($app.HasExited) { throw 'Silent rejection stopped the running application' }
     if (Get-ChildItem -LiteralPath $OutputDirectory -Directory -Filter 'Installed App.new-*') { throw 'Silent rejection staged payload files' }
     $results.Add('silent-running-app-rejected-before-extraction')
+    $process = Start-Process -FilePath $Installer -ArgumentList '--updated /S --force-run' -PassThru
+    $processes.Add($process)
+    Assert-RunningRejected $process
+    $results.Add('forced-update-reports-running-app-before-extraction')
     Dismiss $app 'Installer test application is running.'
     if (-not $app.WaitForExit(10000)) { throw 'Test application did not exit' }
 
@@ -252,7 +263,32 @@ try {
     if (-not (Test-Path -LiteralPath $appPath)) { throw 'Silent update moved the registered installation' }
     $registration = Get-ItemProperty ('HKCU:\Software\' + $RegistryKey)
     if ($registration.InstallLocation.TrimEnd('\') -ne $installPath) { throw 'Silent update changed InstallLocation' }
+    $marker = Join-Path $installPath 'launched.txt'
+    if (Test-Path -LiteralPath $marker) { throw 'Silent update launched the app without --force-run' }
     $results.Add('silent-update-retains-directory-and-ignores-unrelated-process')
+
+    # The installer preserves an existing Start menu link, including user edits to its target.
+    $linkPath = Join-Path ([Environment]::GetFolderPath('Programs')) ($ProductName + '.lnk')
+    if (-not (Test-Path -LiteralPath $linkPath)) { throw 'Missing fixture Start menu shortcut' }
+    $shell = New-Object -ComObject WScript.Shell
+    $shortcut = $shell.CreateShortcut($linkPath)
+    $shortcut.TargetPath = $otherApp
+    $shortcut.Save()
+    Run-Silent '--updated /S --force-run' 0
+    $timer.Restart()
+    do {
+        $app = Get-Process -Name $ProductName -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $appPath } | Select-Object -First 1
+        if ($app) { break }
+        Start-Sleep -Milliseconds 50
+    } while ($timer.Elapsed.TotalSeconds -lt 15)
+    if (-not $app) { throw 'Silent update did not start the installed executable' }
+    $processes.Add($app)
+    [void](Wait-Control $app 'Installer test application is running.' -Dialog)
+    if ((Get-Content -LiteralPath $marker -Raw) -notmatch '(?:^|\s)--updated(?:\s|$)') { throw 'Restarted app did not receive --updated' }
+    if ($shell.CreateShortcut($linkPath).TargetPath -ne $otherApp) { throw 'Update replaced the user-edited shortcut' }
+    Dismiss $app 'Installer test application is running.'
+    if (-not $app.WaitForExit(10000)) { throw 'Restarted test app did not exit' }
+    $results.Add('forced-silent-update-launches-installed-executable-with-updated-despite-stale-shortcut')
     Run-Silent ('/S /allusers /D=' + $installPath) 2
     $foreign = Join-Path $OutputDirectory 'Foreign App'
     New-Item -ItemType Directory -Path $foreign | Out-Null
@@ -260,10 +296,44 @@ try {
     Run-Silent ('/S /D=' + $foreign) 2
     if ((Get-Content -LiteralPath (Join-Path $foreign 'keep.txt')) -ne 'preserved') { throw 'Foreign directory changed' }
     $results.Add('invalid-destination-rejection')
+
+    $logPath = Join-Path $OutputDirectory 'installer-logs/relaunch-failure.log'
+    foreach ($restartArgs in @('--updated /S --force-run', '/S --force-run')) {
+        if (Test-Path -LiteralPath $logPath) { Remove-Item -LiteralPath $logPath }
+        # Hold the current directory in place until the replacement has been fully extracted.
+        $oldFile = [IO.File]::Open($appPath, 'Open', 'Read', 'Read')
+        try {
+            $process = Start-Process -FilePath $Installer -ArgumentList $restartArgs -PassThru
+            $processes.Add($process)
+            $timer.Restart()
+            do {
+                $stage = Get-ChildItem -LiteralPath $OutputDirectory -Directory -Filter 'Installed App.new-*' | Select-Object -First 1
+                if ($stage -and (Test-Path -LiteralPath (Join-Path $stage.FullName (Split-Path $uninstaller -Leaf)))) { break }
+                if ($process.HasExited -or $timer.Elapsed.TotalSeconds -gt 30) { throw 'Replacement payload did not reach staging' }
+                Start-Sleep -Milliseconds 25
+            } while ($true)
+            Move-Item -LiteralPath (Join-Path $stage.FullName ($ProductName + '.exe')) -Destination (Join-Path $OutputDirectory 'held-payload.exe')
+        } finally {
+            $oldFile.Dispose()
+        }
+        if ($restartArgs -like '*--updated*') {
+            $notice = Wait-Control $process ($copy.INSTALLER_RESTART_FAILED + "`r`n" + $appPath) -Dialog
+            $dialog = [InstallerCapture]::TopLevel($notice)
+            [void][InstallerCapture]::PostMessage($dialog, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
+        }
+        if (-not $process.WaitForExit(10000) -or $process.ExitCode -ne 2) { throw 'Failed restart reported success' }
+        $report = Get-Content -LiteralPath $logPath -Raw
+        if (-not $report.Contains($appPath) -or -not (Test-Path -LiteralPath $uninstaller)) { throw 'Restart failure lost the installed path or uninstaller' }
+        Move-Item -LiteralPath (Join-Path $OutputDirectory 'held-payload.exe') -Destination $appPath
+    }
+    $results.Add('forced-silent-update-reports-launch-failure-and-keeps-installation')
+    $results.Add('forced-unattended-install-records-launch-failure-without-dialog')
 } catch {
     Write-Output "Installer check failed: $_"
     throw
 } finally {
+    # A regression can launch the fixture through the stale link before the assertion sees it.
+    Get-Process -Name $ProductName -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $otherApp } | ForEach-Object { $_.Kill(); $_.WaitForExit() }
     foreach ($process in $processes) {
         if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
         $process.Dispose()

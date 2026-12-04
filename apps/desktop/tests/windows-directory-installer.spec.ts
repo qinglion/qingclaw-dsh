@@ -57,6 +57,8 @@ it('stages before stopping the application and promotes before registering the i
   const result = directoryInstallSection(section)
   expect(result.indexOf('!insertmacro dshStageApplication')).toBeLessThan(result.indexOf('!insertmacro CHECK_APP_RUNNING'))
   expect(result.indexOf('Call dshPromoteDirectories')).toBeLessThan(result.indexOf('!insertmacro registryAddInstallInfo'))
+  expect(result).toContain('${if} ${isForceRun}\n  ${andIf} ${Silent}\n    HideWindow\n    Call InstallerRestartApplication')
+  expect(result).toContain('  !insertmacro StartApp')
   expect(result).toContain('!insertmacro addStartMenuLink $keepShortcuts')
   expect(result).toContain('!insertmacro addDesktopLink $keepShortcuts')
   expect(result).toContain('!insertmacro handleUninstallResult HKEY_CURRENT_USER')
@@ -64,7 +66,7 @@ it('stages before stopping the application and promotes before registering the i
   expect(result).not.toContain('File /oname=uninstallerIcon.ico')
 })
 
-it.each(['!include installer.nsh', '!insertmacro setLinkVars', '!insertmacro installApplicationFiles'])(
+it.each(['!include installer.nsh', '!insertmacro setLinkVars', '!insertmacro installApplicationFiles', '  ${andIf} ${Silent}\n    !insertmacro doStartApp'])(
   'rejects a missing or duplicate upstream insertion point: %s', (point) => {
     expect(() => directoryInstallSection(section.replace(point, ''))).toThrow('Desktop NSIS template changed')
     expect(() => directoryInstallSection(`${section}\n${point}`)).toThrow('Desktop NSIS template changed')
