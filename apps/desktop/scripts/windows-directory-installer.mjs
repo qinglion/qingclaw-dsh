@@ -39,6 +39,8 @@ export function directoryInstallSection(source) {
 !insertmacro dshStageApplication`)
   result = replaceOnce(result, '!insertmacro installApplicationFiles', 'Call dshPromoteDirectories\nIfErrors 0 +3\n  SetErrorLevel 2\n  Quit')
   result = replaceOnce(result, '!ifdef UNINSTALLER_ICON\n  File /oname=uninstallerIcon.ico "${UNINSTALLER_ICON}"\n!endif\n', '')
+  result = replaceOnce(result, '  ${andIf} ${Silent}\n    !insertmacro doStartApp',
+    '  ${andIf} ${Silent}\n    HideWindow\n    Call InstallerRestartApplication')
   // The staging macro uses the upstream installer macro, including its signed uninstaller.
   return result
 }
