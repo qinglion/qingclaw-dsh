@@ -199,6 +199,13 @@ export class LocalFileSystem extends FileSystem {
     return readWholeBytes({ displayPath: target.displayPath, targetKey: target.targetKey }, signal, maxBytes, this.internals)
   }
 
+  /**
+   * Publish an owner-readable binary file through the same hard-link guard as createIfAbsent.
+   * @param target - canonical destination in the local filesystem.
+   * @param content - exact bytes to stage.
+   * @param signal - cancels staging before publication.
+   * @returns a promise resolving after publication.
+   */
   override async createBytes(target: FsTarget, content: Uint8Array, signal?: AbortSignal): Promise<void> {
     return this.withLock(target.targetKey, async () => {
       await this.writeTarget(target, { kind: 'createIfAbsent' })

@@ -255,8 +255,11 @@ export abstract class FileSystem extends Service {
    * @returns a promise that resolves once the complete file is visible.
    */
   async createBytes(
-    _target: FsTarget, _content: Uint8Array, signal?: AbortSignal, _sandboxPolicy?: SandboxExecutionPolicy,
+    target: FsTarget, content: Uint8Array, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy,
   ): Promise<void> {
+    void target
+    void content
+    void sandboxPolicy
     if (signal?.aborted) throw new FsError('write aborted', 'FS_ABORTED')
     throw new FsError('Binary file creation is not supported by this provider.', 'FS_IO_ERROR')
   }

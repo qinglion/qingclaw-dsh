@@ -66,6 +66,14 @@ export class SandboxedFileSystem extends LocalFileSystem {
     return this.defaultMode
   }
 
+  /**
+   * Create a binary file after checking the destination against the active write policy.
+   * @param target - resolved destination to check again before staging.
+   * @param content - exact bytes to publish.
+   * @param signal - cancels staging before publication.
+   * @param sandboxPolicy - effective session policy, or the deployment policy if omitted.
+   * @returns a promise resolving after publication.
+   */
   override async createBytes(
     target: FsTarget, content: Uint8Array, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy,
   ): Promise<void> {
