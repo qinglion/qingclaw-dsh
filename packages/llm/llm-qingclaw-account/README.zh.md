@@ -78,7 +78,7 @@ kind: "package-reference"
 
 在 **设置 → 媒体模型** 可分别选择图片、视频和语音模型，也可跟随官网默认模型。保存后各会话的 `image_generate`、`video_generate` 和 `audio_generate` 会使用新选择。插件通过 `/auth-api/v0/dsh/models?kind=image|video|audio` 读取各类型已上架的目录。
 
-生成请求携带设备会话凭据发往官网 `/auth-api/v0/dsh/media/generations`。官网选择上游协议、计费并返回任务结果。`video_get` 通过返回的任务 ID 查询进度，兼容旧版任务 ID。生成完成后返回文件 URL，二进制响应会保存到本地临时目录并返回文件路径。
+生成请求携带设备会话凭据发往官网 `/auth-api/v0/dsh/media/generations`。官网选择上游协议、计费并返回任务结果。`video_get` 通过返回的任务 ID 查询进度，兼容旧版任务 ID。生成结果自动保存到当前会话工作区。默认按类型放入「生成素材」下的「图片」「视频」「语音」目录，文件名含短标题和任务编号。可在当前请求中传入 `output_dir` 或单文件 `output_path`。回执包含本地文件路径、可点击的 Markdown 和账单信息。下载失败时用 `media_get` 查询原编号可免重复扣费；视频跨重启查询时仍沿用提交时的保存位置。
 
 | 字段 | 含义 |
 |---|---|

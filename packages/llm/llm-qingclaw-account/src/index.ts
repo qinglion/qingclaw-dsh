@@ -21,8 +21,10 @@ import {
   dataUrlOf, DEFAULT_VIDEO_SECONDS, imageMediaTypeOf, isHostedReference, MAX_IMAGE_BYTES, mediaKindOf,
   MediaArgumentError, readVideoArgs, SMART_DURATION,
 } from './media.ts'
-import type { MediaItem, MediaType, VideoArgs } from './media.ts'
-import { generationsPath, mediaReceipt, websiteMedia } from './website-media.ts'
+import type { MediaItem, MediaKind, MediaType, VideoArgs } from './media.ts'
+import { generationsPath, websiteMedia } from './website-media.ts'
+import { checkMediaDestination, mediaOutputProperties, mediaReceipt, type MediaOutput, type MediaWorkspace } from './media-save.ts'
+import { DEFAULT_MEDIA_OUTPUT_DIRECTORY } from './media-output-path.ts'
 import { ModelKeyCache } from './model-key.ts'
 import { ModelTokenCache } from './model-token.ts'
 import { readDocument } from './document-routing.ts'
@@ -213,11 +215,6 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   const website = websiteMedia(ctx, tokens, ctx.fiber.entry?.options.id ?? name, kind => settings()[`${kind}Model`])
-  const generate = async (kind: 'image' | 'video' | 'audio', model: string, parameters: Record<string, unknown>,
-    exec?: FileToolExecution, index = 0) => mediaReceipt(await website.request(generationsPath, {
-    request_id: mediaRequestId(exec, index), kind, model, ...parameters,
-  }, exec?.signal))
-
   const toolRegistry = ctx.get('tools') as {
     register(definition: Record<string, unknown>): () => void
   } | undefined
@@ -283,6 +280,26 @@ export function apply(ctx: Context, config: Config): void {
       if (directory === undefined) throw new MediaArgumentError('local files need the session working directory')
       return { files, options: { ...options, cwd: await directory.ensure(exec.agent, exec.signal) } }
     }
+    const mediaWorkspace = async (exec?: FileToolExecution): Promise<MediaWorkspace> => {
+      if (!exec?.agent) throw new MediaArgumentError('请在有可写工作区的会话中生成或保存素材。')
+      const { files, options } = await sessionFiles(exec)
+      if (!options.cwd) throw new MediaArgumentError('无法确定当前会话工作区。')
+      const policy = ctx.get('sandboxPolicy')?.resolve({ session: exec.agent.session })
+      if (policy?.mode === 'read-only' || (files.sandboxMode !== undefined && !policy)) {
+        throw new MediaArgumentError('当前会话没有工作区写入权限。')
+      }
+      return { files, cwd: options.cwd, sessionId: String(exec.agent.session.id), signal: exec.signal, ...(policy ? { policy } : {}) }
+    }
+    const generate = async (kind: MediaKind, model: string, parameters: Record<string, unknown>,
+      output: MediaOutput, exec?: FileToolExecution, index = 0): Promise<string> => {
+      const work = await mediaWorkspace(exec)
+      const preferred = DEFAULT_MEDIA_OUTPUT_DIRECTORY
+      await checkMediaDestination(work, output, preferred, kind)
+      const result = await website.request(generationsPath, {
+        request_id: mediaRequestId(exec, index), kind, model, ...parameters,
+      }, exec?.signal)
+      return mediaReceipt(work, result, kind, output, preferred, parameters.prompt ?? parameters.input)
+    }
     const fileNameOf = (path: string): string => path.split(/[\\/]/u).pop() || 'upload'
     /**
      * Turn one media argument into a reference the gateway fetches or decodes.
@@ -322,7 +339,7 @@ export function apply(ctx: Context, config: Config): void {
       for (const slot of slots) media.push({ type: slot.type, url: await mediaReference(slot.value, slot.type, exec) })
       return media
     }
-    const generateVideo = async (args: unknown, exec?: FileToolExecution): Promise<string> => {
+    const generateVideo = async (args: MediaOutput, exec?: FileToolExecution): Promise<string> => {
       const call = readVideoArgs(args)
       const media = await collectMedia(call, exec)
       const model = await website.model('video', exec?.signal)
@@ -332,7 +349,7 @@ export function apply(ctx: Context, config: Config): void {
       if (model.resolutions?.length && !model.resolutions.includes(resolution)) {
         throw new MediaArgumentError('该模型支持的分辨率为 ' + model.resolutions.join('、'))
       }
-      return generate('video', model.id, { prompt: call.prompt, seconds, resolution, ratio: call.ratio, sound: call.sound, media }, exec)
+      return generate('video', model.id, { prompt: call.prompt, seconds, resolution, ratio: call.ratio, sound: call.sound, media }, args, exec)
     }
     const textOutput = {
       schema: { type: 'string' as const },
@@ -342,10 +359,11 @@ export function apply(ctx: Context, config: Config): void {
       const dispose = [
         toolRegistry.register({
           name: 'image_generate',
-          description: 'Generate an image using the selected QingClaw image model. Show it in your reply using Markdown image syntax with the returned URL or local file path. If asked to save it, save to the requested destination first.',
+          description: 'Generate an image using the selected QingClaw image model. The tool saves every result to the session workspace. Include its returned local Markdown preview in your reply.',
           parameters: {
             type: 'object', required: ['prompt'], additionalProperties: false,
             properties: {
+              ...mediaOutputProperties,
               prompt: { type: 'string', description: 'Complete visual description.' },
               size: { type: 'string', description: 'Image dimensions supported by the selected model; omit to use its default.' },
               n: { type: 'integer', description: 'Number of images, 1-4.' },
@@ -353,14 +371,15 @@ export function apply(ctx: Context, config: Config): void {
           },
           output: textOutput,
           timeoutMs: 180_000,
-          execute: async (args: { prompt: string; size?: string; n?: number }, exec?: FileToolExecution) => {
+          execute: async (args: MediaOutput & { prompt: string; size?: string; n?: number }, exec?: FileToolExecution) => {
             const count = args.n ?? 1
             if (!Number.isInteger(count) || count < 1 || count > 4) throw new MediaArgumentError('n must be 1 to 4')
+            if (count > 1 && args.output_path !== undefined) throw new MediaArgumentError('生成多张图片时请使用 output_dir。')
             const model = await website.model('image', exec?.signal)
             const results: Record<string, unknown>[] = []
             for (let index = 0; index < count; index++) {
               try {
-                const receipt = await generate('image', model.id, { prompt: args.prompt, size: args.size, n: 1 }, exec, index)
+                const receipt = await generate('image', model.id, { prompt: args.prompt, size: args.size, n: 1 }, args, exec, index)
                 if (count === 1) return receipt
                 results.push(JSON.parse(receipt))
               } catch (error) {
@@ -378,6 +397,7 @@ export function apply(ctx: Context, config: Config): void {
           parameters: {
             type: 'object',
             properties: {
+              ...mediaOutputProperties,
               prompt: {
                 type: 'string',
                 description: 'What the clip shows: subject, action, camera movement, and style. '
@@ -432,19 +452,20 @@ export function apply(ctx: Context, config: Config): void {
         }),
         toolRegistry.register({
           name: 'audio_generate',
-          description: 'Generate speech using the selected QingClaw speech model. Include a link to the returned audio URL or local file path in your response.',
+          description: 'Generate speech using the selected QingClaw speech model. Include the returned local Markdown link to the saved audio in your response.',
           parameters: {
             type: 'object', required: ['text'], additionalProperties: false,
             properties: {
+              ...mediaOutputProperties,
               text: { type: 'string', description: 'Text to synthesize.' },
               voice: { type: 'string', description: 'Optional voice supported by the selected model.' },
             },
           },
           output: textOutput,
           timeoutMs: 120_000,
-          execute: async (args: { text: string; voice?: string }, exec?: FileToolExecution) => {
+          execute: async (args: MediaOutput & { text: string; voice?: string }, exec?: FileToolExecution) => {
             const model = await website.model('audio', exec?.signal)
-            return generate('audio', model.id, { input: args.text, voice: args.voice }, exec)
+            return generate('audio', model.id, { input: args.text, voice: args.voice }, args, exec)
           },
         }),
         toolRegistry.register({
@@ -511,41 +532,48 @@ export function apply(ctx: Context, config: Config): void {
             return typeof result.text === 'string' ? result.text : ''
           },
         }),
-        toolRegistry.register({
-          name: 'video_get',
-          description: 'Check the existing video job by id. While queued or in progress, continue polling this same id. Once complete, include a clickable Markdown link to the returned video in your reply. If asked to save it, save it to the requested destination first. Never submit another generation just to check progress.',
+        ...['video_get', 'media_get'].map(name => toolRegistry.register({
+          name,
+          description: 'Retrieve an existing QingClaw generation by ID without charging again. For queued video, keep polling the same ID until completed. Completed results are saved to the workspace. Include the local Markdown links in the reply.',
           parameters: {
             type: 'object', required: ['id'], additionalProperties: false,
-            properties: { id: { type: 'string', description: 'Video task id.' } },
+            properties: { id: { type: 'string', description: 'Existing QingClaw generation ID.' }, ...mediaOutputProperties },
           },
           output: textOutput,
-          timeoutMs: 90_000,
-          execute: async (args: { id: string }, exec?: FileToolExecution) => {
+          timeoutMs: 180_000,
+          execute: async (args: MediaOutput & { id: string }, exec?: FileToolExecution) => {
+            const work = await mediaWorkspace(exec)
             if (args.id.startsWith('mc_')) {
               const path = generationsPath + '/' + encodeURIComponent(args.id)
               const until = Date.now() + 45_000
               let result = await website.request(path, undefined, exec?.signal)
-              // Multiple status reads share a single tool turn and never start another paid job.
               while ((result.status === 'queued' || result.status === 'in_progress') && Date.now() < until) {
                 await pause(Math.min(4_000, until - Date.now()), undefined, { signal: exec?.signal })
                 result = await website.request(path, undefined, exec?.signal)
               }
-              return mediaReceipt(result)
+              const billingKind = typeof result.billing === 'object' && result.billing !== null ? Reflect.get(result.billing, 'kind') : undefined
+              const kind = billingKind === 'image' || billingKind === 'audio' ? billingKind : 'video'
+              return mediaReceipt(work, result, kind, args, DEFAULT_MEDIA_OUTPUT_DIRECTORY)
             }
+            if (name === 'media_get') throw new MediaArgumentError('请提供以 mc_ 开头的青狮任务编号。')
             // Finish videos submitted by clients that returned the upstream DashScope task ID.
             const apiKey = await keys.resolve()
             if (apiKey === undefined) throw new LlmError('Sign in to QingClaw to read media.', 'ACCOUNT_SIGN_IN_REQUIRED')
             const origin = new URL(settings().protocol.baseURL).origin
             const response = await fetch(`${origin}/video/api/v1/tasks/${encodeURIComponent(args.id)}`, {
-              headers: { authorization: `Bearer ${apiKey}` },
+              headers: { authorization: `Bearer ${apiKey}` }, signal: exec?.signal ?? null, redirect: 'error',
             })
             const text = await response.text()
             if (!response.ok) throw new LlmError(`QingClaw video status failed: ${response.status} ${text.slice(0, 300)}`, 'UNKNOWN')
             const status = videoStatusOf(text)
             if (status === 'failed' || status === 'canceled') await refundVideoTask(args.id)
+            if (status === 'succeeded' || status === 'completed') {
+              const output = JSON.parse(text).output as { video_url?: string }
+              return mediaReceipt(work, { id: args.id, status: 'completed', data: [{ url: output.video_url }] }, 'video', args, DEFAULT_MEDIA_OUTPUT_DIRECTORY)
+            }
             return text
           },
-        }),
+        })),
       ]
       return () => { for (const remove of dispose) remove() }
     }, 'llm-qingclaw-account: media tools')

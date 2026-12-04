@@ -80,7 +80,7 @@ Report the page counts from embedded text, local OCR, and cloud OCR, and identif
 
 The account plugin registers `image_generate`, `audio_generate`, `video_generate` and `video_get`. In **Settings → Media models**, select a model for each tool or follow the website default. Each selection applies immediately across conversations. The website lists available models at `/auth-api/v0/dsh/models?kind=image|video|audio`.
 
-New requests use the device session at `/auth-api/v0/dsh/media/generations`. The website chooses the upstream protocol, charges and settles the request, and returns a generation receipt. Poll the returned video ID with `video_get`. Completed media carries a URL or a local temporary file path for binary responses. Older video task IDs still use their original gateway status endpoint.
+New requests use the device session at `/auth-api/v0/dsh/media/generations`. The website chooses the upstream protocol, charges and settles the request, and returns a generation receipt. Poll the returned video ID with `video_get`. Completed media is saved to the session workspace. The tool returns local paths, Markdown previews or links, and its billing receipt. The default folder is `生成素材` with image, video and audio subfolders. Per-call `output_dir` can select a workspace folder, and `output_path` names a single result. Use `media_get` with the existing charge ID to retry a download. Queued videos remember the original output folder across restarts. Older video task IDs still use their original gateway status endpoint.
 
 | Field | Meaning |
 |---|---|

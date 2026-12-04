@@ -1,21 +1,25 @@
 /** Video tool arguments, media slots, and the request body the gateway receives. */
 import { Buffer } from 'node:buffer'
-import { readFile, rm } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { mkdtemp, readFile, rm, writeFile, symlink } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { LocalFileSystem } from '../../../fs/fs-local/src/index.ts'
 import { Context } from '@deepseek-ai/cordis'
 import type { AccountRequestCredential, DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { LlmRuntime } from '@deepseek-ai/dsh-llm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as QingClawAccount from '../src/index.ts'
 import {
-  dataUrlOf, imageMediaTypeOf, isHostedReference, MAX_IMAGE_BYTES, mediaKindOf, MediaArgumentError,
+  dataUrlOf, imageMediaTypeOf, isHostedReference, mediaKindOf, MediaArgumentError,
   readVideoArgs, resolutionOf, SMART_DURATION, VIDEO_RATIOS, videoSynthesisRequest,
 } from '../src/media.ts'
 
 const contexts: Context[] = []
+const workspaces: string[] = []
 
 afterEach(async () => {
   for (const ctx of contexts.splice(0)) await ctx.fiber.dispose()
+  for (const root of workspaces.splice(0)) await rm(root, { recursive: true, force: true })
   vi.restoreAllMocks()
 })
 
@@ -24,16 +28,12 @@ interface RegisteredTool {
   readonly name: string
   readonly description: string
   readonly parameters: Record<string, unknown>
-  execute(args: unknown, exec?: { signal?: AbortSignal }): Promise<unknown>
+  execute(args: unknown, exec?: { signal?: AbortSignal; agent?: { session: { id: string } } }): Promise<unknown>
 }
 
-/** Filesystem stub standing in for the session provider. */
-interface FakeFileSystem {
-  resolve(path: string, options: { signal?: AbortSignal }): Promise<object>
-  readBytes(target: object, signal: AbortSignal | undefined, maxBytes: number): Promise<Uint8Array>
-}
-
-async function mount(options: { fs?: FakeFileSystem; imageModel?: string } = {}) {
+async function mount(options: { root?: string; readOnly?: boolean; imageModel?: string } = {}) {
+  const root = options.root ?? await mkdtemp(join(tmpdir(), 'qingclaw-media-test-'))
+  if (!options.root) workspaces.push(root)
   const registered: RegisteredTool[] = []
   const session: PlatformSession = {
     origin: 'https://platform.test',
@@ -56,27 +56,41 @@ async function mount(options: { fs?: FakeFileSystem; imageModel?: string } = {})
   ctx.provide('deepseekAccount', account as DeepSeekAccount)
   ctx.provide('tools', {
     register: (definition: RegisteredTool) => {
-      registered.push(definition)
+      const execute = definition.execute.bind(definition)
+      registered.push({ ...definition, execute: (args, exec) => execute(args, {
+        signal: new AbortController().signal, agent: { session: { id: 'same-session' } }, ...exec,
+      }) } as RegisteredTool)
       return () => {}
     },
   })
-  if (options.fs !== undefined) ctx.provide('fs', options.fs)
+  await ctx.plugin(LocalFileSystem, { cwd: root })
+  ctx.provide('workingDirectory', { ensure: async () => root })
+  if (options.readOnly) ctx.provide('sandboxPolicy', { resolve: () => ({ mode: 'read-only', workspaceRoot: root }) })
   await ctx.plugin(QingClawAccount, {
     baseURL: 'https://gateway.test/v1',
     ...(options.imageModel === undefined ? {} : { imageModel: options.imageModel }),
   })
   const video = registered.find(tool => tool.name === 'video_generate')
   if (video === undefined) throw new Error('video_generate was not registered')
-  return { ctx, video, registered }
+  return { ctx, video, registered, root }
 }
 
 const payload = (result: Record<string, unknown>) => Response.json({ code: 0, data: { biz_code: 0, biz_data: result } })
-function mediaWebsite(generate: (request: Request) => Promise<Response> | Response) {
-  const exp = Math.floor(Date.now() / 1000) + 900
+function mediaWebsite(
+  generate: (request: Request) => Promise<Response> | Response,
+  asset?: (request: Request) => Response | Promise<Response>,
+) {
+  const exp = Math.floor(Date.now() / 3_600_000) * 3600 + 7200
   const token = 'header.' + Buffer.from(JSON.stringify({ exp })).toString('base64url') + '.sig'
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const request = new Request(input, init)
     const url = new URL(request.url)
+    if (url.origin === 'https://cdn.test') {
+      expect(request.headers.has('authorization') || request.headers.has('x-dsh-auth-token')).toBe(false)
+      if (asset) return asset(request)
+      return new Response(url.pathname.endsWith('.mp4') ? 'movie' : 'picture',
+        { headers: { 'content-type': url.pathname.endsWith('.mp4') ? 'video/mp4' : 'image/png' } })
+    }
     expect(url.origin).toBe('https://platform.test')
     if (url.pathname.endsWith('/model_token')) return payload({ token, token_type: 'Bearer', expires_in: 900, expires_at: exp })
     if (url.pathname.endsWith('/models')) {
@@ -269,12 +283,15 @@ describe('video_generate tool', () => {
       return payload({ id: 'mc_video', status: 'queued' })
     })
     const { video, registered } = await mount()
-    const answer = JSON.parse(String(await video.execute({ prompt: 'whale', seconds: 'auto', sound: false })))
+    const answer = JSON.parse(String(await video.execute({ prompt: 'whale', title: '海上鲸鱼', seconds: 'auto', sound: false })))
     expect(bodies).toEqual([{ request_id: expect.any(String), kind: 'video', model: 'video-first', prompt: 'whale',
       seconds: 5, resolution: '720P', sound: false, media: [] }])
     expect(answer.id).toBe('mc_video')
     const finish = await registered.find(item => item.name === 'video_get')!.execute({ id: answer.id })
-    expect(JSON.parse(String(finish)).data[0].url).toBe('https://cdn.test/video.mp4')
+    const [file] = JSON.parse(String(finish)).data
+    expect(file.workspace_path).toBe('生成素材/视频/海上鲸鱼-mc_video.mp4')
+    expect(await readFile(file.path, 'utf8')).toBe('movie')
+    expect(String(finish)).not.toContain('https://')
     expect(reads).toBe(2)
     expect(bodies).toHaveLength(1)
   }, 15_000)
@@ -285,7 +302,7 @@ describe('video_generate tool', () => {
     })
     const first = await mount({ imageModel: 'image-second' })
     const tool = first.registered.find(item => item.name === 'image_generate')!
-    expect(await tool.execute({ prompt:'wave',n:2 })).toContain('image.png')
+    expect(await tool.execute({ prompt:'wave',n:2 })).toContain('wave-mc_image.png')
     const second = await mount({ imageModel:'retired' })
     await expect(second.registered.find(item => item.name === 'image_generate')!.execute({ prompt:'wave' })).rejects.toThrow('已下架')
   })
@@ -299,7 +316,6 @@ describe('video_generate tool', () => {
     const result = JSON.parse(String(await tool.execute({ text:'hello' })))
     expect(await readFile(result.data[0].path,'utf8')).toBe('mp3')
     expect(result.data[0].audio_base64).toBeUndefined()
-    await rm(dirname(result.data[0].path), { recursive:true })
     website.mockRestore()
     mediaWebsite(() => payload({ id:'mc_failed', status:'failed',error:'音色不可用' }))
     await expect(tool.execute({ text:'hello' })).rejects.toThrow('音色不可用')
@@ -307,25 +323,14 @@ describe('video_generate tool', () => {
 
   it('reads a local first frame and sends it as a first_frame data URL', async () => {
     const bytes = new Uint8Array([9, 8, 7])
-    const reads: number[] = []
-    const fs: FakeFileSystem = {
-      resolve: async (path: string) => {
-        expect(path).toBe('/tmp/character.jpg')
-        return {}
-      },
-      readBytes: async (_target, _signal, maxBytes) => {
-        reads.push(maxBytes)
-        return bytes
-      },
-    }
     const bodies: Record<string, unknown>[] = []
     mediaWebsite(async (request) => {
       bodies.push(await request.json())
       return payload({ id:'mc_test',status:'queued' })
     })
-    const { video } = await mount({ fs })
-    await video.execute({ prompt: 'the character runs', firstFrame: '/tmp/character.jpg' })
-    expect(reads).toEqual([MAX_IMAGE_BYTES])
+    const { video, root } = await mount()
+    await writeFile(join(root, 'character.jpg'), bytes)
+    await video.execute({ prompt: 'the character runs', firstFrame: 'character.jpg' })
     const input = bodies[0]!
     expect(input.media).toEqual([{
       type: 'first_frame',
@@ -356,5 +361,92 @@ describe('video_generate tool', () => {
     await expect(video.execute({ prompt: 'the character runs', firstFrame: '/tmp/character.tiff' }))
       .rejects.toThrow('local .jpg/.png/.webp/.bmp file')
     expect(request).not.toHaveBeenCalled()
+  })
+})
+
+describe('workspace media delivery', () => {
+  it('reopens a pending task in a new plugin instance, saves every output to the original destination, and reuses it offline', async () => {
+    let posted = 0
+    let downloads = 0
+    const fetcher = mediaWebsite((req) => {
+      if (req.method === 'POST') {
+        posted++
+        return payload({ id: 'mc_saved', status: 'queued' })
+      }
+      return payload({ id: 'mc_saved', status: 'completed', billing: { kind: 'video', amount: 60 },
+        data: [{ url: 'https://cdn.test/1.mp4?secret=example' }, { url: 'https://cdn.test/2.mp4' }] })
+    }, (req) => {
+      downloads++
+      return new Response(new URL(req.url).pathname, { headers: { 'content-type': 'video/mp4' } })
+    })
+    const first = await mount()
+    await first.video.execute({ prompt: 'river', output_path: '客户 素材/河边#01 50%.mp4' })
+    const second = await mount({ root: first.root })
+    const get = second.registered.find(tool => tool.name === 'media_get')!
+    const receipt = JSON.parse(String(await get.execute({ id: 'mc_saved' })))
+    expect(receipt.data.map((f: { workspace_path: string }) => f.workspace_path)).toEqual(['客户 素材/河边#01 50%.mp4', '客户 素材/河边#01 50%-2.mp4'])
+    expect(receipt.data[0].markdown).toBe('[视频](<./客户 素材/河边%2301 50%25.mp4>)')
+    expect(await readFile(receipt.data[1].path, 'utf8')).toBe('/2.mp4')
+    expect(JSON.stringify(receipt)).not.toContain('cdn.test')
+    expect(JSON.parse(String(await get.execute({ id: 'mc_saved' })))).toEqual(receipt)
+    expect(posted).toBe(1)
+    expect(downloads).toBe(2)
+    fetcher.mockRestore()
+  })
+
+  it('reports a failed download with the existing ID, retries without another charge, and keeps a colliding user file', async () => {
+    let posted = 0
+    let getAsset = 0
+    mediaWebsite((req) => {
+      if (req.method === 'POST') posted++
+      return payload({ id: 'mc_retry', status: 'completed', billing: { kind: 'image' }, data: [{ url: 'https://cdn.test/image.png' }] })
+    }, () => ++getAsset === 1 ? new Response('error', { status: 400 }) : new Response('image', { headers: { 'content-type': 'image/png' } }))
+    const bundle = await mount()
+    const tool = bundle.registered.find(x => x.name === 'image_generate')!
+    await writeFile(join(bundle.root, '个人.png'), 'user')
+    await expect(tool.execute({ prompt: 'sun', output_path: '个人.png' })).rejects.toThrow(/mc_retry.*HTTP 400.*media_get/)
+    const get = bundle.registered.find(x => x.name === 'media_get')!
+    const receipt = JSON.parse(String(await get.execute({ id: 'mc_retry' })))
+    expect(receipt.data[0].workspace_path).toMatch(/^个人-[a-f0-9]+\.png$/u)
+    expect(await readFile(receipt.data[0].path, 'utf8')).toBe('image')
+    expect(await readFile(join(bundle.root, '个人.png'), 'utf8')).toBe('user')
+    expect(posted).toBe(1)
+  })
+
+  it.each(['https://127.0.0.1/private', 'https://[::1]/private', 'https://host.internal/private',
+    'https://localhost./private', 'http://cdn.test/private'])('blocks an unsafe download redirect to %s', async (location) => {
+    const asset = vi.fn(() => new Response(null, { status: 302, headers: { location } }))
+    mediaWebsite(() => payload({ id: 'mc_redirect', status: 'completed', data: [{ url: 'https://cdn.test/asset' }] }), asset)
+    const { registered } = await mount()
+    await expect(registered.find(x => x.name === 'image_generate')!.execute({ prompt: 'sky' }))
+      .rejects.toThrow(/mc_redirect.*HTTPS.*media_get/u)
+    expect(asset).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    { 'content-type': 'text/html' },
+    { 'content-type': 'image/png', 'content-length': '900' },
+  ])('does not publish an error page or truncated file', async (headers) => {
+    mediaWebsite(() => payload({ id: 'mc_invalid', status: 'completed', data: [{ url: 'https://cdn.test/asset' }] }),
+      () => new Response('bad', { headers }))
+    const { registered, root } = await mount()
+    await expect(registered.find(x => x.name === 'image_generate')!.execute({ prompt: 'rose' }))
+      .rejects.toThrow(/mc_invalid.*media_get/u)
+    await expect(readFile(join(root, '生成素材', '图片', 'rose-mc_invalid.png'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('rejects read-only, parent traversal, internal runtime directories and escaping symlinks before any billable POST', async () => {
+    const send = vi.fn(() => payload({}))
+    mediaWebsite(send)
+    const readonly = await mount({ readOnly: true })
+    await expect(readonly.video.execute({ prompt: 'boat' })).rejects.toThrow('写入权限')
+    const live = await mount()
+    const tool = live.registered.find(x => x.name === 'audio_generate')!
+    for (const folder of ['../escape', '.dsh/private', '/absolute']) {
+      await expect(tool.execute({ text: 'hello', output_dir: folder })).rejects.toThrow()
+    }
+    await symlink(tmpdir(), join(live.root, 'outside'), process.platform === 'win32' ? 'junction' : 'dir')
+    await expect(tool.execute({ text: 'hello', output_dir: 'outside/sub' })).rejects.toThrow('当前会话工作区')
+    expect(send).not.toHaveBeenCalled()
   })
 })

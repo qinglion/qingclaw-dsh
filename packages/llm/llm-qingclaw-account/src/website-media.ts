@@ -1,8 +1,4 @@
 /** Website media catalog, owner settings bridge and provider-independent generation receipts. */
-import { Buffer } from 'node:buffer'
-import { mkdtemp, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-settings'
@@ -91,27 +87,4 @@ export function websiteMedia(ctx: Context, tokens: ModelTokenCache, namespace: s
     return data.biz_data
   }
   return { model, request }
-}
-
-const extensions: Record<string, string> = {
-  'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'audio/mpeg': 'mp3',
-  'audio/wav': 'wav', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/aac': 'aac', 'audio/pcm': 'pcm',
-}
-
-/** Keep binary media out of model context. Private temporary files can be opened or copied from the receipt. */
-export async function mediaReceipt(result: Record<string, unknown>): Promise<string> {
-  if (result.status === 'failed') throw new LlmError(typeof result.error === 'string' ? result.error : '媒体生成失败。', 'UNKNOWN')
-  if (!Array.isArray(result.data)) return JSON.stringify(result)
-  let directory: string | undefined
-  const items = []
-  for (const [index, item] of result.data.entries()) {
-    const encoded = item.audio_base64 ?? item.b64_json
-    if (typeof encoded !== 'string') { items.push(item); continue }
-    directory ??= await mkdtemp(join(tmpdir(), 'qingclaw-media-'))
-    const type = item.content_type || (item.audio_base64 ? 'audio/mpeg' : 'image/png')
-    const path = join(directory, String(index + 1) + '.' + (extensions[type] ?? 'bin'))
-    await writeFile(path, Buffer.from(encoded, 'base64'), { mode: 0o600, flag: 'wx' })
-    items.push({ path, content_type: type })
-  }
-  return JSON.stringify({ ...result, data: items })
 }
