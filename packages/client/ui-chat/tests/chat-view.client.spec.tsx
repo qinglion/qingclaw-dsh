@@ -799,6 +799,34 @@ describe('Chat node rendering', () => {
     expect(h.openFile).toHaveBeenCalledWith('src/index.ts', { line: 24 })
   })
 
+  it('previews and opens the exact delivered file when closing prose uses a literal hash in its path', () => {
+    const file = '/workspaces/媒体验收/Delivery Folder #1/Recovered Vessel.jpg'
+    const source = '/workspaces/媒体验收/notes #1/report.md'
+    const paths = new Set([file, source])
+    const markdown = [
+      '![Recovered vessel](<' + file + '>)',
+      '[Open JPEG](<' + file + '>)',
+      '[Normal heading](</workspaces/guide.md#chapter>)',
+      '[Source line](<' + source + '#L30>)',
+      '[External](https://example.test/guide#chapter)',
+    ].join('\n\n')
+    vi.spyOn(document, 'baseURI', 'get').mockReturnValue('dsh-app://app/')
+    const h = makeHarness({ nodes: [user(1, 'Recover my image'), assistant(2, markdown, 1)], turnEnds: new Map([[1, 2]]) })
+    h.props.fileMentions = () => ({
+      resolve: path => paths.has(path) ? { title: path, label: path, open: () => {} } : undefined,
+    })
+    const view = render(<h.ChatView {...h.props} />)
+    const image = view.getByAltText('Recovered vessel')
+    expect(new URL(image.getAttribute('src')!).searchParams.get('path')).toBe(file)
+    for (const [name, expected] of [['Open JPEG', file], ['Normal heading', '/workspaces/guide.md']] as const) {
+      fireEvent.click(view.getByRole('button', { name }))
+      expect(h.openFile).toHaveBeenLastCalledWith(expected)
+    }
+    fireEvent.click(view.getByRole('button', { name: 'Source line' }))
+    expect(h.openFile).toHaveBeenLastCalledWith(source, { line: 30 })
+    expect(view.getByRole('link', { name: 'External' }).getAttribute('href')).toBe('https://example.test/guide#chapter')
+  })
+
   it('threads the injected file-mention vocabulary into the closing prose only', () => {
     const wrote = (seq: number, callId: string): ToolResultNode => ({
       ...toolResult(seq, callId, 'write'),

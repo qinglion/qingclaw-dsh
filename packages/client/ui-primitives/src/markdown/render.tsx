@@ -391,7 +391,7 @@ function renderNode(node: Md.RootContent, key: Key, context: MarkdownRenderConte
       return renderTable(node, key, context)
     case 'link':
       return renderAnchor(
-        node.url, renderChildren(node.children, { ...context, inLink: true }), key,
+        fileDestination(node.url, context.fileMentions), renderChildren(node.children, { ...context, inLink: true }), key,
         !anchorWrapsOnlyImages(node.children), context.streaming,
       )
     case 'linkReference':
@@ -624,6 +624,31 @@ function MarkdownAnchor({ href, glyph, children }: {
   )
 }
 
+/**
+ * A local file declared by this turn can contain a literal hash. Escape its
+ * confirmed path before the normal URI/line-fragment parser sees it.
+ * @param url - Markdown link or image destination.
+ * @param mentions - Current turn's vocabulary of produced and presented files.
+ * @returns An unambiguous destination, or the original for ordinary links.
+ */
+function fileDestination(url: string, mentions: MarkdownFileMentions | undefined): string {
+  const hash = url.lastIndexOf('#')
+  if (!mentions || hash < 1 || !isExplicitFilePath(url) || url.startsWith('//') || url.includes('?')) return url
+  // Keep an explicit source-line suffix, even if an equally spelled file exists.
+  const ends = /^L\d+(?:-L\d+)?$/u.test(url.slice(hash + 1)) ? [hash] : [url.length, hash]
+  for (const end of ends) {
+    const raw = url.slice(0, end)
+    if (!raw.includes('#')) continue
+    let path = raw
+    if (mentions.resolve(path)?.title !== path) {
+      try { path = decodeURIComponent(raw) } catch { continue }
+      if (path === raw || mentions.resolve(path)?.title !== path) continue
+    }
+    return encodeURI(path).replaceAll('#', '%23') + url.slice(end)
+  }
+  return url
+}
+
 /** Local destinations use the scoped file delegate after settlement. */
 function renderAnchor(url: string, children: ReactNode[], key: Key, glyph = true, streaming = false): ReactNode {
   const file = parseFileLink(url)
@@ -682,7 +707,7 @@ function inlineCodeHttpUrl(value: string): string | undefined {
 }
 
 function renderImage(url: string, alt: string, key: Key, context: MarkdownRenderContext): ReactNode {
-  return <MarkdownImage key={`${key}:${url}`} destination={url} alt={alt}
+  return <MarkdownImage key={`${key}:${url}`} destination={fileDestination(url, context.fileMentions)} alt={alt}
     pathImages={context.pathImages} streaming={context.streaming} inLink={context.inLink === true} />
 }
 
@@ -757,7 +782,8 @@ function renderLinkReference(
     return <Fragment key={key}>{'['}{renderChildren(node.children, context)}{referenceSuffix(node)}</Fragment>
   }
   const rendered = renderChildren(node.children, { ...context, inLink: true })
-  return renderAnchor(definition.url, rendered, key, !anchorWrapsOnlyImages(node.children), context.streaming)
+  return renderAnchor(fileDestination(definition.url, context.fileMentions), rendered, key,
+    !anchorWrapsOnlyImages(node.children), context.streaming)
 }
 
 function renderImageReference(
