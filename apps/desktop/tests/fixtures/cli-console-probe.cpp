@@ -11,13 +11,17 @@ BOOL WINAPI ignoreInterrupt(DWORD event) {
 }
 
 int wmain(int count, wchar_t** args) {
-  if (count != 7) return 2;
+  if (count != 8) return 2;
   FreeConsole();
   if (!AllocConsole()) return 3;
   ShowWindow(GetConsoleWindow(), SW_HIDE);
-  SetEnvironmentVariableW(L"ELECTRON_RUN_AS_NODE", L"1");
-  std::wstring command = L"\"" + std::wstring(args[1]) + L"\" --expose-internals \"" + args[2]
-    + L"\" \"" + args[3] + L"\" \"" + args[4] + L"\"";
+  const bool batch = std::wstring(args[7]) == L"qingclaw.cmd";
+  // In the installed path the batch file owns Electron's Node mode.
+  SetEnvironmentVariableW(L"ELECTRON_RUN_AS_NODE", batch ? nullptr : L"1");
+  const std::wstring executable = L"\"" + std::wstring(args[1]) + L"\"";
+  const std::wstring arguments = L"\"" + std::wstring(args[2]) + L"\" \"" + args[3] + L"\" \"" + args[4] + L"\"";
+  std::wstring command = batch ? executable + L" /d /v:off /s /c \"" + arguments + L"\""
+                               : executable + L" --expose-internals " + arguments;
   STARTUPINFOW startup{};
   startup.cb = sizeof(startup);
   HANDLE job = CreateJobObjectW(nullptr, nullptr);
@@ -39,12 +43,13 @@ int wmain(int count, wchar_t** args) {
   DWORD code = 0;
   const bool completed = signalled && WaitForSingleObject(child.hProcess, 15000) == WAIT_OBJECT_0
     && GetExitCodeProcess(child.hProcess, &code);
+  const bool waited = completed && GetFileAttributesW(args[3]) != INVALID_FILE_ATTRIBUTES;
   if (!completed) { TerminateProcess(child.hProcess, 1); WaitForSingleObject(child.hProcess, INFINITE); }
   FreeConsole();
   FILE* report = nullptr;
   _wfopen_s(&report, args[5], L"w");
-  if (report) { fprintf(report, "ready=%d signalled=%d completed=%d code=%lu\n", ready, signalled, completed, code); fclose(report); }
+  if (report) { fprintf(report, "ready=%d signalled=%d completed=%d waited=%d code=%lu\n", ready, signalled, completed, waited, code); fclose(report); }
   CloseHandle(child.hProcess);
   CloseHandle(job);
-  return completed && code == (event == CTRL_C_EVENT ? 130u : 131u) ? 0 : 5;
+  return waited && code == (event == CTRL_C_EVENT ? 130u : 131u) ? 0 : 5;
 }
