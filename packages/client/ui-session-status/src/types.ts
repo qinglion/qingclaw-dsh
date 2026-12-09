@@ -19,8 +19,8 @@ export interface SessionReadState {
  */
 export interface DesktopAttentionBridge {
   /**
-   * Report how many Sessions finished a turn the user has not read.
-   * @param count - unread completions to badge; 0 removes the badge.
+   * Report how many Sessions have a pending interaction or an unread completion reminder.
+   * @param count - number of Sessions to badge. 0 removes the badge.
    */
   update(count: number): void
 }

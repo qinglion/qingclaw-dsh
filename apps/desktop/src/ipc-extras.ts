@@ -1,4 +1,4 @@
-/** Distribution-only IPC channels: page capture and the completion badge. */
+/** Distribution-only IPC channels for page capture and the application icon badge. */
 import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { DESKTOP_IPC, SCHEME } from './ipc.ts'
 import { capturePageRegion } from './page-capture.ts'
@@ -10,12 +10,12 @@ export interface ExtrasDeps {
   readonly mainWindow: () => BrowserWindow | undefined
   /** Whether an invocation came from this app's product renderer. */
   readonly assertProductSender: (event: IpcMainInvokeEvent) => BrowserWindow
-  /** Badge owned by the shell; the page only reports the unread count. */
+  /** The shell-owned badge displays the count reported by the page. */
   readonly badge: DesktopAppBadge
 }
 
 /**
- * Install the screenshot and completion-badge channels.
+ * Install the screenshot and application icon badge channels.
  * @param deps - the window, the sender guard and the badge to drive.
  */
 export function installQingclawExtras(deps: ExtrasDeps): void {

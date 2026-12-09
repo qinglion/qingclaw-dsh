@@ -6,11 +6,13 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { SessionPendingInteraction } from '@deepseek-ai/dsh-client-ui-session/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { afterEach, expect, it, vi } from 'vitest'
-import { installDesktopBadge, unreadCompletionCount } from '../src/client/desktop-badge.ts'
+import { installDesktopBadge, sessionAttentionCount } from '../src/client/desktop-badge.ts'
 import { UiSessionStatus } from '../src/client/status.ts'
 import type { SessionReadState } from '../src/types.ts'
 
 const sessionId = (value: string): SessionId => value as SessionId
+const interaction = (id: SessionId, kind: 'approval' | 'plan-review' | 'question'): SessionPendingInteraction =>
+  ({ key: `${kind}:${id}`, kind, sessionId: id }) as SessionPendingInteraction
 const roots: Context[] = []
 
 afterEach(async () => {
@@ -47,7 +49,7 @@ function bench(phase: WorkspaceSnapshot['phase'] = 'ready') {
   const setArchives = (archivedSessionIds: readonly SessionId[]): void => {
     workspaces.set({ ...workspaces.getSnapshot(), archivedSessionIds })
   }
-  return { ctx, list, workspaces, setArchives, status, update, row, record }
+  return { ctx, list, workspaces, setArchives, pending, status, update, row, record }
 }
 
 it('counts only listed, unarchived ordinary Sessions whose latest completion is unread', () => {
@@ -62,9 +64,9 @@ it('counts only listed, unarchived ordinary Sessions whose latest completion is 
     [listed, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
     [child, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
   ])
-  expect(unreadCompletionCount(b.list.getSnapshot(), statuses, new Set())).toBe(1)
-  expect(unreadCompletionCount(b.list.getSnapshot(), statuses, new Set([listed]))).toBe(0)
-  expect(unreadCompletionCount(b.list.getSnapshot(), new Map(), new Set())).toBe(0)
+  expect(sessionAttentionCount(b.list.getSnapshot(), statuses, new Set())).toBe(1)
+  expect(sessionAttentionCount(b.list.getSnapshot(), statuses, new Set([listed]))).toBe(0)
+  expect(sessionAttentionCount(b.list.getSnapshot(), new Map(), new Set())).toBe(0)
 })
 
 it('reports the unread completion count and lowers it when the Session is read', async () => {
@@ -78,6 +80,62 @@ it('reports the unread completion count and lowers it when the Session is read',
   b.status.reading.replace([b.record(id, { readTurn: 1 })])
   expect(b.update).toHaveBeenLastCalledWith(0)
   expect(b.update).toHaveBeenCalledTimes(3)
+})
+
+it.each(['approval', 'plan-review', 'question'] as const)(
+  'badges a running Session with pending interaction %s and clears when it settles',
+  async (kind) => {
+    const b = bench()
+    const id = sessionId('waiting')
+    b.row(id, { running: true })
+    await installDesktopBadge(b.ctx, b.status)
+
+    b.pending.set(new Map([[id, interaction(id, kind)]]))
+    expect(b.update.mock.calls).toEqual([[0], [1]])
+
+    b.pending.set(new Map())
+    expect(b.update.mock.calls).toEqual([[0], [1], [0]])
+  },
+)
+
+it('counts a Session with both reminders once until both are cleared', async () => {
+  const b = bench()
+  const waiting = sessionId('waiting')
+  const finished = sessionId('finished')
+  b.row(waiting)
+  b.row(finished)
+  await installDesktopBadge(b.ctx, b.status)
+
+  b.pending.set(new Map([[waiting, interaction(waiting, 'approval')]]))
+  b.status.reading.replace([b.record(waiting), b.record(finished)])
+  expect(b.update.mock.calls).toEqual([[0], [1], [2]])
+
+  b.status.reading.replace([b.record(waiting, { readTurn: 1 }), b.record(finished)])
+  expect(b.update.mock.calls).toEqual([[0], [1], [2]])
+
+  b.pending.set(new Map())
+  expect(b.update.mock.calls).toEqual([[0], [1], [2], [1]])
+})
+
+it('excludes pending interactions in archived, unlisted, and subagent Sessions', async () => {
+  const b = bench()
+  const archived = sessionId('archived')
+  const child = sessionId('child')
+  const unlisted = sessionId('unlisted')
+  b.row(archived)
+  b.row(child, { origin: 'subagent', parentId: archived })
+  b.setArchives([archived])
+  await installDesktopBadge(b.ctx, b.status)
+
+  b.pending.set(new Map([
+    [archived, interaction(archived, 'plan-review')],
+    [child, interaction(child, 'approval')],
+    [unlisted, interaction(unlisted, 'question')],
+  ]))
+  expect(b.update.mock.calls).toEqual([[0]])
+
+  b.setArchives([])
+  expect(b.update.mock.calls).toEqual([[0], [1]])
 })
 
 it('ignores completions of Sessions the workspace does not list', async () => {

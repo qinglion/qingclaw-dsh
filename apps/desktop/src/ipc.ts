@@ -114,7 +114,7 @@ export interface DshDesktopProductApi {
   readonly fileDrag: DesktopFileDrag
   readonly keyboard: DesktopKeyboardApi
   readonly shortcuts: DesktopShortcutsApi
-  /** Application icon badge for unread turn completions. */
+  /** Application icon badge for Sessions awaiting user attention. */
   readonly attention: DesktopAttentionBridge
   /**
    * Local machine description for the feedback questionnaire.

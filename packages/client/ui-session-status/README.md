@@ -48,7 +48,7 @@ Each `SessionStatus` has four fields:
 
 The Host face serves the `sessionStatus` Remote namespace with `mark` and `follow`; its failures use `session-status/not-found` and `session-status/unavailable`. The Client keeps its copy of the reading records private: no Client service other than `ctx.uiSession.sessionStatus` exposes them.
 
-The Desktop icon badge counts listed Sessions with unread reminders once the Workspace archive snapshot is ready. Archiving a Session removes it from the count. Restoring it counts it again if its reminder is still unread. Subagent Sessions never count: the browser shows them only inside their parent's catalog, so no main view can acknowledge them.
+Once the Workspace archive snapshot is ready, the Desktop icon badge counts each listed, unarchived Session with a pending interaction or an unread reminder once. Reading a Session leaves it counted while its interaction is pending. Restoring an archived Session counts it again if either condition still holds. Subagent Sessions appear inside their parent's catalog and are excluded from the count.
 
 -----
 

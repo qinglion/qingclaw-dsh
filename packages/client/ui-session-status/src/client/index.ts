@@ -15,7 +15,7 @@ export const inject = ['remote', 'remote.sessionStatus', 'remoteAccess', 'sessio
 
 /**
  * Install `ctx.uiSession.sessionStatus`, publish it through the `useSessionStatus` root hook, follow Host reading
- * records into it, and report unread completions to the Desktop application badge.
+ * records into it, and report Sessions awaiting attention to the Desktop application badge.
  * @param ctx - Client root context.
  */
 export function apply(ctx: Context): void {

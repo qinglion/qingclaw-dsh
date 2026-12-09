@@ -1,4 +1,4 @@
-/** Native application badge: the icon counter for Sessions whose finished turn is still unread. */
+/** Native application icon counter for Sessions awaiting user attention. */
 import { app } from 'electron'
 
 /** Counts above this render as `99+`; longer Dock badge text is unreadable and truncated. */
@@ -15,8 +15,8 @@ export class DesktopAppBadge {
   constructor(private readonly platform: string = process.platform) {}
 
   /**
-   * Show the number of Sessions whose finished turn is still unread.
-   * @param count - non-negative number of unread completions; 0 removes the badge.
+   * Show the number of Sessions awaiting user attention.
+   * @param count - non-negative number of Sessions to badge. 0 removes the badge.
    */
   set(count: number): void {
     if (this.applied === count) return
