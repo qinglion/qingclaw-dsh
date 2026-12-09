@@ -1,11 +1,11 @@
 /** The built-in QingClaw workbench directory. */
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import {
   Button, IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconDownloadOutlineRegular,
   IconRightUpOutlineRegular, IconTrashOutlineRegular,
   Modal, PluginArtworkDefault, Switch, Tag, IconRefreshOutlineRegular, IconSearchOutlineRegular, Input, SegmentedControl,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime, TranslateNS, HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsLocale, PropsRuntime, TranslateNS, HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { LocaleSnapshot } from '@deepseek-ai/dsh-client-locale/client'
 import type { NS, WorkbenchLocaleKey } from './locales.ts'
@@ -24,8 +24,8 @@ export type WorkbenchPageProps = PropsRuntime<'main'>
   & PropsLocale<typeof NS>
   & InjectFace<WorkbenchPageInjected>
 
-const tabs = ['market', 'favorites', 'installed'] as const
-type Tab = (typeof tabs)[number]
+const tabIds = ['market', 'favorites', 'installed'] as const
+type Tab = (typeof tabIds)[number]
 
 interface ItemActions {
   item: WorkbenchPluginItem
@@ -122,7 +122,7 @@ function WorkbenchPreview({ url, label, className }: { url: string; label: strin
 }
 
 function WorkbenchCard({ onDetails, ...actions }: ItemActions & {
-  onDetails(button: HTMLButtonElement): void
+  onDetails(id: string, button: HTMLButtonElement): void
 }): ReactNode {
   const { item, t } = actions
   const [failedIcon, setFailedIcon] = useState<string>()
@@ -134,7 +134,7 @@ function WorkbenchCard({ onDetails, ...actions }: ItemActions & {
         {item.iconUrl && failedIcon !== item.iconUrl && <img className={css.icon} src={item.iconUrl} alt="" loading="lazy"
           referrerPolicy="no-referrer" onError={() => setFailedIcon(item.iconUrl)} />}
         <h2><button type="button" className={css.cardLink} aria-label={t('viewDetails', { name: item.title })}
-          onClick={event => onDetails(event.currentTarget)}>{item.title}</button></h2>
+          onClick={event => onDetails(item.id, event.currentTarget)}>{item.title}</button></h2>
         {item.version && <span className={css.version}>{item.version}</span>}
       </div>
       {item.author && <span className={css.author}>{item.author}</span>}
@@ -185,6 +185,13 @@ function WorkbenchDetail({ item, t, actions, onBack }: {
   const titleId = useId()
   // Uninstalling removes the workbench from the profile, so it asks for a second click first.
   const [confirming, setConfirming] = useState(false)
+  const startUninstall = useCallback(() => setConfirming(true), [])
+  const cancelUninstall = useCallback(() => setConfirming(false), [])
+  const { onUninstall } = actions
+  const confirmUninstall = useCallback(() => {
+    setConfirming(false)
+    onUninstall()
+  }, [onUninstall])
   useLayoutEffect(() => { heading.current?.focus({ preventScroll: true }) }, [item.id])
   return <section className={css.detail} aria-labelledby={titleId}>
     <button type="button" className={css.back} onClick={onBack}>
@@ -203,11 +210,11 @@ function WorkbenchDetail({ item, t, actions, onBack }: {
       <WorkbenchActions {...actions} detail />
       {item.installed && <Button variant="outline" size="sm" className={css.danger}
         icon={<IconTrashOutlineRegular size={13} />} disabled={actions.busy}
-        aria-label={t('uninstallLabel', { name: item.title })} onClick={() => setConfirming(true)}>
+        aria-label={t('uninstallLabel', { name: item.title })} onClick={startUninstall}>
         {t('uninstall')}
       </Button>}
       {item.installed && <Switch checked={item.enabled} label={t('enableToggle', { name: item.title })}
-        disabled={actions.busy} onChange={(next) => { actions.onSetEnabled(next) }} />}
+        disabled={actions.busy} onChange={actions.onSetEnabled} />}
     </header>
     {actions.pending && (actions.pending.kind === 'install' || actions.pending.kind === 'update') &&
       <WorkbenchProgress pending={actions.pending} t={t} name={item.title} />}
@@ -223,13 +230,13 @@ function WorkbenchDetail({ item, t, actions, onBack }: {
         </a>)}
       </div>
     </section> : null}
-    {confirming && <Modal open onClose={() => setConfirming(false)}
+    {confirming && <Modal open onClose={cancelUninstall}
       title={t('confirmUninstallTitle', { name: item.title })} closeLabel={t('close')}
       description={t('confirmUninstallDescription')}
       footer={<>
-        <Button variant="outline" onClick={() => setConfirming(false)}>{t('cancel')}</Button>
+        <Button variant="outline" onClick={cancelUninstall}>{t('cancel')}</Button>
         <Button variant="primary" className={css.dangerButton} disabled={actions.busy}
-          onClick={() => { setConfirming(false); actions.onUninstall() }}>{t('uninstall')}</Button>
+          onClick={confirmUninstall}>{t('uninstall')}</Button>
       </>} />}
   </section>
 }
@@ -246,7 +253,7 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, t }: Workbenc
   const [detailId, setDetailId] = useState<string>()
   const page = useRef<HTMLElement>(null)
   const listHeading = useRef<HTMLHeadingElement>(null)
-  const returnTo = useRef<{ button: HTMLButtonElement; scroll: number }>()
+  const returnTo = useRef<{ button: HTMLButtonElement; scroll: number } | undefined>(undefined)
   const generation = useRef(0)
   const tabsId = useId()
   const load = useCallback(async (refresh = false) => {
@@ -311,6 +318,14 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, t }: Workbenc
       onFavorite: () => { void act(() => pluginStore.setFavorite(item.id, !item.favorite), 'preferenceError') },
     }
   }
+  const backToList = useCallback(() => { setDetailId(undefined) }, [])
+  const changeQuery = useCallback((event: ChangeEvent<HTMLInputElement>) => { setQuery(event.currentTarget.value) }, [])
+  const reload = useCallback(() => { setLoadFailed(false); void load(true) }, [load])
+  const clearFilters = useCallback(() => { setQuery(''); setCategory('') }, [])
+  const showDetails = useCallback((id: string, button: HTMLButtonElement) => {
+    returnTo.current = { button, scroll: page.current?.scrollTop ?? 0 }
+    setDetailId(id)
+  }, [])
   const categories = [...new Set(all.map(item => item.category).filter(Boolean))].sort()
   const selectedCategory = categories.includes(category) ? category : ''
   const needle = query.trim().toLocaleLowerCase()
@@ -324,18 +339,18 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, t }: Workbenc
     : tab === 'favorites' ? 'emptyFavorites' : tab === 'installed' ? 'emptyInstalled' : 'emptyMarket'
   return <main className={css.page} ref={page}>
     {detail && <div className={css.content}><WorkbenchDetail item={detail} t={t} actions={actions(detail)}
-      onBack={() => { setDetailId(undefined) }} /></div>}
+      onBack={backToList} /></div>}
     <div className={css.content} hidden={Boolean(detail)}>
       <header className={css.header}>
         <h1 ref={listHeading} tabIndex={-1}>{t('title')}</h1>
         <div className={css.headerActions}>
           <Input type="search" className={css.search as string} icon={<IconSearchOutlineRegular size={16} />}
-            value={query} onChange={event => setQuery(event.target.value)} aria-label={t('search')} placeholder={t('search')} />
+            value={query} onChange={changeQuery} aria-label={t('search')} placeholder={t('search')} />
         </div>
       </header>
       <div className={css.toolbar}>
         <SegmentedControl id={tabsId} value={tab} onChange={setTab} label={t('title')}
-          options={tabs.map(value => ({ value, label: t(value) }))} />
+          options={tabIds.map(value => ({ value, label: t(value) }))} />
         <div className={css.filters}>
           {categories.length > 0 && <select value={selectedCategory} aria-label={t('category')}
             onChange={event => setCategory(event.target.value)}>
@@ -343,7 +358,7 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, t }: Workbenc
             {categories.map(name => <option key={name}>{name}</option>)}
           </select>}
           <Button variant="ghost" size="sm" aria-label={t('refresh')} title={t('refresh')}
-            disabled={loading} onClick={() => { setLoadFailed(false); void load(true) }}
+            disabled={loading} onClick={reload}
             icon={<IconRefreshOutlineRegular size={15} />} />
         </div>
       </div>
@@ -353,13 +368,10 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, t }: Workbenc
         {loading && items === undefined && <p className={css.empty} role="status">{t('loading')}</p>}
         {items !== undefined && !visible.length && <div className={css.empty}>
           <p>{t(emptyKey)}</p>
-          {filtered && <Button size="sm" variant="outline" onClick={() => { setQuery(''); setCategory('') }}>{t('resetFilters')}</Button>}
+          {filtered && <Button size="sm" variant="outline" onClick={clearFilters}>{t('resetFilters')}</Button>}
         </div>}
         <div className={css.grid}>
-          {visible.map(item => <WorkbenchCard key={item.id} {...actions(item)} onDetails={(button) => {
-            returnTo.current = { button, scroll: page.current?.scrollTop ?? 0 }
-            setDetailId(item.id)
-          }} />)}
+          {visible.map(item => <WorkbenchCard key={item.id} {...actions(item)} onDetails={showDetails} />)}
         </div>
       </section>
     </div>

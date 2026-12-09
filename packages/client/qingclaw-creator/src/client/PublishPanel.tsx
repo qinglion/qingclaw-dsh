@@ -1,13 +1,13 @@
-import { useEffect, useState } from 'react'
-import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { type ChangeEvent, useCallback, useEffect, useMemo, useState } from 'react'
+import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsLocale, PropsRuntime, Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { submitListing } from './api.ts'
 import { CreatorNotice } from './Notice.tsx'
 import { getSessionPlugin, getSessionProjectAt } from './project-api.ts'
 import type { PluginProject, PublishCandidate } from '../project-types.ts'
-import type { NS } from './locales.ts'
+import type { CreatorKey, NS } from './locales.ts'
 import css from './PublishPanel.module.css'
 
 /** What the publish page calls into: the Session's directory and the publish action. */
@@ -31,14 +31,11 @@ export function nextRelease(version: string): string | undefined {
 }
 
 /** The request one publish action writes into the conversation. */
-export function publishPrompt(candidate: PublishCandidate): string {
+export function publishPrompt(candidate: PublishCandidate, t: Translate<CreatorKey>): string {
   const target = JSON.stringify({ directory: candidate.directory, packageName: candidate.project.name })
   const next = nextRelease(candidate.project.version)
-  const bump = next === undefined
-    ? '先把版本号递增（用户指定了版本号时按用户说的）'
-    : '先把版本号按 patch 递增到 ' + next + '（用户指定了版本号或要求 minor / major 时按用户说的）'
-  return '请使用 qingclaw-plugin-publish 技能发布这个包：' + bump
-    + '，构建并测试，打包后用 qingclaw_publish_package 发布新版本，发布成功后提交并推送版本改动。目标包信息：' + target
+  const bump = next === undefined ? t('publishBump') : t('publishBumpPatch', { next })
+  return t('publishPrompt', { bump, target })
 }
 
 /** Where the page stands for one Session. */
@@ -125,7 +122,7 @@ export function PublishPanel({ sessionId, directoryOf, publish, t }: Pick<Props,
     })()
     return () => { controller.abort() }
   }, [key, sessionId, cwd, revision])
-  const associate = async (): Promise<void> => {
+  const associate = useCallback(async (): Promise<void> => {
     const relative = entry.trim()
     if (!relative) return
     setMissing(undefined); setEntryWarning(undefined)
@@ -143,19 +140,26 @@ export function PublishPanel({ sessionId, directoryOf, publish, t }: Pick<Props,
     } catch (error) {
       setView({ kind: 'failed', reason: error instanceof Error ? error.message : 'unknown' })
     }
-  }
-  const requestListing = async (chosen: PublishCandidate): Promise<void> => {
+  }, [entry, sessionId, cwd, key, t])
+  const candidate = useMemo<PublishCandidate | undefined>(() => view.kind === 'project'
+    ? { directory: view.directory, project: view.project } : undefined, [view])
+  const requestListing = useCallback(async (): Promise<void> => {
+    if (!candidate) return
     setListing({ kind: 'pending' })
     try {
-      await submitListing(chosen.project.name, chosen.project.version, new AbortController().signal)
+      await submitListing(candidate.project.name, candidate.project.version, new AbortController().signal)
       setListing({ kind: 'done', message: t('submitted') })
     } catch (error) {
       // The website owns the listing requirements; show its own refusal verbatim.
       setListing({ kind: 'failed', message: error instanceof Error && error.message ? error.message : t('loadFailure') })
     }
-  }
-  const candidate: PublishCandidate | undefined = view.kind === 'project'
-    ? { directory: view.directory, project: view.project } : undefined
+  }, [candidate, t])
+  const reload = useCallback(() => { refresh(n => n + 1) }, [])
+  const changeDirectory = useCallback(() => { writeBinding(key, undefined); reload() }, [key, reload])
+  const publishVersion = useCallback(() => { if (candidate) publish(sessionId, candidate) }, [publish, sessionId, candidate])
+  const changeEntry = useCallback((event: ChangeEvent<HTMLInputElement>) => {
+    setEntry(event.target.value); setMissing(undefined); setEntryWarning(undefined)
+  }, [])
   const next = candidate === undefined ? undefined : nextRelease(candidate.project.version)
   return <section className={css.page}>
     <div className={css.head}>
@@ -163,7 +167,7 @@ export function PublishPanel({ sessionId, directoryOf, publish, t }: Pick<Props,
         <h2 className={css.title}>{t('publishTitle')}</h2>
         {cwd !== undefined && <p className={css.source} title={cwd}>{t('publishSource')} {cwd}</p>}
       </div>
-      <Button variant="ghost" disabled={view.kind === 'loading'} onClick={() => { refresh(n => n + 1) }}>{t('reload')}</Button>
+      <Button variant="ghost" disabled={view.kind === 'loading'} onClick={reload}>{t('reload')}</Button>
     </div>
     {view.kind === 'loading' && <p className={css.hint}>{t('loading')}</p>}
     {view.kind === 'failed' && <CreatorNotice tone="error" title={t('noticeReadFailed')}>
@@ -177,10 +181,10 @@ export function PublishPanel({ sessionId, directoryOf, publish, t }: Pick<Props,
       <p className={css.meta}>{candidate.project.name} · {candidate.directory === '.' ? './' : candidate.directory}</p>
       {next !== undefined && <p className={css.hint}>{t('publishNext')} {next}</p>}
       <div className={css.actions}>
-        <Button variant="outline" onClick={() => { publish(sessionId, candidate) }}>{t('publish')}</Button>
-        <Button variant="ghost" disabled={listing.kind === 'pending'} onClick={() => { void requestListing(candidate) }}>
+        <Button variant="outline" onClick={publishVersion}>{t('publish')}</Button>
+        <Button variant="ghost" disabled={listing.kind === 'pending'} onClick={requestListing}>
           {t('publishList')}</Button>
-        {candidate.directory === '.' ? null : <Button variant="ghost" onClick={() => { writeBinding(key, undefined); refresh(n => n + 1) }}>
+        {candidate.directory === '.' ? null : <Button variant="ghost" onClick={changeDirectory}>
           {t('publishChange')}</Button>}
       </div>
     </div>}
@@ -189,8 +193,8 @@ export function PublishPanel({ sessionId, directoryOf, publish, t }: Pick<Props,
       <p className={css.hint}>{t('publishDirectoryHint')}</p>
       <div className={css.chooseRow}>
         <Input value={entry} placeholder={t('publishDirectory')} aria-label={t('publishDirectory')}
-          onChange={(event) => { setEntry(event.target.value); setMissing(undefined); setEntryWarning(undefined) }} />
-        <Button variant="outline" disabled={!entry.trim()} onClick={() => { void associate() }}>{t('publishUse')}</Button>
+          onChange={changeEntry} />
+        <Button variant="outline" disabled={!entry.trim()} onClick={associate}>{t('publishUse')}</Button>
       </div>
       {view.warning !== undefined && <p className={css.hint}>{t('publishRootWarning')} {view.warning}</p>}
       {missing !== undefined && <CreatorNotice tone="error" title={missing}>

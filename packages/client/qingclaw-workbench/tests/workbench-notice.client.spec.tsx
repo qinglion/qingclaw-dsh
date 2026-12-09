@@ -2,7 +2,7 @@
 /** Workbench operation failures, rendered outside the market panel. */
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { WorkbenchNoticeToast, type WorkbenchNoticeProps } from '../src/client/WorkbenchNoticeToast.tsx'
 import { NS, zh } from '../src/client/locales.ts'
 import type { WorkbenchNotice } from '../src/client/workbench-plugin-store.ts'

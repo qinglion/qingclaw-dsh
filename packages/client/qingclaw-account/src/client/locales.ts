@@ -38,8 +38,10 @@ export const en = {
   offerEntry: 'Special offers',
 }
 
+/** Message keys used by the account and subscription views. */
 export type AccountKey = keyof typeof en
 
+/** Simplified Chinese account and subscription messages. */
 export const zh: Record<AccountKey, string> = {
   planEndsAt: '到期 {date}',
   nav: '青狮账号',
@@ -80,8 +82,13 @@ export const zh: Record<AccountKey, string> = {
 
 /** Shipped languages without an owned translation reuse the English copy. */
 export const ja: Record<AccountKey, string> = en
+/** English fallback for the Spanish account locale. */
 export const es: Record<AccountKey, string> = en
+/** English fallback for the French account locale. */
 export const fr: Record<AccountKey, string> = en
+/** English fallback for the German account locale. */
 export const de: Record<AccountKey, string> = en
+/** English fallback for the Russian account locale. */
 export const ru: Record<AccountKey, string> = en
+/** English fallback for the Portuguese account locale. */
 export const pt: Record<AccountKey, string> = en

@@ -172,7 +172,10 @@ export class ModelTokenCache {
     return (await operation).token
   }
 
-  /** Clear only the exact short JWT rejected by the gateway. */
+  /**
+   * Clear only the exact short JWT rejected by the gateway.
+   * @param token - the token used by the rejected request.
+   */
   reject(token: string): void {
     if (this.cached?.token !== token) return
     this.cached = undefined

@@ -1,5 +1,6 @@
 {
-  "base": "origin/master",
+  "upstreamTag": "dsh-v0.2.3-alpha.4",
+  "base": "7af730822488501dfada892ac749a314c2ee5547",
   "entries": [
     {
       "glob": "apps/desktop/installer/**",
@@ -232,6 +233,54 @@
       "kind": "distribution",
       "intent": "本地构建与设计草稿目录",
       "exit": "永久"
+    },
+    {
+      "glob": ".github/workflows/plugin-compat*.yml",
+      "kind": "distribution",
+      "intent": "仅在 DeepSeek 上游仓库运行插件兼容性和预览发布工作流",
+      "exit": "上游工作流按仓库授权后删除"
+    },
+    {
+      "glob": ".github/workflows/weighted-approval*.yml",
+      "kind": "distribution",
+      "intent": "仅在 DeepSeek 上游仓库运行变更审批机器人",
+      "exit": "上游工作流按仓库授权后删除"
+    },
+    {
+      "glob": "apps/desktop/packaging/README*",
+      "kind": "distribution",
+      "intent": "记录青狮打包机的正式站与签名参数",
+      "exit": "上游支持发行版参数说明后删除"
+    },
+    {
+      "glob": "packages/feedback/command-feedback/**",
+      "kind": "config-seam",
+      "intent": "允许青狮在发行版配置中关闭上游反馈入口",
+      "exit": "上游支持按发行版关闭入口后删除"
+    },
+    {
+      "glob": "packages/fs/fs-local/tests/filesystem.spec.ts",
+      "kind": "test-adaptation",
+      "intent": "覆盖生成媒体写入项目时的竞争、取消和目录限制",
+      "exit": "上游共享写入测试覆盖同样的回归后删除"
+    },
+    {
+      "glob": "packages/fs/fs-sandbox/tests/fs-sandbox.spec.ts",
+      "kind": "test-adaptation",
+      "intent": "覆盖生成媒体写入项目时的沙箱权限约束",
+      "exit": "上游共享写入测试覆盖同样的回归后删除"
+    },
+    {
+      "glob": "packages/preset/agent-preset/skills/dsh-doc/references/packages.md",
+      "kind": "test-adaptation",
+      "intent": "同步带有青狮发行版插件的模块清单",
+      "exit": "上游文档与发行版清单独立生成后删除"
+    },
+    {
+      "glob": "snapshots/session/headless.snapshot.ts",
+      "kind": "test-adaptation",
+      "intent": "包含青狮发行版清单复核的无密钥会话回放",
+      "exit": "上游具备等效回放机制后删除"
     }
   ]
 }

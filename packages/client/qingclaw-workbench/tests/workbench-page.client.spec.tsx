@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { WorkbenchPage, type WorkbenchPageProps } from '../src/client/WorkbenchPage.tsx'
 import type { WorkbenchPluginItem, WorkbenchPluginStore } from '../src/client/workbench-plugin-store.ts'
 import { NS, zh } from '../src/client/locales.ts'

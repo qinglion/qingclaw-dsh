@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import { useCallback, useEffect, useState } from 'react'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import { getWorkspacePluginState } from './project-api.ts'
 import type { PluginProject } from '../project-types.ts'
@@ -46,9 +46,10 @@ export function LocalProjects({ workspaces, resume, t }: {
     })()
     return () => { controller.abort() }
   }, [workspaces, revision])
+  const reload = useCallback(() => { refresh(n => n + 1) }, [])
   return <section className={css.body}>
     <div className={css.sectionHead}><h2>{t('local')}</h2>
-      <Button variant="ghost" disabled={loading} onClick={() => { refresh(n => n + 1) }}>{t('reload')}</Button></div>
+      <Button variant="ghost" disabled={loading} onClick={reload}>{t('reload')}</Button></div>
     {failed && <CreatorNotice tone="error" title={t('noticeReadFailed')}>{t('scanFailed')}</CreatorNotice>}
     {loading ? <p>{t('loading')}</p> : rows.length ? <ul className={css.list}>
       {rows.map(row => <li className={css.row} key={row.workspace.workspaceId}>

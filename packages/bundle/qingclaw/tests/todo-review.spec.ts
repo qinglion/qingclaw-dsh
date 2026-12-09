@@ -7,6 +7,9 @@ import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import * as ToolTodo from '@deepseek-ai/dsh-tool-todo'
 import { MockAdapter, maxTokensResponse, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
+import { PtcRuntime, type PtcRunRequest, type PtcRunResult, type PtcRunSpec } from '@deepseek-ai/dsh-ptc-runtime'
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import * as Qingclaw from '../src/index.ts'
 
@@ -17,10 +20,28 @@ afterEach(async () => {
   context = undefined
 })
 
-async function createAgent(adapter: MockAdapter): Promise<Agent> {
+class ChecklistRuntime extends PtcRuntime {
+  readonly language = 'typescript'
+  readonly isolation = 'fixture'
+  resolve(request: PtcRunRequest): PtcRunSpec {
+    return { ...request, cwd: request.cwd ?? process.cwd(), timeoutMs: request.timeoutMs ?? 5000 }
+  }
+  async run(request: PtcRunRequest): Promise<PtcRunResult> {
+    const tools = request.bindings[0]!.functions
+    if (request.program === 'plan') {
+      await tools.todo_write!({ todos: [{ content: 'draft notes', status: 'pending' }] })
+    } else {
+      await tools.publish_notes!({})
+    }
+    return { output: [] }
+  }
+}
+
+async function createAgent(adapter: MockAdapter, mode: 'native' | 'ptc' = 'native'): Promise<Agent> {
   const ctx = new Context()
   context = ctx
-  await mountAgentLoopTestDependencies(ctx)
+  await mountAgentLoopTestDependencies(ctx, { tools: { mode }, workingDirectory: mode === 'ptc' })
+  if (mode === 'ptc') await ctx.plugin(ChecklistRuntime)
   await ctx.plugin(AgentLoop, { agents: [] })
   await ctx.plugin(ToolTodo, { allowParallelInProgress: true })
   await ctx.plugin(Qingclaw)
@@ -167,6 +188,42 @@ describe('QingClaw end-of-turn todo review', () => {
     expect(published).toBe(false)
     expect(log.findLast(event => event.type === 'tool/result')?.data.message.isError).toBe(true)
     expect(reviewMessages(log)).toHaveLength(1)
+    expect(adapter.requests).toHaveLength(3)
+  })
+
+  it('reviews PTC todo bindings, blocks unrelated nested calls, and updates the search SDK as providers change', async () => {
+    const adapter = new MockAdapter([
+      toolCallResponse('plan', 'run_code', { code: 'plan', description: 'Plan' }),
+      textResponse('The notes are ready for review.'),
+      toolCallResponse('publish', 'run_code', { code: 'publish', description: 'Publish' }),
+    ])
+    const agent = await createAgent(adapter, 'ptc')
+    const ctx = context!
+    let published = false
+    const tool: ToolDefinition = {
+      name: 'publish_notes', description: 'Publish notes.', parameters: { type: 'object', properties: {} },
+      output: { schema: { type: 'boolean' }, render: () => [] },
+      execute: () => { published = true; return Promise.resolve(true) },
+    }
+    ctx.tools.register(tool)
+    ctx.tools.register({ ...tool, name: 'web_search' })
+    const sdk = async () => (await ctx.systemPrompt.assemble({ scope: agent, toolStep: ToolStep.capture(ctx.tools, agent) }))
+      .sections.find(section => section.name === 'tools:sdk')?.text
+    expect(await sdk()).toContain('todo_write')
+    expect(await sdk()).not.toContain('web_search')
+    const providers: { id: string }[] = [{ id: 'qingclaw-tools' }]
+    ctx.provide('web', { listProviders: () => ({ search: providers }) } as never)
+    ctx.emit('web/providers-changed')
+    expect(await sdk()).toContain('web_search')
+    providers.length = 0
+    ctx.emit('web/providers-changed')
+    expect(await sdk()).not.toContain('web_search')
+
+    const log = await runTurn(agent, 'prepare the notes')
+    expect(reviewMessages(log)).toHaveLength(1)
+    expect(log.filter(event => event.type === 'todo/write')).toHaveLength(1)
+    expect(published).toBe(false)
+    expect(log.findLast(event => event.type === 'tool/result')?.data.message.isError).toBe(true)
     expect(adapter.requests).toHaveLength(3)
   })
 

@@ -11,7 +11,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 // Type-only: pulls the plugin-hub Context merge (ctx.qingclawPluginHub).
 import type {} from '@qinglion/dsh-client-ui-qingclaw-plugin-hub/client'
 import { createElement } from 'react'
-import { IconCodeOutlineRegular, IconUploadOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconCodeOutlineRegular, IconUploadOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { CreatorCenter, type CenterInputs } from './CreatorCenter.tsx'
 import { PublishPanel, publishPrompt, type PublishInputs } from './PublishPanel.tsx'
 import { PUBLISH_ID, PUBLISH_KIND, publishDefinition } from './publish-tab.ts'
@@ -62,7 +62,7 @@ export function apply(ctx: Context): void {
               if (!active()) return
               const session = scope.sessions.binding(sessionId)?.session
               if (!session) return
-              void session.prompt([{ type: 'text', text: publishPrompt(candidate) }], 'queue').catch(() => undefined)
+              void session.prompt([{ type: 'text', text: publishPrompt(candidate, t) }], 'queue').catch(() => undefined)
             },
           }
           scope.slots.inject('main', () => scope.slots.inject('sidebar.panellist', function* () {

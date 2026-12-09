@@ -82,6 +82,15 @@ export function parseWorkbenchCatalog(value: unknown, source: URL, registry = OF
   })
 }
 
+/**
+ * Read and validate the public catalog without sending credentials.
+ * @param source - catalog URL.
+ * @param timeout - request timeout in milliseconds.
+ * @param limit - maximum response size in bytes.
+ * @param lifetime - cancels outstanding reads on disposal.
+ * @param registry - registry origin accepted for listed packages.
+ * @returns validated entries in catalog order.
+ */
 export async function fetchWorkbenchCatalog(
   source: URL, timeout: number, limit: number, lifetime: AbortSignal, registry = OFFICIAL_REGISTRY,
 ): Promise<WorkbenchCatalogEntry[]> {
@@ -114,6 +123,11 @@ export class WorkbenchDirectory {
     this.registry = options.registry ?? OFFICIAL_REGISTRY
   }
 
+  /**
+   * Read the last-good catalog and refresh it when required.
+   * @param refresh - request an update even if the cache is fresh.
+   * @returns catalog entries and whether they are stale.
+   */
   async get(refresh: boolean): Promise<WorkbenchCatalogResult> {
     await (this.restoration ??= this.restore())
     this.lifetime.throwIfAborted()

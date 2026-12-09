@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useEffect, useState } from 'react'
 import type { DocumentPreviewProps } from '../document/contract.ts'
 import { hostFileOf } from '../rpc.ts'

@@ -4,7 +4,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { ConnectionAuthentication, HostConnectionService } from '@deepseek-ai/dsh-client-connection'
 import { bridge } from '@deepseek-ai/dsh-client-connection/src/http-bridge.ts'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
-import { marketRequest } from '../src/client/api.ts'
+import { marketRequest } from '../src/market-request.ts'
 import { apply } from '../src/index.ts'
 import { CONTROL_PATH } from '../src/types.ts'
 

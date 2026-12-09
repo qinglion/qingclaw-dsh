@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto'
 import { copyFile, mkdir, mkdtemp, realpath, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { PassThrough } from 'node:stream'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import type { ToolActivationContext, ToolDefinition, ToolRegistrationOptions, ToolRunContext } from '@deepseek-ai/dsh-tools'
+import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { create } from 'tar'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { publishPackage, registerPublishTool } from '../src/publish-tool.ts'
 import { inspectArchive, registry } from '../src/publish-archive.ts'
 
@@ -192,21 +193,56 @@ it('asks for the directory when two workspace directories declare the same packa
   } finally { await f.remove() }
 })
 
-it('registerBindsTheChosenPackageToTheSession', async () => {})
+function creatorHost(allowed: () => Promise<boolean>, ctx?: Context) {
+  const updates = new PassThrough({ objectMode: true })
+  const remove = vi.fn()
+  const register = vi.fn((_tool: ToolDefinition) => remove)
+  const setAccount = (signedIn: boolean) => updates.write({
+    type: 'credentials-changed', state: { status: signedIn ? 'credential-stored' : 'signed-out' },
+  })
+  registerPublishTool({
+    ...ctx,
+    tools: { register },
+    deepseekAccount: { ...ctx?.deepseekAccount, watch: () => updates },
+    effect(start: () => () => void) {
+      const stop = start()
+      onTestFinished(() => { stop(); updates.end() })
+      return stop
+    },
+  } as unknown as Context, allowed)
+  return { register, remove, setAccount }
+}
 
-it('offers the tool to a signed-in creator in every session, whatever the workspace holds', async () => {
-  const f = await fixture()
-  try {
-    const register = vi.fn<(tool: ToolDefinition, options: ToolRegistrationOptions) => () => void>(() => () => {})
-    let allowed = true
-    registerPublishTool({ tools: { register } } as unknown as Context, async () => allowed)
-    const [tool, { when }] = register.mock.calls[0]!
-    expect(tool.name).toBe('qingclaw_publish_package')
-    const activation = { signal: signal() } as ToolActivationContext
-    expect(await when!(activation)).toBe(true)
-    allowed = false
-    expect(await when!(activation)).toBe(false)
-  } finally { await f.remove() }
+it('offers publishing to signed-in creators, revoking discovery and execution after an account change', async () => {
+  let allowed = false
+  const read = vi.fn(async () => allowed)
+  const host = creatorHost(read)
+  host.setAccount(true)
+  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
+  expect(host.register).not.toHaveBeenCalled()
+  allowed = true
+  host.setAccount(true)
+  await vi.waitFor(() => expect(host.register).toHaveBeenCalledOnce())
+  const [tool] = host.register.mock.calls[0]!
+  expect(tool.name).toBe('qingclaw_publish_package')
+  allowed = false
+  host.setAccount(false)
+  await vi.waitFor(() => expect(host.remove).toHaveBeenCalledOnce())
+  await expect(tool.execute({ packageName: '@qinglion/editor', version: '1.0.0', archive: 'editor.tgz',
+    integrity: 'sha512-unused', account: 'qc-11' }, run('/unused'))).rejects.toThrow('没有发布权限')
+})
+
+it('ignores a creator lookup that completes after sign-out', async () => {
+  const role = Promise.withResolvers<boolean>()
+  const read = vi.fn(() => role.promise)
+  const host = creatorHost(read)
+  host.setAccount(true)
+  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
+  host.setAccount(false)
+  await new Promise<void>(resolve => setImmediate(resolve))
+  role.resolve(true)
+  await new Promise<void>(resolve => setImmediate(resolve))
+  expect(host.register).not.toHaveBeenCalled()
 })
 
 it('publishes from a branch worktree the session was created in', async () => {
@@ -236,9 +272,10 @@ it('binds the package the user chose to the session so a later request needs no 
     const bytes = await readFile(join(f.directory, 'b', 'twin-1.0.0.tgz'))
     const args = { packageName: manifest.name, version: manifest.version, archive: 'twin-1.0.0.tgz',
       integrity: 'sha512-' + createHash('sha512').update(bytes).digest('base64'), account: 'qc-11' }
-    const register = vi.fn<(tool: ToolDefinition, options: ToolRegistrationOptions) => () => void>(() => () => {})
-    registerPublishTool({ tools: { register }, get: () => undefined, deepseekAccount: f.account } as unknown as Context, async () => true)
-    const [tool] = register.mock.calls[0]!
+    const host = creatorHost(async () => true, f.ctx)
+    host.setAccount(true)
+    await vi.waitFor(() => expect(host.register).toHaveBeenCalledOnce())
+    const [tool] = host.register.mock.calls[0]!
     // The registry records whatever bytes this package publishes.
     upload.mockImplementation(async (_manifest: unknown, bytes: Buffer) => {
       f.setVersion('sha512-' + createHash('sha512').update(bytes).digest('base64'))

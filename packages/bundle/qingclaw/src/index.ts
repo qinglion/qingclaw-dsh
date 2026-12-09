@@ -3,8 +3,9 @@ import type { Context } from '@deepseek-ai/cordis'
 import { createUserMessage, lastAssistantStreamChunk } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-projection'
+import type {} from '@deepseek-ai/dsh-web'
 import type {} from '@deepseek-ai/dsh-tool-todo'
-import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
+import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { RUN_CODE_NAME } from '@deepseek-ai/dsh-tools'
 
@@ -25,20 +26,23 @@ const WEB_SEARCH_TOOL = 'web_search'
 /** Provider id the QingClaw account plugin registers for paid web retrieval. */
 const QINGCLAW_TOOLS_PROVIDER = 'qingclaw-tools'
 
-/** Web registry surface this policy reads; absent when the deployment mounts no web seam. */
-interface WebProviderDirectory {
-  listProviders(): { readonly search: readonly { readonly id: string }[] }
-}
-
 /**
  * Hide inherited Web Search from one Agent while preserving every other tool.
- * Presets without Web Search need no restriction.
+ * A deny mask also covers asynchronous registrations after Agent creation.
  * @param agentContext - Agent-scoped context that owns the restriction.
- * @param scope - Agent scope used to inspect its inherited preset tools.
+ * @param _scope - retained for callers that pass the Agent scope explicitly.
+ * @returns the disposer that lifts this restriction.
  */
-export function restrictQingClawWebSearch(agentContext: Context, scope: object): void {
-  if (agentContext.tools.get(WEB_SEARCH_TOOL, scope) === undefined) return
-  agentContext.tools.restrict({ deny: [WEB_SEARCH_TOOL] })
+export function restrictQingClawWebSearch(agentContext: Context, _scope?: object): () => void {
+  const liftTools = agentContext.tools.restrict({ deny: [WEB_SEARCH_TOOL] })
+  // Upstream's Web guidance follows provider readiness, which stays true when
+  // a missing provider will report a structured error on execution.
+  const liftGuidance = agentContext.systemPrompt.section({
+    name: 'tool:web_search',
+    order: agentContext.systemPrompt.getSectionOrder('TOOL_WEB_SEARCH'),
+    text: '',
+  })
+  return () => { liftGuidance(); liftTools() }
 }
 
 /**
@@ -47,7 +51,7 @@ export function restrictQingClawWebSearch(agentContext: Context, scope: object):
  * @returns true when the provider can serve this agent's searches.
  */
 export function qingclawSearchAvailable(ctx: Context): boolean {
-  const web = ctx.get('web') as WebProviderDirectory | undefined
+  const web = ctx.get('web')
   return web?.listProviders().search.some(provider => provider.id === QINGCLAW_TOOLS_PROVIDER) === true
 }
 
@@ -56,11 +60,11 @@ export function qingclawSearchAvailable(ctx: Context): boolean {
  * never exposes a paid tool without the provider that bills it.
  * @param ctx - bundle context that owns the web service.
  * @param agentContext - Agent-scoped context that owns the restriction.
- * @param scope - Agent scope used to inspect its inherited preset tools.
+ * @param _scope - retained for callers that pass the Agent scope explicitly.
+ * @returns the disposer for a new restriction when the provider is missing.
  */
-export function applyQingclawWebPolicy(ctx: Context, agentContext: Context, scope: object): void {
-  if (qingclawSearchAvailable(ctx)) return
-  restrictQingClawWebSearch(agentContext, scope)
+export function applyQingclawWebPolicy(ctx: Context, agentContext: Context, _scope?: object): (() => void) | undefined {
+  if (!qingclawSearchAvailable(ctx)) return restrictQingClawWebSearch(agentContext)
 }
 
 /**
@@ -86,7 +90,7 @@ export function apply(ctx: Context): void {
   })
   ctx.on('agent/turn-stopping', ({ agent, turn, signal }) => {
     if (signal.aborted || reviewed.has(signal) || answeredTurn.get(agent.session) !== turn) return
-    if (!ctx.tools.get('todo_write', agent)) return
+    if (!ctx.tools.registered('todo_write', agent)) return
     const todos = ctx.sessionProjections.snapshot(agent.session, ['todos']).values.todos
     if (!todos?.some(item => item.status !== 'completed')) return
 
@@ -108,15 +112,27 @@ export function apply(ctx: Context): void {
     return { ...decision, concludeAfterTools: true }
   })
   ctx.tools.guard((exec) => {
-    if (exec.agent === undefined || exec.toolSet === undefined || !checklistSteps.has(exec.agent.session)) return
+    if (exec.agent === undefined || exec.toolStep === undefined || !checklistSteps.has(exec.agent.session)) return
     // PTC routes its nested tools through this same guard.
     if (exec.name !== 'todo_write' && exec.name !== RUN_CODE_NAME) return 'This checklist review only updates todos.'
   })
-  ctx.on('agent/created', ({ agent }) => {
-    applyQingclawWebPolicy(ctx, agent.ctx, agent)
-  })
-  ctx.on('agent-preset/selected', (sessionId) => {
-    const agent = ctx.agents.get(sessionId)
-    if (agent !== undefined) applyQingclawWebPolicy(ctx, agent.ctx, agent)
-  })
+  const searchRestrictions = new Map<Agent, () => void>()
+  function refreshSearch(agent: Agent): void {
+    const lift = searchRestrictions.get(agent)
+    if (lift !== undefined) {
+      if (qingclawSearchAvailable(ctx)) {
+        lift()
+        searchRestrictions.delete(agent)
+      }
+      return
+    }
+    const restriction = applyQingclawWebPolicy(ctx, agent.ctx)
+    if (restriction !== undefined) searchRestrictions.set(agent, restriction)
+  }
+  const refreshAll = () => { for (const agent of ctx.agents.list()) refreshSearch(agent) }
+  ctx.on('agent/created', ({ agent }) => { refreshSearch(agent) })
+  ctx.on('agent/disposed', ({ agent }) => { searchRestrictions.delete(agent) })
+  ctx.on('web/providers-changed', refreshAll)
+  refreshAll()
+  ctx.effect(() => () => { for (const lift of searchRestrictions.values()) lift() }, 'qingclaw.search-restrictions')
 }

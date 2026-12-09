@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-QingClaw shows how many credits an account has left in two places: a warning banner above the composer when the balance is empty or nearly gone, and a ring control in the sidebar footer that opens the credit breakdown. An offer shortcut, drawn as a thin gift box whose teal bow, stem and lid bar echo the renminbi sign, sits beside the feedback control and opens the usage page directly. The account's plan sits beside the New Session controls, and a licence notice warns above the composer while a professional term is ending or over. The plugin occupies three slots the upstream shell already declares — `conversation.hero.options`, `conversation.input.dock`, and `sidebar.footer.action` — so the account package stays unmodified.
+A banner above the composer warns when credits run low or a professional licence is about to expire. The sidebar footer shows the remaining balance and links to usage details through the credit ring and gift shortcut. The account plan appears beside New Session. These controls use the shell’s conversation and sidebar slots.
 
 ## Table of Contents
 

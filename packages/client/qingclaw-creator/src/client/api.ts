@@ -1,7 +1,12 @@
 import { CREATOR_PATH, type CreatorPackage } from '../types.ts'
 
 type Transport = { __DSH_TRANSPORT__?: { fetch(url: URL, init: RequestInit): Promise<Response> } }
-/** Use the shell's owner-peer transport when running in Desktop. */
+/**
+ * Use the shell's owner-peer transport when running in Desktop.
+ * @param url - Host route to request.
+ * @param init - HTTP method, request body and cancellation settings.
+ * @returns HTTP response from the Host.
+ */
 export function creatorFetch(url: URL, init: RequestInit): Promise<Response> {
   const send = (globalThis as Transport).__DSH_TRANSPORT__?.fetch ?? globalThis.fetch
   return send(url, init)
@@ -44,7 +49,11 @@ function packageTitles(publications: Application[]): Map<string, string> {
   return new Map([...chosen].map(([name, item]) => [name, item.title]))
 }
 
-/** Join registry history with the most recent application for each immutable package version. */
+/**
+ * Join registry history with the most recent application for each immutable package version.
+ * @param signal - cancels the inventory and application reads.
+ * @returns owned packages with the review state of each published version.
+ */
 export async function getMyPackages(signal: AbortSignal): Promise<CreatorPackage[]> {
   const [inventory, applications] = await Promise.all([
     request<{ packages: InventoryRow[] }>('packages', signal),
@@ -73,6 +82,13 @@ export async function getMyPackages(signal: AbortSignal): Promise<CreatorPackage
   }))
 }
 
+/**
+ * Request marketplace review for a version already in the private registry.
+ * @param name - scoped registry package name.
+ * @param version - exact published version.
+ * @param signal - cancels the request.
+ * @returns website response for the new listing application.
+ */
 export function submitListing(name: string, version: string, signal: AbortSignal): Promise<unknown> {
   return request('submit', signal, true, { package_name: name, version })
 }

@@ -4,6 +4,7 @@ export const CREATOR_PATH = '/api/qingclaw-creator/account'
 /** Workspace project route: the plugin the workspace root manifest declares. */
 export const PROJECT_PATH = '/api/qingclaw-creator/project'
 
+/** Registry version with its latest marketplace review state. */
 export interface CreatorVersion {
   version: string
   published_at?: string | null
@@ -12,6 +13,7 @@ export interface CreatorVersion {
   review_note?: string | null
 }
 
+/** One owned package with its registry history and current listing. */
 export interface CreatorPackage {
   name: string
   /** Market listing title for this package, resolved to the package name when no application carries one. */

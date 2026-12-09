@@ -7,10 +7,22 @@ import type { ModelTokenCache } from './model-token.ts'
 import type { MediaKind } from './media.ts'
 
 const kinds = ['image', 'video', 'audio'] as const
+/** Signed-in account endpoint for media generation requests and their receipts. */
 export const generationsPath = '/auth-api/v0/dsh/media/generations'
 interface WebsiteModel { id: string; display_name?: string; provider?: string; default?: boolean; resolutions?: string[] }
 
-export function websiteMedia(ctx: Context, tokens: ModelTokenCache, namespace: string, selected: (kind: MediaKind) => string) {
+/**
+ * Serve model settings and resolve generation requests against the account's website.
+ * @param ctx - Host context for account sessions, settings and the local HTTP route.
+ * @param tokens - short-lived credentials for listing media models.
+ * @param namespace - settings namespace that stores the chosen model.
+ * @param selected - reads the user's choice for each output type.
+ * @returns the model resolver and the authenticated website request function.
+ */
+export function websiteMedia(ctx: Context, tokens: ModelTokenCache, namespace: string, selected: (kind: MediaKind) => string): {
+  model(kind: MediaKind, signal?: AbortSignal): Promise<WebsiteModel>
+  request(path: string, body?: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>>
+} {
   async function list(kind: MediaKind, signal?: AbortSignal): Promise<WebsiteModel[]> {
     const credential = await tokens.resolveWithOrigin()
     if (!credential) throw new LlmError('请先登录青狮账号。', 'ACCOUNT_SIGN_IN_REQUIRED')

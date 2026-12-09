@@ -24,7 +24,11 @@ async function resolveUsername(ctx: Context, signal: AbortSignal): Promise<strin
   if (!signal.aborted && current?.origin === session.origin && current.token === session.token) return data.username
 }
 
-/** Expose the skill to all presets only while the current QingClaw account may publish. */
+/**
+ * Expose the skill to all presets only while the current QingClaw account may publish.
+ * @param ctx - Host providing account state and skill discovery.
+ * @returns disposer removing the skill provider.
+ */
 export function registerPublishSkill(ctx: Context): () => void {
   return ctx.skills.registerProvider((control) => {
     let cached: Promise<string | undefined> | undefined

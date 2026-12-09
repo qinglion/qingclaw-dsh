@@ -4,6 +4,7 @@ import { bindScopeParent, createScope, type Scope } from '@deepseek-ai/dsh-scope
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { type ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { applyQingclawWebPolicy, qingclawSearchAvailable, restrictQingClawWebSearch } from '../src/index.ts'
 
 const contexts: Context[] = []
@@ -32,6 +33,7 @@ async function runtime(): Promise<Context> {
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt, {})
   await ctx.plugin(ToolRuntime)
+  ctx.tools.setRoot(new NativeToolRegistry())
   return ctx
 }
 
@@ -57,13 +59,13 @@ async function presetAgent(ctx: Context, withWeb: boolean): Promise<{ agent: Sco
 }
 
 describe('QingClaw Web policy', () => {
-  it.each(['standard', 'ptc', 'cordis'])('keeps fetch and hides search in the %s preset scope', async () => {
+  it('keeps fetch and hides search inherited from the Agent preset', async () => {
     const ctx = await runtime()
     const { agent, key } = await presetAgent(ctx, true)
 
-    restrictQingClawWebSearch(agent.ctx, key)
+    restrictQingClawWebSearch(agent.ctx)
 
-    expect(ctx.tools.schemas(key).map(schema => schema.name)).toEqual(['web_fetch'])
+    expect(ctx.tools.getAll(key).map(schema => schema.name)).toEqual(['web_fetch'])
   })
 
   it('keeps search when the QingClaw retrieval provider is registered', async () => {
@@ -74,9 +76,9 @@ describe('QingClaw Web policy', () => {
     const { agent, key } = await presetAgent(ctx, true)
 
     expect(qingclawSearchAvailable(ctx)).toBe(true)
-    applyQingclawWebPolicy(ctx, agent.ctx, key)
+    applyQingclawWebPolicy(ctx, agent.ctx)
 
-    expect(ctx.tools.schemas(key).map(schema => schema.name)).toEqual(['web_search', 'web_fetch'])
+    expect(ctx.tools.getAll(key).map(schema => schema.name)).toEqual(['web_search', 'web_fetch'])
   })
 
   it('hides search when no QingClaw retrieval provider is registered', async () => {
@@ -84,16 +86,16 @@ describe('QingClaw Web policy', () => {
     const { agent, key } = await presetAgent(ctx, true)
 
     expect(qingclawSearchAvailable(ctx)).toBe(false)
-    applyQingclawWebPolicy(ctx, agent.ctx, key)
+    applyQingclawWebPolicy(ctx, agent.ctx)
 
-    expect(ctx.tools.schemas(key).map(schema => schema.name)).toEqual(['web_fetch'])
+    expect(ctx.tools.getAll(key).map(schema => schema.name)).toEqual(['web_fetch'])
   })
 
   it('does nothing for the minimal preset, which has no Web tools', async () => {
     const ctx = await runtime()
     const { agent, key } = await presetAgent(ctx, false)
 
-    expect(() => { restrictQingClawWebSearch(agent.ctx, key) }).not.toThrow()
-    expect(ctx.tools.schemas(key)).toEqual([])
+    expect(() => { restrictQingClawWebSearch(agent.ctx) }).not.toThrow()
+    expect(ctx.tools.getAll(key)).toEqual([])
   })
 })

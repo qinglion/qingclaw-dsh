@@ -9,6 +9,7 @@ import type { AccountRequestCredential, DeepSeekAccount, PlatformSession } from 
 import { LlmRuntime } from '@deepseek-ai/dsh-llm'
 import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
 import { renderPrompt, SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as QingClawAccount from '../src/index.ts'
@@ -58,7 +59,9 @@ async function mount(options: { root?: string; readOnly?: boolean; imageModel?: 
   contexts.push(ctx)
   await ctx.plugin(LlmRuntime)
   ctx.provide('deepseekAccount', account as DeepSeekAccount)
+  const allowedByAgent = new WeakMap<object, Set<string>>()
   ctx.provide('tools', {
+    registered: (name: string, scope: object) => allowedByAgent.get(scope)?.has(name) ? definitions.get(name) : undefined,
     register: (definition: RegisteredTool & ToolDefinition) => {
       definitions.set(definition.name, definition)
       const execute = definition.execute.bind(definition)
@@ -77,7 +80,7 @@ async function mount(options: { root?: string; readOnly?: boolean; imageModel?: 
   })
   const video = registered.find(tool => tool.name === 'video_generate')
   if (video === undefined) throw new Error('video_generate was not registered')
-  return { ctx, video, registered, definitions, root }
+  return { ctx, video, registered, definitions, allowedByAgent, root }
 }
 
 const payload = (result: Record<string, unknown>) => Response.json({ code: 0, data: { biz_code: 0, biz_data: result } })
@@ -124,14 +127,16 @@ it('advertises the media arguments to both native and PTC chat models', async ()
 })
 
 it('guides explicit media-model selections only on the QingClaw account and for admitted tools', async () => {
-  const { ctx, definitions } = await mount()
+  const { ctx, definitions, allowedByAgent } = await mount()
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   const prompt = async (provider: string, tools: string[]) => {
-    const visible = new Map([...definitions].filter(([name]) => tools.includes(name)))
+    const agent = {} as Parameters<typeof ToolStep.capture>[1]
+    allowedByAgent.set(agent, new Set(tools))
+    const visible = [...definitions.values()].filter(tool => tools.includes(tool.name))
     return renderPrompt(await ctx.systemPrompt.assemble({
       modelSelection: { provider, model: 'chat' },
-      toolSet: { dispose: () => {}, view: () => visible },
+      toolStep: ToolStep.capture({ getAll: () => visible }, agent),
     }))
   }
 

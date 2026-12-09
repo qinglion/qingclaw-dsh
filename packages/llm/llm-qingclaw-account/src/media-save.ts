@@ -86,7 +86,7 @@ export async function checkMediaDestination(work: MediaWorkspace, args: MediaOut
   }
   for (const directory of [plan.directory, '.dsh/qingclaw/media-output']) {
     const probe = await inside(work, posix.join(directory, '.qingclaw-write-' + randomUUID()))
-    await work.files.createBytes(probe, new Uint8Array(), work.signal, work.policy)
+    await work.files.writeBytes(probe, new Uint8Array(), { kind: 'createIfAbsent' }, work.signal, work.policy)
     // Remove only our exclusive, empty probe, even if cancellation arrived after publication.
     const version = (await work.files.stat(probe))?.version
     if (version) await work.files.deleteFile(probe, { version }, undefined, work.policy)
@@ -211,7 +211,7 @@ async function saveItem(
     const path = posix.join(plan.directory, filename)
     const target = await inside(work, path)
     try {
-      await work.files.createBytes(target, bytes, work.signal, work.policy)
+      await work.files.writeBytes(target, bytes, { kind: 'createIfAbsent' }, work.signal, work.policy)
     } catch (error) {
       if (!record(error) || error.code !== 'FS_NOT_OBSERVED') throw error
       const stat = await work.files.stat(target, work.signal)

@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { resolveDesktopUpdateChannel } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
 import { expect, it } from 'vitest'
 import { QINGCLAW_DISTRIBUTION } from '../../../distribution/qingclaw.mjs'
 import { loadDesktopPackageEnvironment } from '../scripts/desktop-package-environment.mjs'
@@ -125,17 +126,15 @@ it.each(['win32', 'darwin'] as const)('applies an explicit test channel override
   })
 })
 
-it.each(['win32', 'darwin'] as const)('defaults only the QingClaw production preset to stable on %s', async (platform) => {
+it.each(['win32', 'darwin'] as const)('selects the stable channel by default for the QingClaw production preset on %s', async (platform) => {
   await withPreset(async (root) => {
     const path = join(root, 'presets/production.env')
     const env = { DSH_PACKAGING_CONFIG_DIR: root, DSH_PACKAGING_PRESET: 'production' }
     await writeFile(path, `DSH_DESKTOP_AUTO_UPDATE_ENV=production\nDSH_DESKTOP_APP_ID=${QINGCLAW_DISTRIBUTION.desktop.appId}\n`)
-    expect(loadDesktopPackageEnvironment(platform, env, root, { unsigned: true }).DSH_DESKTOP_UPDATE_CHANNEL)
-      .toBe('stable')
-    expect(loadDesktopPackageEnvironment(platform, { ...env, DSH_DESKTOP_UPDATE_CHANNEL: 'nightly' }, root,
-      { unsigned: true }).DSH_DESKTOP_UPDATE_CHANNEL).toBe('nightly')
-    await writeFile(path, 'DSH_DESKTOP_AUTO_UPDATE_ENV=production\nDSH_DESKTOP_APP_ID=com.example.desktop\n')
-    expect(loadDesktopPackageEnvironment(platform, env, root, { unsigned: true }).DSH_DESKTOP_UPDATE_CHANNEL)
-      .toBeUndefined()
+    const defaults = loadDesktopPackageEnvironment(platform, env, root, { unsigned: true })
+    expect(resolveDesktopUpdateChannel(defaults)).toBe('stable')
+    const override = loadDesktopPackageEnvironment(platform, { ...env, DSH_DESKTOP_UPDATE_CHANNEL: 'nightly' }, root,
+      { unsigned: true })
+    expect(resolveDesktopUpdateChannel(override)).toBe('nightly')
   })
 })

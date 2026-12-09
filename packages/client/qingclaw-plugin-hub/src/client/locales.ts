@@ -16,7 +16,7 @@ export const en: Record<PluginHubKey, string> = {
 /** Dictionary namespace this plugin owns. */
 export const NS = 'qingclaw.pluginHub'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** The composer 插件 trigger and its menu. */
     'qingclaw.pluginHub': PluginHubKey

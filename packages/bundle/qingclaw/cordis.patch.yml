@@ -50,7 +50,6 @@
     - id: llm-qingclaw-account
       name: '@qinglion/dsh-llm-qingclaw-account'
       config:
-        baseURL: !!js "(process.env.QINGCLAW_INFERENCE_ORIGIN || 'https://api.qingclaw.com').replace(/\\/+$/, '') + '/v1'"
         catalogURL: !!js "(process.env.QINGCLAW_PLATFORM_ORIGIN || 'https://qingclaw.com').replace(/\\/+$/, '') + '/auth-api/v0/dsh/models'"
         # Each model's gateway card declares its own output capacity, so the route
         # keeps the plugin default instead of narrowing every model to 8192.
@@ -108,6 +107,7 @@
 # forwarding a device grant to the gateway. Anonymous HTTP fetch remains active.
 - id: web
   config:
+    searchProvider: qingclaw-tools
     fetchProvider: http
 - id: web-search-deepseek
   disabled: true

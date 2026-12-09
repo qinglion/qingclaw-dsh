@@ -18,6 +18,7 @@ The composer tool row has a fixed left region, and every platform plugin that wa
 - [Migrating a composer entry](#migrating-a-composer-entry)
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+- [Dev Note](#dev-note)
 
 <a id="use-this-package"></a>
 ## Use this package
@@ -26,19 +27,22 @@ The plugin mounts `ctx.qingclawPluginHub` and one `conversation.input.left` cell
 
 A contributing plugin registers one data row per user-visible action. Rows carry no rendering: the hub owns the menu's markup, sizing, focus, and localization seat, which is what keeps every platform plugin reading as one collection.
 
-```ts
-import type {} from '@qinglion/dsh-client-ui-qingclaw-plugin-hub/client'
+```ts client
+import type { Context } from '@deepseek-ai/cordis'
+import type { PluginHubItem } from '@qinglion/dsh-client-ui-qingclaw-plugin-hub/client'
 
-ctx.inject(['qingclawPluginHub'], scope => {
-  scope.effect(() => scope.qingclawPluginHub.register({
+export function registerPanel(
+  ctx: Context,
+  label: PluginHubItem['label'],
+  openPanel: (sessionId: string) => void,
+): void {
+  ctx.inject(['qingclawPluginHub'], scope => scope.effect(() => scope.qingclawPluginHub.register({
     id: 'my-plugin.open',
     order: 100,
-    icon: MyGlyph,                       // any 16px node
-    label: () => t('hub.label'),          // read per render: follows the language
-    description: () => t('hub.hint'),
-    run: ({ sessionId }) => openMyPanel(sessionId),
-  }))
-})
+    label,
+    run: ({ sessionId }) => openPanel(sessionId),
+  })))
+}
 ```
 
 `id` is unique across the hub and a duplicate or empty id throws at registration. `label` and `description` are thunks so a language switch relabels an already mounted menu. `run` receives the conversation that opened the hub; the hub disposes its registration with the contributing plugin's fiber and reports a rejected action to the console without reopening the menu. The ids `qingclaw-plugin-hub` and the `conversation.input.left` cell belong to this package.
@@ -58,19 +62,14 @@ A platform plugin contributes actions through the hub instead of occupying compo
 
 A plugin that currently claims a composer cell moves its action into one row.
 
-```ts
-// Before: one composer cell per plugin.
-ctx.slots.inject('conversation.input.left', () => ctx.slots.register(
-  { name: 'conversation.input.left', id: 'my-plugin', order: 30, locale: NS },
-  MyShortcut,
-))
+```ts client
+import type { Context } from '@deepseek-ai/cordis'
+import type { PluginHubItem } from '@qinglion/dsh-client-ui-qingclaw-plugin-hub/client'
 
-// After: one row in the shared collection.
-ctx.inject(['qingclawPluginHub'], scope => scope.effect(() => scope.qingclawPluginHub.register({
-  id: 'my-plugin.open',
-  label: () => t('label'),
-  run: ({ sessionId }) => openMyPanel(sessionId),
-})))
+export function mountAction(ctx: Context, action: PluginHubItem, mountCell: () => () => void): void {
+  const hub = ctx.get('qingclawPluginHub')
+  ctx.effect(() => hub ? hub.register(action) : mountCell())
+}
 ```
 
 A plugin that also ships to a distribution without the hub keeps its slot cell for that host and adds the row where the service exists. `ctx.get('qingclawPluginHub')` returns undefined when the service is absent; the hub ships in the QingClaw distribution bundle, which composes before profile bundles, so a profile plugin sees the service during its own apply.
@@ -92,3 +91,8 @@ No model request prefix changes.
 - A row's presence does not vary per conversation. An action that cannot run yet reports that from inside its own surface, and a row whose plugin unloaded while the menu was open is a silent no-op.
 - The menu offers no plugin-management entry and no per-row usage metadata.
 - The trigger is one cell in the composer's left region; a host that renders that region differently, such as a mobile compose bar, still gets the trigger but has no layout of its own for it.
+
+<a id="dev-note"></a>
+### Dev Note
+
+Use the service tests to check row ordering and disposal. The trigger tests exercise keyboard focus, outside dismissal and action dispatch after the menu closes.

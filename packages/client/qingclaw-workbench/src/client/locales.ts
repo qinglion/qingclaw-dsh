@@ -1,6 +1,7 @@
 /** QingClaw Workbenches catalog and navigation labels. */
 export const NS = 'qingclaw.workbench'
 
+/** Simplified Chinese workbench catalog messages. */
 export const zh = {
   panel: '工作台',
   viewDetails: '查看{name}详情',
@@ -57,8 +58,10 @@ export const zh = {
   resetFilters: '清除筛选',
 } satisfies Record<string, string>
 
+/** Message keys used by the workbench catalog views. */
 export type WorkbenchLocaleKey = keyof typeof zh
 
+/** English workbench catalog messages. */
 export const en = {
   panel: 'Workbenches',
   viewDetails: 'View details for {name}',
@@ -115,7 +118,7 @@ export const en = {
   resetFilters: 'Clear filters',
 } satisfies Record<WorkbenchLocaleKey, string>
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** QingClaw Workbenches directory, actions and navigation. */
     'qingclaw.workbench': WorkbenchLocaleKey

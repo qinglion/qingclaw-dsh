@@ -18,6 +18,7 @@ kind: "package-reference"
 - [从输入框单元迁移](#migrating-a-composer-entry)
 - [模型体验](#model-experience)
 - [已知限制与后续工作](#known-limitations-and-deferred-work)
+- [开发备注](#dev-note)
 
 <a id="use-this-package"></a>
 ## 使用此包
@@ -26,19 +27,22 @@ kind: "package-reference"
 
 贡献方每个用户可见动作只注册一行数据。行本身不含渲染内容：菜单的结构、尺寸、焦点与本地化席位都由本包负责，这正是所有平台插件在界面上读作同一个集合的原因。
 
-```ts
-import type {} from '@qinglion/dsh-client-ui-qingclaw-plugin-hub/client'
+```ts client
+import type { Context } from '@deepseek-ai/cordis'
+import type { PluginHubItem } from '@qinglion/dsh-client-ui-qingclaw-plugin-hub/client'
 
-ctx.inject(['qingclawPluginHub'], scope => {
-  scope.effect(() => scope.qingclawPluginHub.register({
+export function registerPanel(
+  ctx: Context,
+  label: PluginHubItem['label'],
+  openPanel: (sessionId: string) => void,
+): void {
+  ctx.inject(['qingclawPluginHub'], scope => scope.effect(() => scope.qingclawPluginHub.register({
     id: 'my-plugin.open',
     order: 100,
-    icon: MyGlyph,                       // any 16px node
-    label: () => t('hub.label'),          // read per render: follows the language
-    description: () => t('hub.hint'),
-    run: ({ sessionId }) => openMyPanel(sessionId),
-  }))
-})
+    label,
+    run: ({ sessionId }) => openPanel(sessionId),
+  })))
+}
 ```
 
 `id` 在这个入口内唯一，重复或为空会在注册时抛错。`label` 与 `description` 是函数，切换语言时已挂载的菜单会重新取名。`run` 收到打开这个入口的会话；注册随贡献插件的 fiber 释放，动作抛出的错误报告到控制台且不会重新打开菜单。`qingclaw-plugin-hub` 这个 id 与对应 `conversation.input.left` 单元归本包所有。
@@ -58,19 +62,14 @@ ctx.inject(['qingclawPluginHub'], scope => {
 
 目前占用输入框单元的插件，把动作收进一行即可。
 
-```ts
-// Before: one composer cell per plugin.
-ctx.slots.inject('conversation.input.left', () => ctx.slots.register(
-  { name: 'conversation.input.left', id: 'my-plugin', order: 30, locale: NS },
-  MyShortcut,
-))
+```ts client
+import type { Context } from '@deepseek-ai/cordis'
+import type { PluginHubItem } from '@qinglion/dsh-client-ui-qingclaw-plugin-hub/client'
 
-// After: one row in the shared collection.
-ctx.inject(['qingclawPluginHub'], scope => scope.effect(() => scope.qingclawPluginHub.register({
-  id: 'my-plugin.open',
-  label: () => t('label'),
-  run: ({ sessionId }) => openMyPanel(sessionId),
-})))
+export function mountAction(ctx: Context, action: PluginHubItem, mountCell: () => () => void): void {
+  const hub = ctx.get('qingclawPluginHub')
+  ctx.effect(() => hub ? hub.register(action) : mountCell())
+}
 ```
 
 如果插件同时要装在没有这个入口的发行版上，可以保留该宿主的插槽单元，并在服务存在时补上这一行。服务缺失时 `ctx.get('qingclawPluginHub')` 返回 undefined；这个入口随青狮发行包提供，其组合顺序早于配置包，因此配置包里的插件在自己的 apply 阶段就能读到该服务。
@@ -92,3 +91,8 @@ ctx.inject(['qingclawPluginHub'], scope => scope.effect(() => scope.qingclawPlug
 - 行的有无不随会话变化。暂时不能执行的动作由它自己的界面说明；插件在菜单打开期间卸载时，该行是静默空操作。
 - 菜单没有插件管理入口，也没有每行的使用信息。
 - 入口是输入框左区的一个单元；对左区另作布局的宿主（例如移动端编辑条）仍会得到该入口，但没有为它准备的专门布局。
+
+<a id="dev-note"></a>
+### 开发备注
+
+服务测试检查菜单行的排序和卸载清理。入口测试覆盖键盘焦点、点击外部关闭，以及菜单关闭后执行插件动作。

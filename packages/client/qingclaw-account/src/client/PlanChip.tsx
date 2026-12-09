@@ -1,5 +1,5 @@
 /** Plan chip in the New Session options row: current tier and its upgrade or renewal entry. */
-import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { QuotaState } from './quota-store.ts'
 import { planView } from './plan-state.ts'
 import css from './PlanChip.module.css'

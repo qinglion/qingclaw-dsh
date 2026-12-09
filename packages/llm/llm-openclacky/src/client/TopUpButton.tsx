@@ -1,6 +1,9 @@
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
-import css from './TopUpButton.module.css'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+
+function openCreditDashboard(): void {
+  window.open('https://www.openclacky.com/llm_keys', '_blank', 'noopener,noreferrer')
+}
 
 /**
  * Open the provider's credit dashboard in the user's browser.
@@ -9,10 +12,8 @@ import css from './TopUpButton.module.css'
  */
 export function TopUpButton({ t }: PropsLocale<'openclacky.billing'>) {
   return (
-    <div className={css.topUp}>
-      <Button size="sm" variant="outline" onClick={() => {
-        window.open('https://www.openclacky.com/llm_keys', '_blank', 'noopener,noreferrer')
-      }}>
+    <div data-provider-card-action="">
+      <Button size="sm" variant="outline" onClick={openCreditDashboard}>
         {t('topUp')}
       </Button>
     </div>

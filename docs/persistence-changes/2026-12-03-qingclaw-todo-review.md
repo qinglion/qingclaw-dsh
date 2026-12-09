@@ -27,20 +27,20 @@ id: 2026-12-03-qingclaw-todo-review
 baseline: false
 changes:
   - root: "event:agent/inbox/spliced"
-    previous: "2026-11-19-cua-input-notices"
-    after: "b77c3df4b9cd0e5da919ec25ab6b91983a92af32468efa4bc1cf6b7ea107579d"
+    previous: "2026-11-24-session-auto-resume-source"
+    after: "30f8212c1e3a55dcbc90b4a525c549913d834a1aaab875d986cc14f2b2c8580b"
     decision: same-version
   - root: "event:developer/message"
-    previous: "2026-11-19-cua-input-notices"
-    after: "d7c9dfaa84c73ea2ba32b716d945d7bbe0e236c14b9091dec84094c5d1d0ca4d"
+    previous: "2026-11-24-session-auto-resume-source"
+    after: "208770b6125c970664b5c383f91c436da2207f72ee1005849190010db919fba5"
     decision: same-version
   - root: "event:session/title-llm-request"
-    previous: "2026-11-19-cua-input-notices"
-    after: "96becebc4e97ec57a8f22c4cf9ba0cc1db77410d8dc8bf03fe711566d28b5605"
+    previous: "2026-11-24-session-auto-resume-source"
+    after: "fd54b83a0e1667de9fd91b210c5a75163a9afd99f708cb339e474029423aa5a1"
     decision: same-version
   - root: "event:user/message"
-    previous: "2026-11-19-cua-input-notices"
-    after: "a2a7724bffeea273ab810b7b423c2dcfbc17c8bea08176c37c4a941de2c531c8"
+    previous: "2026-11-24-session-auto-resume-source"
+    after: "e19fc09511272d1a8ae03cf080549a2d8c5f689639cd77faff92b895bdc6dee8"
     decision: same-version
 ```
 

@@ -2,7 +2,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-session'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 
-/** Refresh the signed-in account once after nearby completed turns that actually used its model. */
+/**
+ * Refresh the signed-in account once after nearby completed turns that used its model.
+ * @param ctx - context that owns the turn event subscriptions and account.
+ * @param provider - route whose usage requires an account refresh.
+ */
 export function installTurnUsageRefresh(ctx: Context, provider: string): void {
   const turns = new WeakMap<object, { account: Promise<PlatformSession | null>; used: boolean }>()
   let timer: ReturnType<typeof setTimeout> | undefined

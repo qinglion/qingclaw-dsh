@@ -9,7 +9,21 @@ kind: "package-reference"
 
 ## 概述
 
-注册一条提供商路由 `openclacky`，覆盖 OpenClacky `GET /models` 返回的全部聊天模型。同一网关讲三种协议，所以按模型分发，而不是暴露三个提供商：
+配置 API 密钥后，OpenClacky 路由会列出内置的聊天模型。内置提供商卡片可打开供应商的额度管理页。
+
+## 目录
+
+- [协议](#protocols)
+- [配置](#configuration)
+- [模型目录](#model-catalog)
+- [开发备注](#dev-note)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
+
+<a id="protocols"></a>
+## 协议
+
+这条路由按模型 ID 选择传输协议。
 
 | 模型前缀 | 协议 | 传输实现 |
 |---|---|---|
@@ -19,6 +33,7 @@ kind: "package-reference"
 
 分流规则与 OpenClacky 自己的客户端一致：Claude 别名只走 Converse；`abs-gpt-*` 在 Chat Completions 上会拒绝带工具的请求（`Function tools with reasoning_effort are not supported ... use /v1/responses`）。
 
+<a id="configuration"></a>
 ## 配置
 
 在「设置 → 模型」的内置 OpenClacky 卡片中可以编辑 API 密钥。点击「充值」会在浏览器打开供应商的[额度管理页](https://www.openclacky.com/llm_keys)，尚未填写密钥时也可使用。
@@ -29,10 +44,41 @@ kind: "package-reference"
 | `baseURL` | `https://api.openclacky.com` | 网关地址（无 `/v1` 前缀） |
 | `timeoutMs` | `300000` | 单次 Converse 请求的总预算 |
 
+```yaml
+- id: llm-openclacky
+  name: '@qinglion/dsh-llm-openclacky'
+  config:
+    apiKeyEnv: OPENCLACKY_API_KEY
+```
+
+<a id="model-catalog"></a>
 ## 模型目录
 
 `src/catalog.ts` 列出 30 个模型及其协议、上下文窗口、输出上限和输入类型。网关不提供单模型元数据，这些上限来自上游模型卡；需要时直接改该文件。
 
+<a id="dev-note"></a>
+## 开发备注
+
+提供商路由在 `src/adapter.ts` 中实现，充值按钮由 Client 入口 `src/client/index.ts` 注册。
+
+<a id="model-experience"></a>
+## 模型体验
+
+### OpenClacky 模型
+
+#### 模型看到什么
+
+模型选择器使用一个 OpenClacky 分组，保留网关的模型名。请求携带 Harness 归属请求头，未配置密钥时列表为空。
+
+#### Token 影响
+
+选择这条路由不会增加提示文本或工具声明。输入与输出上限取自所选模型的目录条目。
+
+#### KV Cache 影响
+
+适配器不会在共享提示前缀中增加供应商专属指令。
+
+<a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
 - Converse 的思考块不回放进后续轮次；可见文本和工具历史正常回放。

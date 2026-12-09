@@ -1,11 +1,11 @@
 /** Sidebar footer feedback entry: opens the shared WeChat QR dialog. */
 import { useRef } from 'react'
-import { IconPaperPlaneOutlineMedium, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { IconPaperPlaneOutlineMedium, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { FeedbackKey } from './locales.ts'
 import css from './FeedbackAction.module.css'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { 'qingclaw.feedback': FeedbackKey }
 }
 

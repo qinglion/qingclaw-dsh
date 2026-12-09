@@ -67,7 +67,7 @@ export function cloudOcrDocument(result: Record<string, unknown>): OcrDocument {
 
 /**
  * Keep processing totals and diagnostics ahead of the bounded plain-text preview.
- * @param result - indexed document with page provenance.
+ * @param result - indexed document with each page's extraction method.
  * @returns model-readable summary and available page text.
  */
 export function formatOcrPreview(result: OcrDocument): string {

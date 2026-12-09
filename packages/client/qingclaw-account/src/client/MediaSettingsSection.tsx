@@ -1,7 +1,7 @@
 /** Per-kind device preferences populated by the signed-in account's website catalog. */
-import { useEffect, useState } from 'react'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useCallback, useEffect, useState } from 'react'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import css from './AccountSettingsSection.module.css'
 
 const kinds = ['image', 'video', 'audio'] as const
@@ -67,10 +67,11 @@ function ModelField({ kind, t, revision }: { kind: Kind; t: Props['t']; revision
 /** Choose the generation model independently of the current chat model. */
 export function MediaSettingsSection({ t }: Props) {
   const [revision, setRevision] = useState(0)
+  const refresh = useCallback(() => setRevision(n => n + 1), [])
   return <section className={css.page}>
     <h2 className={css.heading}>{t('mediaNav')}</h2>
     <p className={css.hint}>{t('mediaHint')}</p>
     {kinds.map(kind => <ModelField key={kind} kind={kind} t={t} revision={revision} />)}
-    <div className={css.actions}><Button onClick={() => setRevision(n => n + 1)}>{t('refresh')}</Button></div>
+    <div className={css.actions}><Button onClick={refresh}>{t('refresh')}</Button></div>
   </section>
 }

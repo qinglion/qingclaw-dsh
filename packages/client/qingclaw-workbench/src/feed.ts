@@ -4,7 +4,9 @@ import type { WorkbenchCourse, WorkbenchFeed, WorkbenchVideo } from './types.ts'
 
 /** Hard protocol limits inherited from the public Feed v1 producer. */
 export const WORKBENCH_VIDEO_LIMIT = 30
+/** Maximum number of featured courses read from the public feed. */
 export const WORKBENCH_COURSE_LIMIT = 4
+/** Official course directory used when the feed omits a valid link. */
 export const DEFAULT_ALL_COURSES_URL = 'https://qingclaw.com/courses'
 
 interface FeedFetchOptions {
@@ -27,7 +29,11 @@ export class WorkbenchFeedFormatError extends Error {
   override name = 'WorkbenchFeedFormatError'
 }
 
-/** Download and validate the public Feed v1 response without reading unbounded response bytes. */
+/**
+ * Download and validate the public Feed v1 response without reading unbounded response bytes.
+ * @param options - feed URL, request lifetime, timeout and byte limit.
+ * @returns validated official feed.
+ */
 export async function fetchOfficialFeed(options: FeedFetchOptions): Promise<WorkbenchFeed> {
   const timeout = AbortSignal.timeout(options.timeoutMs)
   const signal = AbortSignal.any([options.signal, timeout])
@@ -56,7 +62,11 @@ export async function fetchOfficialFeed(options: FeedFetchOptions): Promise<Work
   return parseOfficialFeed(value)
 }
 
-/** Normalize only valid Feed v1 items; malformed individual cards never poison valid siblings. */
+/**
+ * Normalize only valid Feed v1 items; malformed individual cards never poison valid siblings.
+ * @param value - decoded public JSON payload.
+ * @returns normalized feed with malformed individual cards removed.
+ */
 export function parseOfficialFeed(value: unknown): WorkbenchFeed {
   const root = record(value, 'QingClaw Feed must be an object')
   if (root.schema_version !== 1) throw new WorkbenchFeedFormatError('Unsupported QingClaw Feed schema version')
@@ -79,7 +89,11 @@ export function parseOfficialFeed(value: unknown): WorkbenchFeed {
   }
 }
 
-/** Decode a cache record and revalidate its embedded public payload. */
+/**
+ * Decode a cache record and revalidate its embedded public payload.
+ * @param value - decoded versioned disk record.
+ * @returns validated feed and its fetch timestamp.
+ */
 export function parseCacheRecord(value: unknown): WorkbenchCacheRecord {
   const root = record(value, 'QingClaw Workbench cache must be an object')
   if (root.version !== 1) throw new WorkbenchFeedFormatError('Unsupported QingClaw Workbench cache version')
@@ -88,7 +102,11 @@ export function parseCacheRecord(value: unknown): WorkbenchCacheRecord {
   return { version: 1, fetchedAt, feed: parseOfficialFeed(root.payload) }
 }
 
-/** Serialize a normalized cache record back into the public Feed v1 vocabulary. */
+/**
+ * Serialize a normalized cache record back into the public Feed v1 vocabulary.
+ * @param record - normalized feed and fetch timestamp.
+ * @returns newline-terminated cache JSON.
+ */
 export function serializeCacheRecord(record: WorkbenchCacheRecord): string {
   const feed = record.feed
   return `${JSON.stringify({
@@ -156,6 +174,12 @@ function parseCourse(value: unknown): WorkbenchCourse | undefined {
   }
 }
 
+/**
+ * Read an HTTP body while enforcing the limit on received bytes.
+ * @param response - HTTP response to consume.
+ * @param limit - maximum permitted body size in bytes.
+ * @returns body bytes in their received order.
+ */
 export async function readBoundedBody(response: Response, limit: number): Promise<Uint8Array> {
   const declared = Number(response.headers.get('content-length'))
   if (Number.isFinite(declared) && declared > limit) throw new Error('QingClaw Feed response exceeds the byte limit')

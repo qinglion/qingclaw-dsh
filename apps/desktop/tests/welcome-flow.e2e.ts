@@ -73,22 +73,25 @@ async function mockPlatform() {
 }
 
 describe.skipIf(!existsSync(builtHost))('built Desktop welcome flow', () => {
-  it('persists explicit API keys and browser account login independently across Host restarts', async () => {
+  it('keeps direct API keys disabled and persists QingClaw browser account login across Host restarts', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-desktop-welcome-'))
     let host: DesktopHostProcess | undefined
     const platform = await mockPlatform()
     try {
       const { home, project, paths } = await prepareDesktopHome(root)
+      vi.stubEnv('QINGCLAW_PLATFORM_ORIGIN', platform.origin)
       const nodeBin = join(root, 'runtime/primary-runtime/dependencies/node/bin')
       mkdirSync(nodeBin, { recursive: true })
       cpSync(process.execPath, join(nodeBin, process.platform === 'win32' ? 'node.exe' : 'node'))
-      writeFileSync(join(paths.profile, 'cordis.patch.yml'), `- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n- id: deepseek-account\n  config:\n${process.platform === 'linux' ? '    desktopPlatform: darwin\n' : ''}    platformOrigin: ${platform.origin}\n    harnessOrigin: ${platform.origin}\n    allowLoopbackHttp: true\n    requestHeaders:\n      Cookie: test_gate=synthetic\n`)
+      const desktopPlatform = process.platform === 'win32' ? 'win32' : 'darwin'
+      writeFileSync(join(paths.profile, 'cordis.patch.yml'), `- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n- id: deepseek-account\n  config:\n    desktopPlatform: ${desktopPlatform}\n    platformOrigin: ${platform.origin}\n    harnessOrigin: ${platform.origin}\n    allowLoopbackHttp: true\n    requestHeaders:\n      Cookie: test_gate=synthetic\n`)
       let backend: DesktopWelcomeBackend
       let hostOrigin = ''
       const restart = async (): Promise<void> => {
         await host?.stop()
-        host = new DesktopHostProcess(process.execPath, project, paths.profile, undefined,
-          process.env, undefined, join(root, 'runtime', 'primary-runtime'))
+        host = new DesktopHostProcess(process.execPath, project, paths.profile, {
+          primaryRuntime: join(root, 'runtime', 'primary-runtime'),
+        })
         const { url, authenticationCookie } = await host.start()
         hostOrigin = new URL(url).origin
         backend = connectDesktopWelcome(url, authenticationCookie)
@@ -105,10 +108,11 @@ describe.skipIf(!existsSync(builtHost))('built Desktop welcome flow', () => {
       await restart()
       expect(await status()).toMatchObject({ hasApiKey: false, localePreference: 'zh' })
       expect(fingerprint()).toBe(before)
-      expect(await backend!.save('sk-local-onboarding-test')).toEqual({ ok: true })
-      expect(await status()).toMatchObject({ hasApiKey: true, localePreference: 'zh' })
+      expect(await backend!.save('sk-local-onboarding-test')).toEqual({ ok: false })
+      expect(fingerprint()).toBe(before)
+      expect(await status()).toMatchObject({ hasApiKey: false, localePreference: 'zh' })
       await restart()
-      expect(await status()).toMatchObject({ hasApiKey: true })
+      expect(await status()).toMatchObject({ hasApiKey: false })
       await backend!.account.start(desktopClientMetadata('en'))
       await expect.poll(async () => (await backend!.account.state()).attempt?.phase).toBe('waiting-browser')
       expect(new URL(platform.callback()).origin).toBe(hostOrigin)
@@ -116,19 +120,19 @@ describe.skipIf(!existsSync(builtHost))('built Desktop welcome flow', () => {
       const failed = await fetch(platform.callback(), { redirect: 'manual' })
       expect(failed.status).toBe(204)
       expect(await backend!.account.state()).toMatchObject({ status: 'signed-out', attempt: { phase: 'failed' } })
-      expect(await status()).toMatchObject({ hasApiKey: true, loggedIn: false })
+      expect(await status()).toMatchObject({ hasApiKey: false, loggedIn: false })
       platform.failExchange(false)
       await backend!.account.start(desktopClientMetadata('en'))
       await expect.poll(async () => (await backend!.account.state()).attempt?.phase).toBe('waiting-browser')
       const response = await fetch(platform.callback(), { redirect: 'manual' })
       expect(response.status).toBe(302)
       expect(response.headers.get('location')).toBe(`${platform.origin}/dsh/authorized?result=test&locale=zh_CN&login_source=desktop`)
-      expect(await status()).toMatchObject({ hasApiKey: true, loggedIn: true })
+      expect(await status()).toMatchObject({ hasApiKey: false, loggedIn: true })
       await restart()
-      expect(await status()).toMatchObject({ hasApiKey: true, loggedIn: true })
+      expect(await status()).toMatchObject({ hasApiKey: false, loggedIn: true })
       // A failed remote logout must not block local sign-out through the real Host composition.
       await backend!.account.signOut(desktopClientMetadata('en'))
-      expect(await status()).toMatchObject({ hasApiKey: true, loggedIn: false })
+      expect(await status()).toMatchObject({ hasApiKey: false, loggedIn: false })
       await backend!.account.start(desktopClientMetadata('en'))
       await expect.poll(async () => (await backend!.account.state()).attempt?.phase).toBe('waiting-browser')
       const waiting = await backend!.account.state()

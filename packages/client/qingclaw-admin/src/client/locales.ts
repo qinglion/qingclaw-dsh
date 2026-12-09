@@ -1,3 +1,4 @@
+/** Simplified Chinese marketplace administration messages. */
 export const zh = {
   connectPhone: '连接手机', pairingFailed: '连接窗口未能打开，请重试。',
   admin: '青狮管理', publications: '插件管理',
@@ -23,7 +24,9 @@ export const zh = {
   claimPending: '这个包在私服里已存在但还没有归属人，已提交认领申请，等待管理员确认。',
   claimsEmpty: '暂无待处理认领。',
 } as const
+/** Message keys used by the marketplace administration views. */
 export type QingClawAdminLocaleKey = keyof typeof zh
+/** English marketplace administration messages. */
 export const en: Record<QingClawAdminLocaleKey, string> = {
   connectPhone: 'Connect phone', pairingFailed: 'Could not open phone pairing. Try again.',
   admin: 'QingClaw management', publications: 'Plugin management',

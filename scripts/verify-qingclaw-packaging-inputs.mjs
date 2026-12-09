@@ -10,6 +10,7 @@
  * @module scripts/verify-qingclaw-packaging-inputs
  */
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -23,7 +24,8 @@ const MANAGED = [
   'apps/desktop/installer/locales',
 ]
 
-const base = process.env.QINGCLAW_PACKAGING_BASE?.trim() || 'origin/master'
+const ledger = JSON.parse(readFileSync(resolve(root, 'scripts/qingclaw-patch-ledger.json'), 'utf8'))
+const base = process.env.QINGCLAW_PACKAGING_BASE?.trim() || ledger.base
 let changed
 try {
   // Additions are the distribution's own files; only a modified or removed upstream

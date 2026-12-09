@@ -1,6 +1,7 @@
 /** Deployment wording that overrides copy owned by other packages. */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
+import { de, en, es, fr, ja, pt, ru, zh } from './locales.ts'
 
 /** Keys the QingClaw distribution replaces, by namespace. */
 export interface TermOverrides {
@@ -10,14 +11,14 @@ export interface TermOverrides {
 
 function accountLabels(key: 'deepSeekAccount' | 'provider.account') {
   return {
-    de: { [key]: 'QingClaw-Konto' },
-    en: { [key]: 'QingClaw Account' },
-    es: { [key]: 'Cuenta QingClaw' },
-    fr: { [key]: 'Compte QingClaw' },
-    ja: { [key]: 'QingClaw アカウント' },
-    pt: { [key]: 'Conta QingClaw' },
-    ru: { [key]: 'Аккаунт QingClaw' },
-    zh: { [key]: '青狮账号' },
+    de: { [key]: de.accountName },
+    en: { [key]: en.accountName },
+    es: { [key]: es.accountName },
+    fr: { [key]: fr.accountName },
+    ja: { [key]: ja.accountName },
+    pt: { [key]: pt.accountName },
+    ru: { [key]: ru.accountName },
+    zh: { [key]: zh.accountName },
   }
 }
 

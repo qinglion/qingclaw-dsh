@@ -18,7 +18,10 @@ import { FsError, type FsTargetKey } from '@deepseek-ai/dsh-fs'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { FsTarget } from '@deepseek-ai/dsh-fs'
 import SandboxPolicyService, { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
-import { Session, type SessionId } from '@deepseek-ai/dsh-session'
+import { type SessionId } from '@deepseek-ai/dsh-session'
+import { createUnpublishedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import type { Session } from '@deepseek-ai/dsh-session-store'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import { SandboxedFileSystem } from '@deepseek-ai/dsh-fs-sandbox'
@@ -33,6 +36,7 @@ let fiber: Awaited<ReturnType<Context['plugin']>>
 
 async function boot(mode: SandboxMode): Promise<void> {
   ctx = new Context()
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SandboxPolicyService, { mode, workspaceRoot: workspace })
   fiber = await ctx.plugin(SandboxedFileSystem, { cwd: workspace })
@@ -75,9 +79,10 @@ describe('read-only', () => {
     expect(existsSync(path)).toBe(false)
   })
 
-  it('denies creating a binary file before making its parent directories', async () => {
+  it('denies a byte write before making its parent directories', async () => {
     const path = join(workspace, 'media', 'image.png')
-    await expect(fs.createBytes(await target(path), Uint8Array.of(0xff))).rejects.toMatchObject({ code: 'FS_SANDBOX_DENIED' })
+    await expect(fs.writeBytes(await target(path), Uint8Array.of(0xff), { kind: 'createIfAbsent' }))
+      .rejects.toMatchObject({ code: 'FS_SANDBOX_DENIED' })
     expect(existsSync(join(workspace, 'media'))).toBe(false)
   })
 
@@ -102,20 +107,21 @@ describe('workspace-write containment', () => {
   it('creates binary artifacts inside the workspace and checks symlinks again before publishing', async () => {
     const bytes = Uint8Array.of(0, 0xff)
     const inside = await target(join(workspace, 'media', 'speech.mp3'))
-    await fs.createBytes(inside, bytes)
+    await fs.writeBytes(inside, bytes, { kind: 'createIfAbsent' })
     expect(await readFile(inside.displayPath)).toEqual(Buffer.from(bytes))
     const escaped = await target(join(workspace, 'new', 'image.png'))
     await symlink(outside, join(workspace, 'new'), 'dir')
-    await expect(fs.createBytes(escaped, bytes)).rejects.toMatchObject({ code: 'FS_SANDBOX_DENIED' })
+    await expect(fs.writeBytes(escaped, bytes, { kind: 'createIfAbsent' }))
+      .rejects.toMatchObject({ code: 'FS_SANDBOX_DENIED' })
     expect(existsSync(join(outside, 'image.png'))).toBe(false)
-    await expect(fs.createBytes(await target(join(workspace, 'denied.mp3')), bytes, undefined, { mode: 'read-only', workspaceRoot: workspace }))
+    await expect(fs.writeBytes(await target(join(workspace, 'denied.mp3')), bytes, { kind: 'createIfAbsent' }, undefined, { mode: 'read-only', workspaceRoot: workspace }))
       .rejects.toMatchObject({ code: 'FS_SANDBOX_DENIED' })
   })
 
   it('applies session grants to writes and edits until their plugin unloads', async ({ onTestFinished }) => {
     onTestFinished(() => ctx.fiber.dispose())
-    const first = Session.create(brandString<SessionId>('memory-first'))
-    const second = Session.create(brandString<SessionId>('memory-second'))
+    const first = await createUnpublishedSession(ctx, { id: brandString<SessionId>('memory-first') })
+    const second = await createUnpublishedSession(ctx, { id: brandString<SessionId>('memory-second') })
     const path = join(outside, 'memory.txt')
     const write = async (session: Session, content: string) => fs.writeText(
       await target(path), content, undefined, undefined, ctx.sandboxPolicy.resolve({ session }),
@@ -176,6 +182,16 @@ describe('workspace-write containment', () => {
     const outcome = await fs.writeText(await target(path), 'inside')
     expect(outcome.operation).toBe('create')
     expect(await readFile(path, 'utf8')).toBe('inside')
+  })
+
+  it('a byte write under the workspace lands, and one outside it is denied', async () => {
+    const inside = join(workspace, 'nested', 'ok.bin')
+    const outcome = await fs.writeBytes(await target(inside), new Uint8Array([0x00, 0xff]))
+    expect(outcome).toMatchObject({ operation: 'create' })
+    expect(new Uint8Array(await readFile(inside))).toEqual(new Uint8Array([0x00, 0xff]))
+    const denied = join(outside, 'escape.bin')
+    await expect(fs.writeBytes(await target(denied), new Uint8Array([1]))).rejects.toMatchObject({ code: 'FS_SANDBOX_DENIED' })
+    expect(existsSync(denied)).toBe(false)
   })
 
   it('a write to the platform temp area lands (parity with the bash runner grant)', async () => {
@@ -257,6 +273,7 @@ describe('workspace-write with the filesystem root as the workspace (a root endi
     // A degenerate but valid config: the filesystem root containing the target.
     // It exercises the separator-suffixed-root branch on POSIX and Windows.
     const rootCtx = new Context()
+    await rootCtx.plugin(PersistedSessionDataService)
     await rootCtx.plugin(SessionProjectionRegistry)
     await rootCtx.plugin(SandboxPolicyService, { mode: 'workspace-write', workspaceRoot: parse(base).root })
     const rootFiber = await rootCtx.plugin(SandboxedFileSystem, { cwd: workspace })

@@ -18,7 +18,10 @@ export interface FeedbackStore {
   hide(): void
 }
 
-/** @returns a store whose visibility outlives the menu row that opens it. */
+/**
+ * Share dialog visibility and restore focus to the control that opened it.
+ * @returns visibility store for the menu row and dialog.
+ */
 export function createFeedbackStore(): FeedbackStore {
   let snapshot: FeedbackDialogSnapshot = { open: false }
   let restoreFocus: (() => void) | undefined

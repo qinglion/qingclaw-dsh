@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/llm/llm-openclacky/README.md
+/:
+  en: 855188860ccfffa0
+  zh: 20fba0b54802ab23
+/qinglion-dsh-llm-openclacky:
+  en: 097ebd12a1798432
+  zh: 5b48d81542d78db3
+/qinglion-dsh-llm-openclacky/summary:
+  en: ded1360f9809e183
+  zh: f85e6ca9cb30dc1d
+/qinglion-dsh-llm-openclacky/table-of-contents:
+  en: 0a4ab246d27fcd52
+  zh: d113d8b92364b605
+/qinglion-dsh-llm-openclacky/protocols:
+  en: 53ef16e3a21c5ef9
+  zh: f77f0a169456e4b3
+/qinglion-dsh-llm-openclacky/configuration:
+  en: 4b2e339b1060a4b2
+  zh: f9f474e4cd52c9d6
+/qinglion-dsh-llm-openclacky/model-catalog:
+  en: 27f740ce6c61715f
+  zh: 03e123d61be661aa
+/qinglion-dsh-llm-openclacky/dev-note:
+  en: 7deee185b692a1e5
+  zh: f745dd9b2c887ba2
+/qinglion-dsh-llm-openclacky/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/qinglion-dsh-llm-openclacky/model-experience/openclacky-models:
+  en: 4d57ec5062f298e1
+  zh: 53e3197dbfe673bf
+/qinglion-dsh-llm-openclacky/model-experience/openclacky-models/what-the-model-sees:
+  en: fb06a3ba8a6195b3
+  zh: 8caa472dbd75a5e4
+/qinglion-dsh-llm-openclacky/model-experience/openclacky-models/token-effect:
+  en: 45ee14d88e9c3e46
+  zh: e3f4b9cd3a38f4b3
+/qinglion-dsh-llm-openclacky/model-experience/openclacky-models/kv-cache-effect:
+  en: eb57337473277526
+  zh: e60710d363a3608a
+/qinglion-dsh-llm-openclacky/known-limitations-and-deferred-work:
+  en: 505de7c390b35b73
+  zh: d79d43ed2e02ee99
