@@ -220,6 +220,12 @@ export class ModelTokenCache {
     this.generation += 1
   }
 
+  private async rejectDeviceGrant(origin: string): Promise<void> {
+    const destination = this.rejectUrl?.() ?? origin
+    const credential = await this.account.resolveRequestCredential?.(destination)
+    await credential?.reject()
+  }
+
   private async exchange(session: PlatformSession, key: string): Promise<ModelGrant> {
     using limit = deadline(this.lifetime.signal, this.timeoutMs(), TOKEN_TIMEOUT_CODE)
     const headers = new Headers(attributionHeaders())
@@ -248,11 +254,7 @@ export class ModelTokenCache {
       await response.body?.cancel().catch(() => undefined)
       this.invalidateSession(key)
       try {
-        // Upstream keeps its own token rejection private; the public contract is the
-        // credential object's reject(), which drops the grant the destination refused.
-        const destination = this.rejectUrl?.() ?? session.origin
-        const credential = await this.account.resolveRequestCredential?.(destination)
-        await credential?.reject()
+        await this.rejectDeviceGrant(session.origin)
       } catch (_deviceSessionRemovalFailed) {
         // The authentication failure remains authoritative; a matching later account read can retry removal.
       }

@@ -418,7 +418,7 @@
 
 /* Common seat for the composer chain (fallback + elected overlay siblings). */
 .composerSeat {
-  display: flex;
+  display: var(--conversation-composer-seat-display, flex);
   flex: none;
   flex-direction: column;
   /* One cap for every scrolling text region a composer seat can hold: the
@@ -598,6 +598,7 @@
 }
 
 .scrollBody {
+  --conversation-composer-seat-display: flex;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -791,8 +792,8 @@
   justify-content: flex-start;
 }
 
-.scrollBody:has([data-blank-session-view]) > .composerSeat {
-  display: none;
+.scrollBody:has([data-blank-session-view]) {
+  --conversation-composer-seat-display: none;
 }
 
 /* Settling (session replaying, hero/docked unknown): keep the composer seat

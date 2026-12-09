@@ -271,12 +271,12 @@ export function apply(ctx: Context, config: Config): void {
       const text = await response.text()
       if (!response.ok) {
         let message = `QingClaw tool request failed: ${response.status}`
-        try {
-          const parsed = JSON.parse(text) as { error?: { message?: string } }
-          if (typeof parsed.error?.message === 'string' && parsed.error.message.length > 0) message = parsed.error.message
-        } catch (_invalidToolErrorBody) {
+        let parsed: { error?: { message?: unknown } } | null | undefined
+        try { parsed = JSON.parse(text) } catch (_invalidToolErrorBody) {
           // Keep the status message when the body is not our error envelope.
         }
+        const detail = parsed?.error?.message
+        if (typeof detail === 'string' && detail.length > 0) message = detail
         throw new LlmError(message, response.status === 402 ? 'ACCOUNT_QUOTA' : 'UNKNOWN', { status: response.status })
       }
       try {

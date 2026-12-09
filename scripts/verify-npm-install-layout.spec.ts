@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { resolveNpmPackageLock, type NpmPackageLock, type RegistryIndex } from './benchmark-npm-resolution.ts'
+import { resolveNpmPackageLock, type NpmLockPackage, type NpmPackageLock, type RegistryIndex } from './benchmark-npm-resolution.ts'
 import {
   assertDualDshInstallLayout,
   assertRequiredPeerDeclared,
@@ -46,11 +46,13 @@ describe('npm install layout verifier', () => {
     const host = '@deepseek-ai/dsh'
     const bundle = '@deepseek-ai/dsh-qingclaw-bundle'
     const plugin = '@qinglion/dsh-qingclaw-workbench'
-    const index: RegistryIndex = new Map([
-      [host, new Map([['1.2.0', { name: host, version: '1.2.0', dependencies: { [bundle]: '1.2.0' } }]])],
-      [bundle, new Map([['1.2.0', { name: bundle, version: '1.2.0', dependencies: { [plugin]: '0.9.0' } }]])],
-      [plugin, new Map([['0.9.0', { name: plugin, version: '0.9.0', peerDependencies: { [host]: '1.2.0' } }]])],
-    ])
+    const releases: (NpmLockPackage & { name: string; version: string })[] = [
+      { name: host, version: '1.2.0', dependencies: { [bundle]: '1.2.0' } },
+      { name: bundle, version: '1.2.0', dependencies: { [plugin]: '0.9.0' } },
+      { name: plugin, version: '0.9.0', peerDependencies: { [host]: '1.2.0' } },
+    ]
+    const index: RegistryIndex = new Map(releases.map(manifest =>
+      [manifest.name, new Map([[manifest.version, manifest]])]))
     const dual = buildDualDshRegistry(index, '1.2.0')
     for (const version of ['0.1.0', '0.2.0']) {
       expect(dual.get(bundle)?.get(version)?.dependencies?.[plugin]).toBe('^' + version)

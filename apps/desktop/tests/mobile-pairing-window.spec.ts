@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import type { BrowserWindow, BrowserWindowConstructorOptions } from 'electron'
+import { BrowserWindow, type BrowserWindowConstructorOptions } from 'electron'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { MobilePairingWindow } from '../src/mobile-pairing-window.ts'
 import type { RemoteMobileBridgeSnapshot } from '../src/mobile/remote-mobile-bridge.ts'
@@ -31,7 +31,7 @@ function kit() {
   const snapshot = { running: true, paired: false } as RemoteMobileBridgeSnapshot
   const bridge = { start: vi.fn().mockResolvedValue(snapshot), stop: vi.fn().mockResolvedValue(undefined),
     snapshot: vi.fn(() => snapshot), createDesktopUrl: vi.fn(() => bootstrap) }
-  const parent = new TestWindow() as unknown as BrowserWindow
+  const parent = new BrowserWindow()
   return { parent, bridge, pairing: new MobilePairingWindow(bridge) }
 }
 beforeEach(() => { windows.length = 0 })

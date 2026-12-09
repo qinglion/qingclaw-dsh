@@ -40,6 +40,12 @@ const SHARED_EXTERNAL_PACKAGE = 'zod'
  */
 export const MAX_RESOLUTION_WORK_UNITS = 1_420_265
 
+// The alpha.4 QingClaw distribution installs 10 additional product plugins. Measured
+// with npm 11.19.1: 383 packages per release × 3716 internal edges = 1,423,228,
+// 2,963 units above the upstream 1,420,265 limit. The distribution has no extra
+// growth allowance; the upstream-only graph and npm timeouts retain their limits.
+const QINGCLAW_RESOLUTION_WORK_UNITS = 383 * 3716
+
 /**
  * Measured npm seconds per resolution work unit on the reference host: 180.66 s
  * for 699,148 units. This conservative hang-guard calibration also covers the
@@ -238,18 +244,19 @@ export function assertDualDshInstallLayout(packageLock: NpmPackageLock): DshInst
 /**
  * Reject a verified dual-release graph that exceeds the resolution work budget.
  * @param summary - Counts returned by {@link assertDualDshInstallLayout}.
+ * @param budget - measured limit for this distribution, or the upstream limit by default.
  * @returns The verified resolution work units.
  */
-export function assertResolutionWorkBudget(summary: DshInstallLayoutSummary): number {
+export function assertResolutionWorkBudget(summary: DshInstallLayoutSummary, budget = MAX_RESOLUTION_WORK_UNITS): number {
   const units = summary.dshPackagesPerVersion * summary.checkedDshEdges
-  if (units > MAX_RESOLUTION_WORK_UNITS) {
+  if (units > budget) {
     throw new Error(
       'dual-release graph exceeds the resolution work budget: '
       + `${String(summary.dshPackagesPerVersion)} package(s) per release x `
       + `${String(summary.checkedDshEdges)} internal edge(s) = ${String(units)} unit(s), `
-      + `budget ${String(MAX_RESOLUTION_WORK_UNITS)} unit(s)\n`
+      + `budget ${String(budget)} unit(s)\n`
       + '  npm re-checks every internal edge against the incoming edges of its peer target, so the resolution\n'
-      + '  cost grows with this product. Measure the new cost and raise MAX_RESOLUTION_WORK_UNITS in\n'
+      + '  cost grows with this product. Measure the new cost and revise the matching limit in\n'
       + '  scripts/verify-npm-install-layout.ts.',
     )
   }
@@ -369,11 +376,13 @@ async function main(): Promise<void> {
   }, NPM_HANG_GUARD_MS, 'npm resolution hang guard')
   if (result.archiveRequests !== 0) throw new Error(`npm requested ${String(result.archiveRequests)} package archive(s)`)
   const summary = assertDualDshInstallLayout(result.packageLock)
-  const units = assertResolutionWorkBudget(summary)
+  const budget = bundledPlugins(result.packageLock.packages[`node_modules/${QINGCLAW_BUNDLE}`]).size > 0
+    ? QINGCLAW_RESOLUTION_WORK_UNITS : MAX_RESOLUTION_WORK_UNITS
+  const units = assertResolutionWorkBudget(summary, budget)
   console.log(
     `verify-npm-install-layout: ${String(summary.dshPackagesPerVersion)} DSH package(s) per release and `
     + `${String(summary.checkedDshEdges)} internal edge(s) verified in ${(result.durationMs / 1000).toFixed(2)} s; `
-    + `${String(units)} of ${String(MAX_RESOLUTION_WORK_UNITS)} budgeted resolution work unit(s); `
+    + `${String(units)} of ${String(budget)} budgeted resolution work unit(s); `
     + `both releases share one Cordis installation; one release installs ${SHARED_EXTERNAL_PACKAGE} once beside a `
     + `newer registry release; ${String(result.unknownPackages.length)} unavailable optional package name(s) `
     + 'ignored by npm.',

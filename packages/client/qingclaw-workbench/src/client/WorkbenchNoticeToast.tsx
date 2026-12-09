@@ -23,7 +23,7 @@ const NOTICE_HOLD_MS = 6000
  * @param props - the current failure, its localized copy, and dismissal.
  * @returns the shared floating toast, or null while the market reports nothing.
  */
-export function WorkbenchNoticeToast({ useNotice, dismissNotice, t }: WorkbenchNoticeProps): ReactNode {
+export function WorkbenchNoticeToast({ useNotice, dismissNotice, t }: Pick<WorkbenchNoticeProps, 'useNotice' | 'dismissNotice' | 't'>): ReactNode {
   const notice = useNotice(current => current)
   if (notice === undefined) return null
   return <Toast key={notice.seq} text={t(notice.key)} holdMs={NOTICE_HOLD_MS}

@@ -60,6 +60,23 @@
   gap: 16px;
 }
 
+/* A provider may mark its card extension as a header action. The outlet uses
+   display: contents. An error can precede the action in DOM order, so fill the
+   remaining header cell before placing the next detail row. */
+.rowCard:has(> [data-slot='settings.models.provider-card'] > [data-provider-card-action]):has(> .rowHead > .rowActions > button[aria-label]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-auto-flow: row dense;
+  align-items: center;
+  column-gap: 4px;
+}
+
+.rowCard > .error,
+.rowCard > .editor,
+.rowCard > .addBlock {
+  grid-column: 1 / -1;
+}
+
 /* A row whose editor is open is the editing surface: the module fill of the
    add and setup cards, under the row's own name. The hairline stays, cleared,
    so opening a row does not move its content. */

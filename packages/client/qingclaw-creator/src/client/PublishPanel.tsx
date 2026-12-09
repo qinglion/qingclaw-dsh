@@ -70,7 +70,7 @@ function writeBinding(sessionId: string, directory: string | undefined): void {
   try {
     if (directory === undefined) window.localStorage.removeItem(BINDING_PREFIX + sessionId)
     else window.localStorage.setItem(BINDING_PREFIX + sessionId, directory)
-  } catch {
+  } catch (_storageUnavailable) {
     // A read-only store keeps the page usable; only the association is lost.
   }
 }

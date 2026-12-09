@@ -22,11 +22,9 @@ function record(value: unknown): value is Record<string, unknown> {
 
 function url(value: unknown, source: URL, sameOrigin: boolean): string | undefined {
   if (typeof value !== 'string' || !value.trim()) return
-  try {
-    const address = new URL(value, source)
-    if (address.protocol === 'https:' && !address.username && !address.password
-      && (!sameOrigin || address.origin === source.origin)) return address.href
-  } catch { /* Invalid optional links are omitted. */ }
+  const address = URL.parse(value, source)
+  if (address?.protocol === 'https:' && !address.username && !address.password
+    && (!sameOrigin || address.origin === source.origin)) return address.href
 }
 
 /**
@@ -140,13 +138,18 @@ export class WorkbenchDirectory {
 
   private async restore(): Promise<void> {
     if (!this.filename) return
+    let value: unknown
     try {
       if ((await stat(this.filename)).size > this.options.maxResponseBytes * 3 + 4096) return
-      const value: unknown = JSON.parse(await readFile(this.filename, 'utf8'))
-      if (!record(value) || value.source !== this.source.href) return
-      if (typeof value.fetchedAt !== 'number' || !Number.isFinite(value.fetchedAt) || value.fetchedAt > Date.now()) return
+      value = JSON.parse(await readFile(this.filename, 'utf8'))
+    } catch (_unreadableCache) {
+      return
+    }
+    if (!record(value) || value.source !== this.source.href) return
+    if (typeof value.fetchedAt !== 'number' || !Number.isFinite(value.fetchedAt) || value.fetchedAt > Date.now()) return
+    try {
       this.lastGood = { entries: parseWorkbenchCatalog(value, this.source, this.registry), fetchedAt: value.fetchedAt }
-    } catch { /* A corrupt cache is never authoritative. */ }
+    } catch (_invalidCachedCatalog) { /* A malformed cached directory must be fetched again. */ }
   }
 
   private async refresh(): Promise<WorkbenchCatalogResult> {
@@ -165,7 +168,7 @@ export class WorkbenchDirectory {
     if (this.filename) {
       const data = JSON.stringify({ source: this.source.href, fetchedAt, schemaVersion: 1, workbenches: entries })
       try { await writeFileAtomic(this.filename, data, { mode: 0o600, dirMode: 0o700 }) }
-      catch { /* Keep fresh online entries when the optional disk cache is unwritable. */ }
+      catch (_cacheWriteFailed) { /* Keep fresh online entries when the optional disk cache is unwritable. */ }
     }
     return { entries, stale: false }
   }

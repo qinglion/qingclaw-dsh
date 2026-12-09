@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { WorkbenchPage, type WorkbenchPageProps } from '../src/client/WorkbenchPage.tsx'
+import { WorkbenchPage } from '../src/client/WorkbenchPage.tsx'
 import type { WorkbenchPluginItem, WorkbenchPluginStore } from '../src/client/workbench-plugin-store.ts'
 import { NS, zh } from '../src/client/locales.ts'
 
@@ -12,7 +12,6 @@ const t: TranslateNS<typeof NS> = (key, values) => {
   const message = (zh as Record<string, string>)[key] ?? key
   return message.replace(/\{(\w+)\}/g, (token, name: string) => values?.[name]?.toString() ?? token)
 }
-const useLocale: WorkbenchPageProps['useLocale'] = selector => selector({ active: 'zh', locales: [], revision: 0 })
 const media: WorkbenchPluginItem = {
   id: 'media', title: '自媒体工作台', description: '制作图文内容', author: '内容团队',
   category: '创作', version: '1.0.0', packageName: '@example/media',
@@ -54,9 +53,7 @@ function setup(initial = [media, notes]) {
     dispose: vi.fn(),
   } satisfies WorkbenchPluginStore
   const openSubscriptionPage = vi.fn<(onReturned?: () => void) => void>()
-  const page = () => render(<WorkbenchPage {...({
-    t, useLocale, pluginStore: store, openSubscriptionPage,
-  } as unknown as WorkbenchPageProps)} />)
+  const page = () => render(<WorkbenchPage t={t} pluginStore={store} openSubscriptionPage={openSubscriptionPage} />)
   return { store, page, update, openSubscriptionPage }
 }
 

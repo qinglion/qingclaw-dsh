@@ -78,7 +78,8 @@ function PackageList({ t }: { t: Translate }) {
           onClick={refresh}>{t('reload')}</Button></div>
     </div>
     {notice && <CreatorNotice tone={notice.tone} title={notice.title}>{notice.text}</CreatorNotice>}
-    {status === 'loading' ? <p>{t('loading')}</p> : status === 'ready' && (selected ? <>
+    {status === 'loading' && <p>{t('loading')}</p>}
+    {status === 'ready' && selected && <>
       {selected.title !== selected.name && <p className={css.muted}><code>{selected.name}</code></p>}
       {selected.description && <p className={css.muted}>{selected.description}</p>}
       {selected.current_market_version
@@ -93,11 +94,13 @@ function PackageList({ t }: { t: Translate }) {
             <Button disabled={pending} value={item.version} onClick={submitVersion}>{t('request')}</Button>}</div>
         {item.review_note && <p className={css.muted}>{item.review_note}</p>}
       </li>)}</ul>
-    </> : packages.length ? <ul className={css.list}>{packages.map(row => <li key={row.name} className={css.row}>
+    </>}
+    {status === 'ready' && !selected && packages.length > 0 && <ul className={css.list}>{packages.map(row => <li key={row.name} className={css.row}>
       <div><button className={css.package} onClick={() => { select(row.name); setNotice(undefined) }}>{row.title}</button>
         {row.title !== row.name && <p className={css.muted}><code>{row.name}</code></p>}
         {row.description && <p className={css.muted}>{row.description}</p>}</div><code>{row.latest_version}</code>
-    </li>)}</ul> : <p className={css.muted}>{t('packageListEmpty')}</p>)}
+    </li>)}</ul>}
+    {status === 'ready' && !selected && packages.length === 0 && <p className={css.muted}>{t('packageListEmpty')}</p>}
   </section>
 }
 

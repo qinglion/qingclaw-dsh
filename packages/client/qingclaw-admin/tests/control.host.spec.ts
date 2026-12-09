@@ -1,5 +1,5 @@
-import { afterEach, expect, it, vi } from 'vitest'
-import type { Context } from '@deepseek-ai/cordis'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
 import { apply } from '../src/index.ts'
 import { CONTROL_PATH } from '../src/types.ts'
 
@@ -7,13 +7,13 @@ afterEach(() => vi.unstubAllGlobals())
 function route(authenticated = true) {
   const handlers = new Map<string, (request: Request) => Promise<Response>>()
   const origin = 'https://qingclaw.example'
-  apply({
-    effect: (start: () => unknown) => start(),
-    deepseekAccount: { getPlatformSession: async () => authenticated ? { origin, token: 'host-only', requestHeaders: {} } : null },
-    connection: { fetch: { register: (options: { path: string; fetch: (request: Request) => Promise<Response> }) => {
-      handlers.set(options.path, options.fetch)
-    } } },
-  } as unknown as Context)
+  const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  ctx.provide('deepseekAccount', { getPlatformSession: async () => authenticated ? { origin, token: 'host-only', requestHeaders: {} } : null })
+  ctx.provide('connection', { fetch: { register: (options: { path: string; fetch: (request: Request) => Promise<Response> }) => {
+    handlers.set(options.path, options.fetch)
+  } } })
+  apply(ctx)
   return (query: string, init?: RequestInit, path = CONTROL_PATH) => handlers.get(path)!(new Request('http://localhost' + path + '?' + query, init))
 }
 

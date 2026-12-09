@@ -230,10 +230,11 @@ function PackageCard({ pkg, t, busy, loading, revision, mutate }: {
     {pkg.description && <p className={css.metadata}>{pkg.description}</p>}
     {pkg.canAssign && <AssignOwner t={t} revision={revision} busy={busy}
       save={saveOwner}/>}
-    {shown.map(({ version, submission, blocked }) => submission
-      ? <PublicationRow key={version} item={submission} t={t} busy={busy || loading}
+    {shown.map(({ version, submission, blocked }) => {
+      if (submission) return <PublicationRow key={version} item={submission} t={t} busy={busy || loading}
         blocked={blocked} canReview={reviewable(submission)} mutate={mutate}/>
-      : <p key={version} className={css.metadata}><code>{version}</code><Tag tone="neutral">{t(blocked ? 'versionBlocked' : 'unsubmitted')}</Tag></p>)}
+      return <p key={version} className={css.metadata}><code>{version}</code><Tag tone="neutral">{t(blocked ? 'versionBlocked' : 'unsubmitted')}</Tag></p>
+    })}
     {pkg.versions.length > VERSIONS_SHOWN && <Button size="sm" variant="ghost" aria-expanded={expanded}
       onClick={toggleVersions}>
       {expanded ? t('collapseVersions') : t('showAllVersions') + ' · ' + String(pkg.versions.length)}</Button>}

@@ -33,7 +33,7 @@ it('exchanges the account grant for a registry token once and reuses it until it
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(fetchMock.mock.calls[0]?.[0]).toEqual(new URL('https://qingclaw.com/auth-api/v0/dsh/registry/read-grant'))
     expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: 'POST', redirect: 'error',
-      headers: expect.objectContaining({ 'X-DSH-Auth-Token': 'platform-token', accept: 'application/json' }) as unknown })
+      headers: { 'X-DSH-Auth-Token': 'platform-token', accept: 'application/json' } })
     const login = fetchMock.mock.calls[1]?.[1] as RequestInit
     expect(fetchMock.mock.calls[1]?.[0]).toEqual(new URL('-/user/org.couchdb.user:qc-7', registry))
     expect(login.method).toBe('PUT')
@@ -62,7 +62,7 @@ it('exchanges again when the token is about to expire, when the account session 
     // Another sign-in never reuses the previous account's read access.
     session = { origin: 'https://qingclaw.com', token: 'rotated-token' }
     await access.authorization(registry)
-    expect(fetchMock.mock.calls.at(-2)?.[1]).toMatchObject({ headers: expect.objectContaining({ 'X-DSH-Auth-Token': 'rotated-token' }) as unknown })
+    expect(fetchMock.mock.calls.at(-2)?.[1]).toMatchObject({ headers: { 'X-DSH-Auth-Token': 'rotated-token' } })
   } finally { vi.unstubAllGlobals() }
 })
 

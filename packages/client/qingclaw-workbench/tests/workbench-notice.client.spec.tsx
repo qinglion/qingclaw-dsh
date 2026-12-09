@@ -16,11 +16,8 @@ const t: TranslateNS<typeof NS> = (key, values) => {
 
 function mount(notice: WorkbenchNotice | undefined) {
   const dismissNotice = vi.fn()
-  render(<WorkbenchNoticeToast {...({
-    useNotice: (select: (value: WorkbenchNotice | undefined) => unknown) => select(notice),
-    dismissNotice,
-    t,
-  } as unknown as WorkbenchNoticeProps)} />)
+  const useNotice: WorkbenchNoticeProps['useNotice'] = select => select(notice)
+  render(<WorkbenchNoticeToast useNotice={useNotice} dismissNotice={dismissNotice} t={t} />)
   return { dismissNotice }
 }
 

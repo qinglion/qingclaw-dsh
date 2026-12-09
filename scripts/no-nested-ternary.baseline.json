@@ -87,7 +87,7 @@
     "71586d08fe7ba6e54c323b368a9693d45d7644ee048ee9a1ddb2cb84fb3a7a63": 1
   },
   "apps/desktop/scripts/smoke-packaged-runtime.ts": {
-    "97ee945ae4ab83633fe2a78a7ca861df8b1900f6623cc252e09bb98dde2bfb91": 1
+    "d56e7dc879d659439d689bb327d6b4014116a35e591621b173b3be491f245f0d": 1
   },
   "apps/desktop/scripts/upload-target.ts": {
     "045dbc4cc8e4460b6515c34aac6095ecdda1d3a7ee14929c5ef5979b413f4410": 1,
@@ -103,6 +103,9 @@
   "apps/desktop/src/account-backend.ts": {
     "2de7b0318c9863793e41fb91c982bc3fee36b0708c26b527bfd39359d043cc24": 1,
     "fb6eaa8fb90f8627a0d4b1739a4a7db46b386b65e27c27b879ef94a3d8b06dea": 1
+  },
+  "apps/desktop/src/app-badge.ts": {
+    "546038148b9d6e43b8f2cfdc25df6643fe8b594c6a8d71a844e83b31518481f1": 1
   },
   "apps/desktop/src/client/WelcomePage.tsx": {
     "20f98bc43c8bccccef91404dbd497711b31ebf813a15e155d819cea822d666da": 1,
@@ -130,6 +133,24 @@
     "5a18814a513ca15214608d704830c09b4b5ecdde7d75ac2342fe81ee546d31f9": 1,
     "612978ac93dc4c79cde3450d4f67749fcd6d13124fdc0a0d8d35c22182b81898": 1,
     "fde3406fa879b7b4e476354a3cb6e9b9382854736042794fae9145dc86ad36ff": 1
+  },
+  "apps/desktop/src/mobile/desktop-pairing-page.ts": {
+    "51fee89cfc5fe8f2b7abeaf52493e9745c144999071860c1158474e8bf1d0aac": 1
+  },
+  "apps/desktop/src/mobile/mobile-chat-adapter.ts": {
+    "48bf6c2426bd30574da9e43b6548d55e7a34c1c512df9475c0500fd0430e3865": 1
+  },
+  "apps/desktop/src/mobile/mobile-host.ts": {
+    "3a3a0deaef172f512ed1315840bdc0126c326c2a13aa87b869aa2e3da7801e66": 1
+  },
+  "apps/desktop/src/mobile/mobile-relay.ts": {
+    "af26b4546ab944212a9954d4989d201a3b7a43d164ba931d6a3dba4cafc8f13f": 1
+  },
+  "apps/desktop/src/mobile/remote-mobile-bridge.ts": {
+    "372f2f7e2a2eac9a41b6eed360011c083ff54d6e973efa1c77bf6fd609b767e3": 1
+  },
+  "apps/desktop/src/qingclaw-data-isolation.ts": {
+    "d7c3589cb7f563f7a481f52a1558357f3549d86978a6d30a40b560bb9019f1ae": 1
   },
   "apps/desktop/src/runtime-tree.ts": {
     "c4971aa10b6e46198b07a78e8bf30418a12361173f3ceca1722dc2028cd10816": 2
@@ -353,6 +374,9 @@
   "packages/api/gateway/src/access.ts": {
     "4e6c7c7f70f7a75997dfd8a2b3c6ca2820149df26f2a709505e9c3871719a6bc": 1
   },
+  "packages/api/gateway/src/client/index.ts": {
+    "f2583cc1c3058e1d7365b54517609381cfe57bef5be1edb38c5239112a393d60": 1
+  },
   "packages/api/gateway/src/client/journal-stream.ts": {
     "a045bacfc5a568f41fea4a51752dbd5c1295353f729c0f07c7a97708a71bfda9": 1
   },
@@ -520,6 +544,65 @@
   },
   "packages/client/product-analytics/src/environment.ts": {
     "2775d18dc22c7bf3a70bde76a26da0dfb1a4808b3db9cbcc71757183d24b5493": 1
+  },
+  "packages/client/qingclaw-account/src/client/AccountSettingsSection.tsx": {
+    "372f2f7e2a2eac9a41b6eed360011c083ff54d6e973efa1c77bf6fd609b767e3": 1,
+    "91fda60e0a42bbb7278e74bf43c3775ff0a605fd324233fe976e06b27a9be92b": 1,
+    "c96427db553a958160a49ac88a21af5425ab9a4fed7c28be7cd22773157cf9a1": 1
+  },
+  "packages/client/qingclaw-account/src/client/MediaSettingsSection.tsx": {
+    "cb6ca65b42a0646885b959c0d891baf3749dcc62564c77cf366af0c9849d3362": 1
+  },
+  "packages/client/qingclaw-account/src/client/PlanChip.tsx": {
+    "c7d630522a2ae8e1ddd3ded1bea0122dc3983c6243cc2b24ad8ee3c362cf2f53": 1,
+    "e0a214c5cbd06224353080e4b6b4a1d4158f30f71e015a5d26d1ada113df93f4": 1
+  },
+  "packages/client/qingclaw-admin/src/client/AdminSection.tsx": {
+    "372f2f7e2a2eac9a41b6eed360011c083ff54d6e973efa1c77bf6fd609b767e3": 1,
+    "4c9e5fb2d77c8d941befd9bd6903769daca62b7a03b1cf0237467a131f741929": 1,
+    "6dc5e6a035218c7ed6639e80c47056b6d2dec0d71421cc0831f984343389fcd9": 1
+  },
+  "packages/client/qingclaw-admin/tests/management.client.spec.tsx": {
+    "203e6a936e2e86d55987e83132b79f39cd14a3890534e6a22068dc0feb4bc003": 1,
+    "86189885d85e4419e36c3ff7e90cfe0063c118098f3d7e6308e4140dc5c34eff": 1,
+    "e3dd67e74efd41f94d48011da47cb8458700cfc592d82b22f0fc2de50b37e820": 1,
+    "e7db5612e87d10f2d7329821cca232513f684970b649494a287b2ee7d9bca915": 1,
+    "f789adb50142c175235b779bc48c1a5c56cf00b36f985db640d760a9f93acb0c": 1
+  },
+  "packages/client/qingclaw-creator/src/client/LocalProjects.tsx": {
+    "f70b1e0fcb9aec5298a56447e2894409b5ca5372dbc852db73c16ee79a0b94b4": 1
+  },
+  "packages/client/qingclaw-creator/src/project.ts": {
+    "0e78514ae90576a2edc9f02da09f5061fbf6f55c5411e747c9994b9a9baa6f4a": 1,
+    "fc237db0ee1e746876546483696c5d9e6e07a2a5b3f537e32cd1447a23b6a33e": 1
+  },
+  "packages/client/qingclaw-creator/src/publish-tool.ts": {
+    "85906342e363238699e879d470bc52232deb3e5e38f81ee82846aa9279bdab2c": 1,
+    "e0e276ef12b4b01011e5d76cd3822c5b631558172d78e063cc82ada0513a708a": 1
+  },
+  "packages/client/qingclaw-platform/src/client/index.ts": {
+    "5e91a3420aafa08f47c007ca8ceeae2e236c076dd847e6175d2bbb53be063977": 1
+  },
+  "packages/client/qingclaw-plugin-hub/src/client/PluginHubTrigger.tsx": {
+    "4409f0c8c9a25a6259fe13a26138116a63f22226abd2216d1f9edeb0d4c82f3f": 1,
+    "f7c76fdf6af3aa000dc4479ad36e0103bcb56c6848bb33e0132afe803561dd1f": 1
+  },
+  "packages/client/qingclaw-workbench/src/catalog.ts": {
+    "d2f6d8f58c1654913be807900d77e4f182f0e8fb2c254779fc9f681224b5ab1e": 1
+  },
+  "packages/client/qingclaw-workbench/src/client/WorkbenchPage.tsx": {
+    "1f071d19f84dea327ce518ac11fac3c681cf68020bc53f193eb4e107443f7bf0": 1,
+    "2225217e3d7375b0c43331483e578ea03928f1ea644bb8bd30bdf6c9fcced587": 1,
+    "273a694034bdb2b4ddada1a7fa89cebb6561091393c41fcaf5644b3ed0c659e1": 1,
+    "372f2f7e2a2eac9a41b6eed360011c083ff54d6e973efa1c77bf6fd609b767e3": 1,
+    "4374ce747410a7c8ce16029b271b6b07e80798992ccbba5b460aee06e9b9f223": 1,
+    "4c9e5fb2d77c8d941befd9bd6903769daca62b7a03b1cf0237467a131f741929": 1,
+    "612978ac93dc4c79cde3450d4f67749fcd6d13124fdc0a0d8d35c22182b81898": 1,
+    "6a04d3d8f85fe58b506bd10d9d16c2e12ef35dfcd68f326c5367be24d2eaf7f2": 1,
+    "9f1ddfa835d10963af0152370789d9f2a9bdfc6f438a94084fcde2cee7a72c6a": 1,
+    "b1dd601ba260fe52b96147e9a8f8cf970d7a4a75e0c4fbd7aff7ed5f125914cf": 1,
+    "c0c4295c8e28cbee0b2b640cb195aea03014c63003f18aaa8936b6c9c0ddb7f4": 1,
+    "d6d9f7ad08da8ef8ed0cb9aeaaef878fc835c3bd1f6e2e3746a02e037b85a315": 1
   },
   "packages/client/remote-connection/src/anonymous/pairing.ts": {
     "2a5286a1ffe4640f85193c30e4c45cefea931427cd48834de537192dc9d2a6c8": 1,
@@ -1354,6 +1437,9 @@
   "packages/client/ui-sidebar-browser/src/client/browser/IframeImpl.ts": {
     "1a28e83491304af1115080f283bb55c6e00e36b0b75d0e925035be11928cfe90": 1
   },
+  "packages/client/ui-sidebar-documentpreview/src/client/document/capture-location.ts": {
+    "fa0a2caedc5fc81da03e817989e3a74936e1d05211ae44f4feff9f51b3248a5d": 1
+  },
   "packages/client/ui-sidebar-documentpreview/src/client/excel/delimited.ts": {
     "36272b90cdc1954a77d9102ef98bab028b07ef5ac291b917a35dfaabecf60526": 1
   },
@@ -1642,11 +1728,15 @@
     "1e57d9de76a0c229ce1eb19f42e7c7cbfd8b93e527308c43b49d711887a82f63": 1,
     "93cf54611f64d157fb8e8097a44ba923ff6530341afb7f93bfc9d7be38398a8f": 1
   },
+  "packages/client/ui-workspace/src/client/navigation.ts": {
+    "20bd9f45826451a8a2db91b290af3032a7082e53e9263437766c7c56aea7cb5a": 1,
+    "632c88bfad38e7253696230f033ff7ed2a69763a1d8a68b91c38d33d9d041e55": 1
+  },
   "packages/client/ui-workspace/src/client/rows/Rows.tsx": {
     "fde78e769f964612eb4f5e91ff3ca300c529a4fcf3f436ce3881ace325a4274e": 1
   },
   "packages/client/ui-workspace/src/client/rows/WorkspaceBrowser.tsx": {
-    "1308b5e9551d7399937b7c61170a83b62604a3ad761f46d80fb45813dcef4780": 1
+    "d598602f065956d13222ecf8609390eb0af7b321195dd497e08e141f840baf69": 1
   },
   "packages/client/ui-workspace/src/client/shortcuts.ts": {
     "63271365f9dcd17b79f852a69fc9a4d91416962466b86453d11d78cfa95a1225": 1
@@ -2650,6 +2740,28 @@
   "packages/llm/llm-deepseek/tests/serialize.spec.ts": {
     "a0b792bba742fbf4097e24e94360189caecda287137b8710a882819dd3a091b5": 1,
     "d6c71bceaed0199c2670ac2224acecf36fd5e504e2d84cb6bf9a433dd7e5b23e": 1
+  },
+  "packages/llm/llm-openclacky/src/converse.ts": {
+    "5af13fa312c5aeaab65a56f01e9aaa51facd74b618c395633e25a40e7e2e1583": 1
+  },
+  "packages/llm/llm-qingclaw-account/src/gateway-adapter.ts": {
+    "e464418c261f92601cc73065858ec1a1616cc147f2d139c73b22eefae637ba85": 1
+  },
+  "packages/llm/llm-qingclaw-account/src/local-pdf.ts": {
+    "09e17f1affd4958af3d79beeb2ee2a4e9cadbc18aca42b9bb5db9b93f874eaa7": 1,
+    "966fe840d2eed53c9ef54e65e416f0087fc69980d826857f43a7a7e02a7ca299": 1
+  },
+  "packages/llm/llm-qingclaw-account/src/media-save.ts": {
+    "4d87647d77e6f1c53b4974293ffe59236e5edac02096217d82dd72b1cb7e96fd": 1
+  },
+  "packages/llm/llm-qingclaw-account/src/media.ts": {
+    "e4317d15fbca0e4c7e2cd83cf38873014910c000a4c0394f2f1715e6eaabcac3": 1
+  },
+  "packages/llm/llm-qingclaw-account/src/ocr-output.ts": {
+    "9a544c12e1ab93cef5461b14294f8ab0be915eee6cf1ba20dabe6a933ffd0d1f": 1
+  },
+  "packages/llm/llm-qingclaw-account/src/web-tools.ts": {
+    "a6eae0115772c1a33b1cc107c978510308d4d06fc43306f404306e33c0395de1": 1
   },
   "packages/llm/llm/src/assistant-stream.ts": {
     "cfb70072aad7ddb689ea8b2a50b2ef26c6cf1190b57208162e2626e7ec2d3fa9": 1

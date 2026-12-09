@@ -242,7 +242,7 @@ function WorkbenchDetail({ item, t, actions, onBack }: {
 }
 
 /** Keep the current catalog visible during refresh and discard out-of-order responses. */
-export function WorkbenchPage({ pluginStore, openSubscriptionPage, t }: WorkbenchPageProps): ReactNode {
+export function WorkbenchPage({ pluginStore, openSubscriptionPage, t }: Pick<WorkbenchPageProps, 'pluginStore' | 'openSubscriptionPage' | 't'>): ReactNode {
   const [items, setItems] = useState<readonly WorkbenchPluginItem[] | undefined>()
   const [loading, setLoading] = useState(true)
   /** The directory read failed; the market keeps its rows and offers a retry. */
