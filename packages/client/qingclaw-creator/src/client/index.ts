@@ -15,14 +15,14 @@ import { IconCodeOutlineRegular, IconUploadOutlineRegular } from '@deepseek-ai/d
 import { CreatorCenter, type CenterInputs } from './CreatorCenter.tsx'
 import { PublishPanel, publishPrompt, type PublishInputs } from './PublishPanel.tsx'
 import { PUBLISH_ID, PUBLISH_KIND, publishDefinition } from './publish-tab.ts'
-import { en, NS, zh } from './locales.ts'
+import { de, en, es, fr, ja, NS, pt, ru, zh } from './locales.ts'
 
 const PANEL = 'qingclaw-creator' as MainPanelId
 export const inject = ['locale', 'slots', 'layout', 'remote.account', 'remote', 'accountUi', 'workspaces', 'uiWorkspace', 'sidebarRightTabs', 'sessions']
 
 /** Mount the creator center only for the currently authenticated creator or administrator. */
 export function apply(ctx: Context): void {
-  ctx.effect(() => ctx.locale.register(NS, { zh, en, ja: en, es: en, fr: en, de: en, ru: en, pt: en }), 'qingclaw-creator: locale')
+  ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'qingclaw-creator: locale')
   const t = ctx.locale.bind(NS)
   ctx.effect(() => {
     let currentId: string | undefined

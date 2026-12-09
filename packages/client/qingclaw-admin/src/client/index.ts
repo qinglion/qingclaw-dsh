@@ -9,7 +9,7 @@ import { createElement } from 'react'
 import { IconSettingsOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { MobilePairingAction } from './MobilePairingAction.tsx'
 import { AdminSection } from './AdminSection.tsx'
-import { en, zh } from './locales.ts'
+import { de, en, es, fr, ja, pt, ru, zh } from './locales.ts'
 
 const NS = 'qingclaw.admin'
 const PANEL = 'qingclaw-admin' as MainPanelId
@@ -17,7 +17,7 @@ export const inject = ['slots', 'locale', 'layout', 'remote', 'remote.account', 
 
 /** Register the phone pairing control and the role-gated management panel. @param ctx - client plugin context. */
 export function apply(ctx: Context): void {
-  ctx.effect(() => ctx.locale.register(NS, { zh, en, ja: en, es: en, fr: en, de: en, ru: en, pt: en }), 'qingclaw-admin: dictionaries')
+  ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'qingclaw-admin: dictionaries')
   const t = ctx.locale.bind(NS)
   const desktop = (globalThis as typeof globalThis & { dshDesktop?: { mobilePairing?: { open(): Promise<void> } } }).dshDesktop
   const pairing = desktop?.mobilePairing
