@@ -1,7 +1,8 @@
 /** Installed launcher scripts preserve terminal invocation through a minimal runtime fixture. */
 
+import { isAscii } from 'node:buffer'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
@@ -26,8 +27,12 @@ function fixture() {
   prepareDesktopCli(cli, platform)
   const electron = join(application, ...platform === 'darwin' ? ['Contents', 'MacOS', '青狮龙虾'] : ['青狮龙虾.exe'])
   mkdirSync(dirname(electron), { recursive: true })
-  if (platform === 'win32') copyFileSync(process.execPath, electron)
-  else symlinkSync(process.execPath, electron)
+  if (platform === 'win32') {
+    const bundledNode = join(resources, 'runtime', 'primary-runtime', 'dependencies', 'node', 'bin', 'node.exe')
+    mkdirSync(dirname(bundledNode), { recursive: true })
+    copyFileSync(process.execPath, bundledNode)
+    copyFileSync(process.execPath, electron)
+  } else symlinkSync(process.execPath, electron)
   const entry = join(resources, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js')
   mkdirSync(dirname(entry), { recursive: true })
   writeFileSync(join(dirname(entry), 'package.json'), '{"type":"module"}\n')
@@ -59,18 +64,31 @@ function fixture() {
     child.stderr.setEncoding('utf8').on('data', (text: string) => { stderr += text })
     return { child, closed, stdout: () => stdout, stderr: () => stderr }
   }
-  return { root, command, start }
+  return { root, command, start, electron }
 }
 
-it('preserves common arguments, cwd, environment, binary input, stderr and exit status', async () => {
+it.each(process.platform === 'win32' ? ['qingclaw.cmd', 'dsh.cmd'] : ['dsh'])(
+  '%s preserves common arguments, cwd, environment, binary input, stderr and exit status', async (name) => {
+    const f = fixture()
+    const args = ['plugin', '--profile', 'desktop', 'hello world', '中文 🚀', '']
+    const launcher = join(dirname(f.command), name)
+    if (process.platform === 'win32') expect(isAscii(readFileSync(launcher))).toBe(true)
+    const run = f.start(args, launcher)
+    const input = Buffer.from([0, 1, 10, 255])
+    run.child.stdin.end(input)
+    expect(await run.closed, run.stderr()).toBe(23)
+    expect(JSON.parse(run.stdout())).toEqual({ args, cwd: f.root, value: 'kept', nodeMode: '1', input: input.toString('hex') })
+    expect(run.stderr()).toBe('separate stderr\n')
+  })
+
+it.skipIf(process.platform !== 'win32')('reports the missing installed executable instead of launching another EXE', async () => {
   const f = fixture()
-  const args = ['plugin', '--profile', 'desktop', 'hello world', '中文 🚀', '']
-  const run = f.start(args)
-  const input = Buffer.from([0, 1, 10, 255])
-  run.child.stdin.end(input)
-  expect(await run.closed, run.stderr()).toBe(23)
-  expect(JSON.parse(run.stdout())).toEqual({ args, cwd: f.root, value: 'kept', nodeMode: '1', input: input.toString('hex') })
-  expect(run.stderr()).toBe('separate stderr\n')
+  renameSync(f.electron, join(dirname(f.electron), 'Uninstall QingClaw.exe'))
+  const run = f.start([])
+  run.child.stdin.end()
+  expect(await run.closed).toBe(1)
+  expect(run.stdout()).toBe('')
+  expect(run.stderr()).toContain('ENOENT')
 })
 
 it.skipIf(process.platform === 'win32')('resolves chained command symlinks without expanding argument contents', async () => {

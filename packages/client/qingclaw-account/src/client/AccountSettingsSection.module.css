@@ -20,4 +20,4 @@
 .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .confirm { color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .mediaField { display: grid; gap: 7px; max-width: 480px; font-size: 13px; color: var(--dsw-alias-label-primary); }
-.mediaField select { width: 100%; padding: 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; font: inherit; color: inherit; background-color: var(--dsw-alias-background-primary); }
+.mediaField select { width: 100%; padding: 8px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-sm); font: inherit; color: inherit; background-color: var(--dsw-alias-background-primary); }
