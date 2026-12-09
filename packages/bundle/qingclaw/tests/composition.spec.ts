@@ -205,6 +205,16 @@ describe('QingClaw distribution bundle', () => {
     expect(sidebar?.disabled).not.toBe(true)
   })
 
+  it('disables remote configuration only in the QingClaw Desktop launch overlay', () => {
+    const desktop = loadOverlayPatches('desktop', join(REPOSITORY_ROOT, 'apps/desktop-host/cordis.patch.yml'))
+    const policy = loadOverlayPatches('qingclaw', join(REPOSITORY_ROOT, 'packages/bundle/qingclaw/desktop.patch.yml'))
+    const shared = [bundle('base'), bundle('web-app')]
+    const remote = (layers: typeof shared) => composeEntries(layers).find(row => row.id === 'remote-config')
+    expect(remote([...shared, desktop])).toMatchObject({ disabled: false })
+    expect(remote([...shared, bundle('qingclaw')])).toBeUndefined()
+    expect(remote([...shared, bundle('qingclaw'), desktop, policy])).toMatchObject({ disabled: true })
+  })
+
   it('disables upstream DeepSeek telemetry and request metadata only in QingClaw', () => {
     const telemetryRows = [
       ['desktop-product-telemetry', '@deepseek-ai/dsh-host-product-telemetry-otel'],

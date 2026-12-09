@@ -27,6 +27,12 @@
       "exit": "永久（发行版发布参数）"
     },
     {
+      "glob": "apps/desktop-host/src/index.ts",
+      "kind": "distribution",
+      "intent": "青狮桌面启动时最后应用产品配置，关闭向上游获取远程配置的请求",
+      "exit": "上游桌面宿主提供在自身配置之后应用发行版覆盖的入口时删除"
+    },
+    {
       "glob": "apps/desktop/src/**",
       "kind": "distribution",
       "intent": "桌面端接线：发行版身份、手机配对、部署环境与文案接缝",

@@ -1,0 +1,5 @@
+# The private Desktop Host adds this entry after the QingClaw bundle. Its
+# launch overlay keeps upstream configuration polling off for this distribution.
+- id: remote-config
+  name: '@deepseek-ai/dsh-remote-config'
+  disabled: true
