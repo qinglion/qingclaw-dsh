@@ -1,7 +1,7 @@
 {
   "name": "@qinglion/dsh-llm-openclacky",
   "description": "OpenClacky model provider: one route over the gateway's OpenAI and Bedrock Converse protocols",
-  "version": "0.2.3-alpha.2",
+  "version": "0.2.3-alpha.4",
   "publishConfig": {
     "access": "public"
   },

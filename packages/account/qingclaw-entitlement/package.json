@@ -1,7 +1,7 @@
 {
   "name": "@qinglion/dsh-qingclaw-entitlement",
   "description": "QingClaw licence gate: remembers enabled workbenches, disables them when the professional licence lapses, restores them after renewal, and offers the upgrade prompt when a lapsed user tries to enable one",
-  "version": "0.2.3-alpha.2",
+  "version": "0.2.3-alpha.4",
   "publishConfig": {
     "access": "public"
   },
