@@ -18,7 +18,7 @@ import { PluginsPanelIcon } from '../src/client/PluginsPanelIcon.tsx'
 import type { PluginManagerFace } from '../src/client/manager-store.ts'
 import type { createNavigationStore } from '../src/client/navigation-store.ts'
 import type { PluginsSettingsLinkInjected } from '../src/client/PluginsSettingsLink.tsx'
-import type { ClientSyncFace, PluginPageNavigationFace } from '../src/client/PluginManagerPage.tsx'
+import type { ClientSyncFace } from '../src/client/PluginManagerPage.tsx'
 
 usePinnedBrowserLanguages('zh-CN')
 beforeEach(() => { localStorage.clear() })
@@ -149,7 +149,8 @@ describe('ui-plugin-manager browser plugin', () => {
     expect(b.slots.entries('sidebar.panellist')).toHaveLength(0)
     const entry = b.slots.entries('main')[0]!
     const navigation = (entry.store as ReturnType<typeof createNavigationStore>).create()
-    const { closeExperimental } = entry.inject!() as PluginPageNavigationFace
+    const { closeExperimental } = entry.inject!()
+    assert(typeof closeExperimental === 'function')
     const onBack = vi.fn(() => { b.selectPanel(null) })
 
     b.ctx.pluginNavigation.openExperimental(onBack)

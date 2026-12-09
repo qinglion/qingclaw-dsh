@@ -19,6 +19,13 @@ import { WorkbenchPanelIcon } from './WorkbenchPanelIcon.tsx'
 import { en, NS, zh } from './locales.ts'
 import { createWorkbenchPluginStore } from './workbench-plugin-store.ts'
 
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
+  interface SlotMap {
+    /** Opens the experimental plugin list from the QingClaw catalog header. */
+    'qingclaw.workbench.experimental': { kind: 'single'; scope: 'root'; owner: Record<never, never> }
+  }
+}
+
 /** Shared id used by the sidebar entry and its main panel. */
 export const PANEL_ID = 'qingclaw-workbench' as MainPanelId
 
