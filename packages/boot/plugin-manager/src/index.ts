@@ -29,7 +29,7 @@ import { OPTIONAL_BUNDLES, OFFICIAL_ON_DEMAND_CATALOG, PROTECTED_PLUGINS } from 
 import type {} from '@deepseek-ai/dsh-hmr'
 import type { ProfileContext, ProfileManifest, RuntimeResolution } from '@deepseek-ai/dsh-app-boot'
 import type { PluginLocalizedMeta } from '@deepseek-ai/dsh-package-manifest'
-import { bundleManifest, readProfileRegistry, registryArguments, runProfilePnpm, saveManifest, viewProfilePackage } from './operations.ts'
+import { bundleManifest, directDependencies, readProfileRegistry, registryArguments, runProfilePnpm, saveManifest, viewProfilePackage } from './operations.ts'
 import { classifyInstallFailure } from './install-failure.ts'
 import { officialBundleInstallTarget } from './official-install-target.ts'
 import { dependencySpec, InvalidInstallSpecError, parseInstallSpec, pinnedGitOrigin, type ParsedInstallSpec } from './install-spec.ts'
@@ -1218,15 +1218,15 @@ export class PluginManager extends TypertRemoteService {
     return { status: 'cancelled' }
   }
 
-  /** Unload and remove a profile-owned bundle dependency through dsh plugin's pnpm path; a selected name no
-   * dependency holds is only deselected.
+  /** Unload and remove a profile-owned bundle dependency through dsh plugin's pnpm path. A selected name no
+   * dependency holds is only deselected. Private registry authorization precedes deselection when pnpm needs it.
    * @param name Installed dependency or selected bundle name.
    * @returns Removal diagnostics and the remaining profile state.
    */
   @Remote
   removeBundle(name: string): Promise<ChangeResult> {
     return this.change(async (result) => {
-      const installed = await this.configure(async () => {
+      const removal = await this.configure(async () => {
         const bundle = this.listing(new Set([name])).find(item => item.name === name)
         if (bundle === undefined || !bundle.removable) throw new ManagementFailure('not-removable')
         if (this.ownerContext.get('hmr') === undefined && (this.profile.startedBundles.includes(name)
@@ -1234,6 +1234,7 @@ export class PluginManager extends TypertRemoteService {
             .some(entry => entry.options.id === row.id && entry.fiber !== undefined))))) {
           throw new ManagementFailure('stop-profile')
         }
+        const access = bundle.installed ? await this.removalRegistryAccess() : undefined
         const contributions = bundle.error === undefined ? this.bundleRows(name) : []
         if (bundle.enabled) {
           await this.selectBundle(name, false)
@@ -1243,19 +1244,37 @@ export class PluginManager extends TypertRemoteService {
           && contributions.some(row => row.id === entry.options.id && row.name === entry.options.name))) {
           throw new ManagementFailure('bundle-in-use')
         }
-        return bundle.installed
+        return bundle.installed ? { access } : undefined
       })
-      if (!installed) return
-      // `pnpm remove` takes no `--registry` option; the generic configuration flag sets the same setting. A package
-      // installed before this process started is removed with the registry an installation asks first.
-      const registry = this.installedFrom.has(name) ? this.installedFrom.get(name) : this.configuredRegistries.registry
-      result.packageResult = await this.runPnpm(['remove', name, ...typeof registry === 'string' ? [`--config.registry=${registry}`] : []])
+      if (removal === undefined) return
+      // Keep the public default registry separate from the account-backed package scope.
+      let registry = this.installedFrom.has(name) ? this.installedFrom.get(name) : this.configuredRegistries.registry
+      if (registry !== undefined && registry === removal.access?.registry) registry = this.configuredRegistries.registry
+      const args = ['remove', name]
+      if (typeof registry === 'string' && registry !== removal.access?.registry) args.push(`--config.registry=${registry}`)
+      if (removal.access !== undefined) args.push(`--config.${removal.access.scope}:registry=${removal.access.registry}`)
+      result.packageResult = await this.runPnpm(args, undefined, undefined, undefined, removal.access?.env)
       if (result.packageResult.exitCode !== 0 || result.packageResult.timedOut === true) {
         throw new Error(result.packageResult.output)
       }
       this.installedFrom.delete(name)
       Object.assign(result, await this.configure(() => this.publishAndReload()))
     }, { stage: 'remove', target: name }, 'remove')
+  }
+
+  /** Acquire credentials before deselecting any bundle. pnpm verifies the whole lockfile, including retained packages. */
+  private async removalRegistryAccess(): Promise<{ scope: string; registry: string; env: Record<string, string> } | undefined> {
+    const access = this.ownerContext.get('pluginRegistryAccess')
+    if (access === undefined) return undefined
+    const dependencies = directDependencies(readProfileManifest('dsh', this.profile.dir))
+    const prefix = `${access.scope}/`
+    const needsRegistry = Object.entries(dependencies).some(([name, spec]) =>
+      (typeof spec === 'string' && spec.startsWith('npm:') ? spec.slice(4) : name).startsWith(prefix))
+    if (!needsRegistry) return undefined
+    const registry = normalizeRegistry(access.registry)
+    const { token } = await access.authorization()
+    this.abort.signal.throwIfAborted()
+    return { scope: access.scope, registry, env: registryAuthEnvironment(registry, token) }
   }
 
   /** The rows a bundle's patch inserts and the existing rows it changes; an unreadable patch throws. */

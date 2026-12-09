@@ -254,8 +254,11 @@ async function activeRecordedRun(dir: string): Promise<string | undefined> {
   return undefined
 }
 
-/** pnpm can install plugins through any direct-dependency field. */
-function directDependencies(manifest: ProfileManifest): Record<string, string> {
+/** Read every direct-dependency field pnpm can install from.
+ * @param manifest The profile manifest.
+ * @returns Package names and their declared specs.
+ */
+export function directDependencies(manifest: ProfileManifest): Record<string, string> {
   const extra = manifest as ProfileManifest & { devDependencies?: Record<string, string>; optionalDependencies?: Record<string, string> }
   return { ...extra.devDependencies, ...manifest.dependencies, ...extra.optionalDependencies }
 }

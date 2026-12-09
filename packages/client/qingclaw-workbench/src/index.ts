@@ -9,7 +9,7 @@ import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typer
 import {
   fetchOfficialFeed, parseCacheRecord, serializeCacheRecord, type WorkbenchCacheRecord,
 } from './feed.ts'
-import type { PluginInstallRequestId } from '@deepseek-ai/dsh-plugin-manager/types'
+import type { PluginInstallRequestId, PluginRegistryAccess } from '@deepseek-ai/dsh-plugin-manager/types'
 import type {
   ProEntitlement, WorkbenchActiveInstall, WorkbenchCatalogEntry, WorkbenchCatalogResult, WorkbenchFeedResult, WorkbenchInstallResult,
 } from './types.ts'
@@ -224,12 +224,19 @@ export default class QingClawWorkbench extends TypertRemoteService {
     super(ctx, 'qingclawWorkbench')
     this.feedUrl = publicHttpUrl(config.feedUrl)
     const origin = publicHttpUrl(process.env.QINGCLAW_PLATFORM_ORIGIN || 'https://qingclaw.com')
+    const registry = registryUrl(config.registry)
     this.directory = new WorkbenchDirectory(new URL('/workbenches/index.json', origin),
-      { ...config, registry: registryUrl(config.registry) }, this.lifetime.signal)
+      { ...config, registry }, this.lifetime.signal)
     this.registry = new WorkbenchRegistryAccess(ctx, this.lifetime.signal)
     if (config.cacheFile !== undefined && !isAbsolute(config.cacheFile)) {
       throw new Error('qingclaw-workbench: cacheFile must be absolute')
     }
+    const registryAccess: PluginRegistryAccess = {
+      scope: '@qinglion',
+      registry,
+      authorization: () => this.registry.authorization(registry),
+    }
+    ctx.effect(() => ctx.reflect.provide('pluginRegistryAccess', registryAccess), 'qingclaw-workbench: plugin registry access')
     ctx.effect(() => async () => {
       this.closing = true
       this.lifetime.abort()

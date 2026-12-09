@@ -1260,6 +1260,88 @@ it('removes a package with the registry it was installed from, so pnpm verifies 
   expect(pnpm.mock.calls.at(-1)?.[1]).toEqual(['remove', 'mirrored'])
 })
 
+it.each([
+  ['@test-private/retained', '1.0.0', 'dependencies'],
+  ['retained-alias', 'npm:@test-private/retained@1.0.0', 'optionalDependencies'],
+])('authorizes pnpm removal with a retained private dependency %s', async (name, spec, field) => {
+  const scope = '@test-private', registry = 'https://npm.private.example/'
+  const token = 'fixture-registry-token'
+  const authorization = vi.fn(async () => ({ token }))
+  const { manager, dir } = await fixture('live', false, (ctx) => {
+    ctx.provide('pluginRegistryAccess', { scope, registry, authorization })
+  })
+  const manifestPath = join(dir, 'package.json')
+  const manifest = readProfileManifest('test', dir)
+  const dependencies = field === 'dependencies' ? { ...manifest.dependencies, [name]: spec } : { [name]: spec }
+  writeFileSync(manifestPath, JSON.stringify({ ...manifest, [field]: dependencies }))
+  const run = vi.spyOn(operations, 'runProfilePnpm').mockImplementation(async () => {
+    const current = readProfileManifest('test', dir)
+    delete current.dependencies?.extra
+    writeFileSync(manifestPath, JSON.stringify(current))
+    return { exitCode: 0, output: '', truncated: false, logPath: 'pnpm.log' }
+  })
+  onTestFinished(() => { run.mockRestore() })
+
+  expect(await manager.removeBundle('extra')).toMatchObject({ application: 'applied' })
+  expect(authorization).toHaveBeenCalledOnce()
+  expect(run).toHaveBeenCalledWith(expect.anything(), ['remove', 'extra', `--config.${scope}:registry=${registry}`], expect.objectContaining({
+    env: { 'npm_config_//npm.private.example/:_authToken': token },
+  }))
+  expect(readProfileManifest('test', dir)).toMatchObject({ [field]: { [name]: spec } })
+  expect(readFileSync(manifestPath, 'utf8')).not.toContain(token)
+  expect(existsSync(join(dir, '.npmrc'))).toBe(false)
+})
+
+it('does not use the remembered private registry as the default while removing its last package', async () => {
+  const scope = '@test-private', registry = 'https://npm.private.example/'
+  const publicRegistry = 'https://npm.public.example/'
+  const name = `${scope}/target`
+  const authorization = vi.fn(async () => ({ token: 'fixture-registry-token' }))
+  const { manager, dir, bundle } = await fixture('live', false, (ctx) => {
+    ctx.provide('pluginRegistryAccess', { scope, registry, authorization })
+  }, { registry: publicRegistry })
+  const run = vi.spyOn(operations, 'runProfilePnpm').mockImplementation(async (_context, args) => {
+    const manifest = readProfileManifest('test', dir)
+    if (args[0] === 'add') {
+      bundle(name, [])
+      manifest.dependencies = { ...manifest.dependencies, [name]: '1.0.0' }
+    } else {
+      delete manifest.dependencies?.[name]
+    }
+    writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest))
+    return { exitCode: 0, output: '', truncated: false, logPath: 'pnpm.log' }
+  })
+  onTestFinished(() => { run.mockRestore() })
+
+  expect(await manager.installBundle(name, { enabled: false, registry })).toMatchObject({ application: 'applied' })
+  expect(await manager.removeBundle(name)).toMatchObject({ application: 'applied' })
+  expect(authorization).toHaveBeenCalledOnce()
+  expect(run.mock.calls.at(-1)?.[1]).toEqual(['remove', name, `--config.registry=${publicRegistry}`, `--config.${scope}:registry=${registry}`])
+  expect(readProfileManifest('test', dir).dependencies).toEqual({ extra: '1.0.0' })
+})
+
+it('leaves a running bundle selected when private registry authorization fails before removal', async () => {
+  const authorization = vi.fn(async () => { throw new Error('Sign in to read the private registry') })
+  const { ctx, manager, dir } = await fixture('live', false, (ctx) => {
+    ctx.provide('pluginRegistryAccess', { scope: '@test-private', registry: 'https://npm.private.example/', authorization })
+  })
+  const path = join(dir, 'package.json')
+  const manifest = readProfileManifest('test', dir)
+  manifest.dependencies = { ...manifest.dependencies, '@test-private/retained': '1.0.0' }
+  const saved = JSON.stringify(manifest)
+  writeFileSync(path, saved)
+  const run = vi.spyOn(operations, 'runProfilePnpm')
+  onTestFinished(() => { run.mockRestore() })
+
+  expect(await manager.removeBundle('extra')).toMatchObject({
+    application: 'failed', changed: false, error: { diagnostic: 'Sign in to read the private registry' },
+  })
+  expect(authorization).toHaveBeenCalledOnce()
+  expect(run).not.toHaveBeenCalled()
+  expect(readFileSync(path, 'utf8')).toBe(saved)
+  expect(ctx.get('managedProbe')).toBe(true)
+})
+
 it('streams pnpm output, reports the installation phases, and names the installed bundle', async () => {
   const { ctx, manager, dir, bundle } = await fixture()
   const chunks: PluginInstallLogChunk[] = []

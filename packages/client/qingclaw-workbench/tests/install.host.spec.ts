@@ -82,12 +82,14 @@ it('refuses a professional plan whose wallet subscription is no longer active', 
   } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
 })
 
-it('hands other product plugins the account token for private-registry reads', async () => {
+it('provides the same account token for private reads and the manager’s scoped package operations', async () => {
   const { ctx } = await fixture()
   try {
     const authorization = await ctx.qingclawWorkbench.registryAuthorization(entry.registry)
     expect(authorization.token).toBe('registry-bearer')
     expect(authorization.expiresAt).toBeGreaterThan(Date.now())
+    expect(ctx.pluginRegistryAccess).toMatchObject({ scope: '@qinglion', registry: entry.registry })
+    expect(await ctx.pluginRegistryAccess.authorization()).toEqual(authorization)
   } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
 })
 

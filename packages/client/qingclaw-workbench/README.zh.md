@@ -62,4 +62,4 @@ kind: "package-reference"
 <a id="dev-note"></a>
 ### 开发备注
 
-读取工作台目录请调用 `getWorkbenchCatalog(refresh)`。展示学习内容的已有集成依赖 `getFeed(refresh)` 的响应格式，后续修改应保持兼容。安装与更新由 `installWorkbench(name, version, requestId)`、`updateWorkbench(name, version, requestId)` 在 Host 内完成，npm 令牌不进入浏览器；调用方的 `requestId` 用于管理器的进度事件与恢复，`getActiveInstalls()` 列出 Host 仍在运行的安装，供重载后的客户端接管。`getWorkbenchReadme(name, version, language)` 使用同一令牌读取压缩包。产品内的其他 Host 插件通过 `registryAuthorization(registry)` 读取私服，该接口返回账号令牌且不进入 Remote 接口。
+读取工作台目录请调用 `getWorkbenchCatalog(refresh)`。展示学习内容的已有集成依赖 `getFeed(refresh)` 的响应格式，后续修改应保持兼容。安装与更新由 `installWorkbench(name, version, requestId)`、`updateWorkbench(name, version, requestId)` 在 Host 内完成，npm 令牌不进入浏览器；调用方的 `requestId` 用于管理器的进度事件与恢复，`getActiveInstalls()` 列出 Host 仍在运行的安装，供重载后的客户端接管。`getWorkbenchReadme(name, version, language)` 使用同一令牌读取压缩包。产品内的其他 Host 插件通过 `registryAuthorization(registry)` 读取私服，该接口返回账号令牌且不进入 Remote 接口。卸载过程中 pnpm 校验私服依赖时，Host 插件管理器复用同一份短时读授权。

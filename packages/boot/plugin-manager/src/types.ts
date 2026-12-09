@@ -22,6 +22,23 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
   }
 }
 
+/** Host-only access to one deployment's private npm scope. */
+export interface PluginRegistryAccess {
+  /** Registry scope, including its leading `@`. */
+  readonly scope: string
+  /** Registry URL authorized to receive the token. */
+  readonly registry: string
+  /** @returns the short-lived token for this registry and scope. */
+  authorization(): Promise<{ readonly token: string }>
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Optional account-backed registry authorization for profile package operations. */
+    pluginRegistryAccess: PluginRegistryAccess
+  }
+}
+
 /** Reasons a profile control cannot modify its target. */
 export type ReadOnlyReason = 'management-required' | 'unaddressable'
 
