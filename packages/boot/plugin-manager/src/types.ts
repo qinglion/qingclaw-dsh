@@ -32,13 +32,6 @@ export interface PluginRegistryAccess {
   authorization(): Promise<{ readonly token: string }>
 }
 
-declare module '@deepseek-ai/cordis' {
-  interface Context {
-    /** Optional account-backed registry authorization for profile package operations. */
-    pluginRegistryAccess: PluginRegistryAccess
-  }
-}
-
 /** Reasons a profile control cannot modify its target. */
 export type ReadOnlyReason = 'management-required' | 'unaddressable'
 
