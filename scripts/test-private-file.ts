@@ -26,17 +26,19 @@ export async function expectPrivateFile(path: string): Promise<void> {
 
   const command = [
     "$ErrorActionPreference = 'Stop'",
-    '$acl = Get-Acl -LiteralPath $env:DSH_TEST_PRIVATE_FILE',
+    '$acl = [IO.File]::GetAccessControl($env:DSH_TEST_PRIVATE_FILE)',
     '$sid = [System.Security.Principal.SecurityIdentifier]',
-    '$allow = @($acl.GetAccessRules($true, $true, $sid) | Where-Object AccessControlType -eq Allow | ForEach-Object { $_.IdentityReference.Value })',
-    '@{ user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; owner = $acl.GetOwner($sid).Value; allow = $allow } | ConvertTo-Json -Compress',
+    '[Security.Principal.WindowsIdentity]::GetCurrent().User.Value',
+    '$acl.GetOwner($sid).Value',
+    'foreach ($rule in $acl.GetAccessRules($true, $true, $sid)) { if ($rule.AccessControlType -eq "Allow") { $rule.IdentityReference.Value } }',
   ].join('\n')
   const { stdout } = await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], {
     env: { ...process.env, DSH_TEST_PRIVATE_FILE: path }, windowsHide: true,
   })
-  const acl = JSON.parse(stdout) as { user: string; owner: string; allow: string[] }
-  const trusted = [acl.user, 'S-1-5-18', 'S-1-5-32-544'] // this account, SYSTEM and local administrators
-  expect(trusted).toContain(acl.owner)
-  expect(acl.allow.length).toBeGreaterThan(0)
-  expect(acl.allow.filter(sid => !trusted.includes(sid))).toEqual([])
+  const [user, owner, ...allow] = stdout.trim().split(/\r?\n/u)
+  expect(user).toMatch(/^S-1-/u)
+  const trusted = [user, 'S-1-5-18', 'S-1-5-32-544'] // this account, SYSTEM and local administrators
+  expect(trusted).toContain(owner)
+  expect(allow.length).toBeGreaterThan(0)
+  expect(allow.filter(sid => !trusted.includes(sid))).toEqual([])
 }
