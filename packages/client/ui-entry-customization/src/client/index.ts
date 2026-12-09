@@ -1,5 +1,6 @@
 /** Rows for the More menus of the left sidebar, Conversation View tabs, and right-sidebar guide. */
 import type { Context } from '@deepseek-ai/cordis'
+import type { SyncedConfig } from '@deepseek-ai/dsh-client-config/types'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-product-analytics/client'
@@ -9,6 +10,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
+import type { EntryCustomizationConfig } from '../types.ts'
 import { EntryMenuContent, type EntryMenuInjected, type EntryRegion } from './EntryMenuContent.tsx'
 import { en, ja, es, fr, de, ru, pt, zh } from './locales.ts'
 
@@ -25,8 +27,9 @@ export const inject = ['slots', 'locale', 'uiWorkspace']
 /**
  * Register the same menu rows into each region's More menu.
  * @param ctx - Browser context with slot, locale, and Workspace services, and the optional plugin navigation.
+ * @param config - Host-synced sidebar presentation option.
  */
-export function apply(ctx: Context): void {
+export function apply(ctx: Context, config?: SyncedConfig<EntryCustomizationConfig>): void {
   ctx.effect(() => ctx.locale.register('entryCustomization', { en, zh, ja, es, fr, de, ru, pt }))
   const t = ctx.locale.bind('entryCustomization')
   // The Plugins page provides its navigation only while the current Peer may use it.
@@ -51,10 +54,24 @@ export function apply(ctx: Context): void {
       })
     },
   })
-  ctx.slots.inject('sidebar.panellist.actions', () => ctx.slots.register({
-    name: 'sidebar.panellist.actions', id: 'entry-customization', locale: 'entryCustomization',
-    inject: () => injected('sidebar'),
-  }, EntryMenuContent))
+  ctx.slots.inject('sidebar.panellist.actions', () => {
+    const visibility = config?.showSidebarMenu
+    let unregister: (() => void) | undefined
+    const sync = (): void => {
+      if (visibility?.get() === false) {
+        unregister?.()
+        unregister = undefined
+        return
+      }
+      unregister ??= ctx.slots.register({
+        name: 'sidebar.panellist.actions', id: 'entry-customization', locale: 'entryCustomization',
+        inject: () => injected('sidebar'),
+      }, EntryMenuContent)
+    }
+    const unsubscribe = visibility?.subscribe(sync)
+    sync()
+    return () => { unsubscribe?.(); unregister?.() }
+  })
   ctx.slots.inject('conversation.session.header.views.actions', () => ctx.slots.register({
     name: 'conversation.session.header.views.actions', id: 'entry-customization', locale: 'entryCustomization',
     inject: () => injected('conversation'),

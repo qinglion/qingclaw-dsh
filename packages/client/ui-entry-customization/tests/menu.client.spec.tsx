@@ -8,6 +8,7 @@ import { useState } from 'react'
 import { makeTranslate, SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { TrackProductEvent } from '@deepseek-ai/dsh-client-product-analytics/client'
 import { EntryMenuContent } from '../src/client/EntryMenuContent.tsx'
@@ -151,7 +152,7 @@ function Frame({ renderSlot }: PropsRenderSlots<Seats>) {
 
 async function bench(
   language: 'en' | 'zh' = 'en',
-  { analytics = true, navigation = true }: { analytics?: boolean; navigation?: boolean } = {},
+  { analytics = true, navigation = true, sidebarMenu }: { analytics?: boolean; navigation?: boolean; sidebarMenu?: boolean } = {},
 ) {
   const runtime = await SlotTestRuntime.create()
   runtimes.add(runtime)
@@ -173,9 +174,11 @@ async function bench(
     'conversation.session.header.views.actions': { kind: 'list', scope: 'root' },
     'sidebar.right.tab.guide.actions': { kind: 'list', scope: 'root' },
   }, Frame)
-  const plugin = await runtime.mount({ inject: [...inject], apply })
+  const visibility = createSnapshotStore(sidebarMenu)
+  const config = { showSidebarMenu: { ...visibility, get: visibility.getSnapshot } }
+  const plugin = await runtime.mount({ inject: [...inject], apply }, config)
   const view = runtime.renderRoot()
-  return { runtime, openList, startSession, track, plugin, view }
+  return { runtime, openList, startSession, track, plugin, view, visibility }
 }
 
 describe('More menu registrations', () => {
@@ -216,6 +219,21 @@ describe('More menu registrations', () => {
       expect(b.runtime.slots.entries(seat)).toEqual([])
       expect(within(b.view.getByRole('menu', { name: seat })).queryByRole('menuitem')).toBeNull()
     }
+  })
+
+  it('withdraws only the sidebar actions when their menu is disabled', async () => {
+    const { runtime, view, visibility } = await bench('en', { sidebarMenu: false })
+    expect(runtime.slots.entries('sidebar.panellist.actions')).toEqual([])
+    for (const seat of ['conversation.session.header.views.actions', 'sidebar.right.tab.guide.actions'] as const) {
+      const menu = within(view.getByRole('menu', { name: seat }))
+      expect(menu.getByRole('menuitem', { name: 'Browse other plugins' })).toBeTruthy()
+      expect(menu.getByRole('menuitem', { name: 'Create your plugin' })).toBeTruthy()
+    }
+    const sidebar = within(view.getByRole('menu', { name: 'sidebar.panellist.actions' }))
+    await act(async () => { visibility.set(true) })
+    expect(sidebar.getByRole('menuitem', { name: 'Create your plugin' })).toBeTruthy()
+    await act(async () => { visibility.set(false) })
+    expect(sidebar.queryByRole('menuitem')).toBeNull()
   })
 
   it.each([

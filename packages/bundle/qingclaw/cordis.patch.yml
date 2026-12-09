@@ -33,6 +33,9 @@
 - id: ui-plugin-manager
   config:
     showOfficialEntry: false
+- id: entry-customization
+  config:
+    showSidebarMenu: false
 - id: ui-settings-account
   config:
     # QingClaw account authorization already lands in the ready workspace. The
