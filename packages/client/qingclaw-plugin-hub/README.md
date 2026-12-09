@@ -23,7 +23,7 @@ The composer tool row has a fixed left region, and every platform plugin that wa
 <a id="use-this-package"></a>
 ## Use this package
 
-The plugin mounts `ctx.qingclawPluginHub` and one `conversation.input.left` cell with id `qingclaw-plugin-hub`. The cell renders nothing while no row is registered, so a profile without platform plugins shows no empty collection. The trigger reads as a chip with its glyph and the 插件 label while the composer row has room, and collapses to the glyph alone at the same row width where the neighbouring permission chip drops its text. It opens one menu above the composer; each row shows a 16px glyph, a label, and an optional description. Escape and an outside press dismiss the menu, Arrow keys, Home, and End move between rows, and picking a row closes the menu before its action runs, so an action opening a panel or dialog owns the next focus.
+The plugin mounts `ctx.qingclawPluginHub` and one `conversation.input.left` cell with id `qingclaw-plugin-hub`. The cell renders nothing while no row is registered, so a profile without platform plugins shows no empty collection. The trigger reads as a chip with its glyph and the 插件 label while the composer row has room, and collapses to the glyph alone at the same row width where the neighbouring permission chip drops its text. It opens one menu above the composer. Each row shows its label and any supplied 16px icon on a single line. Escape and an outside press dismiss the menu, Arrow keys, Home, and End move between rows, and picking a row closes the menu before its action runs, so an action opening a panel or dialog owns the next focus.
 
 A contributing plugin registers one data row per user-visible action. Rows carry no rendering: the hub owns the menu's markup, sizing, focus, and localization seat, which is what keeps every platform plugin reading as one collection.
 
@@ -45,7 +45,7 @@ export function registerPanel(
 }
 ```
 
-`id` is unique across the hub and a duplicate or empty id throws at registration. `label` and `description` are thunks so a language switch relabels an already mounted menu. `run` receives the conversation that opened the hub; the hub disposes its registration with the contributing plugin's fiber and reports a rejected action to the console without reopening the menu. The ids `qingclaw-plugin-hub` and the `conversation.input.left` cell belong to this package.
+`id` is unique across the hub and a duplicate or empty id throws at registration. The menu reads `label` again when the language changes. Existing contributors can still supply `description` as legacy metadata. `run` receives the conversation that opened the hub; the hub disposes its registration with the contributing plugin's fiber and reports a rejected action to the console without reopening the menu. The ids `qingclaw-plugin-hub` and the `conversation.input.left` cell belong to this package.
 
 <a id="the-platform-plugin-entry-rule"></a>
 ## The platform plugin entry rule

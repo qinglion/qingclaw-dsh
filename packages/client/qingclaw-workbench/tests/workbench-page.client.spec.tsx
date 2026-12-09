@@ -110,6 +110,23 @@ it('keeps existing cards on refresh failure and lets the user retry', async () =
   expect(store.load).toHaveBeenLastCalledWith(true)
 })
 
+it('revalidates the catalog when returning to the panel and shows cached cards while it loads', async () => {
+  const { store, page } = setup([media])
+  const first = page()
+  await waitFor(() => expect(screen.getByRole('tabpanel').getAttribute('aria-busy')).toBe('false'))
+  first.unmount()
+
+  let finish!: (items: WorkbenchPluginItem[]) => void
+  const updated = new Promise<WorkbenchPluginItem[]>((resolve) => { finish = resolve })
+  store.load.mockImplementationOnce(async refresh => refresh ? updated : [media])
+  page()
+  expect(screen.getByRole('article', { name: media.title })).toBeTruthy()
+  expect(screen.getByRole('tabpanel').getAttribute('aria-busy')).toBe('true')
+  finish([notes])
+  expect(await screen.findByRole('article', { name: notes.title })).toBeTruthy()
+  expect(screen.queryByRole('article', { name: media.title })).toBeNull()
+})
+
 it('shows installed plugins offline and explains why new installs are disabled', async () => {
   const { store, page } = setup([{ ...media, installable: false }, notes])
   page()

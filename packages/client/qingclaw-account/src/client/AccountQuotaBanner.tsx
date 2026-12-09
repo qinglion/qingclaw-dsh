@@ -32,7 +32,7 @@ export function AccountQuotaBanner({ useAccount, openTopUp, t }: AccountQuotaBan
     ? t('quotaBannerEmpty')
     : `${t('quotaBannerLow')} ${formatCredits(remaining)}`
   return <div className={css.bar} role="status">
-    <span className={css.text}>{text}</span>
+    <span className={css.quotaText}>{text}</span>
     <button type="button" className={css.action} onClick={() => { openTopUp() }}>
       {t('quotaBannerAction')}
     </button>

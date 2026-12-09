@@ -121,7 +121,7 @@
 
 .item {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
   width: 100%;
   padding: 6px 8px;
@@ -146,26 +146,14 @@
   place-items: center;
   width: 16px;
   height: 16px;
-  margin-top: 2px;
   color: var(--dsw-alias-label-secondary);
 }
 
-.itemText {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
 .itemLabel {
+  min-width: 0;
   overflow: hidden;
   font-size: 13px;
   line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.itemDescription {
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 11px;
-  line-height: 16px;
 }

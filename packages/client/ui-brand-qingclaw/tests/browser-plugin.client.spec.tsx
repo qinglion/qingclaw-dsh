@@ -78,6 +78,16 @@ describe('QingClaw browser-brand plugin', () => {
     expect(t('provider.account')).toBe('provider.account')
   })
 
+  it('explains which tools use QingClaw account credits in the top-up prompt', async () => {
+    const { ctx } = await bench()
+    ctx.locale.setLocale('zh')
+    await ctx.plugin({ inject: [...inject], apply }).await()
+    const t = ctx.locale.bind('settings.account')
+    expect(t('quotaDescription')).toBe('青狮账号额度已用完。第三方模型仍可用于对话。充值后可继续使用青狮内置模型和图片生成等工具，也可以稍后在「设置 → 青狮账号」充值。')
+    ctx.locale.setLocale('en')
+    expect(t('quotaDescription')).toContain('You can still chat with third-party models. Top up to use built-in models and tools like image generation.')
+  })
+
   it('waits until every brand declaration exists', async () => {
     const subject = await bench(false)
     await subject.ctx.plugin({ inject: [...inject], apply }).await()

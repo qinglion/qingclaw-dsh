@@ -21,7 +21,7 @@ export interface PluginHubItem {
   icon?: ReactNode
   /** Row label, read at render time so it follows the active language. */
   label: () => string
-  /** Optional second line describing what the action does. */
+  /** Legacy description metadata accepted from existing contributors. */
   description?: () => string
   /**
    * The action. The hub closes its menu before calling this, so opening a panel,

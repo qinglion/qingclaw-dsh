@@ -19,7 +19,11 @@ function props(rows: readonly PluginHubItem[], run = vi.fn()): PluginHubTriggerP
 }
 
 const rows: readonly PluginHubItem[] = [
-  { id: 'litigation', label: () => '诉讼可视化', description: () => '绘制诉讼图表', run: vi.fn() },
+  {
+    id: 'litigation', label: () => '诉讼可视化', description: () => '绘制诉讼图表',
+    icon: <svg aria-label="图表"><rect width="16" height="16" /></svg>,
+    run: vi.fn(),
+  },
   { id: 'plain', label: () => 'Plain row', run: vi.fn() },
 ]
 
@@ -28,12 +32,14 @@ it('renders nothing while no platform plugin contributes a row', () => {
   expect(container.firstChild).toBeNull()
 })
 
-it('opens one menu listing every row with its label and description', () => {
+it('shows each row’s icon and name without its description', () => {
   render(<PluginHubTrigger {...props(rows)} />)
   fireEvent.click(screen.getByRole('button', { name: 'trigger.label' }))
   expect(screen.getByRole('menu').textContent).toContain('menu.title')
-  const items = screen.getAllByRole('menuitem')
-  expect(items.map(item => item.textContent)).toEqual(['诉讼可视化绘制诉讼图表', 'Plain row'])
+  const illustrated = screen.getByRole('menuitem', { name: '诉讼可视化', exact: true })
+  expect(illustrated.querySelector('svg')).not.toBeNull()
+  expect(screen.getByRole('menuitem', { name: 'Plain row', exact: true })).toBeTruthy()
+  expect(screen.queryByText('绘制诉讼图表')).toBeNull()
 })
 
 it('dispatches the picked row and closes before the action runs', () => {

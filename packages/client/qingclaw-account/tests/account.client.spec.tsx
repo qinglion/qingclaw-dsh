@@ -9,6 +9,7 @@ import type { QuotaState } from '../src/client/quota-store.ts'
 import { AccountOnboardingPrompt } from '../src/client/AccountOnboardingPrompt.tsx'
 import { AccountUsageAction } from '../src/client/AccountUsageAction.tsx'
 import { AccountQuotaBanner } from '../src/client/AccountQuotaBanner.tsx'
+import { zh } from '../src/client/locales.ts'
 import { AccountSettingsSection, planTier } from '../src/client/AccountSettingsSection.tsx'
 import { MediaSettingsSection } from '../src/client/MediaSettingsSection.tsx'
 import { PlanChip } from '../src/client/PlanChip.tsx'
@@ -242,9 +243,9 @@ it('keeps the credit bar to the empty and nearly-empty balances', () => {
   const empty = render(<AccountQuotaBanner {...props({
     ...signedIn,
     profile: planProfile({ quotaRemaining: 0 }),
-  }, { openTopUp })} />)
-  expect(screen.getByText('quotaBannerEmpty')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'quotaBannerAction' }))
+  }, { openTopUp })} t={key => zh[key]} />)
+  expect(screen.getByRole('status').textContent).toContain('青狮账号额度已用完，生图等青狮工具需充值')
+  fireEvent.click(screen.getByRole('button', { name: '去充值' }))
   expect(openTopUp).toHaveBeenCalledOnce()
   empty.unmount()
 

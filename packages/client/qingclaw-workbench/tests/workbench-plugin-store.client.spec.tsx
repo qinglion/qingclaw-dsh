@@ -285,6 +285,34 @@ it('keeps the running installation in the store across page switches and dedupli
   } finally { store.dispose(); root(); await ctx.fiber.dispose() }
 })
 
+it('serializes catalog and inventory refreshes queued during rapid panel switches', async () => {
+  const initial = deferred<undefined>()
+  const refresh = deferred<undefined>()
+  const catalog = { ok: true, value: { entries: [progressEntry], stale: false } }
+  const readCatalog = vi.fn(async () => catalog)
+  readCatalog.mockImplementationOnce(async () => {
+    await initial.promise
+    return catalog
+  }).mockImplementationOnce(async () => {
+    await refresh.promise
+    return catalog
+  })
+  const { ctx, store, root } = await mountProgress({ catalog: readCatalog })
+  const reopening = [store.load(true), store.load(true)]
+  try {
+    initial.resolve(undefined)
+    await vi.waitFor(() => expect(readCatalog).toHaveBeenCalledTimes(2))
+    refresh.resolve(undefined)
+    await Promise.all(reopening)
+    expect(readCatalog).toHaveBeenCalledTimes(3)
+  } finally {
+    refresh.resolve(undefined)
+    store.dispose()
+    root()
+    await ctx.fiber.dispose()
+  }
+})
+
 it('adopts an installation the Host still runs and settles it through waitForInstall', async () => {
   const wait = deferred<unknown>()
   let active = true

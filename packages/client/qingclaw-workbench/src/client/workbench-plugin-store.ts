@@ -325,7 +325,9 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   async function load(refresh = false): Promise<readonly WorkbenchPluginItem[]> {
     if (disposed) return []
     if (!reading || refresh) {
-      if (reading) await reading.catch(() => undefined)
+      // Rapid panel switches can queue more than one refresh while the current read finishes.
+      while (reading) await reading.catch(() => undefined)
+      if (disposed) return []
       const promise = read(refresh)
       reading = promise
       try { await promise } finally { if (reading === promise) reading = undefined }

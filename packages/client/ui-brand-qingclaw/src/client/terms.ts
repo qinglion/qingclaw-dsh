@@ -46,7 +46,7 @@ export const TERMS: TermOverrides = {
       signInDescription: '使用青狮账号开始使用。',
       settingsSignedOutTitle: '你尚未登录青狮',
       settingsSignedOutDescription: '登录青狮账号后即可继续使用内置模型与额度。',
-      quotaDescription: '额度不足时无法开始新任务。充值后可继续，也可以稍后在「设置 → 青狮账号」里充值。',
+      quotaDescription: '青狮账号额度已用完。第三方模型仍可用于对话。充值后可继续使用青狮内置模型和图片生成等工具，也可以稍后在「设置 → 青狮账号」充值。',
     },
     en: {
       nav: 'QingClaw account',
@@ -56,7 +56,7 @@ export const TERMS: TermOverrides = {
       signInDescription: 'Use your QingClaw account to get started.',
       settingsSignedOutTitle: 'You are not signed in to QingClaw',
       settingsSignedOutDescription: 'Sign in to QingClaw to keep using the built-in models and credits.',
-      quotaDescription: 'QingClaw cannot start a new task without credits. Top up to continue, or later in Settings → QingClaw account.',
+      quotaDescription: 'Your QingClaw account is out of credits. You can still chat with third-party models. Top up to use built-in models and tools like image generation. You can also top up later in Settings → QingClaw account.',
     },
   },
   'entryCustomization': {

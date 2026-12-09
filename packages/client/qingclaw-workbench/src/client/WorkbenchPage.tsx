@@ -239,7 +239,10 @@ function WorkbenchDetail({ item, t, actions, onBack }: {
 /** Keep the current catalog visible during refresh and discard out-of-order responses. */
 export function WorkbenchPage({ pluginStore, openSubscriptionPage, renderSlot, t }: Pick<WorkbenchPageProps,
   'pluginStore' | 'openSubscriptionPage' | 'renderSlot' | 't'>): ReactNode {
-  const [items, setItems] = useState<readonly WorkbenchPluginItem[] | undefined>()
+  const [items, setItems] = useState<readonly WorkbenchPluginItem[] | undefined>(() => {
+    const cached = pluginStore.snapshot()
+    return cached.length > 0 ? cached : undefined
+  })
   const [loading, setLoading] = useState(true)
   /** The directory read failed; the market keeps its rows and offers a retry. */
   const [loadFailed, setLoadFailed] = useState(false)
@@ -252,14 +255,14 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, renderSlot, t
   const returnTo = useRef<{ button: HTMLButtonElement; scroll: number } | undefined>(undefined)
   const generation = useRef(0)
   const tabsId = useId()
-  const load = useCallback(async (refresh = false) => {
+  const reload = useCallback(async () => {
     const request = ++generation.current
     setLoading(true)
+    setLoadFailed(false)
     try {
-      const result = await pluginStore.load(refresh)
+      const result = await pluginStore.load(true)
       if (request === generation.current) {
         setItems(result)
-        setLoadFailed(false)
       }
     } catch {
       if (request === generation.current) setLoadFailed(true)
@@ -271,9 +274,10 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, renderSlot, t
   useEffect(() => {
     // Progress and settlement notifications re-project the store without another Host read.
     const unsubscribe = pluginStore.subscribe(() => { setItems(pluginStore.snapshot()) })
-    void load()
+    // Switching back to this main panel remounts it. Revalidate the Host catalog on entry.
+    void reload()
     return () => { generation.current++; unsubscribe() }
-  }, [pluginStore, load])
+  }, [pluginStore, reload])
 
   // An operation the registry refused reports through the floating notice, so the
   // cards keep their layout instead of pushing a banner into the grid.
@@ -315,7 +319,6 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, renderSlot, t
   }
   const backToList = useCallback(() => { setDetailId(undefined) }, [])
   const changeQuery = useCallback((event: ChangeEvent<HTMLInputElement>) => { setQuery(event.currentTarget.value) }, [])
-  const reload = useCallback(() => { setLoadFailed(false); void load(true) }, [load])
   const clearFilters = useCallback(() => { setQuery(''); setCategory('') }, [])
   const showDetails = useCallback((id: string, button: HTMLButtonElement) => {
     returnTo.current = { button, scroll: page.current?.scrollTop ?? 0 }

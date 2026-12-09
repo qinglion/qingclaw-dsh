@@ -23,7 +23,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用此包
 
-插件挂载 `ctx.qingclawPluginHub`，并占用一个 `conversation.input.left` 单元（id 为 `qingclaw-plugin-hub`）。没有任何条目注册时该单元不渲染，因此不含平台插件的配置不会显示空集合。输入框这一行有空间时，入口显示图标与“插件”文案；行宽收紧到与旁边权限标签相同的临界值时，只保留图标。入口在输入框上方展开一个菜单，每行显示 16px 图标、标签和可选说明；Escape 与点击外部关闭菜单，方向键、Home、End 在行间移动，选中某行时先关闭菜单再执行动作，动作打开的面板或对话框因此接管焦点。
+插件挂载 `ctx.qingclawPluginHub`，并占用一个 `conversation.input.left` 单元（id 为 `qingclaw-plugin-hub`）。没有任何条目注册时该单元不渲染，因此不含平台插件的配置不会显示空集合。输入框这一行有空间时，入口显示图标与“插件”文案；行宽收紧到与旁边权限标签相同的临界值时，只保留图标。入口在输入框上方展开菜单，名称和插件提供的 16px 图标在同一行。按 Escape 或点击外部关闭菜单，方向键、Home、End 在行间移动，选中某行时先关闭菜单再执行动作，动作打开的面板或对话框因此接管焦点。
 
 贡献方每个用户可见动作只注册一行数据。行本身不含渲染内容：菜单的结构、尺寸、焦点与本地化席位都由本包负责，这正是所有平台插件在界面上读作同一个集合的原因。
 
@@ -45,7 +45,7 @@ export function registerPanel(
 }
 ```
 
-`id` 在这个入口内唯一，重复或为空会在注册时抛错。`label` 与 `description` 是函数，切换语言时已挂载的菜单会重新取名。`run` 收到打开这个入口的会话；注册随贡献插件的 fiber 释放，动作抛出的错误报告到控制台且不会重新打开菜单。`qingclaw-plugin-hub` 这个 id 与对应 `conversation.input.left` 单元归本包所有。
+`id` 在这个入口内唯一，重复或为空会在注册时抛错。切换语言时，菜单会重新读取 `label`。既有插件仍可传入 `description` 字段。`run` 收到打开这个入口的会话；注册随贡献插件的 fiber 释放，动作抛出的错误报告到控制台且不会重新打开菜单。`qingclaw-plugin-hub` 这个 id 与对应 `conversation.input.left` 单元归本包所有。
 
 <a id="the-platform-plugin-entry-rule"></a>
 ## 平台插件入口规范

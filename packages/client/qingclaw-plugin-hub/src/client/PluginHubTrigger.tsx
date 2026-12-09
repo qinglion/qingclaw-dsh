@@ -152,13 +152,8 @@ export function PluginHubTrigger({ useItems, run, t }: PluginHubTriggerProps): R
               tabIndex={-1}
               onClick={() => { choose(item.id) }}
             >
-              {item.icon === undefined ? null : <span className={css.itemIcon}>{item.icon}</span>}
-              <span className={css.itemText}>
-                <span className={css.itemLabel}>{item.label()}</span>
-                {item.description === undefined
-                  ? null
-                  : <span className={css.itemDescription}>{item.description()}</span>}
-              </span>
+              {item.icon === undefined ? null : <span className={css.itemIcon} aria-hidden="true">{item.icon}</span>}
+              <span className={css.itemLabel}>{item.label()}</span>
             </button>
           ))}
         </div>,
