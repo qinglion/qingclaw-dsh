@@ -15,7 +15,7 @@ import type {} from '@qinglion/dsh-qingclaw-workbench/remote'
 import { ExperimentalPluginsButton } from './ExperimentalPluginsButton.tsx'
 import { WorkbenchPage, type WorkbenchPageInjected } from './WorkbenchPage.tsx'
 import { WorkbenchNoticeToast, type WorkbenchNoticeInjected } from './WorkbenchNoticeToast.tsx'
-import { WorkbenchPanelIcon } from './WorkbenchPanelIcon.tsx'
+import { WorkbenchCatalogIcon } from './WorkbenchPanelIcon.tsx'
 import { en, NS, zh } from './locales.ts'
 import { createWorkbenchPluginStore } from './workbench-plugin-store.ts'
 
@@ -70,7 +70,7 @@ export function registerWorkbenchUi(ctx: Context): void {
       order: -20,
       label: () => t('panel'),
       locale: NS,
-    }, WorkbenchPanelIcon)
+    }, WorkbenchCatalogIcon)
   }))
   ctx.inject(['pluginNavigation'], (scope) => {
     scope.slots.inject('qingclaw.workbench.experimental', () => scope.slots.register({

@@ -71,8 +71,10 @@
   min-width: 0;
 }
 
-.experimentalButton {
+.headerActions .experimentalButton {
+  align-self: stretch;
   flex-shrink: 0;
+  height: auto;
   white-space: nowrap;
 }
 
