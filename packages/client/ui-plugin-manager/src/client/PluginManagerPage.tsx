@@ -59,7 +59,7 @@ export type PluginManagerPageProps =
   >
   & PropsRenderFactories
   & InjectFace<PluginManagerFace & PluginHeaderLayoutFace>
-  & InjectFace<ClientSyncFace>
+  & InjectFace<ClientSyncFace & PluginPageNavigationFace>
   & PropsStore<ReturnType<typeof createNavigationStore>>
 
 /** This page's client plugin synchronization, read from the page's module system. */
@@ -67,6 +67,13 @@ export interface ClientSyncFace {
   readonly hooks: { readonly clientSync: ObservableSnapshot<ClientEntryState> }
   /** Retry the latest client graph without changing the Host composition. */
   readonly retryClient: () => void
+}
+
+/** Navigation and presentation policy for the two plugin lists. */
+export interface PluginPageNavigationFace {
+  readonly hooks: { readonly showOfficialEntry: ObservableSnapshot<boolean> }
+  /** Leave the experimental list for its caller or the Plugins main list. */
+  readonly closeExperimental: () => void
 }
 
 /** The page's slot renderer, narrowed to the configuration slots. */
@@ -1646,6 +1653,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   }
   const state = props.usePluginManager(snapshot => snapshot)
   const ledger = props.useConfigLedger(snapshot => snapshot)
+  const showOfficialEntry = props.useShowOfficialEntry(visible => visible)
   // What is open; a package that leaves the list (uninstalled) drops back to the cards.
   const view = props.useStore(state => state.view), { setView, setTab } = props.actions
   const tabs = props.usePluginTabs(snapshot => snapshot)
@@ -1689,7 +1697,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   const openPkg = view.kind === 'package' || view.kind === 'row'
     ? listed.find(pkg => pkg.name === view.name)
     : undefined
-  const openItem = view.kind === 'item' ? ledger.items.find(item => item.id === view.id) : undefined
+  const openItem = showOfficialEntry && view.kind === 'item' ? ledger.items.find(item => item.id === view.id) : undefined
   // A plugin's settings page also shows on the listed row whose module registered it, or else on the bundle whose
   // package registered it, when that row or bundle registers no configuration of its own; Settings shows it either way.
   const rowModules = new Set(listed.flatMap(pkg => pkg.rows.map(row => row.moduleName)))
@@ -1781,9 +1789,12 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
       onSetEnabled={setPackageEnabled}
     />
   )
-  const basicCards = ledger.items.map(item => (
+  const basicCards = showOfficialEntry ? ledger.items.map(item => (
     <ItemCard key={`item:${item.id}`} item={item} t={t} renderSlot={renderSlot} onOpen={openItemCard} />
-  ))
+  )) : []
+  const listEmpty = showsMoreList
+    ? more.length === 0
+    : basicCards.length === 0 && (!showOfficialEntry || official.length === 0) && mine.length === 0
   const renderGroup = (id: 'basic' | 'extensions' | 'bundles', heading: string, cards: readonly ReactNode[]): ReactNode => {
     const offersMore = id === 'extensions' && more.length > 0
     if (cards.length === 0 && !offersMore) return null
@@ -1806,7 +1817,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
     <section className={css.page} data-plugin-panel aria-busy={state.status === 'loading' || refreshing}>
       {showsMoreList ? (
         <header className={css.moreHead} data-window-drag>
-          <Button size="sm" className={css.moreBack} aria-label={t('backToList')} onClick={backToList}>
+          <Button size="sm" className={css.moreBack} aria-label={t('backToList')} onClick={props.closeExperimental}>
             <IconChevronLeftOutlineMedium size={20} aria-hidden="true" />
           </Button>
           <h1 className={css.pageTitle}>{t('moreTitle')}</h1>
@@ -1825,11 +1836,13 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
                   <h1 className={css.pageTitle} data-plugin-header-part="title">{t('title')}</h1>
                   <div className={css.pageIntro} data-plugin-header-part="intro">
                     <span>{t('intro')}</span>
-                    <Tooltip label={t('infoDescription')} side="bottom" delayMs={300} maxWidth={300} portal openOnClick>
-                      <Button variant="ghost" size="sm" className={css.infoButton} aria-label={t('infoLabel')}>
-                        <IconInfoOutlineRegular size={11} aria-hidden="true" />
-                      </Button>
-                    </Tooltip>
+                    {showOfficialEntry ? (
+                      <Tooltip label={t('infoDescription')} side="bottom" delayMs={300} maxWidth={300} portal openOnClick>
+                        <Button variant="ghost" size="sm" className={css.infoButton} aria-label={t('infoLabel')}>
+                          <IconInfoOutlineRegular size={11} aria-hidden="true" />
+                        </Button>
+                      </Tooltip>
+                    ) : null}
                   </div>
                 </div>
                 <div className={css.toolbar} data-plugin-toolbar data-plugin-header-part="toolbar" hidden={!onInstalled}>
@@ -1973,7 +1986,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
           ? <ItemDetail form={formFor(openItem.id)} item={openItem} t={t} renderSlot={renderSlot} onBack={backToList} />
           : null}
         {loaded && installedCards
-          ? basicCards.length === 0 && official.length === 0 && mine.length === 0 && state.status !== 'error'
+          ? listEmpty && state.status !== 'error'
             ? <div className={css.installedPanel} {...installedPanel}><p className={css.empty}>{t('empty')}</p></div>
             : (
               <div className={css.installedPanel} {...installedPanel}>
@@ -1984,7 +1997,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
                 ) : (
                   <>
                     {renderGroup('basic', t('basicTitle'), basicCards)}
-                    {renderGroup('extensions', t('extensionsTitle'), extensions.map(packageCard))}
+                    {showOfficialEntry ? renderGroup('extensions', t('extensionsTitle'), extensions.map(packageCard)) : null}
                     {renderGroup('bundles', t('bundlesTitle'), mine.map(packageCard))}
                   </>
                 )}

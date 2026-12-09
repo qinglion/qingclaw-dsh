@@ -16,12 +16,12 @@ const media: WorkbenchPluginItem = {
   id: 'media', title: '自媒体工作台', description: '制作图文内容', author: '内容团队',
   category: '创作', version: '1.0.0', packageName: '@example/media',
   panelId: 'media', registry: 'https://npm.qingclaw.com/',
-  installed: false, installable: true, openable: false, favorite: false, updateAvailable: false, enabled: true,
+  installed: false, installable: true, favorite: false, updateAvailable: false, enabled: true,
   upgradeRequired: false, previewUrl: 'https://example.com/media-preview.png',
 }
 const notes: WorkbenchPluginItem = {
   ...media, id: 'notes', panelId: 'notes', title: '研究笔记', category: '研究', author: '研究组', packageName: '@example/notes',
-  installed: true, installable: false, openable: true,
+  installed: true, installable: false,
 }
 
 function setup(initial = [media, notes]) {
@@ -36,11 +36,10 @@ function setup(initial = [media, notes]) {
     snapshot: vi.fn(() => items),
     subscribe: vi.fn((listener: () => void) => { notify = listener; return () => { notify = () => {} } }),
     setFavorite: vi.fn((id: string, favorite: boolean) => update(id, { favorite })),
-    install: vi.fn(async (id: string) => update(id, { installed: true, openable: true })),
+    install: vi.fn(async (id: string) => update(id, { installed: true })),
     update: vi.fn(async (id: string) => update(id, { installedVersion: '1.0.0', updateAvailable: false })),
-    uninstall: vi.fn(async (id: string) => update(id, { installed: false, openable: false })),
+    uninstall: vi.fn(async (id: string) => update(id, { installed: false })),
     setEnabled: vi.fn(async (id: string, enabled: boolean) => update(id, { enabled })),
-    open: vi.fn(),
     notifyNotice: vi.fn((_key: Parameters<WorkbenchPluginStore['notifyNotice']>[0]) => {}),
     dismissNotice: vi.fn(),
     notice: vi.fn(() => undefined),
@@ -53,7 +52,8 @@ function setup(initial = [media, notes]) {
     dispose: vi.fn(),
   } satisfies WorkbenchPluginStore
   const openSubscriptionPage = vi.fn<(onReturned?: () => void) => void>()
-  const page = () => render(<WorkbenchPage t={t} pluginStore={store} openSubscriptionPage={openSubscriptionPage} />)
+  const page = () => render(<WorkbenchPage t={t} pluginStore={store} openSubscriptionPage={openSubscriptionPage}
+    renderSlot={() => null} />)
   return { store, page, update, openSubscriptionPage }
 }
 
@@ -80,7 +80,7 @@ it('filters by author and category, then clears unmatched searches', async () =>
   expect(screen.getAllByRole('article')).toHaveLength(2)
 })
 
-it('favorites a listing, installs it, and opens the installed workbench', async () => {
+it('favorites a listing and replaces install with a status once the plugin is installed', async () => {
   const { store, page } = setup()
   page()
   let card = within(await screen.findByRole('article', { name: media.title }))
@@ -89,11 +89,12 @@ it('favorites a listing, installs it, and opens the installed workbench', async 
   fireEvent.click(screen.getByRole('tab', { name: zh.favorites }))
   expect(screen.getAllByRole('article')).toHaveLength(1)
   fireEvent.click(card.getByRole('button', { name: zh.install }))
-  await waitFor(() => expect(card.getByRole('button', { name: zh.open })).toBeTruthy())
+  expect(await card.findByText(zh.installed)).toBeTruthy()
+  expect(card.queryByRole('button', { name: '打开' })).toBeNull()
   fireEvent.click(screen.getByRole('tab', { name: zh.installed }))
   card = within(screen.getByRole('article', { name: media.title }))
-  fireEvent.click(card.getByRole('button', { name: zh.open }))
-  expect(store.open).toHaveBeenCalledWith(media.id)
+  expect(card.getByText(zh.installed)).toBeTruthy()
+  expect(store.install).toHaveBeenCalledWith(media.id)
 })
 
 it('keeps existing cards on refresh failure and lets the user retry', async () => {
@@ -109,7 +110,7 @@ it('keeps existing cards on refresh failure and lets the user retry', async () =
   expect(store.load).toHaveBeenLastCalledWith(true)
 })
 
-it('opens installed workbenches offline and explains why new installs are disabled', async () => {
+it('shows installed plugins offline and explains why new installs are disabled', async () => {
   const { store, page } = setup([{ ...media, installable: false }, notes])
   page()
   const unavailable = within(await screen.findByRole('article', { name: media.title }))
@@ -118,8 +119,9 @@ it('opens installed workbenches offline and explains why new installs are disabl
   fireEvent.click(install)
   expect(store.install).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('tab', { name: zh.installed }))
-  fireEvent.click(within(screen.getByRole('article', { name: notes.title })).getByRole('button', { name: zh.open }))
-  expect(store.open).toHaveBeenCalledWith(notes.id)
+  const installed = within(screen.getByRole('article', { name: notes.title }))
+  expect(installed.getByText(zh.installed)).toBeTruthy()
+  expect(installed.queryByRole('button', { name: '打开' })).toBeNull()
 })
 
 it('reports a refused operation through the floating notice instead of a banner in the grid', async () => {
@@ -160,7 +162,7 @@ it('offers the professional upgrade instead of an installation the registry woul
 
 it('offers the upgrade instead of an update the registry would refuse', async () => {
   const { page, store, openSubscriptionPage, update } = setup([{ ...media, installed: true, installable: false,
-    openable: true, installedVersion: '0.9.0', updateAvailable: true, upgradeRequired: true }])
+    installedVersion: '0.9.0', updateAvailable: true, upgradeRequired: true }])
   page()
   const card = within(await screen.findByRole('article', { name: media.title }))
   expect(card.queryByRole('button', { name: '更新到 1.0.0' })).toBeNull()
@@ -185,13 +187,11 @@ it('shows the workbench details and installs the exact selection from that page'
   expect(detail.queryAllByRole('heading', { level: 2 })).toHaveLength(0)
   expect(detail.queryByText(media.registry)).toBeNull()
   expect(store.install).not.toHaveBeenCalled()
-  expect(store.open).not.toHaveBeenCalled()
 
   fireEvent.click(detail.getByRole('button', { name: zh.install }))
-  const open = await detail.findByRole('button', { name: zh.open })
+  expect(await detail.findByText(zh.installed)).toBeTruthy()
+  expect(detail.queryByRole('button', { name: '打开' })).toBeNull()
   expect(store.install).toHaveBeenCalledWith(media.id)
-  fireEvent.click(open)
-  expect(store.open).toHaveBeenCalledWith(media.id)
 })
 
 it('shows the manifest logo and every preview image the catalog declares', async () => {
@@ -249,7 +249,7 @@ it('shows related-resource cards that open the declared links', async () => {
 })
 
 it('offers an update when the catalog version is newer than the installed one', async () => {
-  const { store, page } = setup([{ ...media, installed: true, installable: false, openable: true,
+  const { store, page } = setup([{ ...media, installed: true, installable: false,
     installedVersion: '0.9.0', updateAvailable: true }])
   page()
   const card = within(await screen.findByRole('article', { name: media.title }))
@@ -258,7 +258,7 @@ it('offers an update when the catalog version is newer than the installed one', 
 })
 
 it('uninstalls an installed workbench from its detail page after a confirmation', async () => {
-  const { store, page } = setup([{ ...media, installed: true, installable: false, openable: true }])
+  const { store, page } = setup([{ ...media, installed: true, installable: false }])
   page()
   fireEvent.click(within(await screen.findByRole('article', { name: media.title }))
     .getByRole('button', { name: '查看自媒体工作台详情' }))
@@ -273,11 +273,11 @@ it('uninstalls an installed workbench from its detail page after a confirmation'
 })
 
 it('marks a disabled workbench and toggles it from its page', async () => {
-  const { store, page } = setup([{ ...media, installed: true, installable: false, openable: true, enabled: false }])
+  const { store, page } = setup([{ ...media, installed: true, installable: false, enabled: false }])
   page()
   const card = within(await screen.findByRole('article', { name: media.title }))
   expect(card.getByText(zh.disabled)).toBeTruthy()
-  expect(card.queryByRole('button', { name: zh.open })).toBeNull()
+  expect(card.queryByRole('button', { name: '打开' })).toBeNull()
 
   fireEvent.click(card.getByRole('button', { name: '查看自媒体工作台详情' }))
   const detail = within(await screen.findByRole('region', { name: media.title }))
@@ -288,7 +288,7 @@ it('marks a disabled workbench and toggles it from its page', async () => {
 })
 
 it('replaces the installed label with the update action', async () => {
-  const { page } = setup([{ ...media, installed: true, installable: false, openable: false,
+  const { page } = setup([{ ...media, installed: true, installable: false,
     installedVersion: '0.9.0', updateAvailable: true }])
   page()
   const card = within(await screen.findByRole('article', { name: media.title }))
@@ -296,27 +296,27 @@ it('replaces the installed label with the update action', async () => {
   expect(card.queryByText(zh.installed)).toBeNull()
 })
 
-it('reports a pending restart without an open action for a plugin that opens elsewhere', async () => {
+it('keeps the installed label when the plugin takes effect after restart', async () => {
   const clip: WorkbenchPluginItem = {
     id: 'clip', title: '底栏工具', description: '只在底栏出现', author: '青狮', category: '工具',
     version: '1.0.0', packageName: '@example/clip', registry: 'https://npm.qingclaw.com/',
-    installed: true, installable: false, openable: false, favorite: false, updateAvailable: false,
+    installed: true, installable: false, favorite: false, updateAvailable: false,
     enabled: true, upgradeRequired: false, restartRequired: true,
   }
   const { page } = setup([clip])
   page()
   const card = within(await screen.findByRole('article', { name: clip.title }))
-  expect(card.queryByRole('button', { name: zh.open })).toBeNull()
-  expect(card.getByText(zh.restartApplies)).toBeTruthy()
+  expect(card.getByText(zh.installed).getAttribute('title')).toBe(zh.restartApplies)
+  expect(card.queryByRole('button', { name: '打开' })).toBeNull()
 })
 
-it('does not repeat the installed label on the product page', async () => {
-  const { page } = setup([{ ...media, installed: true, installable: false, openable: false }])
+it('shows installed status and uninstall on the product page', async () => {
+  const { page } = setup([{ ...media, installed: true, installable: false }])
   page()
   fireEvent.click(within(await screen.findByRole('article', { name: media.title }))
     .getByRole('button', { name: '查看自媒体工作台详情' }))
   const detail = within(await screen.findByRole('region', { name: media.title }))
-  expect(detail.queryByText(zh.installed)).toBeNull()
+  expect(detail.getByText(zh.installed)).toBeTruthy()
   expect(detail.getByRole('button', { name: '卸载自媒体工作台' })).toBeTruthy()
 })
 
@@ -330,7 +330,7 @@ it('preserves the tab, search, and category when returning from a workbench deta
 
   const card = within(screen.getByRole('article', { name: media.title }))
   fireEvent.click(card.getByRole('button', { name: '查看自媒体工作台详情' }))
-  fireEvent.click(await screen.findByRole('button', { name: '返回工作台' }))
+  fireEvent.click(await screen.findByRole('button', { name: zh.backToWorkbench }))
 
   expect(screen.getByRole('tab', { name: zh.favorites, selected: true })).toBeTruthy()
   expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe(media.author)
@@ -341,7 +341,7 @@ it('preserves the tab, search, and category when returning from a workbench deta
 
 it('shows one stage while an installation runs, and keeps it when leaving and returning to the page', async () => {
   const other = { ...notes, id: 'other', packageName: '@example/other', title: '其他工作台',
-    installed: false, installable: true, openable: false }
+    installed: false, installable: true }
   const { page, update } = setup([{ ...media, pending: { kind: 'install', phase: 'running' } }, other])
   const view = page()
   const card = within(await screen.findByRole('article', { name: media.title }))
@@ -363,7 +363,7 @@ it('shows one stage while an installation runs, and keeps it when leaving and re
 })
 
 it('shows the same stage on the product page', async () => {
-  const { page } = setup([{ ...media, installed: true, installable: false, openable: false,
+  const { page } = setup([{ ...media, installed: true, installable: false,
     installedVersion: '0.9.0', updateAvailable: true, pending: { kind: 'update', phase: 'running' } }])
   page()
   fireEvent.click(within(await screen.findByRole('article', { name: media.title }))

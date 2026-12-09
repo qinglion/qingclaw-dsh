@@ -156,7 +156,7 @@ describe('plugin reference installation', () => {
       register: registerNode,
     })
     const openBundle = vi.fn()
-    if (navigation) ctx.provide('pluginNavigation', { openBundle })
+    if (navigation) ctx.provide('pluginNavigation', { openBundle, openList: vi.fn(), openExperimental: vi.fn() })
     const fiber = ctx.plugin({ apply: (scope) => { installPluginReference(scope, t) } })
     await fiber.await()
     return { ctx, fiber, remote, sources, registerRule, registerNode, openBundle, list: listMock }

@@ -50,7 +50,7 @@ it('registers one transactional sidebar/main pair and removes both with its owne
   const sidebar = subject.ctx.slots.entries('sidebar.panellist').find(entry => entry.options.id === PANEL_ID)
   expect(main).toMatchObject({ locale: NS })
   expect(sidebar).toMatchObject({ locale: NS, options: { order: -20 } })
-  expect(subject.ctx.locale.bind(NS)('panel')).toBe('工作台')
+  expect(subject.ctx.locale.bind(NS)('panel')).toBe('青狮插件')
   const injected = (main?.inject as () => {
     pluginStore: typeof pluginStore
     openSubscriptionPage: (onReturned?: () => void) => void
@@ -85,4 +85,32 @@ it('registers one transactional sidebar/main pair and removes both with its owne
   await fiber.dispose()
   expect(pluginStore.dispose).toHaveBeenCalledOnce()
   expect(subject.ctx.locale.bind(NS)('panel')).toBe('panel')
+})
+
+it('contributes experimental navigation only when its destination is available', async () => {
+  const { ctx, declare } = await bench()
+  declare()
+  const selectPanel = vi.fn()
+  ctx.provide('layout', { selectPanel } as never)
+  await ctx.plugin({
+    inject: ['remote', 'slots', 'layout', 'locale', 'qingclawPlatform'],
+    apply: registerWorkbenchUi,
+  })
+  const slot = 'qingclaw.workbench.experimental'
+  expect(ctx.slots.entries(slot)).toHaveLength(0)
+
+  const openExperimental = vi.fn((onBack?: () => void) => { onBack?.() })
+  const destination = ctx.plugin((scope) => {
+    scope.provide('pluginNavigation', { openExperimental, openBundle: vi.fn(), openList: vi.fn() })
+  })
+  await destination
+  const [entry] = ctx.slots.entries(slot)
+  expect(entry).toMatchObject({ locale: NS })
+  const { openExperimental: open } = (entry?.inject as () => { openExperimental: () => void })()
+  open()
+  expect(openExperimental).toHaveBeenCalledOnce()
+  expect(selectPanel).toHaveBeenCalledWith(PANEL_ID)
+
+  await destination.dispose()
+  expect(ctx.slots.entries(slot)).toHaveLength(0)
 })

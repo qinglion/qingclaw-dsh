@@ -18,7 +18,7 @@ import { PluginsPanelIcon } from '../src/client/PluginsPanelIcon.tsx'
 import type { PluginManagerFace } from '../src/client/manager-store.ts'
 import type { createNavigationStore } from '../src/client/navigation-store.ts'
 import type { PluginsSettingsLinkInjected } from '../src/client/PluginsSettingsLink.tsx'
-import type { ClientSyncFace } from '../src/client/PluginManagerPage.tsx'
+import type { ClientSyncFace, PluginPageNavigationFace } from '../src/client/PluginManagerPage.tsx'
 
 usePinnedBrowserLanguages('zh-CN')
 beforeEach(() => { localStorage.clear() })
@@ -137,6 +137,40 @@ describe('ui-plugin-manager browser plugin', () => {
     removeRoot()
     b.selectPanel(null)
     expect(navigation.getSnapshot()).toEqual({ tab: 'installed', view: { kind: 'package', name: 'dsh-navigation-test' } })
+  })
+
+  it('opens the experimental list without a sidebar entry and consumes the caller’s back action once', async () => {
+    const b = await bench()
+    declare(b.slots)
+    const preference = createSnapshotStore(false)
+    await b.ctx.plugin({ inject: [...inject], apply }, {
+      showOfficialEntry: { ...preference, get: preference.getSnapshot },
+    }).await()
+    expect(b.slots.entries('sidebar.panellist')).toHaveLength(0)
+    const entry = b.slots.entries('main')[0]!
+    const navigation = (entry.store as ReturnType<typeof createNavigationStore>).create()
+    const { closeExperimental } = entry.inject!() as PluginPageNavigationFace
+    const onBack = vi.fn(() => { b.selectPanel(null) })
+
+    b.ctx.pluginNavigation.openExperimental(onBack)
+    expect(b.panelInfo.getSnapshot().activePanelId).toBe(PANEL_ID)
+    expect(navigation.getSnapshot()).toEqual({ tab: 'installed', view: { kind: 'more' } })
+    closeExperimental()
+    expect(onBack).toHaveBeenCalledOnce()
+    expect(b.panelInfo.getSnapshot().activePanelId).toBeNull()
+    expect(navigation.getSnapshot().view).toEqual({ kind: 'list' })
+
+    b.ctx.pluginNavigation.openExperimental(onBack)
+    b.selectPanel(null)
+    b.ctx.pluginNavigation.openExperimental()
+    closeExperimental()
+    expect(onBack).toHaveBeenCalledOnce()
+    expect(b.panelInfo.getSnapshot().activePanelId).toBe(PANEL_ID)
+
+    preference.set(true)
+    expect(b.slots.entries('sidebar.panellist')).toHaveLength(1)
+    preference.set(false)
+    expect(b.slots.entries('sidebar.panellist')).toHaveLength(0)
   })
 
   it('opens the Plugins list from another panel and resets bundle details without opening installation', async () => {

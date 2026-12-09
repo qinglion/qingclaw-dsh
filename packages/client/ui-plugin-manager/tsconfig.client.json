@@ -28,6 +28,9 @@
       "path": "../../test-support/client-runtime"
     },
     {
+      "path": "../config"
+    },
+    {
       "path": "../locale/tsconfig.client.json"
     },
     {
@@ -69,6 +72,7 @@
   ],
   "include": [
     "src/client",
-    "src/css-modules.d.ts"
+    "src/css-modules.d.ts",
+    "src/types.ts"
   ]
 }

@@ -1,14 +1,14 @@
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { NPMMIRROR_REGISTRY, OFFICIAL_NPM_REGISTRY } from '@deepseek-ai/dsh-plugin-manager/registry'
-import PluginRegistryProbe, { type Config } from '../src/index.ts'
+import PluginRegistryProbe from '../src/index.ts'
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
-async function mount(config: Partial<Config> = {}) {
+async function mount(config: NonNullable<Parameters<typeof PluginRegistryProbe.Config>[0]> = {}) {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
-  await ctx.plugin(PluginRegistryProbe, PluginRegistryProbe.Config(config))
+  await ctx.plugin(PluginRegistryProbe, config)
   return { ctx, probe: ctx.pluginRegistryProbe }
 }
 

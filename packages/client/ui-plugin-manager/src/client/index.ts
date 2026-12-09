@@ -6,6 +6,7 @@
  * A plugin that carries its own configuration renders it on this page through
  * the slots the page declares (`slot-contract.ts`).
  */
+import type { SyncedConfig } from '@deepseek-ai/dsh-client-config/types'
 import type {} from '@deepseek-ai/dsh-client-product-analytics/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 // Type-only: the ctx.modules Context merge.
@@ -26,6 +27,7 @@ import { installPluginReference } from './plugin-reference.ts'
 // Type-only: the forwarded events' own declaration (`$on`'s key face resolves
 // through the owning package's client-safe types subpath).
 import type {} from '@deepseek-ai/dsh-plugin-manager/types'
+import type { PluginManagerConfig } from '../types.ts'
 import { PluginManagerPage } from './PluginManagerPage.tsx'
 import { createPluginHeaderRef } from './header-scroll.ts'
 import { PluginRefreshToast, type PluginRefreshToastFace } from './PluginRefreshToast.tsx'
@@ -60,6 +62,11 @@ declare module '@deepseek-ai/cordis' {
       openBundle(packageName: string): void
       /** Open the Plugins main list without opening a dialog or changing the current Session. */
       openList(): void
+      /**
+       * Show the experimental plugin list without changing the current Session.
+       * @param onBack - Optional destination when leaving the experimental list via Back.
+       */
+      openExperimental(onBack?: () => void): void
     }
   }
 }
@@ -94,10 +101,15 @@ export const inject = ['slots', 'locale', 'remote', 'remote.pluginManager', 'rem
  * opens, and keep it current on the Host's change events, while the current
  * Peer may list the installed bundles.
  * @param ctx - the browser plugin context.
+ * @param config - Host-synced presentation policy.
  */
-export function apply(ctx: ClientContext): void {
+export function apply(ctx: ClientContext, config?: SyncedConfig<PluginManagerConfig>): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-plugin-manager: dictionaries')
   const t = ctx.locale.bind(NS)
+  const showOfficialEntry: HostObservable<boolean> = {
+    getSnapshot: () => config?.showOfficialEntry?.get() !== false,
+    subscribe: listener => config?.showOfficialEntry?.subscribe(listener) ?? (() => {}),
+  }
   installPluginReference(ctx, t)
   const controller = new PluginManagerController(ctx)
   ctx.effect(() => () => { controller.dispose() }, 'ui-plugin-manager: controller')
@@ -134,6 +146,13 @@ export function apply(ctx: ClientContext): void {
     yield ctx.slots.inject('main', function* () {
       const handle = createNavigationStore(), instance = handle.create()
       const store: typeof handle = { ...handle, create: () => instance }
+      let returnFromExperimental: (() => void) | undefined
+      const closeExperimental = (): void => {
+        const onBack = returnFromExperimental
+        returnFromExperimental = undefined
+        instance.actions.setView({ kind: 'list' })
+        onBack?.()
+      }
       yield ctx.slots.register({
         name: 'main',
         key: PANEL_ID,
@@ -142,7 +161,8 @@ export function apply(ctx: ClientContext): void {
         inject: () => ({
           ...face,
           createHeaderRef: createPluginHeaderRef,
-          hooks: { ...face.hooks, clientSync: ctx.modules.entries.state },
+          hooks: { ...face.hooks, clientSync: ctx.modules.entries.state, showOfficialEntry },
+          closeExperimental,
           retryClient: () => { void ctx.modules.entries.retry().catch((error: unknown) => { ctx.logger.error(error) }) },
         }),
         children: {
@@ -158,16 +178,26 @@ export function apply(ctx: ClientContext): void {
         },
       }, PluginManagerPage)
       yield ctx.layout.panelInfo.subscribe(() => {
-        if (ctx.layout.panelInfo.getSnapshot().activePanelId !== PANEL_ID) instance.actions.setView({ kind: 'list' })
+        if (ctx.layout.panelInfo.getSnapshot().activePanelId === PANEL_ID) return
+        returnFromExperimental = undefined
+        instance.actions.setView({ kind: 'list' })
       })
       const openList = (): void => {
+        returnFromExperimental = undefined
         ctx.layout.selectPanel(PANEL_ID)
         instance.actions.setTab('installed')
         instance.actions.setView({ kind: 'list' })
       }
       const disposeNavigation = ctx.reflect.provide('pluginNavigation', {
         openList,
+        openExperimental: (onBack?: () => void) => {
+          ctx.layout.selectPanel(PANEL_ID)
+          returnFromExperimental = onBack
+          instance.actions.setTab('installed')
+          instance.actions.setView({ kind: 'more' })
+        },
         openBundle: (packageName: string) => {
+          returnFromExperimental = undefined
           ctx.layout.selectPanel(PANEL_ID)
           instance.actions.setTab('installed')
           instance.actions.setView({ kind: 'package', name: packageName })
@@ -183,12 +213,21 @@ export function apply(ctx: ClientContext): void {
         inject: (): PluginsSettingsLinkInjected => ({ openPlugins: openList }),
       }, PluginsSettingsLink))
     })
-    yield ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
-      name: 'sidebar.panellist',
-      id: PANEL_ID,
-      order: 0,
-      label: () => t('panel'),
-      locale: NS,
-    }, PluginsPanelIcon))
+    yield ctx.slots.inject('sidebar.panellist', () => {
+      let unregister: (() => void) | undefined
+      const sync = (): void => {
+        if (showOfficialEntry.getSnapshot()) {
+          unregister ??= ctx.slots.register({
+            name: 'sidebar.panellist', id: PANEL_ID, order: 0, label: () => t('panel'), locale: NS,
+          }, PluginsPanelIcon)
+        } else {
+          unregister?.()
+          unregister = undefined
+        }
+      }
+      const unsubscribe = showOfficialEntry.subscribe(sync)
+      sync()
+      return () => { unsubscribe(); unregister?.() }
+    })
   })
 }

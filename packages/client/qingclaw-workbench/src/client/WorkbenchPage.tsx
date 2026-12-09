@@ -5,7 +5,7 @@ import {
   IconRightUpOutlineRegular, IconTrashOutlineRegular,
   Modal, PluginArtworkDefault, Switch, Tag, IconRefreshOutlineRegular, IconSearchOutlineRegular, Input, SegmentedControl,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { InjectFace, PropsLocale, PropsRuntime, TranslateNS, HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, TranslateNS, HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { LocaleSnapshot } from '@deepseek-ai/dsh-client-locale/client'
 import type { NS, WorkbenchLocaleKey } from './locales.ts'
@@ -22,6 +22,7 @@ export interface WorkbenchPageInjected {
 
 export type WorkbenchPageProps = PropsRuntime<'main'>
   & PropsLocale<typeof NS>
+  & PropsRenderSlots<'qingclaw.workbench.experimental'>
   & InjectFace<WorkbenchPageInjected>
 
 const tabIds = ['market', 'favorites', 'installed'] as const
@@ -32,14 +33,11 @@ interface ItemActions {
   t: TranslateNS<typeof NS>
   pending?: WorkbenchPendingOperation | undefined
   busy: boolean
-  /** The product page hides the installed label; its actions already say what the state is. */
-  detail?: boolean
   onInstall(): void
   onUpgrade(): void
   onUpdate(): void
   onUninstall(): void
   onSetEnabled(enabled: boolean): void
-  onOpen(): void
   onFavorite(): void
 }
 
@@ -70,7 +68,7 @@ function UpgradeAction({ t, onUpgrade }: Pick<ItemActions, 't' | 'onUpgrade'>): 
   </Button>
 }
 
-function WorkbenchActions({ item, t, pending, busy, detail, onInstall, onUpgrade, onUpdate, onOpen, onFavorite }: ItemActions): ReactNode {
+function WorkbenchActions({ item, t, pending, busy, onInstall, onUpgrade, onUpdate, onFavorite }: ItemActions): ReactNode {
   const favoriteLabel = t(item.favorite ? 'unfavorite' : 'favorite')
   const pendingInstall = pending !== undefined && (pending.kind === 'install' || pending.kind === 'update')
   return <div className={css.actions}>
@@ -90,13 +88,10 @@ function WorkbenchActions({ item, t, pending, busy, detail, onInstall, onUpgrade
             {t(pending?.kind === 'update' ? 'updating' : 'update', { version: item.version })}
           </Button>)}
         {item.enabled
-          ? item.openable
-            ? <Button variant="outline" size="sm" onClick={onOpen}>{t('open')}</Button>
-            // The product page states its actions instead of a status, and an update replaces the label.
-            : !detail && !item.updateAvailable && <span className={css.installed}>
+          ? !item.updateAvailable && !pendingInstall &&
+            <span className={css.installed} title={item.restartRequired ? t('restartApplies') : undefined}>
               <IconCheckOutlineRegular size={14} />
-              {/* A plugin with no panel of its own applies the restart, but never opens from here. */}
-              {t(item.restartRequired ? (item.panelId === undefined ? 'restartApplies' : 'restartRequired') : 'installed')}
+              {t('installed')}
             </span>
           : <Tag tone="neutral">{t('disabled')}</Tag>}
       </>
@@ -207,7 +202,7 @@ function WorkbenchDetail({ item, t, actions, onBack }: {
         <div className={css.titleLine}><h1 id={titleId} ref={heading} tabIndex={-1}>{item.title}</h1><Tag tone="neutral">{item.version}</Tag></div>
         <span className={css.packageName}>{item.packageName}</span>
       </div>
-      <WorkbenchActions {...actions} detail />
+      <WorkbenchActions {...actions} />
       {item.installed && <Button variant="outline" size="sm" className={css.danger}
         icon={<IconTrashOutlineRegular size={13} />} disabled={actions.busy}
         aria-label={t('uninstallLabel', { name: item.title })} onClick={startUninstall}>
@@ -242,7 +237,8 @@ function WorkbenchDetail({ item, t, actions, onBack }: {
 }
 
 /** Keep the current catalog visible during refresh and discard out-of-order responses. */
-export function WorkbenchPage({ pluginStore, openSubscriptionPage, t }: Pick<WorkbenchPageProps, 'pluginStore' | 'openSubscriptionPage' | 't'>): ReactNode {
+export function WorkbenchPage({ pluginStore, openSubscriptionPage, renderSlot, t }: Pick<WorkbenchPageProps,
+  'pluginStore' | 'openSubscriptionPage' | 'renderSlot' | 't'>): ReactNode {
   const [items, setItems] = useState<readonly WorkbenchPluginItem[] | undefined>()
   const [loading, setLoading] = useState(true)
   /** The directory read failed; the market keeps its rows and offers a retry. */
@@ -314,7 +310,6 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, t }: Pick<Wor
       onUpdate: () => { void act(() => pluginStore.update(item.id), 'updateError') },
       onUninstall: () => { void act(() => pluginStore.uninstall(item.id), 'uninstallError') },
       onSetEnabled: (enabled) => { void act(() => pluginStore.setEnabled(item.id, enabled), 'toggleError') },
-      onOpen: () => { void act(() => pluginStore.open(item.id), 'openError') },
       onFavorite: () => { void act(() => pluginStore.setFavorite(item.id, !item.favorite), 'preferenceError') },
     }
   }
@@ -346,6 +341,7 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, t }: Pick<Wor
         <div className={css.headerActions}>
           <Input type="search" className={css.search as string} icon={<IconSearchOutlineRegular size={16} />}
             value={query} onChange={changeQuery} aria-label={t('search')} placeholder={t('search')} />
+          {renderSlot('qingclaw.workbench.experimental', {})}
         </div>
       </header>
       <div className={css.toolbar}>

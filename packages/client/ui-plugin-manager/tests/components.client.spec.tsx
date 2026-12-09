@@ -110,6 +110,7 @@ const NO_CONFIG: ConfigLedger = { items: [], bundles: new Set(), rows: new Set()
 function renderTab(
   state: Partial<PluginManagerState> = {}, config: Partial<ConfigLedger> = {},
   bodies: SlotBodies = {}, forms: Record<string, ConfigPageForm> = {}, tabs: readonly PluginTab[] = [],
+  showOfficialEntry = true,
 ) {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
@@ -181,6 +182,8 @@ function renderTab(
     resolveText,
     ...actions,
     useClientSync: bindSnapshotSelector(clientSync),
+    useShowOfficialEntry: bindSnapshotSelector(createSnapshotStore(showOfficialEntry)),
+    closeExperimental: () => { navigation.actions.setView({ kind: 'list' }) },
     retryClient,
     usePluginManager: bindSnapshotSelector(store),
     useConfigLedger: bindSnapshotSelector(ledger),
@@ -1517,6 +1520,24 @@ describe('PluginManagerPage', () => {
       fireEvent.click(within(detail).getByRole('button', { name: en.backToList }))
       expect(document.querySelector('[data-plugin-item-detail]')).toBeNull()
       expect(screen.getByRole('heading', { name: en.basicTitle })).toBeTruthy()
+    })
+
+    it('hides official cards from the main list while keeping the experimental list accessible', () => {
+      const voiceInput = '@deepseek-ai/dsh-experimental-voice-input-bundle'
+      const { navigation } = renderTab(
+        { packages: [pkg({ name: voiceInput, official: true }), pkg()] },
+        { items: [{ id: 'bash', label: 'Shell' }] },
+        bodies, {}, [], false,
+      )
+      expect(screen.queryByRole('heading', { name: en.basicTitle })).toBeNull()
+      expect(screen.queryByRole('heading', { name: en.extensionsTitle })).toBeNull()
+      expect(screen.getByRole('button', { name: en.openDetail.replace('{name}', 'dsh-better-sidebar') })).toBeTruthy()
+      act(() => { navigation.actions.setView({ kind: 'more' }) })
+      fireEvent.click(screen.getByRole('button', { name: en.openDetail.replace('{name}', voiceInput) }))
+      fireEvent.click(screen.getByRole('button', { name: en.backToPackage.replace('{name}', en.moreTitle) }))
+      expect(screen.getByRole('heading', { name: en.moreTitle, level: 1 })).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: en.backToList }))
+      expect(screen.getByRole('heading', { name: en.bundlesTitle })).toBeTruthy()
     })
 
     it.each([false, true])('shows one forge card and hides the standalone worktree card when enabled is %s', (enabled) => {

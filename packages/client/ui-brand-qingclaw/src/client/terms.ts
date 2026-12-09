@@ -34,6 +34,9 @@ export const TERMS: TermOverrides = {
       'chat.deepDivingFor': 'Thinking for {duration} ···',
     },
   },
+  pluginManager: {
+    zh: { moreTitle: '试验性插件' },
+  },
   'settings.account': {
     zh: {
       nav: '青狮账号',

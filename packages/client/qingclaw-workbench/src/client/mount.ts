@@ -6,11 +6,13 @@ import type {} from '@deepseek-ai/dsh-api-gateway/client'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
+import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings-account/client'
 import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@qinglion/dsh-qingclaw-workbench/remote'
+import { ExperimentalPluginsButton } from './ExperimentalPluginsButton.tsx'
 import { WorkbenchPage, type WorkbenchPageInjected } from './WorkbenchPage.tsx'
 import { WorkbenchNoticeToast, type WorkbenchNoticeInjected } from './WorkbenchNoticeToast.tsx'
 import { WorkbenchPanelIcon } from './WorkbenchPanelIcon.tsx'
@@ -53,6 +55,7 @@ export function registerWorkbenchUi(ctx: Context): void {
       key: PANEL_ID,
       locale: NS,
       inject: injected,
+      children: { 'qingclaw.workbench.experimental': { kind: 'single', scope: 'root' } },
     }, WorkbenchPage)
     yield ctx.slots.register({
       name: 'sidebar.panellist',
@@ -62,6 +65,15 @@ export function registerWorkbenchUi(ctx: Context): void {
       locale: NS,
     }, WorkbenchPanelIcon)
   }))
+  ctx.inject(['pluginNavigation'], (scope) => {
+    scope.slots.inject('qingclaw.workbench.experimental', () => scope.slots.register({
+      name: 'qingclaw.workbench.experimental',
+      locale: NS,
+      inject: () => ({
+        openExperimental: () => { scope.pluginNavigation.openExperimental(() => { scope.layout.selectPanel(PANEL_ID) }) },
+      }),
+    }, ExperimentalPluginsButton))
+  })
 }
 
 /**

@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Creators and administrators get a sidebar workbench that lists the account’s npm packages, each with its versions, and requests a market listing for a chosen version. My plugins lists packages under their market titles; Local projects lists registered workspaces with the plugin each root manifest declares. The right Sidebar’s start page offers a Workbench publish card that names the plugin the current Session’s directory declares, writes the publish request into that conversation, and asks it to bump the patch version, publish, and commit the change.
+Creators and administrators get the Creator center in the sidebar that lists the account’s npm packages, each with its versions, and requests a market listing for a chosen version. My plugins lists packages under their market titles; Local projects lists registered workspaces with the plugin each root manifest declares. The right Sidebar’s start page offers a **Publish a QingClaw plugin** card that names the plugin the current Session’s directory declares, writes the publish request into that conversation, and asks it to bump the patch version, publish, and commit the change.
 
 ## Table of Contents
 

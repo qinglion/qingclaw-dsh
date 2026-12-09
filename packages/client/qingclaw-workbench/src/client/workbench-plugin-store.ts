@@ -22,10 +22,9 @@ export interface WorkbenchPluginItem extends WorkbenchCatalogEntry {
   readonly installedVersion?: string
   /** A newer catalog version replaces the installed one. */
   readonly updateAvailable: boolean
-  /** Selected in the profile; a disabled workbench stays installed but cannot open. */
+  /** Whether the installed plugin is enabled in the profile. */
   readonly enabled: boolean
   readonly installable: boolean
-  readonly openable: boolean
   readonly favorite: boolean
   /** A registry installation or update needs the professional licence this signed-in account does not have yet. */
   readonly upgradeRequired: boolean
@@ -64,7 +63,6 @@ export interface WorkbenchPluginStore {
   dismissNotice(): void
   uninstall(id: string): Promise<void>
   setEnabled(id: string, enabled: boolean): Promise<void>
-  open(id: string): void
   setFavorite(id: string, favorite: boolean): void
   subscribe(listener: () => void): () => void
   dispose(): void
@@ -311,16 +309,15 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     return entries.map((entry) => {
       const has = present(entry.packageName)
       const installedVersion = has ? installed.get(entry.packageName) : undefined
-      const openable = has && hasMain(entry.panelId)
       const operation = pending.get(entry.packageName)
-      return { ...entry, id: entry.packageName, installed: has, installable: !has && !offline, openable,
+      return { ...entry, id: entry.packageName, installed: has, installable: !has && !offline,
         upgradeRequired: !offline && licence?.active === false,
         enabled: !has || enabledBundles.has(entry.packageName),
         favorite: favorites.has(entry.packageName),
         updateAvailable: has && managed.has(entry.packageName) && installedVersion !== undefined
           && compareVersions(installedVersion, entry.version) < 0,
         ...(installedVersion === undefined ? {} : { installedVersion }),
-        restartRequired: has && !openable && restartRequired.has(entry.packageName),
+        restartRequired: has && restartRequired.has(entry.packageName) && !hasMain(entry.panelId),
         ...operation === undefined ? {} : { pending: { kind: operation.kind, phase: operation.phase } } }
     })
   }
@@ -476,11 +473,6 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       const answer = await ctx.remote.qingclawWorkbench.getWorkbenchReadme(id, version, language)
       if (!answer.ok) throw remoteFailure(answer.error)
       return answer.value === null ? null : { markdown: answer.value }
-    },
-    open(id) {
-      const panelId = find(id).panelId
-      if (!installed.has(id) || panelId === undefined || !hasMain(panelId)) throw new Error('应用面板尚未加载')
-      ctx.layout.selectPanel(panelId as MainPanelId)
     },
     setFavorite(id, favorite) { find(id); updateId(storage, FAVORITES, id, favorite); notify() },
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },

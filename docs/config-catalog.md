@@ -799,11 +799,17 @@ export type OfficeRenderBackend = 'ganesh' | 'graphite'
 
 ## `@deepseek-ai/dsh-client-ui-plugin-manager`
 
-- `source`: [`packages/client/ui-plugin-manager/src/index.ts:15`](../packages/client/ui-plugin-manager/src/index.ts)
+- `refs`: `Volatile` (`@deepseek-ai/cordis`)
+- `source`: [`packages/client/ui-plugin-manager/src/index.ts:16`](../packages/client/ui-plugin-manager/src/index.ts)
 
 ```ts config-catalog
-/** Registry-probe deadline and process-local cache policy. */
-export interface Config {
+/** Public configuration for network probing and plugin manager presentation. */
+export type Config = PluginManagerConfig
+
+/** Registry probing and plugin manager presentation policy. */
+export interface PluginManagerConfig {
+  /** Whether to show the Plugins sidebar entry and official sections on the main list. */
+  showOfficialEntry: Volatile<boolean>
   /** Whether the dialog can compare the public npm registries. */
   registryProbeEnabled: boolean
   /** Deadline for the parallel HTTPS probes, including response cleanup. */

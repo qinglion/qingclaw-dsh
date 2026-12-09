@@ -8,7 +8,7 @@ import type { ProEntitlement, WorkbenchInstallResult } from '../src/types.ts'
 /** One Host answer as the Remote boundary delivers it. */
 type Answer<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string } }
 
-it('installs the exact private package, opens a registered panel, and restores favorites and launchers on reload', async () => {
+it('installs the exact private package and restores favorites and panel launchers on reload', async () => {
   const ctx = new Context()
   await ctx.plugin(SlotRegistry)
   const entry = { packageName: '@qinglion/dsh-media-desk', version: '2.7.2', panelId: 'media-desk', title: '自媒体工作台',
@@ -28,15 +28,13 @@ it('installs the exact private package, opens a registered panel, and restores f
     readBundleDetail, waitForInstall: async () => ({ ok: true, value: null }),
     listBundles: async () => ({ ok: true, value: installed ? [{ name: entry.packageName, version: installedVersion, installed: true, availability: 'profile' }] : [] }),
   } } as never)
-  const selectPanel = vi.fn()
-  ctx.provide('layout', { selectPanel } as never)
   ctx.provide('accountUi', { getSnapshot: () => ({ view: undefined, failed: false }) } as never)
   const root = ctx.slots.register({ name: 'root', children: { main: { kind: 'keyed', scope: 'root' },
     'sidebar.panellist': { kind: 'list', scope: 'root' } } } as never, () => null)
   window.localStorage.clear()
   let store = createWorkbenchPluginStore(ctx)
   try {
-    expect((await store.load())[0]).toMatchObject({ installed: false, openable: false })
+    expect((await store.load())[0]).toMatchObject({ installed: false })
     await expect(store.install('dsh-native-workbench')).rejects.toThrow()
     expect(installWorkbench).not.toHaveBeenCalled()
     expect(await store.readReadme(entry.packageName, entry.version, 'zh')).toEqual({ markdown: 'private registry document' })
@@ -65,23 +63,21 @@ it('installs the exact private package, opens a registered panel, and restores f
     await store.load()
     expect(await store.readReadme(entry.packageName, entry.version, 'zh')).toEqual({ markdown: 'private registry document' })
     expect(readBundleDetail).toHaveBeenCalledTimes(1)
-    expect(() => store.open(entry.packageName)).toThrow()
+    expect(ctx.slots.entriesOfSlot('sidebar.panellist')).toEqual([])
     const panel = ctx.slots.register({ name: 'main', key: entry.panelId } as never, () => null)
-    expect((await store.load())[0]).toMatchObject({ installed: true, openable: true })
-    store.open(entry.packageName)
-    expect(selectPanel).toHaveBeenCalledWith(entry.panelId)
+    expect((await store.load())[0]).toMatchObject({ installed: true })
     store.setFavorite(entry.packageName, true)
-    expect(ctx.slots.entriesOfSlot('sidebar.panellist')).toHaveLength(1)
+    expect(ctx.slots.entriesOfSlot('sidebar.panellist').map(e => e.options.id)).toEqual([entry.panelId])
     store.dispose()
     offline = true
     store = createWorkbenchPluginStore(ctx)
-    expect((await store.load())[0]).toMatchObject({ favorite: true, installed: true, openable: true })
+    expect((await store.load())[0]).toMatchObject({ favorite: true, installed: true })
     expect(ctx.slots.entriesOfSlot('sidebar.panellist').map(e => e.options.id)).toEqual([entry.panelId])
     panel()
   } finally { store.dispose(); root(); window.localStorage.clear(); await ctx.fiber.dispose() }
 })
 
-it('lists an installed plugin that opens from its own entry point, without a launcher or an open action', async () => {
+it('lists an installed plugin with its own entry point without adding a launcher', async () => {
   const ctx = new Context()
   await ctx.plugin(SlotRegistry)
   const entry = { packageName: '@qinglion/dsh-clip', version: '1.0.0', title: '底栏工具', description: '只在底栏出现',
@@ -92,18 +88,14 @@ it('lists an installed plugin that opens from its own entry point, without a lau
   }, pluginManager: {
     listBundles: async () => ({ ok: true, value: [{ name: entry.packageName, version: entry.version, installed: true, availability: 'profile' }] }),
   } } as never)
-  const selectPanel = vi.fn()
-  ctx.provide('layout', { selectPanel } as never)
   ctx.provide('accountUi', { getSnapshot: () => ({ view: undefined, failed: false }) } as never)
   const root = ctx.slots.register({ name: 'root', children: { main: { kind: 'keyed', scope: 'root' },
     'sidebar.panellist': { kind: 'list', scope: 'root' } } } as never, () => null)
   const store = createWorkbenchPluginStore(ctx)
   try {
-    expect((await store.load())[0]).toMatchObject({ installed: true, openable: false })
+    expect((await store.load())[0]).toMatchObject({ installed: true })
     // The plugin's own surface is where a user opens it, so the directory adds no launcher.
     expect(ctx.slots.entriesOfSlot('sidebar.panellist')).toEqual([])
-    expect(() => { store.open(entry.packageName) }).toThrow('应用面板尚未加载')
-    expect(selectPanel).not.toHaveBeenCalled()
   } finally { store.dispose(); root(); await ctx.fiber.dispose() }
 })
 
@@ -253,7 +245,6 @@ async function mountProgress(options: {
       setBundleEnabled,
     },
   } as never)
-  ctx.provide('layout', { selectPanel: vi.fn() } as never)
   ctx.provide('accountUi', {
     getSnapshot: () => ({ view: options.signedIn?.() === true ? { status: 'credential-stored' } : undefined, failed: false }),
   } as never)

@@ -30,6 +30,9 @@
 - id: workspace-controller
   config:
     defaultWorkspaceParent: qingclaw
+- id: ui-plugin-manager
+  config:
+    showOfficialEntry: false
 - id: ui-settings-account
   config:
     # QingClaw account authorization already lands in the ready workspace. The
