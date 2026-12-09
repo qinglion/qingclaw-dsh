@@ -23,7 +23,7 @@ describe('Client Cordis inspect catalog', () => {
     expect(SERVICE_API.find(service => service.key === 'uiWorkspace')?.methods.map(method => method.signature))
       .toEqual([
         'openSession(target: SessionTarget): void',
-        'openWorkspace( workspaceId: WorkspaceId, beforeOpen?: (sessionId: SessionId) => void, options?: Pick<StartSessionOptions, \'agentPreset\'>, ): Promise<void>',
+        'openWorkspace( workspaceId: WorkspaceId, beforeOpen?: (sessionId: SessionId) => void, options?: WorkspaceOpenOptions, ): Promise<void>',
         'forkSession( sessionId: SessionId, onCreated?: (childId: SessionId) => void, options?: Pick<Parameters<ISessions[\'fork\']>[0], \'allowMigration\' | \'atSeq\'>, ): Promise<SessionId>',
         'connectWorkspace(workspaceId: WorkspaceId, options?: Pick<StartSessionOptions, \'agentPreset\'>): Promise<SessionId>',
         'startSession(workspaceId?: WorkspaceId, options?: StartSessionOptions): void',
@@ -44,6 +44,8 @@ describe('Client Cordis inspect catalog', () => {
     const result = queryServiceApi('uiWorkspace') as {
       referencedTypes: readonly { name: string; declaration: string }[]
     }
+    expect(result.referencedTypes.find(type => type.name === 'WorkspaceOpenOptions')?.declaration)
+      .toContain('readonly sourceSessionId?: SessionId')
     expect(result.referencedTypes.find(type => type.name === 'StartSessionOptions')?.declaration)
       .toContain('DraftInitializationOptions')
     expect(result.referencedTypes.find(type => type.name === 'DraftInitializationOptions')?.declaration)

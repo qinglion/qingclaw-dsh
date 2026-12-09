@@ -1874,6 +1874,14 @@ function expectImplicitDefaultDetected(
   expect(workflowTokenViolations(clone)).toContain(violation)
 }
 
+/** Fold YAML line breaks and compare the complete upstream-only Actions job condition. */
+function upstreamOnly(condition: string, wrapped = false) {
+  const guarded = `github.repository == 'deepseek-ai/deepseek-harness' && (${condition})`
+  const expected = wrapped ? `\${{ ${guarded} }}` : guarded
+  const fold = (value: string): string => value.replace(/\s+/gu, ' ').replaceAll('( ', '(').replaceAll(' )', ')')
+  return { asymmetricMatch: (actual: unknown): boolean => typeof actual === 'string' && fold(actual) === fold(expected) }
+}
+
 describe('Weighted approval workflow', () => {
   it('reconciles delegations from the trusted default branch after pull request and review updates', () => {
     const publisher = loadWorkflow('.github/workflows/weighted-approval.yml')
@@ -1917,12 +1925,12 @@ describe('Weighted approval workflow', () => {
       'cancel-in-progress': false,
     })
     expect(job).toMatchObject({
-      if: "(github.event_name != 'pull_request_target' || github.event.pull_request.state == 'open') && "
+      if: upstreamOnly("(github.event_name != 'pull_request_target' || github.event.pull_request.state == 'open') && "
         + "(github.event_name != 'pull_request_target' || github.event.action != 'edited' || github.event.changes.base.ref != null) && "
         + "(github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && "
         + "(github.event_name != 'issue_comment' || (github.event.issue.pull_request && github.event.issue.state == 'open' &&\n"
         + '  github.event.comment.user.id != 345756341 &&\n'
-        + "  (contains(github.event.comment.body, '/delegate') || contains(github.event.changes.body.from, '/delegate'))))",
+        + "  (contains(github.event.comment.body, '/delegate') || contains(github.event.changes.body.from, '/delegate'))))"),
       name: 'weighted approval delegations',
       outputs: { dismissed: '${{ steps.reconcile.outputs.dismissed }}' },
       'runs-on': 'ubuntu-latest',
@@ -1956,7 +1964,7 @@ describe('Weighted approval workflow', () => {
     expect(machineJob).toMatchObject({
       needs: 'reconcile-delegations',
       // The called workflow owns the review scope and the event filters.
-      if: "always() && needs.reconcile-delegations.outputs.dismissed == 'true'",
+      if: upstreamOnly("always() && needs.reconcile-delegations.outputs.dismissed == 'true'"),
       uses: './.github/workflows/weighted-approval-machine.yml',
     })
     expect(machineJob.permissions).toEqual({})
@@ -1996,7 +2004,7 @@ describe('Weighted approval workflow', () => {
     const contains = (value: unknown, search: unknown): boolean =>
       typeof value === 'string' && typeof search === 'string' && value.includes(search)
     const context = (github: Record<string, unknown>): Record<string, unknown> => ({
-      github,
+      github: { repository: 'deepseek-ai/deepseek-harness', ...github },
       contains,
       format,
       inputs: {},
@@ -2062,6 +2070,9 @@ describe('Weighted approval workflow', () => {
     for (const action of ['opened', 'synchronize', 'reopened', 'ready_for_review', 'converted_to_draft']) {
       cases.push([action, pullRequestEvent(action, {}), true])
     }
+    const forkEvent = { ...pullRequestEvent('opened', {}), repository: 'qinglion/qingclaw-dsh' }
+    expect(condition(publishCondition, forkEvent)).toBe(false)
+    expect(condition(machineCondition, forkEvent)).toBe(false)
     for (const [label, github, scores] of cases) {
       const suffix = scores ? 'weighted-approval-review-event:42' : 'ignored:9001'
       expect(condition(publishCondition, github), label).toBe(scores)
@@ -2125,7 +2136,7 @@ describe('Weighted approval machine workflow', () => {
       'cancel-in-progress': false,
     })
     expect(job).toMatchObject({
-      if: "(vars.DSH_APPROVAL_REVIEW_SCOPE == 'all' || (vars.DSH_APPROVAL_REVIEW_SCOPE != '' &&\n"
+      if: upstreamOnly("(vars.DSH_APPROVAL_REVIEW_SCOPE == 'all' || (vars.DSH_APPROVAL_REVIEW_SCOPE != '' &&\n"
         + "  (github.event_name == 'workflow_run' && github.event.workflow_run.display_title == format('weighted-approval-review-event:{0}', vars.DSH_APPROVAL_REVIEW_SCOPE) ||\n"
         + "  vars.DSH_APPROVAL_REVIEW_SCOPE == format('{0}', inputs.pull_number || github.event.pull_request.number || github.event.issue.number)))) &&\n"
         + "(github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && "
@@ -2134,7 +2145,7 @@ describe('Weighted approval machine workflow', () => {
         + "(github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && "
         + "(github.event_name != 'issue_comment' || (github.event.issue.pull_request && github.event.issue.state == 'open' &&\n"
         + '  github.event.comment.user.id != 345756341 &&\n'
-        + "  (contains(github.event.comment.body, '/delegate') || contains(github.event.changes.body.from, '/delegate'))))",
+        + "  (contains(github.event.comment.body, '/delegate') || contains(github.event.changes.body.from, '/delegate'))))"),
       name: 'weighted approval review',
       'runs-on': 'ubuntu-latest',
       'timeout-minutes': 5,
@@ -2280,7 +2291,7 @@ describe('Plugin compatibility workflows', () => {
     const types = workflowJob(analysis, 'types')
     expect(types).toMatchObject({
       'name': 'declarations',
-      'if': "!github.event.pull_request.draft && (github.event.action != 'edited' || github.event.changes.base.ref.from != null)",
+      'if': upstreamOnly("!github.event.pull_request.draft && (github.event.action != 'edited' || github.event.changes.base.ref.from != null)"),
       'timeout-minutes': 30,
       'strategy': { 'fail-fast': false, 'matrix': { side: ['before', 'after'] } },
     })
@@ -2291,7 +2302,7 @@ describe('Plugin compatibility workflows', () => {
     expect(onlyStep(analysis, 'types')).toEqual({ uses: CHECK_ACTION, with: { 'command': 'declarations', 'side': '${{ matrix.side }}', 'node-version': NODE_VERSION } })
 
     const analyze = workflowJob(analysis, 'analyze')
-    expect(analyze).toMatchObject({ 'needs': 'types', 'if': "${{ !cancelled() && needs.types.result != 'skipped' }}", 'timeout-minutes': 45 })
+    expect(analyze).toMatchObject({ 'needs': 'types', 'if': upstreamOnly("!cancelled() && needs.types.result != 'skipped'", true), 'timeout-minutes': 45 })
     // Each analysis worker needs more heap than the 8 GB hosted runner's default allows.
     for (const [mode, runner] of [['blacksmith', 'blacksmith-4vcpu-ubuntu-2404'], ['selfhosted', 'dsh-ubuntu-24-04-16core'], ['', 'dsh-ubuntu-24-04-16core']] as const) {
       expect(evaluateRunsOn(analyze['runs-on'], { vars: { DSH_CI_FAILOVER_LINUX: mode } }), `analyze runner for "${mode}"`).toBe(runner)
@@ -2314,7 +2325,7 @@ describe('Plugin compatibility workflows', () => {
     // Runs that analyzed nothing (skipped, superseded, awaiting approval) leave the comments alone.
     const publish = workflowJob(publisher, 'publish')
     expect(publish).toMatchObject({
-      'if': ANALYZED_RUN,
+      'if': upstreamOnly(ANALYZED_RUN),
       'permissions': { 'contents': 'write', 'pull-requests': 'write', 'actions': 'read' },
       'concurrency': { 'group': 'plugin-compat-publish-${{ github.event.workflow_run.display_title }}', 'cancel-in-progress': false },
       'runs-on': 'ubuntu-24.04',
@@ -2325,7 +2336,7 @@ describe('Plugin compatibility workflows', () => {
     // The plugin index secrets live in a default-branch-only environment and reach only the internal job's action call.
     const internal = workflowJob(publisher, 'internal')
     expect(internal).toMatchObject({
-      'if': ANALYZED_RUN,
+      'if': upstreamOnly(ANALYZED_RUN),
       'environment': 'plugin-compat-internal',
       'permissions': { contents: 'read', actions: 'read' },
       'runs-on': ['self-hosted', 'linux', 'x64', 'vm-backup'],
@@ -2348,7 +2359,7 @@ describe('Plugin compatibility workflows', () => {
     const publishInternal = workflowJob(publisher, 'publish-internal')
     expect(publishInternal).toMatchObject({
       'needs': 'internal',
-      'if': "${{ !cancelled() && needs.internal.result != 'skipped' }}",
+      'if': upstreamOnly("!cancelled() && needs.internal.result != 'skipped'", true),
       'permissions': publish.permissions,
       'concurrency': { 'group': 'plugin-compat-publish-internal-${{ github.event.workflow_run.display_title }}', 'cancel-in-progress': false },
       'runs-on': publish['runs-on'],
@@ -2362,7 +2373,7 @@ describe('Plugin compatibility workflows', () => {
 
     // The daily run only deletes expired preview refs, with the contents token alone.
     const prune = workflowJob(publisher, 'prune-previews')
-    expect(prune).toMatchObject({ if: "github.event_name == 'schedule'", permissions: { contents: 'write' } })
+    expect(prune).toMatchObject({ if: upstreamOnly("github.event_name == 'schedule'"), permissions: { contents: 'write' } })
     expect(onlyStep(publisher, 'prune-previews')).toEqual({ uses: CHECK_ACTION, with: { 'command': 'prune', 'node-version': NODE_VERSION } })
   })
 })

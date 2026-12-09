@@ -14,7 +14,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 // Type-only: pulls the renderer's slots service face (ctx.slots).
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { PluginHubRuntime } from './service.ts'
-import { en, NS, zh } from './locales.ts'
+import { de, en, es, fr, ja, NS, pt, ru, zh } from './locales.ts'
 import { PluginHubTrigger } from './PluginHubTrigger.tsx'
 
 export type { PluginHubContract, PluginHubItem, PluginHubScope } from './contract.ts'
@@ -32,7 +32,7 @@ export const inject = ['locale', 'slots']
  * @param ctx - client root context.
  */
 export function apply(ctx: ClientContext): void {
-  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'qingclaw-plugin-hub: dictionaries')
+  ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'qingclaw-plugin-hub: dictionaries')
 
   ctx.plugin(PluginHubRuntime)
 
