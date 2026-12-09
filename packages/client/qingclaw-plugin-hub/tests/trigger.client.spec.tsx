@@ -36,9 +36,9 @@ it('shows each row’s icon and name without its description', () => {
   render(<PluginHubTrigger {...props(rows)} />)
   fireEvent.click(screen.getByRole('button', { name: 'trigger.label' }))
   expect(screen.getByRole('menu').textContent).toContain('menu.title')
-  const illustrated = screen.getByRole('menuitem', { name: '诉讼可视化', exact: true })
+  const illustrated = screen.getByRole('menuitem', { name: '诉讼可视化' })
   expect(illustrated.querySelector('svg')).not.toBeNull()
-  expect(screen.getByRole('menuitem', { name: 'Plain row', exact: true })).toBeTruthy()
+  expect(screen.getByRole('menuitem', { name: 'Plain row' })).toBeTruthy()
   expect(screen.queryByText('绘制诉讼图表')).toBeNull()
 })
 

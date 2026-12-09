@@ -243,7 +243,7 @@ it('keeps the credit bar to the empty and nearly-empty balances', () => {
   const empty = render(<AccountQuotaBanner {...props({
     ...signedIn,
     profile: planProfile({ quotaRemaining: 0 }),
-  }, { openTopUp })} t={key => zh[key]} />)
+  }, { openTopUp })} t={key => key === 'quotaBannerEmpty' || key === 'quotaBannerAction' ? zh[key] : key} />)
   expect(screen.getByRole('status').textContent).toContain('青狮账号额度已用完，生图等青狮工具需充值')
   fireEvent.click(screen.getByRole('button', { name: '去充值' }))
   expect(openTopUp).toHaveBeenCalledOnce()
