@@ -1,5 +1,5 @@
 /** Decorative product mark for the running Chat status. */
-import { QingClawMark } from '@deepseek-ai/dsh-client-ui-primitives'
+import { QingClawMark } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import css from './ChatView.module.css'
 
 /**

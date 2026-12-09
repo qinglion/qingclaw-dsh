@@ -136,16 +136,16 @@ const MARKUP = [
  * tokens may not have arrived yet.
  */
 export const BOOT_SPLASH_STYLE = `#qingclaw-boot {
-  --qcb-canvas: #fff;
-  --qcb-ink: #0c1417;
-  --qcb-ink-faint: #647c80;
-  --qcb-slate: #48707a;
+  --qcb-canvas: light-dark(#fff, #090d14);
+  --qcb-ink: light-dark(#0c1417, #f2f8f8);
+  --qcb-ink-faint: light-dark(#647c80, #6e8c90);
+  --qcb-slate: light-dark(#48707a, #7f9ea2);
   --qcb-teal: #4bb6b0;
-  --qcb-track: rgb(9 13 20 / 10%);
-  --qcb-aura: rgb(75 182 176 / 17%);
-  --qcb-aura-mid: rgb(75 182 176 / 6%);
+  --qcb-track: light-dark(rgb(9 13 20 / 10%), rgb(255 255 255 / 12%));
+  --qcb-aura: light-dark(rgb(75 182 176 / 17%), rgb(75 182 176 / 26%));
+  --qcb-aura-mid: light-dark(rgb(75 182 176 / 6%), rgb(75 182 176 / 9%));
   --qcb-aura-fade: rgb(75 182 176 / 0%);
-  --qcb-glow: rgb(75 182 176 / 45%);
+  --qcb-glow: light-dark(rgb(75 182 176 / 45%), rgb(75 182 176 / 55%));
 
   position: fixed;
   inset: 0;
@@ -157,17 +157,6 @@ export const BOOT_SPLASH_STYLE = `#qingclaw-boot {
   color: var(--qcb-ink);
   opacity: 1;
   transition: opacity 320ms ease-out;
-}
-
-body[data-ds-dark-theme] #qingclaw-boot {
-  --qcb-canvas: #090d14;
-  --qcb-ink: #f2f8f8;
-  --qcb-ink-faint: #6e8c90;
-  --qcb-slate: #7f9ea2;
-  --qcb-track: rgb(255 255 255 / 12%);
-  --qcb-aura: rgb(75 182 176 / 26%);
-  --qcb-aura-mid: rgb(75 182 176 / 9%);
-  --qcb-glow: rgb(75 182 176 / 55%);
 }
 
 #qingclaw-boot.qcb-out {

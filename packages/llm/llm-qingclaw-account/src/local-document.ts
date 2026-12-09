@@ -1,4 +1,4 @@
-/** Local document text and page provenance, before any account or network access. @module */
+/** Local document text and the extraction method used for each page. @module */
 import { extname } from 'node:path'
 import { readPdfText } from './local-pdf.ts'
 import { recognizeMacPages } from './mac-document-ocr.ts'

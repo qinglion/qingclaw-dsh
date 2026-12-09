@@ -46,7 +46,7 @@ export function CaptureMarkers({
   frames, activeKey, revision, reveal, hidden, bodyRef, scrollportRef, readMore, renderAction,
 }: CaptureMarkerProps): ReactNode {
   const viewport = useRef<HTMLDivElement>(null)
-  const revealed = useRef<number>()
+  const revealed = useRef<number | undefined>(undefined)
 
   useLayoutEffect(() => {
     const body = bodyRef.current

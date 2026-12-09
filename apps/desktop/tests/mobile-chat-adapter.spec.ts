@@ -11,9 +11,12 @@ const assistant = { type: 'event', event: { type: 'assistant/message', data: { t
 
 describe('paired chat adapter', () => {
   it('sends a text prompt through the normal Host prompt path and mints its request ID', async () => {
-    const invoke = vi.fn().mockResolvedValue({ ok: true, value: { accepted: true } })
+    const invoke = vi.fn<Parameters<typeof mobileChatRpc>[3]>().mockResolvedValue({ ok: true, value: { accepted: true } })
     await expect(mobileChatRpc('session.prompt', prompt, undefined, invoke)).resolves.toEqual({ ok: true, value: { accepted: true } })
-    expect(invoke).toHaveBeenCalledExactlyOnceWith('session/prompt', { request: { ...prompt, requestId: expect.any(String) as unknown } })
+    const request = invoke.mock.calls[0]?.[1].request
+    if (!request || typeof request !== 'object' || !('requestId' in request)) throw new Error('missing request ID')
+    expect(typeof request.requestId).toBe('string')
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('session/prompt', { request: { ...prompt, requestId: request.requestId } })
   })
 
   it.each([

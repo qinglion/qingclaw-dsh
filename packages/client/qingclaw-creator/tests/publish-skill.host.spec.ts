@@ -1,6 +1,6 @@
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import type { SkillCandidate, SkillProvider, SkillProviderControl } from '@deepseek-ai/dsh-skill'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { registerPublishSkill } from '../src/publish-skill.ts'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -10,16 +10,16 @@ it('permits creator discovery, identifies the exact npm user on every load, and 
   let username: string | undefined
   const signal = new AbortController(), invalidate = vi.fn()
   let provider!: SkillProvider
-  const ctx = {
-    skills: { registerProvider(factory: (control: SkillProviderControl) => SkillProvider) {
-      provider = factory({ signal: signal.signal, invalidate })
-      return () => signal.abort()
-    } },
-    deepseekAccount: {
-      getPlatformSession: async () => token && { origin: 'https://platform.test', token, requestHeaders: {} },
-      async *watch() { yield { type: 'snapshot' } },
-    },
-  } as unknown as Context
+  const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  ctx.provide('skills', { registerProvider(factory: (control: SkillProviderControl) => SkillProvider) {
+    provider = factory({ signal: signal.signal, invalidate })
+    return () => signal.abort()
+  } })
+  ctx.provide('deepseekAccount', {
+    getPlatformSession: async () => token && { origin: 'https://platform.test', token, requestHeaders: {} },
+    async *watch() { yield { type: 'snapshot' } },
+  })
   const fetch = vi.fn(async () => username ? Response.json({ username }) : new Response(null, { status: 403 }))
   vi.stubGlobal('fetch', fetch)
   const unregister = registerPublishSkill(ctx)

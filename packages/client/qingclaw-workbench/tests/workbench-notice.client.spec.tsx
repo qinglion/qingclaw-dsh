@@ -2,7 +2,7 @@
 /** Workbench operation failures, rendered outside the market panel. */
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { WorkbenchNoticeToast, type WorkbenchNoticeProps } from '../src/client/WorkbenchNoticeToast.tsx'
 import { NS, zh } from '../src/client/locales.ts'
 import type { WorkbenchNotice } from '../src/client/workbench-plugin-store.ts'
@@ -16,11 +16,8 @@ const t: TranslateNS<typeof NS> = (key, values) => {
 
 function mount(notice: WorkbenchNotice | undefined) {
   const dismissNotice = vi.fn()
-  render(<WorkbenchNoticeToast {...({
-    useNotice: (select: (value: WorkbenchNotice | undefined) => unknown) => select(notice),
-    dismissNotice,
-    t,
-  } as unknown as WorkbenchNoticeProps)} />)
+  const useNotice: WorkbenchNoticeProps['useNotice'] = select => select(notice)
+  render(<WorkbenchNoticeToast useNotice={useNotice} dismissNotice={dismissNotice} t={t} />)
   return { dismissNotice }
 }
 

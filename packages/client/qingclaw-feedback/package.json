@@ -1,7 +1,7 @@
 {
   "name": "@qinglion/dsh-client-ui-qingclaw-feedback",
   "description": "QingClaw account-menu feedback row with the founder's WeChat QR code",
-  "version": "0.2.3-alpha.2",
+  "version": "0.2.3-alpha.4",
   "publishConfig": {
     "access": "public"
   },
@@ -24,7 +24,8 @@
     },
     "./assets/*": "./lib/assets/*",
     "./src/*": "./src/*",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
   },
   "dsh": {
     "client": {
@@ -55,10 +56,11 @@
     "@deepseek-ai/dsh-client-ui-slots": "workspace:*",
     "@deepseek-ai/dsh-remote-mock": "workspace:*",
     "@testing-library/react": "^16.3.3",
-    "react": "^18.2.0",
-    "react-dom": "^18.2.0"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "files": [
+    "locale/*.json",
     "lib/index.js",
     "lib/client.js",
     "lib/assets",

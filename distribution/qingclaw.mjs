@@ -31,6 +31,8 @@ export const QINGCLAW_DISTRIBUTION = deepFreeze({
     protocolName: '青狮龙虾',
     artifactPrefix: 'qingclaw',
     productionUpdateChannel: 'stable',
+    supportsDevelopUpdates: false,
+    preserveLegacyNightly: true,
     services: {
       platformOrigins: {
         test: 'https://beta.qingclaw.com',

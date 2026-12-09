@@ -1,5 +1,5 @@
 /** Credit banner beside the composer, mounted from the conversation input dock. */
-import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { formatCredits } from './formatCredits.ts'
 import type { QuotaState } from './quota-store.ts'
 import { quotaWarning } from './quota-warning.ts'

@@ -1,7 +1,9 @@
 import { SHIPPED_LOCALE_IDS } from '../../../scripts/shipped-locales.ts'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 /** Per-language installer resources feed both the packaging language list and the NSIS compiler. */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
@@ -29,8 +31,20 @@ it('generates Japanese NSIS strings from the same files that select packaged lan
   expect(renderInstallerStrings(japanese)).not.toContain('${LANG_ENGLISH}')
 })
 
-it('uses the QingClaw product name in every user-facing installer locale', () => {
-  for (const locale of readInstallerLocales()) {
+it('uses the QingClaw product name in every packaged installer locale', () => {
+  const root = mkdtempSync(join(tmpdir(), 'qingclaw-installer-brand-'))
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+  const repository = fileURLToPath(new URL('../../..', import.meta.url))
+  for (const path of ['scripts/qingclaw/brand-assets.mjs', 'assets/branding', 'apps/desktop/installer/locales']) {
+    cpSync(join(repository, path), join(root, path), { recursive: true })
+  }
+  for (const path of ['resources', 'renderer/assets', 'installer/assets']) {
+    mkdirSync(join(root, 'apps/desktop', path), { recursive: true })
+  }
+  const script = join(root, 'scripts/qingclaw/brand-assets.mjs')
+  execFileSync(process.execPath, [script])
+  execFileSync(process.execPath, [script, '--check'])
+  for (const locale of readInstallerLocales(join(root, 'apps/desktop/installer/locales'))) {
     const productName = locale.id === 'zh_CN' ? '青狮龙虾' : 'QingClaw'
     expect(locale.strings.INSTALLER_LAUNCH_FAILED, locale.id).toContain(productName)
     expect(locale.strings.INSTALLER_RUNNING, locale.id).toContain(productName)

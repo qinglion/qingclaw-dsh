@@ -6,7 +6,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { PublishPanel, nextRelease, publishPrompt } from '../src/client/PublishPanel.tsx'
 import { submitListing } from '../src/client/api.ts'
 import { getSessionPlugin, getSessionProjectAt } from '../src/client/project-api.ts'
-import { zh } from '../src/client/locales.ts'
+import { en, zh, type CreatorKey } from '../src/client/locales.ts'
 import type { PluginProject } from '../src/project-types.ts'
 
 vi.mock('../src/client/project-api.ts', () => ({ getSessionPlugin: vi.fn(), getSessionProjectAt: vi.fn() }))
@@ -38,8 +38,16 @@ it('publishes the plugin of the session directory by writing the request into th
   expect(screen.getByText(zh.publishNext + ' 1.0.1')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: zh.publish }))
   expect(props.publish).toHaveBeenCalledWith(sessionId, { directory: '.', project: desk })
-  const prompt = publishPrompt({ directory: '.', project: desk })
+  const target = { directory: '.', project: desk }
+  function translate(dict: typeof zh) {
+    return (key: CreatorKey, values?: Record<string, unknown>) => dict[key].replace(
+      /\{(\w+)\}/g, (token, name: string) => values !== undefined && name in values ? String(values[name]) : token,
+    )
+  }
+  const prompt = publishPrompt(target, translate(zh))
   for (const field of ['qingclaw-plugin-publish', desk.name, '1.0.1', '提交并推送']) expect(prompt).toContain(field)
+  const english = publishPrompt(target, translate(en))
+  for (const field of ['qingclaw_publish_package', desk.name, '1.0.1', 'commit and push']) expect(english).toContain(field)
   // The published version is the bumped one, never the version already on the registry.
   expect(prompt).not.toContain('"version"')
 })

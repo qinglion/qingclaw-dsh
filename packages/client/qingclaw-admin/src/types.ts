@@ -1,5 +1,7 @@
+/** Website roles available to account administrators. */
 export type QingClawUserRole = 'user' | 'creator' | 'admin'
 
+/** Account identity and role shown in user management. */
 export interface QingClawUser {
   readonly id: number
   readonly name: string | null
@@ -8,6 +10,7 @@ export interface QingClawUser {
   readonly created_at: string
 }
 
+/** Listing review and publication state for one package version. */
 export interface PluginPublication {
   readonly id: number
   readonly package_name: string
@@ -23,6 +26,7 @@ export interface PluginPublication {
   readonly error?: string
 }
 
+/** Private registry inventory with its owner and listed versions. */
 export interface RegistryPackage {
   readonly package_name: string
   readonly owner_id: number | null
@@ -37,6 +41,7 @@ export interface RegistryPackage {
   }>
 }
 
+/** Request to assign an existing registry package to an account. */
 export interface RegistryPackageClaim {
   readonly id: number
   readonly package_name: string
@@ -48,4 +53,5 @@ export interface RegistryPackageClaim {
   readonly maintainers?: readonly string[]
 }
 
+/** Owner-peer HTTP route for administration requests. */
 export const CONTROL_PATH = '/api/qingclaw-market/manage'

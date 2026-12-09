@@ -235,10 +235,10 @@ it.each([false, true])('starts welcome onboarding without carrying update focus 
     attempt: { id: attemptId, phase: 'waiting-browser', authorizeUrl: 'https://example.test/login' } }
   state.accountState.mockResolvedValue(account)
   await state.operations!.copySignInLink(attemptId)
-  expect(state.copy).toHaveBeenCalledExactlyOnceWith('https://example.test/login?theme=light')
+  expect(state.copy).toHaveBeenCalledExactlyOnceWith('https://example.test/login?theme=system')
   state.nativeTheme.shouldUseDarkColors = true
   await state.operations!.copySignInLink(attemptId)
-  expect(state.copy).toHaveBeenLastCalledWith('https://example.test/login?theme=dark')
+  expect(state.copy).toHaveBeenLastCalledWith('https://example.test/login?theme=system')
   state.nativeTheme.shouldUseDarkColors = false
   await expect(state.operations!.copySignInLink('stale' as typeof attemptId)).rejects.toThrow('login link is unavailable')
   state.accountState.mockResolvedValue({ ...account, attempt: { id: attemptId, phase: 'expired' } })

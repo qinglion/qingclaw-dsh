@@ -1,7 +1,7 @@
 /** Transient workbench failures, hosted by the shell overlay so a panel switch cannot drop them. */
 import type { ReactNode } from 'react'
-import { IconWarningOutlineRegular, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { IconWarningOutlineRegular, Toast } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { WorkbenchNotice } from './workbench-plugin-store.ts'
 import type { NS } from './locales.ts'
 
@@ -23,7 +23,7 @@ const NOTICE_HOLD_MS = 6000
  * @param props - the current failure, its localized copy, and dismissal.
  * @returns the shared floating toast, or null while the market reports nothing.
  */
-export function WorkbenchNoticeToast({ useNotice, dismissNotice, t }: WorkbenchNoticeProps): ReactNode {
+export function WorkbenchNoticeToast({ useNotice, dismissNotice, t }: Pick<WorkbenchNoticeProps, 'useNotice' | 'dismissNotice' | 't'>): ReactNode {
   const notice = useNotice(current => current)
   if (notice === undefined) return null
   return <Toast key={notice.seq} text={t(notice.key)} holdMs={NOTICE_HOLD_MS}

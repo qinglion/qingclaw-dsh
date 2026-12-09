@@ -105,14 +105,24 @@ export default class QingClawWorkbench extends TypertRemoteService {
   private readonly registry: WorkbenchRegistryAccess
   private readonly activeInstalls = new Map<string, WorkbenchActiveInstall>()
 
-  /** Fetch the public directory of desktop-compatible workbenches. */
+  /**
+   * Fetch the public directory of desktop-compatible workbenches.
+   * @param refresh - bypass the cached catalog when true.
+   * @returns the listed workbenches with catalog freshness metadata.
+   */
   @Remote
   async getWorkbenchCatalog(refresh: boolean): Promise<WorkbenchCatalogResult> {
     this.assertOpen()
     return this.directory.get(refresh)
   }
 
-  /** Read the document of a version currently listed by the product directory. */
+  /**
+   * Read the document of a version currently listed by the product directory.
+   * @param name - the workbench package name.
+   * @param version - the exact listed version.
+   * @param language - the requested README locale.
+   * @returns the README contents, or null when a README is unavailable.
+   */
   @Remote
   async getWorkbenchReadme(name: string, version: string, language: string): Promise<string | null> {
     this.assertOpen()
@@ -259,6 +269,7 @@ export default class QingClawWorkbench extends TypertRemoteService {
    * ended, and the account's wallet still carries that subscription: an
    * entitlement edited on its own never grants access. The platform answers the
    * same question for registry reads, so both ends agree.
+   * @returns the account's Professional plan and current eligibility.
    */
   @Remote
   async getEntitlement(): Promise<ProEntitlement> {

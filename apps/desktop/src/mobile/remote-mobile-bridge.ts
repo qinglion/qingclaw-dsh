@@ -147,7 +147,7 @@ export class RemoteMobileBridge {
         redirect: 'error',
         signal: AbortSignal.timeout(4000),
       })
-    } catch {
+    } catch (_roomReleaseFailed) {
       /* Local access is already revoked. The server also expires rooms. */
     }
   }

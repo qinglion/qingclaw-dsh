@@ -5,8 +5,8 @@
  * on an empty right Sidebar. The page is not a resource viewer: it claims no
  * address and is opened by kind.
  */
-import type { IconProps } from '@deepseek-ai/dsh-client-ui-primitives'
-import { IconUploadOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { IconProps } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { IconUploadOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SidebarRightTabDefinition } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
 import type {} from './locales.ts'

@@ -8,6 +8,9 @@ describe('Desktop QingClaw distribution bridge', () => {
       productName: QINGCLAW_DISTRIBUTION.productName,
       shortName: QINGCLAW_DISTRIBUTION.shortName,
       protocol: QINGCLAW_DISTRIBUTION.desktop.protocol,
+      supportsDevelopUpdates: QINGCLAW_DISTRIBUTION.desktop.supportsDevelopUpdates,
+      preserveLegacyNightly: QINGCLAW_DISTRIBUTION.desktop.preserveLegacyNightly,
+      welcome: QINGCLAW_DISTRIBUTION.desktop.welcome,
       services: {
         platformOrigins: {
           test: QINGCLAW_DISTRIBUTION.desktop.services.platformOrigins.test,

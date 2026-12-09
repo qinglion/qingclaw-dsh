@@ -40,11 +40,13 @@ export interface WorkbenchNotice {
   readonly seq: number
 }
 
+/** Installed package README with a resolver for its relative image paths. */
 export interface WorkbenchReadmeDocument {
   readonly markdown: string
   readonly resolveImage?: (destination: string) => string | undefined
 }
 
+/** Catalog, installation and favorite state shared by workbench panels. */
 export interface WorkbenchPluginStore {
   readReadme(id: string, version: string, language: string): Promise<WorkbenchReadmeDocument | null>
   load(refresh?: boolean): Promise<readonly WorkbenchPluginItem[]>
@@ -118,12 +120,20 @@ function remoteFailure(error: { readonly code: string; readonly message: string 
   return Object.assign(new Error(error.message), { code: error.code })
 }
 
-/** Whether a failed workbench operation needs a signed-in QingClaw account. */
+/**
+ * Whether a failed workbench operation needs a signed-in QingClaw account.
+ * @param error - failure returned by a Host workbench operation.
+ * @returns true when the Host requires account sign-in.
+ */
 export function needsSignIn(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === SIGN_IN_REQUIRED
 }
 
-/** Whether a refused installation needs the professional licence. */
+/**
+ * Whether a refused installation needs the professional licence.
+ * @param error - failure returned by a Host installation request.
+ * @returns true when the Host requires a professional licence.
+ */
 export function needsPro(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === PRO_REQUIRED
 }
@@ -149,7 +159,12 @@ interface PendingOperation extends WorkbenchPendingOperation {
   readonly promise: Promise<void>
 }
 
-/** Project the official directory, actual Host inventory and registered main panels. */
+/**
+ * Project the official directory, actual Host inventory and registered main panels.
+ * @param ctx - client providing workbench and plugin management remotes.
+ * @param storage - browser storage for persisted workbench preferences.
+ * @returns shared catalog and installation store.
+ */
 export function createWorkbenchPluginStore(ctx: Context, storage: Storage = window.localStorage): WorkbenchPluginStore {
   const listeners = new Set<() => void>()
   const sidebars = new Map<string, () => void>()

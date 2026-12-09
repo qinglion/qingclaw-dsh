@@ -18,10 +18,11 @@ function fixture(options: { signedIn?: boolean } = {}) {
   const session: PlatformSession | null = options.signedIn === false
     ? null
     : { origin: 'https://platform.test', token: 'device-token', userId: null }
-  ctx.provide('deepseekAccount', {
+  const account: Pick<DeepSeekAccount, 'getPlatformSession' | 'refreshUsage'> = {
     getPlatformSession: async () => session,
     refreshUsage: async () => {},
-  } as unknown as DeepSeekAccount)
+  }
+  ctx.provide('deepseekAccount', account as DeepSeekAccount)
   installUsageReport(ctx, 'deepseek-account')
   const emit = (data: object, provider = 'deepseek-account', id = 'sess-1') => {
     const chat = { id, requestContext: () => ({ provider, model: 'deepseek-v4.1-flash' }) }

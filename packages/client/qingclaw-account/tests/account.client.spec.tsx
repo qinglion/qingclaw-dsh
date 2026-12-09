@@ -3,7 +3,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, vi } from 'vitest'
 import { ClientRoster, createClientTest, webApp } from '@deepseek-ai/dsh-client-test-runtime/src/assembly/index.ts'
-import type { GlobalStandardProps, SessionStandardProps } from '@deepseek-ai/dsh-client-ui-slots'
+import type { GlobalStandardProps, SessionStandardProps } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { InputZone } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { QuotaState } from '../src/client/quota-store.ts'
 import { AccountOnboardingPrompt } from '../src/client/AccountOnboardingPrompt.tsx'

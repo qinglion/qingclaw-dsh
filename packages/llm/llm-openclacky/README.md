@@ -5,11 +5,24 @@ kind: "package-reference"
 
 # @qinglion/dsh-llm-openclacky
 
-[中文](README.zh.md) | English
+English | [中文](README.zh.md)
 
-## Overview
+## Summary
 
-Registers one provider route, `openclacky`, that serves every chat model OpenClacky's `GET /models` returns. One gateway speaks three wire protocols, so the route dispatches per model instead of exposing three providers:
+The OpenClacky route lists its bundled chat models after an API key is configured. The built-in provider card opens the vendor billing dashboard.
+
+## Table of Contents
+
+- [Protocols](#protocols)
+- [Configuration](#configuration)
+- [Model catalog](#model-catalog)
+- [Dev Note](#dev-note)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+
+## Protocols
+
+The route selects a transport by model ID.
 
 | Model prefix | Protocol | Transport |
 |---|---|---|
@@ -40,9 +53,25 @@ In Settings → Models, the built-in OpenClacky card lets you edit the API key a
 
 `src/catalog.ts` lists all 30 models with protocol, context window, output cap, and input modalities. The gateway exposes no per-model metadata, so those limits come from the upstream model cards; correct them in that file.
 
+## Dev Note
+
+Provider routing lives in `src/adapter.ts`; the billing button is registered by the Client entry in `src/client/index.ts`.
+
 ## Model Experience
 
+### OpenClacky models
+
+#### What the model sees
+
 The provider adds one selector group, `OpenClacky`, whose models are named as the gateway names them. Requests carry the harness attribution headers. A route with no stored key advertises no models, so the selector never lists a model every request would refuse.
+
+#### Token effect
+
+Selecting the provider adds no prompt text or tool schema. Input and output limits come from the chosen catalog entry.
+
+#### KV Cache effect
+
+The adapter adds no provider-specific instruction to the shared prompt prefix.
 
 ## Known Limitations and Deferred Work
 

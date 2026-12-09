@@ -42,12 +42,12 @@ export interface DesktopUpdateView {
 }
 
 /** Shell-owned channel choices exposed through the isolated preload. */
-export type DesktopUpdateChannel = 'nightly' | 'stable'
+export type DesktopUpdateChannel = 'nightly' | 'stable' | 'develop'
 
 /** Current runtime selection and application status; failure never implies a successful switch. */
 export interface DesktopChannelState {
   readonly channel: DesktopUpdateChannel | null
-  readonly packagedChannel: DesktopUpdateChannel
+  readonly unlocked: boolean
   readonly changing: boolean
   readonly error?: 'read' | 'format' | 'channel' | 'cleanup'
 }
@@ -59,6 +59,8 @@ export type DesktopChannelChangeResult =
 
 /** UI choices persist in the shell configuration, independently of Host settings. */
 export interface DesktopChannelBridge {
+  /** Whether this distribution publishes a development channel. Older shells omit this field. */
+  readonly supportsDevelop?: boolean
   /** @returns Current shell selection and application status, without reading disk again. */
   get(): Promise<DesktopChannelState>
   /**
@@ -66,6 +68,8 @@ export interface DesktopChannelBridge {
    * @returns The resulting selection or failure; it does not authorize installation.
    */
   set(channel: DesktopUpdateChannel): Promise<DesktopChannelChangeResult>
+  /** @returns The result of explicitly confirming nightly eligibility and selecting nightly. */
+  unlockNightly(): Promise<DesktopChannelChangeResult>
   /**
    * @param listener - Receives changes made from any Desktop window.
    * @returns Removes this window's subscription.

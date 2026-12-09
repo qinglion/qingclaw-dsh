@@ -1,5 +1,5 @@
 /** Shell-overlay projection of the shared feedback dialog. */
-import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { FeedbackDialog } from './FeedbackDialog.tsx'
 
 /** Visibility source and the dialog's close command, supplied by the plugin's apply closure. */

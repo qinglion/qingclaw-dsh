@@ -27,7 +27,7 @@ export interface LedgerEntry {
   readonly pr?: string
 }
 
-/** Ledger document. */
+/** Ledger document. The base is the upstream release's Git tree, available in a full fork clone without upstream tags. */
 export interface Ledger { readonly base: string; readonly entries: readonly LedgerEntry[] }
 
 /** One changed path without an owner. */

@@ -1,4 +1,5 @@
 /** QingClaw account route configuration and request-local resolution. */
+import type { LaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment'
 import type { Volatile } from '@deepseek-ai/cordis'
 import { isVolatile } from '@deepseek-ai/cosmokit'
 import z from '@deepseek-ai/schemastery'
@@ -108,9 +109,10 @@ function resolveOverride(id: string, override: Readonly<Record<string, unknown>>
 /**
  * Resolve raw QingClaw settings into validated protocol, listing, and token-exchange facts.
  * @param options - plain QingClaw account options.
+ * @param environment - snapshot supplying the deployment gateway when no endpoint is configured.
  * @returns validated settings with the QingClaw endpoint applied when `baseURL` is absent.
  */
-export function resolveOptions(options: Options): ResolvedOptions {
+export function resolveOptions(options: Options, environment?: LaunchEnvironmentSnapshot): ResolvedOptions {
   if (Object.hasOwn(options, 'models')) {
     throw new Error('llm-qingclaw-account: models is not configurable; the website catalog supplies it. '
       + 'Adjust single models with modelOverrides.<model id>')
@@ -124,7 +126,9 @@ export function resolveOptions(options: Options): ResolvedOptions {
     throw new Error(`llm-qingclaw-account: modelTokenTimeoutMs must be a positive finite number no greater than ${MAX_TIMER_DELAY_MS}`)
   }
   const timing = resolveListingTiming(options, 'llm-qingclaw-account')
-  const protocol = resolveAdapterOptions({ ...protocolOptions, baseURL: protocolOptions.baseURL ?? DEFAULT_BASE_URL })
+  const origin = environment?.get('QINGCLAW_INFERENCE_ORIGIN')?.value
+  const defaultURL = origin ? origin.replace(/\/+$/u, '') + '/v1' : DEFAULT_BASE_URL
+  const protocol = resolveAdapterOptions({ ...protocolOptions, baseURL: protocolOptions.baseURL ?? defaultURL })
   // Older desktop profiles can persist one of the original QingClaw gateway URLs.
   const root = new URL(protocol.baseURL)
   if (root.origin === new URL(DEFAULT_BASE_URL).origin && /^\/anthropic(?:-key)?(?:\/v1)?\/*$/u.test(root.pathname)) {

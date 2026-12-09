@@ -22,7 +22,7 @@ export const en: typeof zh = {
 /** Every locale key this plugin registers. */
 export type EntitlementKey = keyof typeof zh
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** QingClaw workbench upgrade prompt. */
     'qingclaw.entitlement': EntitlementKey

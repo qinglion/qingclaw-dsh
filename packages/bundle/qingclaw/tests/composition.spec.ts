@@ -114,10 +114,8 @@ describe('QingClaw distribution bundle', () => {
     const model = composed.find(row => row.id === 'llm-qingclaw-account')
     expect(model?.name).toBe('@qinglion/dsh-llm-qingclaw-account')
     const modelConfig = model?.config as Record<string, unknown> | undefined
-    expect(Object.keys(modelConfig ?? {}).sort()).toEqual(['baseURL', 'catalogURL'])
-    expect(modelConfig?.baseURL).toEqual({
-      __jsExpr: "(process.env.QINGCLAW_INFERENCE_ORIGIN || 'https://api.qingclaw.com').replace(/\\/+$/, '') + '/v1'",
-    })
+    expect(Object.keys(modelConfig ?? {})).toEqual(['catalogURL'])
+    expect(JSON.stringify(modelConfig?.catalogURL)).toContain('QINGCLAW_PLATFORM_ORIGIN')
 
     const workbench = composed.find(row => row.id === 'qingclaw-workbench')
     expect(workbench?.name).toBe('@qinglion/dsh-qingclaw-workbench')
@@ -142,7 +140,7 @@ describe('QingClaw distribution bundle', () => {
   it('keeps device sessions away from web backends while preserving anonymous fetch', () => {
     const composed = composeEntries([bundle('base'), bundle('web-app'), bundle('qingclaw')])
 
-    expect(composed.find(row => row.id === 'web')?.config).toEqual({ fetchProvider: 'http' })
+    expect(composed.find(row => row.id === 'web')?.config).toEqual({ searchProvider: 'qingclaw-tools', fetchProvider: 'http' })
     expect(composed.find(row => row.id === 'web-search-deepseek')).toMatchObject({
       name: '@deepseek-ai/dsh-web-search-deepseek',
       disabled: true,
@@ -205,6 +203,16 @@ describe('QingClaw distribution bundle', () => {
     const sidebar = qingclaw.find(entry => entry.id === 'ui-qingclaw-feedback')
     expect(sidebar).toMatchObject({ name: '@qinglion/dsh-client-ui-qingclaw-feedback' })
     expect(sidebar?.disabled).not.toBe(true)
+  })
+
+  it('disables remote configuration only in the QingClaw Desktop launch overlay', () => {
+    const desktop = loadOverlayPatches('desktop', join(REPOSITORY_ROOT, 'apps/desktop-host/cordis.patch.yml'))
+    const policy = loadOverlayPatches('qingclaw', join(REPOSITORY_ROOT, 'packages/bundle/qingclaw/desktop.patch.yml'))
+    const shared = [bundle('base'), bundle('web-app')]
+    const remote = (layers: typeof shared) => composeEntries(layers).find(row => row.id === 'remote-config')
+    expect(remote([...shared, desktop])).toMatchObject({ disabled: false })
+    expect(remote([...shared, bundle('qingclaw')])).toBeUndefined()
+    expect(remote([...shared, bundle('qingclaw'), desktop, policy])).toMatchObject({ disabled: true })
   })
 
   it('disables upstream DeepSeek telemetry and request metadata only in QingClaw', () => {

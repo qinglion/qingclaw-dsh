@@ -1,6 +1,6 @@
 /** Full-frame prompt shown when a lapsed user tries to enable a workbench. */
 import type { ReactNode } from 'react'
-import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { UpgradeRequired } from '../events.ts'
 import { NS } from './locales.ts'
 import css from './UpgradeDialog.module.css'

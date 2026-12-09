@@ -1,7 +1,7 @@
 /** QingClaw account settings page: identity, plan and credits for the signed-in website account. */
-import { useState } from 'react'
-import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useCallback, useState } from 'react'
+import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { formatCredits } from './formatCredits.ts'
 import type { QuotaState } from './quota-store.ts'
 import css from './AccountSettingsSection.module.css'
@@ -53,12 +53,25 @@ export function AccountSettingsSection({
   const [confirming, setConfirming] = useState(false)
   const state = useAccount(value => value)
   const profile = state.profile
+  const startSignIn = useCallback(() => { void signIn().catch(() => undefined) }, [signIn])
+  const refreshAccount = useCallback(() => { void refresh().catch(() => undefined) }, [refresh])
+  const cancelSignOut = useCallback(() => { setConfirming(false) }, [])
+  const confirmSignOut = useCallback(() => {
+    setConfirming(false)
+    void signOut().catch(() => undefined)
+  }, [signOut])
+  const requestSignOut = useCallback((): void => {
+    void hasRunningTasks().then((running) => {
+      if (!running) return signOut()
+      setConfirming(true)
+    }).catch(() => { setConfirming(true) })
+  }, [hasRunningTasks, signOut])
   if (!state.signedIn || profile === undefined) {
     return <section className={css.page}>
       <h2 className={css.heading}>{t('signedOutTitle')}</h2>
       <p className={css.hint}>{t('signedOutHint')}</p>
       <div className={css.actions}>
-        <Button variant="primary" onClick={() => { void signIn().catch(() => undefined) }}>{t('signIn')}</Button>
+        <Button variant="primary" onClick={startSignIn}>{t('signIn')}</Button>
       </div>
     </section>
   }
@@ -68,12 +81,6 @@ export function AccountSettingsSection({
     ? profile.subscriptionEndsAt.slice(0, 10)
     : undefined
   const unknown = t('quotaUnknown')
-  const requestSignOut = (): void => {
-    void hasRunningTasks().then((running) => {
-      if (!running) return signOut()
-      setConfirming(true)
-    }).catch(() => { setConfirming(true) })
-  }
   return <section className={css.page}>
     <header className={css.identity}>
       {profile.avatarUrl ? <img className={css.avatar} src={profile.avatarUrl} alt="" /> : null}
@@ -95,14 +102,14 @@ export function AccountSettingsSection({
       </dl>
       : null}
     <div className={css.actions}>
-      <Button variant="primary" onClick={() => { openTopUp() }}>{t('topUp')}</Button>
-      <Button variant="outline" onClick={() => { openUsage() }}>{t('quotaManage')}</Button>
-      <Button variant="outline" onClick={() => { void refresh().catch(() => undefined) }}>{t('refresh')}</Button>
+      <Button variant="primary" onClick={openTopUp}>{t('topUp')}</Button>
+      <Button variant="outline" onClick={openUsage}>{t('quotaManage')}</Button>
+      <Button variant="outline" onClick={refreshAccount}>{t('refresh')}</Button>
       {confirming
         ? <>
           <span className={css.confirm}>{t('signOutConfirm')}</span>
-          <Button variant="outline" onClick={() => { setConfirming(false); void signOut().catch(() => undefined) }}>{t('signOutConfirmAction')}</Button>
-          <Button variant="outline" onClick={() => { setConfirming(false) }}>{t('cancel')}</Button>
+          <Button variant="outline" onClick={confirmSignOut}>{t('signOutConfirmAction')}</Button>
+          <Button variant="outline" onClick={cancelSignOut}>{t('cancel')}</Button>
         </>
         : <Button variant="outline" onClick={requestSignOut}>{t('signOut')}</Button>}
     </div>

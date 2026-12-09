@@ -22,11 +22,9 @@ function record(value: unknown): value is Record<string, unknown> {
 
 function url(value: unknown, source: URL, sameOrigin: boolean): string | undefined {
   if (typeof value !== 'string' || !value.trim()) return
-  try {
-    const address = new URL(value, source)
-    if (address.protocol === 'https:' && !address.username && !address.password
-      && (!sameOrigin || address.origin === source.origin)) return address.href
-  } catch { /* Invalid optional links are omitted. */ }
+  const address = URL.parse(value, source)
+  if (address?.protocol === 'https:' && !address.username && !address.password
+    && (!sameOrigin || address.origin === source.origin)) return address.href
 }
 
 /**
@@ -82,6 +80,15 @@ export function parseWorkbenchCatalog(value: unknown, source: URL, registry = OF
   })
 }
 
+/**
+ * Read and validate the public catalog without sending credentials.
+ * @param source - catalog URL.
+ * @param timeout - request timeout in milliseconds.
+ * @param limit - maximum response size in bytes.
+ * @param lifetime - cancels outstanding reads on disposal.
+ * @param registry - registry origin accepted for listed packages.
+ * @returns validated entries in catalog order.
+ */
 export async function fetchWorkbenchCatalog(
   source: URL, timeout: number, limit: number, lifetime: AbortSignal, registry = OFFICIAL_REGISTRY,
 ): Promise<WorkbenchCatalogEntry[]> {
@@ -114,6 +121,11 @@ export class WorkbenchDirectory {
     this.registry = options.registry ?? OFFICIAL_REGISTRY
   }
 
+  /**
+   * Read the last-good catalog and refresh it when required.
+   * @param refresh - request an update even if the cache is fresh.
+   * @returns catalog entries and whether they are stale.
+   */
   async get(refresh: boolean): Promise<WorkbenchCatalogResult> {
     await (this.restoration ??= this.restore())
     this.lifetime.throwIfAborted()
@@ -126,13 +138,18 @@ export class WorkbenchDirectory {
 
   private async restore(): Promise<void> {
     if (!this.filename) return
+    let value: unknown
     try {
       if ((await stat(this.filename)).size > this.options.maxResponseBytes * 3 + 4096) return
-      const value: unknown = JSON.parse(await readFile(this.filename, 'utf8'))
-      if (!record(value) || value.source !== this.source.href) return
-      if (typeof value.fetchedAt !== 'number' || !Number.isFinite(value.fetchedAt) || value.fetchedAt > Date.now()) return
+      value = JSON.parse(await readFile(this.filename, 'utf8'))
+    } catch (_unreadableCache) {
+      return
+    }
+    if (!record(value) || value.source !== this.source.href) return
+    if (typeof value.fetchedAt !== 'number' || !Number.isFinite(value.fetchedAt) || value.fetchedAt > Date.now()) return
+    try {
       this.lastGood = { entries: parseWorkbenchCatalog(value, this.source, this.registry), fetchedAt: value.fetchedAt }
-    } catch { /* A corrupt cache is never authoritative. */ }
+    } catch (_invalidCachedCatalog) { /* A malformed cached directory must be fetched again. */ }
   }
 
   private async refresh(): Promise<WorkbenchCatalogResult> {
@@ -151,7 +168,7 @@ export class WorkbenchDirectory {
     if (this.filename) {
       const data = JSON.stringify({ source: this.source.href, fetchedAt, schemaVersion: 1, workbenches: entries })
       try { await writeFileAtomic(this.filename, data, { mode: 0o600, dirMode: 0o700 }) }
-      catch { /* Keep fresh online entries when the optional disk cache is unwritable. */ }
+      catch (_cacheWriteFailed) { /* Keep fresh online entries when the optional disk cache is unwritable. */ }
     }
     return { entries, stale: false }
   }

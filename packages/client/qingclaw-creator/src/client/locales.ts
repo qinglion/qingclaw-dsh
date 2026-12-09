@@ -1,4 +1,6 @@
+/** Namespace for Creator center messages. */
 export const NS = 'qingclaw.creator'
+/** Simplified Chinese Creator center messages. */
 export const zh = {
   local: '本机项目', noWorkspaces: '还没有工作区，请先打开一个目录。',
   unrecognizedRoot: '会话目录的根目录未识别到插件。',
@@ -9,6 +11,9 @@ export const zh = {
   publishDirectory: '子目录，如 dsh-codex', publishUse: '使用该目录', publishChange: '更换目录',
   publishSource: '解析目录', publishReadFailed: '无法读取这个会话的目录，可刷新重试。',
   publishNext: '发布将递增到',
+  publishPrompt: '请使用 qingclaw-plugin-publish 技能发布这个包：{bump}，构建并测试，打包后用 qingclaw_publish_package 发布新版本，发布成功后提交并推送版本改动。目标包信息：{target}',
+  publishBump: '先把版本号递增（用户指定了版本号时按用户说的）',
+  publishBumpPatch: '先把版本号按 patch 递增到 {next}（用户指定了版本号或要求 minor / major 时按用户说的）',
   publishDirectoryHint: '填写包所在的子目录（相对会话目录），可写成 dsh-codex、./dsh-codex 或 .。',
   publishRootWarning: '读取根目录清单失败，仍可直接指定包目录：',
   publishList: '申请上架',
@@ -22,7 +27,9 @@ export const zh = {
   versionBlocked: '已有同级或更高版本上架，无法上架此版本', highestListed: '历史最高上架版本',
   loadFailure: '暂时无法读取创作者数据，请稍后刷新。',
 }
+/** Message keys used by the Creator center views. */
 export type CreatorKey = keyof typeof zh
+/** English Creator center messages. */
 export const en: Record<CreatorKey, string> = {
   local: 'Local projects', noWorkspaces: 'No workspaces yet. Open a directory first.',
   unrecognizedRoot: 'No plugin was found at the root of the session directory.',
@@ -33,6 +40,9 @@ export const en: Record<CreatorKey, string> = {
   publishDirectory: 'Subdirectory, for example dsh-codex', publishUse: 'Use this directory', publishChange: 'Change directory',
   publishSource: 'Directory', publishReadFailed: 'This session directory could not be read. Refresh to retry.',
   publishNext: 'Publishes as',
+  publishPrompt: 'Use the qingclaw-plugin-publish skill to publish this package. {bump} Build and test the package, then pack it and use qingclaw_publish_package to publish the new version. After publishing succeeds, commit and push the version changes. Target package: {target}',
+  publishBump: 'First bump the version, using the version the user specified if provided.',
+  publishBumpPatch: 'First bump the patch version to {next}, unless the user specified a version or requested a minor or major bump.',
   publishDirectoryHint: 'Name the subdirectory that holds the package relative to the session directory: dsh-codex, ./dsh-codex, or .',
   publishRootWarning: 'The root manifest could not be read; name the package directory instead:',
   publishList: 'Request listing',
@@ -46,6 +56,6 @@ export const en: Record<CreatorKey, string> = {
   versionBlocked: 'A release with the same or higher version precedence has already been listed.', highestListed: 'Highest listed version',
   loadFailure: 'Creator data is unavailable. Refresh to try again.',
 }
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { 'qingclaw.creator': CreatorKey }
 }

@@ -1,7 +1,7 @@
 /** Sidebar footer control showing the credits left as a share of the total granted. */
-import { useState } from 'react'
-import { Menu, MenuItemButton, QINGCLAW_MARK_INK, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { useCallback, useState } from 'react'
+import { Menu, MenuItemButton, QINGCLAW_MARK_INK, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { formatCredits } from './formatCredits.ts'
 import type { QuotaState } from './quota-store.ts'
 import css from './AccountQuotaAction.module.css'
@@ -46,8 +46,13 @@ function QuotaMenu({ profile, wide, t, refresh, openUsage }:
   const percent = quotaPercent(profile?.quotaRemaining, profile?.quotaTotal)
   const unknown = t('quotaUnknown')
   const label = `${t('quotaRemaining')} · ${percent === undefined ? unknown : `${percent}%`}`
+  const close = useCallback(() => { setOpen(false) }, [])
+  const showUsage = useCallback(() => {
+    setOpen(false)
+    openUsage()
+  }, [openUsage])
   return <Menu open={open} side="top" align="end" portal autoFocus listClassName={css.popover}
-    onClose={() => { setOpen(false) }}
+    onClose={close}
     anchor={<Tooltip label={label} side={wide ? 'top' : 'right'} portal disabled={open}>
       <button type="button" className={css.trigger} aria-label={label}
         aria-haspopup="menu" aria-expanded={open} onClick={() => {
@@ -71,9 +76,6 @@ function QuotaMenu({ profile, wide, t, refresh, openUsage }:
         <div><dt>{t('quotaRemaining')}</dt><dd>{profile?.quotaRemaining == null ? unknown : formatCredits(profile.quotaRemaining)}</dd></div>
       </dl>
     </div>
-    <MenuItemButton separatorBefore onSelect={() => {
-      setOpen(false)
-      openUsage()
-    }}>{t('quotaManage')}</MenuItemButton>
+    <MenuItemButton separatorBefore onSelect={showUsage}>{t('quotaManage')}</MenuItemButton>
   </Menu>
 }

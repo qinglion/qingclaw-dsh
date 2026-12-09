@@ -47,7 +47,13 @@ export async function publishPackage(
   target: PublishTarget & { account: string },
   signal: AbortSignal,
   registryUrl = registry,
-) {
+): Promise<{
+  packageName: string
+  version: string
+  integrity: string
+  directory: string
+  status: 'published' | 'already_published'
+}> {
   const directory = root()
   const session = await ctx.deepseekAccount.getPlatformSession()
   if (!session) throw new Error('请先登录青狮后再发布。')
@@ -144,7 +150,7 @@ export function registerPublishTool(ctx: Context, canReadProjects: () => Promise
   // Session's directory. Asking once is enough: a later request reuses it, and a
   // stale entry is dropped when it no longer holds the requested package.
   const bound = new Map<SessionId, string>()
-  ctx.tools.register(defineTool({
+  const tool = defineTool({
     name: 'qingclaw_publish_package',
     description: 'Publish a reviewed npm pack archive from a package directory inside the session directory, which is the branch worktree for a session created on a branch, to QingClaw with the signed-in creator account. Use after an explicit publish request and the qingclaw-plugin-publish skill.',
     deferLoading: true, timeoutMs: 120000,
@@ -165,6 +171,7 @@ export function registerPublishTool(ctx: Context, canReadProjects: () => Promise
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
     async execute(args, exec) {
+      if (!await canReadProjects()) throw new Error('当前青狮账号没有发布权限。')
       if (!exec.agent) throw new Error('当前工具仅支持工作区会话。')
       const session = exec.agent.session
       const chosen = args.directory ?? bound.get(session.id)
@@ -182,8 +189,33 @@ export function registerPublishTool(ctx: Context, canReadProjects: () => Promise
         throw error
       }
     },
-  }), { when: async ({ signal }) => {
-    if (signal.aborted) return false
-    return await canReadProjects()
-  } })
+  })
+
+  ctx.effect(() => {
+    const lifetime = new AbortController()
+    let remove: (() => void) | undefined
+    let timer: NodeJS.Timeout | undefined
+    let revision = 0
+    const hide = () => { remove?.(); remove = undefined }
+    const invalidate = () => { ++revision; clearTimeout(timer); hide() }
+    const refresh = async (current: number): Promise<void> => {
+      const allowed = await canReadProjects().catch(() => false)
+      if (current !== revision || lifetime.signal.aborted) return
+      if (allowed) remove ??= ctx.tools.register(tool)
+      else hide()
+      // Roles can change on the website without a new desktop grant.
+      timer = setTimeout(() => { void refresh(current) }, 120_000)
+      timer.unref()
+    }
+    void (async () => {
+      for await (const { type, state } of ctx.deepseekAccount.watch(lifetime.signal)) {
+        if (type === 'credentials-changed' || state.status === 'signed-out') invalidate()
+        if (state.status === 'credential-stored') {
+          clearTimeout(timer)
+          void refresh(++revision)
+        }
+      }
+    })().catch(invalidate)
+    return () => { lifetime.abort(); invalidate() }
+  }, 'qingclaw-creator: signed-in creator tool')
 }

@@ -51,6 +51,12 @@ Account login, credentials, and client-safe Remote operations.
 @Remote async getProfile(client: AccountClientMetadata): Promise<AccountDetails['profile'] | null>
 
 /**
+ * Refresh account observers after a backend usage reconciliation for this grant.
+ * @param expectedToken - device grant whose usage was reconciled.
+ */
+async refreshUsage(expectedToken: string): Promise<void>
+
+/**
  * Query Platform recharge and bonus wallet balances independently of profile data.
  * @param client - identity of the requesting UI for this call.
  * @returns balance outcome, or null if signed out or the grant changed during the query.
@@ -262,6 +268,44 @@ Local grant removal has completed. After the listeners return, the `revoked` sig
 ```
 
 Source: [`packages/account/deepseek-account/src/index.ts`](../../packages/account/deepseek-account/src/index.ts)
+
+<a id="qingclaw-entitlement-events"></a>
+
+### `qingclaw-entitlement/*` events
+
+<a id="qingclaw-entitlementupgrade-required--emit"></a>
+
+#### `qingclaw-entitlement/upgrade-required` — emit
+
+A lapsed user tried to enable a QingClaw workbench; the browser offers the upgrade prompt.
+
+```ts cordis-catalog
+/**
+ * A lapsed user tried to enable a QingClaw workbench; the browser offers the upgrade prompt.
+ * @mode emit
+ * @param request - the workbench package and its display title.
+ */
+'qingclaw-entitlement/upgrade-required'(request: { readonly packageName: string; readonly title: string }): void
+```
+
+Source: [`packages/api/remotes/src/remote-events.ts`](../../packages/api/remotes/src/remote-events.ts)
+
+<a id="qingclaw-entitlementupgrade-required--emit"></a>
+
+#### `qingclaw-entitlement/upgrade-required` — emit
+
+A lapsed user tried to enable a workbench; the browser shows the upgrade prompt.
+
+```ts cordis-catalog
+/**
+ * A lapsed user tried to enable a workbench; the browser shows the upgrade prompt.
+ * @mode emit
+ * @param request - the workbench and its display title.
+ */
+'qingclaw-entitlement/upgrade-required'(request: { readonly packageName: string; readonly title: string }): void
+```
+
+Source: [`packages/account/qingclaw-entitlement/src/events.ts`](../../packages/account/qingclaw-entitlement/src/events.ts)
 <!-- END GENERATED cordis-surface -->
 
 The account Service Definition exposes getState, getProfile, getBalance, getNotifications, getNotificationContent, reportNotificationEvent, startSignIn, cancelSignIn, signOut, watch, and Host-only resolveRequestCredential, registerRunningTaskReport, and getPlatformSession. The platform provider implements it with an AuthorizationFlow and a private GrantRecord. AccountView distinguishes stored presence from server validation; attempt IDs bind cancellation to one local flow. AccountUpdate carries a complete AccountView in state and a type of snapshot for initial or progress updates, or credentials-changed for credential writes and removal. Pending credential changes take priority over progress updates. See [the account package](../../packages/account/deepseek-account/README.md).

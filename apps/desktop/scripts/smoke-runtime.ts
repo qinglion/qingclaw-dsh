@@ -245,15 +245,21 @@ export function isStalledOfficeRuntime(error: unknown): boolean {
 async function startSmokeHost(
   node: string, root: string, profile: string, hostEnvironment: NodeJS.ProcessEnv, resourcesRuntime: string,
 ): Promise<SmokeHost> {
-  const host = new DesktopHostProcess(node, root, profile, undefined, hostEnvironment,
-    undefined, join(resourcesRuntime, 'primary-runtime'),
-    { pnpm: join(resourcesRuntime, 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs'), nodeBin: join(resourcesRuntime, 'bin') })
+  const primaryRuntime = join(resourcesRuntime, 'primary-runtime')
+  const host = new DesktopHostProcess(node, root, profile, {
+    environment: hostEnvironment,
+    primaryRuntime,
+    packageManager: { pnpm: join(primaryRuntime, 'dependencies', 'pnpm', 'bin', 'pnpm.mjs'), nodeBin: join(resourcesRuntime, 'bin') },
+  })
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     const ready = await Promise.race([host.start(), new Promise<never>((_, reject) => {
       timer = setTimeout(() => { reject(new Error('desktop runtime: Host readiness exceeded 120 seconds')) }, 120_000)
     })])
     return { host, url: new URL(ready.url), cookie: ready.authenticationCookie }
+  } catch (error) {
+    await host.stop()
+    throw error
   } finally {
     clearTimeout(timer)
   }

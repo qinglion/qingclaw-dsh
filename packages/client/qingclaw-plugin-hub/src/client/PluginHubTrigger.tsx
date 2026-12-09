@@ -17,7 +17,7 @@
  */
 import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
-import type { ComposedProps } from '@deepseek-ai/dsh-client-ui-slots'
+import type { ComposedProps } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { PluginHubInjected } from './contract.ts'
 import { PluginHubIcon } from './icons.tsx'
 import { NS } from './locales.ts'

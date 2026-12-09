@@ -137,7 +137,7 @@ async function * accountStream(
       if (!response.ok) {
         const text = await response.clone().text()
         let body: unknown
-        try { body = JSON.parse(text) } catch { /* A gateway may return an unstructured HTTP error. */ }
+        try { body = JSON.parse(text) } catch (_invalidErrorBody) { /* A gateway may return an unstructured HTTP error. */ }
         const error = providerError(body ?? { error: { message: `QingClaw model request failed (${response.status})` } },
           response.status, response.headers)
         const plainQuota = error.code === 'RATE_LIMIT' && error.failure.providerRetryAfterMs === undefined && text.trim() === 'quota exceeded'

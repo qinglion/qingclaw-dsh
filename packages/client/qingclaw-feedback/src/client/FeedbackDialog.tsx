@@ -1,5 +1,5 @@
 /** Feedback dialog showing the founder's WeChat QR code. */
-import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { FeedbackKey } from './locales.ts'
 import qrCode from './assets/feedback-qrcode.webp'
 import css from './FeedbackDialog.module.css'

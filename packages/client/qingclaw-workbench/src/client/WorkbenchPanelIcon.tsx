@@ -1,8 +1,8 @@
 /** Sidebar glyph for the QingClaw Workbench global page. */
 
 import { useState, type ReactNode } from 'react'
-import { IconSparkleRegular } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { IconSparkleRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import css from './WorkbenchPanelIcon.module.css'
 

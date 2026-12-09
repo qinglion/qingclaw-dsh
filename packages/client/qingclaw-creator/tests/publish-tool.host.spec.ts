@@ -1,12 +1,17 @@
 import { createHash } from 'node:crypto'
 import { copyFile, mkdir, mkdtemp, realpath, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { PassThrough } from 'node:stream'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Context } from '@deepseek-ai/cordis'
-import type { ToolActivationContext, ToolDefinition, ToolRegistrationOptions, ToolRunContext } from '@deepseek-ai/dsh-tools'
-import type { Session } from '@deepseek-ai/dsh-session'
+import { Context } from '@deepseek-ai/cordis'
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { SessionId } from '@deepseek-ai/dsh-session/types'
+import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { executeDefinitionFixture } from '@deepseek-ai/dsh-tool-testkit'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { create } from 'tar'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { publishPackage, registerPublishTool } from '../src/publish-tool.ts'
 import { inspectArchive, registry } from '../src/publish-archive.ts'
 
@@ -29,11 +34,9 @@ async function fixture() {
   let token = 'desktop-grant'
   let known: string | undefined
   const account = { getPlatformSession: async () => ({ token, origin: 'https://account.test', requestHeaders: {} }) }
-  const ctx = {
-    // The composition mounts the working-directory service; this fixture exercises the header fallback.
-    get: () => undefined,
-    deepseekAccount: account,
-  } as unknown as Context
+  const ctx = new Context()
+  ctx.provide('deepseekAccount', account)
+  onTestFinished(() => ctx.fiber.dispose())
   const password = 'qcn_' + 'x'.repeat(43)
   const grant = { username: 'qc-11', registry, password, expires_at: new Date(Date.now() + 120000).toISOString() }
   const fetch = vi.fn(async (input: URL | string, init: RequestInit) => {
@@ -60,8 +63,16 @@ async function fixture() {
     setVersion: (integrity: string) => { known = integrity }, remove: () => rm(directory, { recursive: true, force: true }) }
 }
 const signal = () => new AbortController().signal
-const session = (cwd: string) => ({ id: 'session', header: { cwd } }) as unknown as Session
-const run = (cwd: string) => ({ agent: { session: session(cwd) }, signal: signal() }) as ToolRunContext
+async function toolSession(tool: ToolDefinition, cwd: string) {
+  const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  await mountAgentLoopTestDependencies(ctx)
+  const harness = await mountAgentLoopTestHarness(ctx)
+  const agent = await harness.create(SessionId('publish-session'), {}, { cwd })
+  return (args: Record<string, string>) => executeDefinitionFixture(ctx, tool, {
+    callId: brandString<ToolCallId>('publish'), name: tool.name, arguments: args, agent, signal: signal(),
+  })
+}
 
 it('publishes the captured archive with a scoped bearer, verifies it and leaves the old version untouched on retry', async () => {
   const f = await fixture()
@@ -192,21 +203,52 @@ it('asks for the directory when two workspace directories declare the same packa
   } finally { await f.remove() }
 })
 
-it('registerBindsTheChosenPackageToTheSession', async () => {})
+function creatorHost(allowed: () => Promise<boolean>, ctx?: Context) {
+  const updates = new PassThrough({ objectMode: true })
+  const remove = vi.fn()
+  const register = vi.fn((_tool: ToolDefinition) => remove)
+  const setAccount = (signedIn: boolean) => updates.write({
+    type: 'credentials-changed', state: { status: signedIn ? 'credential-stored' : 'signed-out' },
+  })
+  const host = new Context()
+  host.provide('tools', { register })
+  host.provide('deepseekAccount', { ...ctx?.deepseekAccount, watch: () => updates })
+  registerPublishTool(host, allowed)
+  onTestFinished(async () => { updates.end(); await host.fiber.dispose() })
+  return { register, remove, setAccount }
+}
 
-it('offers the tool to a signed-in creator in every session, whatever the workspace holds', async () => {
-  const f = await fixture()
-  try {
-    const register = vi.fn<(tool: ToolDefinition, options: ToolRegistrationOptions) => () => void>(() => () => {})
-    let allowed = true
-    registerPublishTool({ tools: { register } } as unknown as Context, async () => allowed)
-    const [tool, { when }] = register.mock.calls[0]!
-    expect(tool.name).toBe('qingclaw_publish_package')
-    const activation = { signal: signal() } as ToolActivationContext
-    expect(await when!(activation)).toBe(true)
-    allowed = false
-    expect(await when!(activation)).toBe(false)
-  } finally { await f.remove() }
+it('offers publishing to signed-in creators, revoking discovery and execution after an account change', async () => {
+  let allowed = false
+  const read = vi.fn(async () => allowed)
+  const host = creatorHost(read)
+  host.setAccount(true)
+  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
+  expect(host.register).not.toHaveBeenCalled()
+  allowed = true
+  host.setAccount(true)
+  await vi.waitFor(() => expect(host.register).toHaveBeenCalledOnce())
+  const [tool] = host.register.mock.calls[0]!
+  expect(tool.name).toBe('qingclaw_publish_package')
+  allowed = false
+  host.setAccount(false)
+  await vi.waitFor(() => expect(host.remove).toHaveBeenCalledOnce())
+  const execute = await toolSession(tool, '/unused')
+  expect(await execute({ packageName: '@qinglion/editor', version: '1.0.0', archive: 'editor.tgz',
+    integrity: 'sha512-unused', account: 'qc-11' })).toMatchObject({ isError: true, error: { message: '当前青狮账号没有发布权限。' } })
+})
+
+it('ignores a creator lookup that completes after sign-out', async () => {
+  const role = Promise.withResolvers<boolean>()
+  const read = vi.fn(() => role.promise)
+  const host = creatorHost(read)
+  host.setAccount(true)
+  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
+  host.setAccount(false)
+  await new Promise<void>(resolve => setImmediate(resolve))
+  role.resolve(true)
+  await new Promise<void>(resolve => setImmediate(resolve))
+  expect(host.register).not.toHaveBeenCalled()
 })
 
 it('publishes from a branch worktree the session was created in', async () => {
@@ -236,18 +278,19 @@ it('binds the package the user chose to the session so a later request needs no 
     const bytes = await readFile(join(f.directory, 'b', 'twin-1.0.0.tgz'))
     const args = { packageName: manifest.name, version: manifest.version, archive: 'twin-1.0.0.tgz',
       integrity: 'sha512-' + createHash('sha512').update(bytes).digest('base64'), account: 'qc-11' }
-    const register = vi.fn<(tool: ToolDefinition, options: ToolRegistrationOptions) => () => void>(() => () => {})
-    registerPublishTool({ tools: { register }, get: () => undefined, deepseekAccount: f.account } as unknown as Context, async () => true)
-    const [tool] = register.mock.calls[0]!
+    const host = creatorHost(async () => true, f.ctx)
+    host.setAccount(true)
+    await vi.waitFor(() => expect(host.register).toHaveBeenCalledOnce())
+    const [tool] = host.register.mock.calls[0]!
     // The registry records whatever bytes this package publishes.
     upload.mockImplementation(async (_manifest: unknown, bytes: Buffer) => {
       f.setVersion('sha512-' + createHash('sha512').update(bytes).digest('base64'))
     })
-    const exec = run(f.directory)
+    const execute = await toolSession(tool, f.directory)
     // Naming the directory is the user's choice among equal candidates.
-    expect(await tool.execute({ ...args, directory: 'b' }, exec)).toMatchObject({ directory: 'b' })
+    expect(await execute({ ...args, directory: 'b' })).toMatchObject({ isError: false, value: { directory: 'b' } })
     // The session keeps that choice: resolving again would report two candidates.
-    expect(await tool.execute(args, exec)).toMatchObject({ directory: 'b' })
+    expect(await execute(args)).toMatchObject({ isError: false, value: { directory: 'b' } })
     await expect(inspectArchive(f.directory, args)).rejects.toThrow('多个目录')
   } finally { await f.remove() }
 })

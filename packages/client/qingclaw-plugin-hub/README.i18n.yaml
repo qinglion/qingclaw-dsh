@@ -12,8 +12,8 @@
   en: b3fc45a3a474399e
   zh: e1ab0bf6b7051353
 /qingclaw-plugin-hub/table-of-contents:
-  en: 2417958cece9b49b
-  zh: 00d0ab80f1960eb9
+  en: e5987413c50aaeb6
+  zh: f2a716a4a0d0b906
 /qingclaw-plugin-hub/use-this-package:
   en: eca58de7e0bf0a2f
   zh: 9c363e5bd737f15d
@@ -30,5 +30,8 @@
   en: ca3015e252db0114
   zh: ebca9253cf15e8e9
 /qingclaw-plugin-hub/known-limitations-and-deferred-work:
-  en: 6c378baf9ee18f9a
-  zh: b08da73e4cdf1539
+  en: 405c224604158b39
+  zh: 3c1c0439b996bdf9
+/qingclaw-plugin-hub/known-limitations-and-deferred-work/dev-note:
+  en: ee7525b0370b09ec
+  zh: 0b61d3e0b29cf882

@@ -86,7 +86,10 @@ export class ModelKeyCache {
     return (await this.resolveBound())?.key
   }
 
-  /** Capture one credential generation so late errors cannot invalidate a new session or exchange. */
+  /**
+   * Capture one credential generation so late errors cannot invalidate a new session or exchange.
+   * @returns the session-bound gateway key, or undefined while signed out.
+   */
   async resolveBound(): Promise<CachedKey | undefined> {
     if (this.closed) throw new LlmError('QingClaw model-key cache is disposed.', 'ABORTED')
     const session = await this.account.getPlatformSession()
@@ -113,13 +116,19 @@ export class ModelKeyCache {
     return await operation
   }
 
-  /** Drop the exact key rejected by the gateway. */
+  /**
+   * Drop the exact key rejected by the gateway.
+   * @param key - the rejected credential generation.
+   */
   reject(key: CachedKey): void {
     if (this.cached !== key) return
     this.cached = undefined
   }
 
-  /** Retire a depleted gateway key and notify the signed-in account once per key generation. */
+  /**
+   * Retire a depleted gateway key and notify the signed-in account once per key generation.
+   * @param rejected - the key used by the request that exhausted its quota.
+   */
   reconcileQuota(rejected: CachedKey): Promise<void> {
     const existing = this.reconciliations.get(rejected)
     if (existing) return existing

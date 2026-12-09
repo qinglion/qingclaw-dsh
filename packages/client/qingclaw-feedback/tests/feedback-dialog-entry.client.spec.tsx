@@ -2,7 +2,7 @@
 /** The overlay projects the shared dialog and closes it through the store command. */
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots'
+import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { FeedbackDialogEntry, type FeedbackDialogEntryProps } from '../src/client/FeedbackDialogEntry.tsx'
 import { en, zh, type FeedbackKey } from '../src/client/locales.ts'
 

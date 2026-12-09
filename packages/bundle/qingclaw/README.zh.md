@@ -27,16 +27,16 @@ kind: "package-bundle"
 
 在青狮龙虾 profile 中，把本 bundle 放在 DSH Web 应用 bundle 之后。青狮龙虾 Desktop 会把它内置进自己的 profile bundle 列表，用户无需单独安装或启用。Web 部署也可以叠加同一末层，获得完全一致的运行时品牌与青狮账号路由。
 
-生产环境默认用 `https://qingclaw.com` 完成账号授权，用 `https://api.qingclaw.com` 完成模型推理。未打包的开发启动可以设置 `QINGCLAW_PLATFORM_ORIGIN` 和 `QINGCLAW_INFERENCE_ORIGIN`。打包后的 Desktop 不信任用户登录 shell 中的这些值：test 打包 preset 将 `https://beta.qingclaw.com` 与 `https://api.qingclaw.com` 固化在已签名的应用清单中，production preset 则固化 `https://qingclaw.com` 与同一推理来源。Desktop 在 Host 启动前校验精确的部署环境与来源组合，并在读取登录 shell 后应用它，因此环境变量不能把已打包应用的账号或模型请求重定向到其他地址。
+本地开发与发布验收统一使用 `https://qingclaw.com` 授权账号，通过 `https://api.qingclaw.com` 进行推理。未打包的客户端可以设置 `QINGCLAW_PLATFORM_ORIGIN` 与 `QINGCLAW_INFERENCE_ORIGIN`。打包后的 Desktop 校验清单中的部署环境与来源，在读取登录 shell 后应用清单值。账号模型提供方从本次启动的环境快照读取推理来源。
 
 -----
 
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
-patch 定位已有的账号、模型、网页、通知、官方品牌与 Agent preset 行 id，只替换这些行的完整配置或启用状态，再插入青狮自有插件行。默认 preset 是 `standard`，青狮不再声明自己的 preset：它的 `preset-standard` 覆盖会去掉该声明中的 persona 行，其余插件行与上游保持一致，因此部署人设继续生效，而不会被上游的 coding-agent 人设替换。账号服务继续复用 DSH 的浏览器授权、本机 PKCE 回调、凭据存储和账号模型选择，青狮 Rails 平台负责实现兼容的服务端协议。账号服务的 `inferenceOrigin` 令牌释放边界会刻意留在官网来源，因此通用账号令牌消费者无法把 30 天设备会话释放给 `api.qingclaw.com`。模型提供方在登录的官网换取当前用户的网关密钥，通过 Authorization 请求头向 `/v1/chat/completions` 发送推理请求。
+patch 定位已有的账号、模型、网页、通知、官方品牌与 Agent preset 行 id，只替换这些行的完整配置或启用状态，再插入青狮自有插件行。默认 preset 是 `standard`，青狮不再声明自己的 preset：它的 `preset-standard` 覆盖会去掉该声明中的 persona 行，其余插件行（包括标准文件系统和文档工具）与上游保持一致，因此部署人设继续生效，而不会被上游的 coding-agent 人设替换。账号服务继续复用 DSH 的浏览器授权、本机 PKCE 回调、凭据存储和账号模型选择，青狮 Rails 平台负责实现兼容的服务端协议。账号服务的 `inferenceOrigin` 令牌释放边界会刻意留在官网来源，因此通用账号令牌消费者无法把 30 天设备会话释放给 `api.qingclaw.com`。模型提供方在登录的官网换取当前用户的网关密钥，通过 Authorization 请求头向 `/v1/chat/completions` 发送推理请求。
 
-青狮账号插件会注册 `qingclaw-tools` 搜索与抓取提供方，用短期模型 JWT 调用官网的 `/auth-api/v0/dsh/tools` 路由。发行插件只在该提供方已注册时保留每个 Agent 作用域的 `web_search`，因此 preset 不会在没有后端计费的情况下暴露付费工具；匿名 `web_fetch` 仍可通过 `http` provider 作为兜底。每次成功调用由官网计费。本 bundle 还会停用 DeepSeek 会话日志与活跃插件清单贡献器，因此青狮聊天请求不会携带 `dsh_session_log` 和 `dsh_plugin_packages` 顶层字段。本 bundle 不复制 Web roster。后续青狮业务能力可以作为额外插件行加入本 bundle，无需修改 DSH agent loop。
+青狮账号插件会注册 `qingclaw-tools` 搜索与抓取提供方，用短期模型 JWT 调用官网的 `/auth-api/v0/dsh/tools` 路由。发行插件只在该提供方已注册时保留每个 Agent 作用域的 `web_search`，因此 preset 不会在没有后端计费的情况下暴露付费工具；发行配置选择 `http` 提供方进行匿名 `web_fetch`。每次成功调用由官网计费。本 bundle 还会停用 DeepSeek 会话日志与活跃插件清单贡献器，因此青狮聊天请求不会携带 `dsh_session_log` 和 `dsh_plugin_packages` 顶层字段。本 bundle 不复制 Web roster。后续青狮业务能力可以作为额外插件行加入本 bundle，无需修改 DSH agent loop。
 
 -----
 
@@ -56,9 +56,7 @@ patch 定位已有的账号、模型、网页、通知、官方品牌与 Agent p
 
 #### 模型看到什么
 
-standard、PTC 与 Cordis preset 在青狮检索提供方已注册时会公开 `web_search`，并保留 `web_fetch`；minimal preset 则不含这两个网页工具。选中的账号 provider 会通过青狮推理源发送请求，把鉴权保留在 `Authorization` 请求头中，并读取官网配置的模型目录。
-
-模型答复结束时，如果本轮任务清单仍有未完成项，且模型可以调用 `todo_write`，青狮会把当前清单发给模型复核一次。复核指令要求模型按实际完成的工作更新整张清单，保留尚未完成的事项。仅复核清单时，模型写入清单即可结束轮次，无需再次答复。
+standard、PTC 与 Cordis 预设提供匿名 `web_fetch`，青狮检索提供方注册后才加入 `web_search` 及其使用说明。PTC 通过 `run_code` 调用这些工具。minimal 预设不含这两个网页工具。青狮账号模型使用官网目录。模型答复结束时，如果本轮清单仍有未完成项且 Agent 可以调用 `todo_write`，青狮会把清单发给模型复核一次。模型可以按实际进度更新清单，保留未完成项，然后结束复核，无需再次答复。
 
 #### Token 影响
 

@@ -8,10 +8,12 @@ import { Parser } from 'tar'
 import { listingMetadataIssues } from './listing.ts'
 import { detectPluginProject, findPluginPackages, packageDirectory } from './project.ts'
 
+/** Registry origin accepted by the QingClaw publishing grant. */
 export const registry = 'https://npm.qingclaw.com/'
 const unzip = promisify(gunzip)
 const maxPackage = 100 * 1024 * 1024
 
+/** Immutable package version and tarball integrity selected for publication. */
 export interface PublishTarget {
   /** Workspace-relative package directory; omitted resolves it from the package name and version. */
   directory?: string
@@ -76,8 +78,19 @@ async function targetDirectory(root: string, target: PublishTarget): Promise<str
   return join(root, match)
 }
 
-/** Capture and validate exactly the tarball produced by npm pack before requesting a publishing grant. */
-export async function inspectArchive(workspace: string, target: PublishTarget) {
+/**
+ * Capture and validate exactly the tarball produced by npm pack before requesting a publishing grant.
+ * @param workspace - directory of the publishing Session.
+ * @param target - selected package, version, tarball and expected integrity.
+ * @returns validated bytes, manifest, registry tag, integrity and workspace-relative directory.
+ */
+export async function inspectArchive(workspace: string, target: PublishTarget): Promise<{
+  bytes: Buffer
+  manifest: Record<string, unknown>
+  integrity: string
+  tag: string
+  directory: string
+}> {
   if (!/^@qinglion\/[a-z0-9][a-z0-9._~-]*$/.test(target.packageName)
       || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(target.version)
       || !/^[a-zA-Z0-9_][a-zA-Z0-9._~+-]*\.tgz$/.test(target.archive)) throw new Error('无效的目标包或归档文件名。')

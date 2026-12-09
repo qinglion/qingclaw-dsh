@@ -1,6 +1,6 @@
 /** Sidebar footer shortcut opening the deployment's usage page without the credits menu. */
-import { QINGCLAW_MARK_INK, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { QINGCLAW_MARK_INK, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { QuotaState } from './quota-store.ts'
 import css from './AccountUsageAction.module.css'
 

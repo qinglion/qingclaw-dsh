@@ -14,6 +14,12 @@ export interface QingClawDistribution {
     readonly protocolName: '青狮龙虾'
     readonly artifactPrefix: 'qingclaw'
     readonly productionUpdateChannel: 'stable'
+    readonly supportsDevelopUpdates: false
+    readonly preserveLegacyNightly: true
+    readonly welcome: {
+      readonly description: string
+      readonly apiKeyLogin: false
+    }
     readonly services: {
       readonly platformOrigins: {
         readonly test: 'https://beta.qingclaw.com'

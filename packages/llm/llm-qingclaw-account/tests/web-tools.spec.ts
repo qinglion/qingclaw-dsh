@@ -181,13 +181,14 @@ describe('registration', () => {
     } as never)
     await ctx.plugin(LlmRuntime)
     const session: PlatformSession = { origin: 'https://platform.test', token: 'device', userId: null }
-    ctx.provide('deepseekAccount', {
+    const account: Pick<DeepSeekAccount, 'getPlatformSession' | 'refreshUsage' | 'resolveRequestCredential'> = {
       getPlatformSession: async () => session,
       refreshUsage: async () => {},
       resolveRequestCredential: async () => ({
         headers: {}, revoked: new AbortController().signal, reject: async () => {},
       }),
-    } as unknown as DeepSeekAccount)
+    }
+    ctx.provide('deepseekAccount', account as DeepSeekAccount)
     ctx.provide('tools', { register: () => () => {} } as never)
 
     await ctx.plugin(QingClawAccount, { baseURL: 'https://gateway.test/v1' })

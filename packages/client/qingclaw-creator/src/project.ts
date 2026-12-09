@@ -195,7 +195,7 @@ export function createProjectAccess(ctx: Context): () => Promise<boolean> {
     }).then(profile => profile?.status === 'ready' && (profile.value.role === 'admin' || profile.value.role === 'creator')).catch(() => false)
     role = { token: session.token, until: Date.now() + 120_000, check }
     const allowed = await check
-    if (!allowed && role.check === check) role = undefined
+    if (!allowed && role?.check === check) role = undefined
     return allowed
   }
 }

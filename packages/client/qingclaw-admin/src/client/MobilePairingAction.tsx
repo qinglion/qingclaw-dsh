@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import css from './MobilePairingAction.module.css'
 
 type Props = PropsRuntime<'sidebar.footer.action'> & PropsLocale<'qingclaw.admin'> & InjectFace<{ openPairing: () => Promise<void> }>

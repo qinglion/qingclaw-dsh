@@ -1,3 +1,4 @@
+import { createLaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment'
 import { expect, it } from 'vitest'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { Config, DEFAULT_BASE_URL, plainOptions, resolveOptions } from '../src/config.ts'
@@ -38,4 +39,12 @@ it('reads current Config values and resolves declared overrides', () => {
     modelOverrides: { 'qwen-plus': { contextWindow: 9 } },
   })
   expect(options).not.toHaveProperty('models')
+})
+
+it('uses the launch gateway after explicit settings and before the production default', () => {
+  const environment = createLaunchEnvironmentSnapshot([{ source: 'process', values: {
+    QINGCLAW_INFERENCE_ORIGIN: 'https://gateway.test/deployment/',
+  } }])
+  expect(resolveOptions({}, environment).protocol.baseURL).toBe('https://gateway.test/deployment/v1')
+  expect(resolveOptions({ baseURL: 'https://profile.test/v1' }, environment).protocol.baseURL).toBe('https://profile.test/v1')
 })

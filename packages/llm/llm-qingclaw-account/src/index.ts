@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { setTimeout as pause } from 'node:timers/promises'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
+import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import type { Context } from '@deepseek-ai/cordis'
 import { APP_IDENTITY, attributionHeaders, LlmError } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-deepseek-account'
@@ -129,7 +130,8 @@ async function requestQingclawListing(
 }
 
 export function apply(ctx: Context, config: Config): void {
-  const settings = () => resolveOptions(plainOptions(config))
+  const environment = launchEnvironmentOf(ctx)
+  const settings = () => resolveOptions(plainOptions(config), environment)
   settings()
   installTurnUsageRefresh(ctx, PROVIDER)
   installUsageReport(ctx, PROVIDER)
@@ -224,10 +226,9 @@ export function apply(ctx: Context, config: Config): void {
       child.systemPrompt.section({
         name: 'qingclaw:media-model-selection',
         order: child.systemPrompt.getSectionOrder('TOOLS_SDK'),
-        text: ({ modelSelection, toolSet, scope }) => {
-          if (modelSelection?.provider !== PROVIDER || toolSet === undefined) return ''
-          const available = toolSet.view(scope)
-          const routes = ['image_generate', 'video_generate', 'audio_generate'].filter(tool => available.has(tool))
+        text: ({ modelSelection, toolStep }) => {
+          if (modelSelection?.provider !== PROVIDER || toolStep === undefined) return ''
+          const routes = ['image_generate', 'video_generate', 'audio_generate'].filter(tool => child.tools.registered(tool, toolStep.agent) !== undefined)
           if (!routes.length) return ''
           return 'When a user asks to generate an image, video or speech with their selected/current model '
             + '(“my selected model”, “设置里选的模型”), they have chosen QingClaw Settings → Media Models. '
@@ -270,12 +271,12 @@ export function apply(ctx: Context, config: Config): void {
       const text = await response.text()
       if (!response.ok) {
         let message = `QingClaw tool request failed: ${response.status}`
-        try {
-          const parsed = JSON.parse(text) as { error?: { message?: string } }
-          if (typeof parsed.error?.message === 'string' && parsed.error.message.length > 0) message = parsed.error.message
-        } catch (_invalidToolErrorBody) {
+        let parsed: { error?: { message?: unknown } } | null | undefined
+        try { parsed = JSON.parse(text) } catch (_invalidToolErrorBody) {
           // Keep the status message when the body is not our error envelope.
         }
+        const detail = parsed?.error?.message
+        if (typeof detail === 'string' && detail.length > 0) message = detail
         throw new LlmError(message, response.status === 402 ? 'ACCOUNT_QUOTA' : 'UNKNOWN', { status: response.status })
       }
       try {

@@ -3,8 +3,9 @@ import { expect, it } from 'vitest'
 import { desktopCiVersion } from '../scripts/desktop-ci-version.mjs'
 import { desktopBuildVersionPrefix } from '../scripts/desktop-build-version.mjs'
 import { createElectronBuilderConfig } from '../scripts/electron-builder-config.mjs'
+import { resolveDesktopAutoUpdateConfig } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
 
-it.each(['nightly', 'stable'] as const)('resolves every CI version mode independently of %s', (channel) => {
+it.each(['nightly', 'stable', 'develop'] as const)('resolves every CI version mode independently of %s', (channel) => {
   const now = new Date('2026-11-03T00:00:00Z')
   for (const version of ['1.2.3', '1.2.3-alpha.1', '1.2.3-rc.1']) {
     const env = { DSH_DESKTOP_UPDATE_CHANNEL: channel, GITHUB_RUN_NUMBER: '7', GITHUB_RUN_ATTEMPT: '2' }
@@ -22,10 +23,10 @@ it.each(['nightly', 'stable'] as const)('resolves every CI version mode independ
   }
 })
 
-it.each(['arm64', 'x64'] as const)('embeds stable in a prerelease macOS %s package and provider', (arch) => {
+it.each(['arm64', 'x64'] as const)('embeds stable and the QingClaw service origins in a prerelease macOS %s package', (arch) => {
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
   const version = `${desktopBuildVersionPrefix(manifest.version)}20261103.1`
-  const config = createElectronBuilderConfig({
+  const environment = {
     DSH_DESKTOP_APP_ID: 'com.example.channel-test',
     DSH_DESKTOP_AUTO_UPDATE_ENV: 'production',
     DOWNLOAD_PROD_ORIGIN: 'https://download.example.com',
@@ -35,7 +36,8 @@ it.each(['arm64', 'x64'] as const)('embeds stable in a prerelease macOS %s packa
     DSH_DESKTOP_MACOS_SIGNING_IDENTITY: 'Example Company (TEAMID1234)',
     DSH_DESKTOP_MACOS_TEAM_ID: 'TEAMID1234',
     APPLE_KEYCHAIN_PROFILE: 'channel-test',
-  }, 'darwin', arch)
+  }
+  const config = createElectronBuilderConfig(environment, 'darwin', arch)
   expect(config.extraMetadata).toMatchObject({
     version,
     dshDesktopUpdateChannel: 'stable',
@@ -43,13 +45,16 @@ it.each(['arm64', 'x64'] as const)('embeds stable in a prerelease macOS %s packa
     qingclawPlatformOrigin: 'https://qingclaw.com',
     qingclawInferenceOrigin: 'https://api.qingclaw.com',
   })
-  expect(config.publish).toEqual([{ provider: 'generic', url: `https://download.example.com/qingclaw-desktop/feeds/mac-${arch}/`, channel: 'stable' }])
+  expect(config.publish).toEqual([{
+    provider: 'generic', url: resolveDesktopAutoUpdateConfig(environment, 'darwin', arch).publicUrl, channel: 'stable',
+  }])
 })
 
 it.each([
   { deployment: 'production', channel: 'stable', expected: 'stable', origin: 'https://qingclaw.com' },
+  { deployment: 'test', channel: 'develop', expected: 'develop', origin: 'https://beta.qingclaw.com' },
   { deployment: 'test', channel: 'nightly', expected: 'nightly', origin: 'https://beta.qingclaw.com' },
-  { deployment: 'production', channel: undefined, expected: 'nightly', origin: 'https://qingclaw.com' },
+  { deployment: 'production', channel: undefined, expected: 'stable', origin: 'https://qingclaw.com' },
 ])('embeds $expected in an unsigned Windows x64 $deployment build with channel $channel', ({ deployment, channel, expected, origin }) => {
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
   const version = `${desktopBuildVersionPrefix(manifest.version)}20261103.1`

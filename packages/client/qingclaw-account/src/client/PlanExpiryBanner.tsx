@@ -1,5 +1,5 @@
 /** Licence notice beside the composer: the professional period is ending or over. */
-import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { QuotaState } from './quota-store.ts'
 import { planView } from './plan-state.ts'
 import { quotaWarning } from './quota-warning.ts'

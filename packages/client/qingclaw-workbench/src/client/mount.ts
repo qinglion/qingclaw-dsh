@@ -64,7 +64,12 @@ export function registerWorkbenchUi(ctx: Context): void {
   }))
 }
 
-/** Mount this bundle-local Remote contribution, then install UI once its namespace exists. */
+/**
+ * Mount this bundle-local Remote contribution, then install UI once its namespace exists.
+ * @param ctx - client receiving the remote and UI contributions.
+ * @param contribution - Host workbench namespace supplied by this bundle.
+ * @returns disposer for the UI and its remote namespace.
+ */
 export async function mountWorkbench(
   ctx: Context,
   contribution: TypertRemoteContribution,

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { IconCheckCircleOutlineRegular, IconWarningTriangleOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconCheckCircleOutlineRegular, IconWarningTriangleOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import css from './CreatorCenter.module.css'
 
 /**

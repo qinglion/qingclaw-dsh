@@ -19,7 +19,7 @@ import { PlanExpiryBanner, type PlanExpiryBannerInjected } from './PlanExpiryBan
 import { de, en, es, fr, ja, pt, ru, zh, type AccountKey } from './locales.ts'
 import { createQuotaStore } from './quota-store.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { 'qingclaw.account': AccountKey }
 }
 
