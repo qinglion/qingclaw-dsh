@@ -1,7 +1,7 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import LlmRuntime, { createUserMessage, LlmError } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { createUserMessage, HarnessError, LlmError } from '@deepseek-ai/dsh-llm'
 import { buildForkSeed, interruptedTurnClosers, SessionLogOffset, SessionSeq, type SessionId } from '@deepseek-ai/dsh-session'
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
@@ -143,6 +143,31 @@ describe('inbox settlement over the loop', () => {
     expect(events.find(event => event.type === 'step/start')?.data).toEqual({ turn: 1, step: 1 })
     expect(events.some(event => event.type === 'user/message')).toBe(false)
     expect(agent.inbox.nextTurn).toEqual([])
+  })
+
+  it('records an unavailable workspace and returns the unsent prompt to the queue', async () => {
+    const { ctx, agent } = await harness(new MockAdapter([textResponse('resumed'), textResponse('done')]))
+    const unlisten = ctx.on('system-prompt/assemble', () => {
+      throw new HarnessError('The workspace folder is missing.', 'WORKING_DIRECTORY_UNAVAILABLE')
+    })
+    const prompt = message('Work in this folder')
+    agent.followup(prompt)
+    await agent.whenIdle()
+
+    const events = agent.session.snapshotEvents()
+    expect(events.some(event => event.type === 'step/start')).toBe(false)
+    expect(events.find(event => event.type === 'turn/end')?.data.reason).toEqual({
+      kind: 'error',
+      error: { message: 'The workspace folder is missing.', code: 'WORKING_DIRECTORY_UNAVAILABLE' },
+    })
+    expect(agent.inbox.nextTurn).toEqual([prompt])
+
+    unlisten()
+    agent.followup(message('The folder is back'))
+    await agent.whenIdle()
+    const resumed = agent.session.snapshotEvents()
+    expect(resumed.filter(event => event.type === 'user/message' && event.data.id === prompt.id)).toHaveLength(1)
+    expect(resumed.findLast(event => event.type === 'turn/end')?.data.reason.kind).toBe('completed')
   })
 
   it('returns a prompt on every failure so it runs once the cause is fixed', async () => {

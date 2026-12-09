@@ -2822,6 +2822,18 @@ describe('ChatView', () => {
     expect(view.queryByRole('button', { name: '去充值' })).toBeNull()
   })
 
+  it('shows how to recover when the workspace folder is unavailable', () => {
+    const failure = { ...turnError(2, 'WORKING_DIRECTORY_UNAVAILABLE'), message: 'working-directory: directory does not exist' }
+    const h = makeHarness({ nodes: [user(1, 'try'), failure] })
+    const view = render(<h.ChatView {...h.props} />)
+    const notice = view.getByRole('status')
+    expect(within(notice).getByText('工作区文件夹不可用')).toBeDefined()
+    expect(within(notice).getByText('此对话使用的文件夹可能已移动、改名或删除。请将文件夹放回原位置后重试，或将新位置添加为工作区并新建对话')).toBeDefined()
+    expect(notice.querySelector('[data-state="warning"]')).not.toBeNull()
+    expect(notice.querySelector('code')).toBeNull()
+    expect(within(notice).queryByText('本轮运行失败')).toBeNull()
+  })
+
   it('renders the max-tokens notice with localized guidance, distinct from turn errors', () => {
     const h = makeHarness({ nodes: [user(1, 'try'), assistant(2, 'truncated'), turnMaxTokens(3)] })
     const view = render(<h.ChatView {...h.props} />)

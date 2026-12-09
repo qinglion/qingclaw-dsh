@@ -57,6 +57,7 @@ function failureMessage(message: string, code: unknown, t: ChatViewSlotProps['t'
   switch (code) {
     case 'ACCOUNT_SIGNED_OUT': return t('message.failure.accountSignedOut')
     case 'INTERRUPTED': return t('message.failure.interrupted')
+    case 'WORKING_DIRECTORY_UNAVAILABLE': return t('message.failure.workspaceUnavailable')
     case 'ACCOUNT_SIGN_IN_REQUIRED': return t('message.failure.accountSignInRequired')
     case 'QUOTA':
     case 'ACCOUNT_QUOTA': return t('message.failure.quota')
@@ -174,14 +175,20 @@ function TurnErrorItem({ node, t }: {
   node: TurnErrorNode
   t: ChatViewSlotProps['t']
 }) {
+  const workspaceUnavailable = node.code === 'WORKING_DIRECTORY_UNAVAILABLE'
+  let title = t('message.turnError')
+  if (workspaceUnavailable) title = t('message.workspaceUnavailable')
+  else if (node.code === 'ACCOUNT_SIGNED_OUT' || node.code === 'INTERRUPTED') title = t('message.taskStopped')
   return (
     <div className={css.turnErrorRow} role="status">
-      <StateDot state="error" className={css.turnErrorDot} />
+      <StateDot state={workspaceUnavailable ? 'warning' : 'error'} className={css.turnErrorDot} />
       <div className={css.turnErrorCopy}>
-        <span className={css.turnErrorTitle}>{node.code === 'ACCOUNT_SIGNED_OUT' || node.code === 'INTERRUPTED' ? t('message.taskStopped') : t('message.turnError')}</span>
-        <span className={css.turnErrorMessage} title={node.message}>{failureMessage(node.message, node.code, t)}</span>
+        <span className={workspaceUnavailable ? css.maxTokensTitle : css.turnErrorTitle}>{title}</span>
+        <span className={css.turnErrorMessage} title={workspaceUnavailable ? undefined : node.message}>
+          {failureMessage(node.message, node.code, t)}
+        </span>
       </div>
-      {node.code !== undefined && node.code !== 'INTERRUPTED' && <code className={css.turnErrorCode}>{node.code}</code>}
+      {!workspaceUnavailable && node.code !== undefined && node.code !== 'INTERRUPTED' && <code className={css.turnErrorCode}>{node.code}</code>}
     </div>
   )
 }

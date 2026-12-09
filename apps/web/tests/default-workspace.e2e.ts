@@ -1,5 +1,5 @@
 /** First-use startup prepares a durable Workspace through the shipped Web composition. */
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium, webkit } from 'playwright'
@@ -13,6 +13,7 @@ import { newEnglishPage, saveFailureShot } from './support.ts'
 const FIXTURE = fileURLToPath(new URL('../../../snapshots/web/fresh-round-trip/session.v3.jsonl', import.meta.url))
 const EXPECTED = fileURLToPath(new URL('../../../snapshots/web/default-workspace/ui.expected.md', import.meta.url))
 const FAILURE_EXPECTED = fileURLToPath(new URL('./expected/default-workspace/failure.expected.md', import.meta.url))
+const MOVED_EXPECTED = fileURLToPath(new URL('./expected/default-workspace/moved.expected.md', import.meta.url))
 const MODE = webSnapshotMode()
 
 describe.skipIf(MODE === 'record')('web e2e: default Workspace', () => {
@@ -187,6 +188,44 @@ describe.skipIf(MODE === 'record')('web e2e: default Workspace', () => {
       } catch (error) {
         await saveFailureShot(page, 'web-e2e-default-workspace-failure')
         throw error
+      }
+    } finally {
+      await browser.close()
+    }
+  })
+
+  it('explains a moved workspace and keeps the prompt in the queue', async () => {
+    const scaffold = await launchWebScaffold({ firstUse: true })
+    onTestFinished(() => scaffold.close())
+    const browser = await chromium.launch()
+    try {
+      const page = await browser.newPage({ locale: 'zh-CN', timezoneId: 'Asia/Shanghai' })
+      await page.goto(scaffold.authenticatedUrl)
+      const input = page.locator('[data-composer-input][contenteditable="true"]').first()
+      await input.waitFor()
+      const workspace = scaffold.ctx.workspaceRegistry.list()[0]!
+      const moved = `${workspace.path}-moved`
+      await rename(workspace.path, moved)
+      try {
+        const prompt = '请继续整理这个工作区'
+        await input.fill(prompt)
+        const settled = scaffold.whenTurnSettled()
+        await input.press('Enter')
+        const sessionId = await settled
+        const notice = page.getByRole('status').filter({ hasText: '工作区文件夹不可用' })
+        await notice.waitFor()
+        await compareOrRefreshGolden(MOVED_EXPECTED, await notice.ariaSnapshot(), MODE)
+        expect(await notice.locator('code').count()).toBe(0)
+        expect(await page.getByText('本轮运行失败', { exact: true }).count()).toBe(0)
+        const agent = scaffold.ctx.agents.get(sessionId)
+        expect(agent?.inbox.nextTurn.map(message => message.content)).toEqual([[{ type: 'text', text: prompt }]])
+        const events = agent?.session.snapshotEvents() ?? []
+        expect(events.some(event => event.type === 'step/start')).toBe(false)
+        expect(events.find(event => event.type === 'turn/end')?.data.reason).toMatchObject({
+          kind: 'error', error: { code: 'WORKING_DIRECTORY_UNAVAILABLE' },
+        })
+      } finally {
+        await rename(moved, workspace.path)
       }
     } finally {
       await browser.close()

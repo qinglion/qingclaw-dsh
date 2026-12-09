@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.3-alpha.4/workspace-turn-failure/guide.md
+/:
+  en: 552a3c326ddb9562
+  zh: 02fe45de4582e70b
+/unavailable-workspace-turn-failures:
+  en: 99487cbe8cb6417b
+  zh: 1dc13ff0f5c59d32
+/unavailable-workspace-turn-failures/change:
+  en: 9e0037537cf1b881
+  zh: 6626b4b78a222333
+/unavailable-workspace-turn-failures/migration:
+  en: 6c3c4bd4913bd272
+  zh: 05f9d5bd0db36bf0

@@ -135,6 +135,8 @@ Final adapter selection, dispatch, and iteration failures arrive as terminal fin
 
 <a id="returned-input"></a>
 
+When the Session's workspace is unavailable, the turn failure retains `WORKING_DIRECTORY_UNAVAILABLE` so clients can explain how to restore the folder.
+
 The `inbox` projection derives queues and claims from the same splices. The Host checkpoint stores the queues and claims for unopened steps. Those claims come from the current turn or from the most recent closed turn if it ended as interrupted. The client view exposes the queues.
 
 If a turn ends before `step/start` because of a failure or a Stop that keeps the queue, the inbox returns the entire claimed batch to the head of next-turn in claim order before the loop records `turn/end`; the inbox decides from its own `clear()` and `claim()` calls, and the loop keeps no return state. Returned input waits for a normal wake. Starting the step, finishing or blocking the turn, or clearing the queue settles the claims. When a Session resumes after an interrupted turn, the inbox restores claims for an unopened step before `agent/created`; a fork keeps its parent's queue but never restores a claim the parent's turn left unopened. A message that fails before step start on every wake stays at the queue head until its cause is fixed or its owner removes it.

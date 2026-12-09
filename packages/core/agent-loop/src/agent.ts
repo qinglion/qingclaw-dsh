@@ -24,6 +24,7 @@ import {
   createAssistantMessage,
   createDeveloperMessage,
   errorChain,
+  isHarnessError,
   markAgentLoopRequest,
 } from '@deepseek-ai/dsh-llm'
 import { assertNever, deepFreeze } from '@deepseek-ai/dsh-util-values'
@@ -382,14 +383,18 @@ export class ReactLoopAgent implements Agent {
     } catch (error: unknown) {
       // A cause is present exactly while the signal is aborted.
       const cause = abortedCancelCause(signal)
-      // Every failure is structured: an `LlmError` keeps its facts, and
-      // anything else flattens to `errorChain` text under the `UNKNOWN` code.
+      // The chat can explain a missing workspace from the recorded failure code.
       turnEnds = cause === undefined
         ? {
           kind: 'error',
           error: error instanceof LlmError
             ? error.failure
-            : { message: errorChain(error), code: 'UNKNOWN' },
+            : {
+              message: errorChain(error),
+              code: isHarnessError(error) && error.code === 'WORKING_DIRECTORY_UNAVAILABLE'
+                ? error.code
+                : 'UNKNOWN',
+            },
         }
         : { kind: 'aborted', reason: cause }
       // Before `turn/end` settles the claim, the inbox returns it unless the queue was cleared.
