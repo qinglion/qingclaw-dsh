@@ -32,7 +32,6 @@ jobs:
       # (run 34457655892). The Windows coverage shards grant the same budget for
       # the same reason.
       DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
-      DSH_GATE_FAIL_FAST: '0'
     steps:
       # Runner cleanup owns tool caches and fixtures, including cancelled runs.
       - name: Use runner-owned temporary storage
@@ -120,6 +119,7 @@ jobs:
         run: pnpm run check:ci:coverage-shard
 
       - name: Upload coverage shard blobs
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7.0.1
         with:
           name: linux-coverage-blobs-${{ matrix.shard }}
@@ -132,6 +132,7 @@ jobs:
 
   node-24-coverage-report:
     needs: node-24-coverage
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     name: node 24 / coverage report
     steps:
@@ -218,7 +219,6 @@ jobs:
       DSH_COVERAGE_PARTITIONS: '2'
       DSH_GATE_CONCURRENCY: '2'
       DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
-      DSH_GATE_FAIL_FAST: '0'
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -271,6 +271,7 @@ jobs:
         shell: pwsh
         run: pnpm run check:ci:coverage-shard
       - name: Upload coverage shard blobs
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7.0.1
         with:
           name: windows-coverage-blobs-${{ matrix.shard }}
@@ -283,6 +284,7 @@ jobs:
 
   windows-coverage-report:
     needs: windows-coverage
+    if: ${{ !cancelled() }}
     runs-on: windows-2025
     name: windows node 24 / coverage report
     timeout-minutes: 30
