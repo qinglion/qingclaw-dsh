@@ -1,7 +1,7 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
+import { expectPrivateFile, privateFixtureDirectory } from '../../../../scripts/test-private-file.ts'
 import { parseWorkbenchCatalog, WorkbenchDirectory } from '../src/catalog.ts'
 
 const url = new URL('https://beta.qingclaw.com/workbenches/index.json')
@@ -72,7 +72,7 @@ it('accepts only the registry this deployment configures, with or without its tr
 })
 
 it('reopens verified catalog entries after an offline restart, rejects another source or a corrupted cache', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'qingclaw-directory-'))
+  const dir = await privateFixtureDirectory('qingclaw-directory-')
   const options = { cacheFile: join(dir, 'feed.json'), cacheTtlMs: 0, maxResponseBytes: 64_000, fetchTimeoutMs: 2000 }
   const create = (source = url) => new WorkbenchDirectory(source, options, new AbortController().signal)
   const fetch = vi.fn(async () => new Response(JSON.stringify({ schemaVersion: 1, workbenches: [entry] })))
@@ -80,11 +80,11 @@ it('reopens verified catalog entries after an offline restart, rejects another s
   try {
     expect(await create().get(false)).toEqual({ entries: [entry], stale: false })
     const file = join(dir, 'workbench-catalog-v1.json')
-    expect((await stat(file)).mode & 0o777).toBe(0o600)
+    await expectPrivateFile(file)
     fetch.mockRejectedValue(new Error('offline'))
     expect(await create().get(false)).toEqual({ entries: [entry], stale: true })
     await expect(create(new URL('https://qingclaw.com/workbenches/index.json')).get(false)).rejects.toThrow('offline')
-    const data = JSON.parse(await readFile(file, 'utf8'))
+    const data = JSON.parse(await readFile(file, 'utf8')) as { workbenches: [typeof entry] }
     data.workbenches[0].registry = 'https://registry.npmjs.org/'
     await writeFile(file, JSON.stringify(data))
     await expect(create().get(false)).rejects.toThrow('offline')

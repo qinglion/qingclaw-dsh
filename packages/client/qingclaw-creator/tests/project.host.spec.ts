@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
@@ -84,7 +84,7 @@ it('answers for a session directory and for one named directory inside it', asyn
   const absentBody = await absent.json() as { missing?: boolean; path?: string }
   expect(absentBody.missing).toBe(true)
   // The answer names the path it looked at, so the page can show it.
-  expect(absentBody.path?.endsWith('/nope')).toBe(true)
+  expect(absentBody.path).toBe(join(await realpath(root), 'nope'))
   const unknown = await route({ session: () => undefined })(new Request(sessionUrl))
   expect(unknown.status).toBe(404)
 })
