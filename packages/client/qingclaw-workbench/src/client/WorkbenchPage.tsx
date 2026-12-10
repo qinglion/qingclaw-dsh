@@ -94,7 +94,7 @@ function WorkbenchCompatibility({ item, t }: Pick<ItemActions, 'item' | 't'>): R
   </>
 }
 
-function managementProgress(pending: WorkbenchPendingOperation | undefined) {
+function managementProgress(pending: WorkbenchPluginItem['pending']) {
   if (pending?.kind === 'uninstall') return 'uninstalling'
   if (pending?.kind === 'toggle') return pending.targetEnabled ? 'applying' : 'disabling'
   return undefined

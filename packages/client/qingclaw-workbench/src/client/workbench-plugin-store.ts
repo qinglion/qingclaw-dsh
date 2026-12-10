@@ -15,6 +15,11 @@ import type {
 import type { WorkbenchLocaleKey } from './locales.ts'
 import { workbenchPanelIcon } from './WorkbenchPanelIcon.tsx'
 
+/** The client keeps the requested switch position while the Host refreshes its inventory. */
+interface WorkbenchOperationView extends WorkbenchPendingOperation {
+  readonly targetEnabled?: boolean
+}
+
 /** One directory entry projected with this client's inventory, favorites, and operation state. */
 export interface WorkbenchPluginItem extends WorkbenchCatalogEntry {
   readonly id: string
@@ -38,7 +43,7 @@ export interface WorkbenchPluginItem extends WorkbenchCatalogEntry {
   readonly upgradeRequired: boolean
   readonly restartRequired?: boolean
   /** The operation this row is running; it survives page switches and reloads while the Host runs it. */
-  readonly pending?: WorkbenchPendingOperation
+  readonly pending?: WorkbenchOperationView
 }
 
 /** One failure the market reports through the shell's transient notice, identified by its sequence. */
@@ -195,7 +200,7 @@ function updateId(storage: Storage, key: string, id: string, included: boolean):
 
 /** One running operation, the stage it reached, and the promise that settles it. */
 interface PendingOperation {
-  readonly view: WorkbenchPendingOperation
+  readonly view: WorkbenchOperationView
   readonly task?: InstallTask
   readonly promise: Promise<void>
 }
@@ -293,7 +298,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     return entry
   }
 
-  function track(id: string, view: WorkbenchPendingOperation, task: InstallTask | undefined, promise: Promise<void>): void {
+  function track(id: string, view: WorkbenchOperationView, task: InstallTask | undefined, promise: Promise<void>): void {
     pending.set(id, { view, ...task === undefined ? {} : { task }, promise })
     notify()
   }
