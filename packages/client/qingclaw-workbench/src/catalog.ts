@@ -133,6 +133,17 @@ export class WorkbenchDirectory {
     return this.request
   }
 
+  /**
+   * Fetch the exact current catalog for a mutation. A cancelled preflight must release its own fetch
+   * without aborting other catalog readers or tying the next job to the cancelled request.
+   * @param signal - lifetime of this install preflight.
+   * @returns the currently published entries.
+   */
+  forInstall(signal: AbortSignal): Promise<WorkbenchCatalogEntry[]> {
+    return fetchWorkbenchCatalog(this.source, this.options.fetchTimeoutMs, this.options.maxResponseBytes,
+      AbortSignal.any([signal, this.lifetime]), this.registry)
+  }
+
   private async restore(): Promise<void> {
     if (!this.filename) return
     let value: unknown

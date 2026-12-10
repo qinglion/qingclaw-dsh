@@ -728,6 +728,30 @@ Host-cached public learning feed exposed through the generated `qingclawWorkbenc
 @Remote async updateWorkbench(name: string, version: string, requestId: PluginInstallRequestId): Promise<WorkbenchInstallResult>
 
 /**
+ * Admit one exact release without holding a transport connection while it waits for other installs.
+ * @param name - catalog package name.
+ * @param version - selected exact version.
+ * @param kind - action requested by the card.
+ * @param requestId - unique client id; retries with this id receive the same admission.
+ * @returns the canonical job, also used for cancellation and reading the final outcome.
+ */
+@Remote startWorkbenchInstall(name: string, version: string, kind: WorkbenchActiveInstall['kind'], requestId: PluginInstallRequestId): Promise<WorkbenchActiveInstall>
+
+/**
+ * Read a settled outcome without holding a connection for an active job.
+ * @param requestId - canonical id from admission or a queue snapshot.
+ * @returns the recent final outcome, or null if still active or no longer retained.
+ */
+@Remote getWorkbenchInstallResult(requestId: PluginInstallRequestId): Promise<WorkbenchInstallResult | null>
+
+/**
+ * Remove a queued/preparing request or cancel the native writer and await restoration.
+ * @param requestId - canonical install request.
+ * @returns whether cancellation completed, activation already started, or the job already ended.
+ */
+@Remote async cancelWorkbenchInstall(requestId: PluginInstallRequestId): Promise<PluginInstallCancellation>
+
+/**
  * The installations this Host still runs, so a client that reloaded mid-install can show their progress
  * and await their outcome instead of starting a second installation.
  * @returns one record per in-flight workbench installation, empty when none runs.

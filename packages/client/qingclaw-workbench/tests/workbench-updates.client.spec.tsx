@@ -14,8 +14,8 @@ async function mount(installedVersion: () => string | undefined, enabled = () =>
   sourceOverride?: string | (() => string), catalog = entry) {
   const ctx = new Context()
   await ctx.plugin(SlotRegistry)
-  const updateWorkbench = vi.fn(async () => ({ ok: true, value: { application: 'applied' } }))
-  const installWorkbench = vi.fn(async () => ({ ok: true, value: { application: 'applied' } }))
+  const updateWorkbench = vi.fn(async (_name: string, _version: string, _id: string) => ({ ok: true, value: { application: 'applied' } }))
+  const installWorkbench = vi.fn(async (_name: string, _version: string, _id: string) => ({ ok: true, value: { application: 'applied' } }))
   const removeBundle = vi.fn(async () => ({ ok: true, value: { application: 'applied' } }))
   const setBundleEnabled = vi.fn(async (_name: string, _enabled: boolean) => ({ ok: true, value: { application: 'applied' } }))
   ctx.provide('remote', {
@@ -24,8 +24,11 @@ async function mount(installedVersion: () => string | undefined, enabled = () =>
     qingclawWorkbench: {
       getWorkbenchCatalog: async () => ({ ok: true, value: { entries: [catalog], stale: false } }),
       getActiveInstalls: async () => ({ ok: true, value: [] }),
-      installWorkbench,
-      updateWorkbench,
+      startWorkbenchInstall: async (name: string, version: string, kind: 'install' | 'update', requestId: string) => {
+        await (kind === 'install' ? installWorkbench : updateWorkbench)(name, version, requestId)
+        return { ok: true, value: { name, version, kind, requestId, phase: 'queued' } }
+      },
+      getWorkbenchInstallResult: async () => ({ ok: true, value: { application: 'applied' } }),
     },
     pluginManager: {
       listBundles: async () => {

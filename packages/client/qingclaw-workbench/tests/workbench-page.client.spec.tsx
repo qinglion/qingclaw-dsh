@@ -37,6 +37,7 @@ function setup(initial = [media, notes]) {
     snapshot: vi.fn(() => items),
     subscribe: vi.fn((listener: () => void) => { notify = listener; return () => { notify = () => {} } }),
     setFavorite: vi.fn((id: string, favorite: boolean) => update(id, { favorite })),
+    cancel: vi.fn(async (_id: string) => {}),
     install: vi.fn(async (id: string) => update(id, { installed: true, installable: false })),
     update: vi.fn(async (id: string) => update(id, { installedVersion: '1.0.0', updateAvailable: false })),
     uninstall: vi.fn(async (id: string) => update(id, { installed: false })),
@@ -530,4 +531,26 @@ it('holds new installations while a removal changes the profile', async () => {
   page()
   const card = within(await screen.findByRole('article', { name: media.title }))
   expect(card.getByRole<HTMLButtonElement>('button', { name: zh.install }).disabled).toBe(true)
+})
+
+it('cancels a queued installation and a running update from the corresponding card or detail', async () => {
+  const { store, page, update } = setup([{ ...media, pending: { kind: 'install', phase: 'queued' } },
+    { ...notes, pending: { kind: 'update', phase: 'running' } }])
+  page()
+  const card = within(await screen.findByRole('article', { name: media.title }))
+  fireEvent.click(card.getByRole('button', { name: t('cancelOperation', { name: media.title }) }))
+  expect(store.cancel).toHaveBeenCalledWith(media.id)
+
+  fireEvent.click(screen.getByRole('button', { name: t('viewDetails', { name: notes.title }) }))
+  const detail = within(screen.getByRole('region', { name: notes.title }))
+  const cancelName = t('cancelOperation', { name: notes.title })
+  fireEvent.click(detail.getByRole('button', { name: cancelName }))
+  expect(store.cancel).toHaveBeenCalledWith(notes.id)
+  update(notes.id, { pending: { kind: 'update', phase: 'cancelling' } })
+  expect(await detail.findByText(zh.cancelling)).toBeTruthy()
+  expect(detail.queryByRole('button', { name: cancelName })).toBeNull()
+  expect(detail.queryByRole('progressbar')).toBeNull()
+  update(notes.id, { pending: { kind: 'update', phase: 'applying' } })
+  expect(await detail.findByText(zh.applying)).toBeTruthy()
+  expect(detail.queryByRole('button', { name: cancelName })).toBeNull()
 })

@@ -16,7 +16,7 @@ it('installs the exact private package and restores favorites and panel launcher
     description: '创作', category: '工具', author: 'QingClaw', registry: 'https://npm.qingclaw.com/' }
   let installed = false
   let installedVersion = entry.version
-  const installWorkbench = vi.fn(async (): Promise<Answer<WorkbenchInstallResult>> => {
+  const installWorkbench = vi.fn(async (_name: string, _version: string, _id: string): Promise<Answer<WorkbenchInstallResult>> => {
     installed = true
     return { ok: true, value: { application: 'applied' } }
   })
@@ -24,7 +24,13 @@ it('installs the exact private package and restores favorites and panel launcher
   const getWorkbenchCatalog = vi.fn(async () => ({ ok: true, value: { entries: [entry], stale: offline } }))
   const getWorkbenchReadme = vi.fn(async (): Promise<Answer<string>> => ({ ok: true, value: 'private registry document' }))
   const readBundleDetail = vi.fn(async () => ({ ok: true, value: { status: 'found', path: 'README.md', markdown: 'installed document' } }))
-  ctx.provide('remote', { $on: () => () => {}, $stream: () => Object.assign([], { dispose() {} }), qingclawWorkbench: { getWorkbenchCatalog, getWorkbenchReadme, installWorkbench,
+  let receipt: Answer<WorkbenchInstallResult>
+  ctx.provide('remote', { $on: () => () => {}, $stream: () => Object.assign([], { dispose() {} }), qingclawWorkbench: { getWorkbenchCatalog, getWorkbenchReadme,
+    startWorkbenchInstall: async (name: string, version: string, kind: string, requestId: string) => {
+      receipt = await installWorkbench(name, version, requestId)
+      return { ok: true, value: { name, version, kind, requestId, phase: 'queued' } }
+    },
+    getWorkbenchInstallResult: async () => receipt,
     getActiveInstalls: async () => ({ ok: true, value: [] }) }, pluginManager: {
     readBundleDetail,
     listBundles: async () => ({ ok: true, value: installed ? [{ name: entry.packageName, version: installedVersion, installed: true, availability: 'profile' }] : [] }),
@@ -205,6 +211,7 @@ type ActiveInstallFixture = Omit<WorkbenchActiveInstall, 'requestId'> & { readon
 /** A Host whose installation events and active-install recovery the test drives. */
 async function mountProgress(options: {
   active?: () => readonly ActiveInstallFixture[]
+  start?: (record: ActiveInstallFixture) => Promise<Answer<ActiveInstallFixture>>
   wait?: (requestId: string) => Promise<unknown>
   stale?: () => boolean
   catalog?: () => Promise<unknown>
@@ -220,7 +227,12 @@ async function mountProgress(options: {
   let installed = false
   const queue = new TransformStream<{ value: readonly ActiveInstallFixture[]; accept(): void }>()
   const writer = queue.writable.getWriter()
-  const publishQueue = (value: readonly ActiveInstallFixture[]) => writer.write({ value, accept() {} })
+  let activeRecords: readonly ActiveInstallFixture[] = []
+  const receipts = new Map<string, unknown>()
+  const publishQueue = (value: readonly ActiveInstallFixture[]) => {
+    activeRecords = value
+    return writer.write({ value, accept() {} })
+  }
   const handlers = new Map<string, (payload: never) => void>()
   const installWorkbench = vi.fn(async (_name: string, _version: string, _requestId: string): Promise<Answer<WorkbenchInstallResult>> =>
     ({ ok: true, value: { application: 'applied' } }))
@@ -232,7 +244,21 @@ async function mountProgress(options: {
   const management = async (): Promise<ManagementAnswer> => ({ ok: true, value: { application: 'applied' } })
   const removeBundle = vi.fn(management)
   const setBundleEnabled = vi.fn(management)
-  const updateWorkbench = vi.fn(management)
+  const updateWorkbench = vi.fn((_name: string, _version: string, _id: string) => management())
+  const startWorkbenchInstall = vi.fn(async (name: string, version: string, kind: 'install' | 'update', requestId: string) => {
+    const record = { name, version, kind, requestId, phase: 'queued' } as const
+    if (options.start) return options.start(record)
+    activeRecords = [...activeRecords, record]
+    const run = kind === 'install' ? installWorkbench : updateWorkbench
+    void run(name, version, requestId).then(async (reply) => {
+      receipts.set(requestId, reply)
+      await publishQueue(activeRecords.filter(active => active.requestId !== requestId))
+    }).catch(() => {})
+    return { ok: true, value: record }
+  })
+  const getWorkbenchInstallResult = vi.fn(async (id: string) => receipts.get(id) ?? { ok: true, value: await options.wait?.(id) ?? null })
+  const cancelWorkbenchInstall = vi.fn(async (_id: string): Promise<Answer<{ status: string }>> =>
+    ({ ok: true, value: { status: 'cancelled' } }))
   type DetailAnswer = {
     ok: boolean
     value?: { status: string; path?: string; markdown?: string }
@@ -249,12 +275,13 @@ async function mountProgress(options: {
     qingclawWorkbench: {
       getWorkbenchCatalog: options.catalog ?? (async () => ({
         ok: true, value: { entries: [progressEntry], stale: options.stale?.() ?? false } })),
-      getActiveInstalls: async () => { const value = options.active?.() ?? []; await options.activeDelay; return { ok: true, value } },
+      getActiveInstalls: async () => {
+        const value = options.active?.() ?? activeRecords
+        await options.activeDelay
+        return { ok: true, value }
+      },
       getWorkbenchReadme,
-      waitForWorkbenchInstall: async (requestId: string) =>
-        ({ ok: true, value: await (options.wait?.(requestId) ?? Promise.resolve(null)) }),
-      installWorkbench,
-      updateWorkbench,
+      startWorkbenchInstall, getWorkbenchInstallResult, cancelWorkbenchInstall,
       getEntitlement: async () => entitlementRead(),
     },
     pluginManager: {
@@ -274,7 +301,7 @@ async function mountProgress(options: {
   const store = createWorkbenchPluginStore(ctx)
   const emit = (event: string, payload: unknown): void => { handlers.get(event)?.(payload as never) }
   return { ctx, store, root, installWorkbench, updateWorkbench, removeBundle, setBundleEnabled,
-    readBundleDetail, getWorkbenchReadme, emit, publishQueue,
+    readBundleDetail, getWorkbenchReadme, emit, publishQueue, startWorkbenchInstall, getWorkbenchInstallResult, cancelWorkbenchInstall,
     setInstalled: (value: boolean) => { installed = value },
     setEntitlement: (read: () => Answer<ProEntitlement> | Promise<Answer<ProEntitlement>>) => { entitlementRead = read } }
 }
@@ -301,7 +328,7 @@ it('keeps the running installation in the store across page switches and dedupli
     gate.resolve({ ok: true, value: { application: 'applied' } })
     await installing
     expect(store.snapshot()[0]?.pending).toBeUndefined()
-    expect(store.snapshot()[0]?.installed).toBe(true)
+    await vi.waitFor(() => { expect(store.snapshot()[0]?.installed).toBe(true) })
   } finally { store.dispose(); root(); await ctx.fiber.dispose() }
 })
 
@@ -359,6 +386,7 @@ it('keeps live queue progress when a delayed directory read returns an older sta
     await store.load()
     expect(store.snapshot()[0]?.pending?.phase).toBe('applying')
     active = false
+    await store.load()
     wait.resolve({ application: 'applied' })
     await vi.waitFor(() => { expect(store.snapshot()[0]?.pending).toBeUndefined() })
   } finally { baseline.resolve(undefined); store.dispose(); root(); await ctx.fiber.dispose() }
@@ -392,7 +420,7 @@ it('serializes catalog and inventory refreshes queued during rapid panel switche
   }
 })
 
-it('adopts an installation the Host still runs and settles it through the workbench wait RPC', async () => {
+it('adopts an installation the Host still runs and reads its receipt after it leaves the Host queue', async () => {
   const wait = deferred<unknown>()
   let active = true
   const { ctx, store, root, setInstalled } = await mountProgress({
@@ -404,9 +432,10 @@ it('adopts an installation the Host still runs and settles it through the workbe
     expect(store.snapshot()[0]?.pending).toMatchObject({ kind: 'install', phase: 'queued' })
     setInstalled(true)
     active = false
+    await store.load()
     wait.resolve({ application: 'applied', changed: true, stage: 'install', target: progressEntry.packageName })
     await vi.waitFor(() => expect(store.snapshot()[0]?.pending).toBeUndefined())
-    expect(store.snapshot()[0]?.installed).toBe(true)
+    await vi.waitFor(() => { expect(store.snapshot()[0]?.installed).toBe(true) })
   } finally { store.dispose(); root(); await ctx.fiber.dispose() }
 })
 
@@ -422,6 +451,7 @@ it('clears an adopted installation that failed or vanished without a second inst
       await store.load()
       expect(store.snapshot()[0]?.pending).toMatchObject({ kind: 'update' })
       active = false
+      await store.load()
       wait.resolve(outcome)
       await vi.waitFor(() => expect(store.snapshot()[0]?.pending).toBeUndefined())
       expect(installWorkbench).not.toHaveBeenCalled()
@@ -438,6 +468,7 @@ it('leaves the error with the caller when its click joined another window’s re
     const click = store.install(progressEntry.packageName)
     await publishQueue([{ name: progressEntry.packageName, version: progressEntry.version, kind: 'install', phase: 'running', requestId: 'other' }])
     await vi.waitFor(() => { expect(store.snapshot()[0]?.pending?.phase).toBe('running') })
+    await publishQueue([])
     failed.resolve({ application: 'failed', diagnostic: 'archive unavailable' })
     await expect(click).rejects.toThrow('archive unavailable')
     await vi.waitFor(() => { expect(store.snapshot()[0]?.pending).toBeUndefined() })
@@ -468,6 +499,7 @@ it('reports the failed plugin after a reload while another queued job continues'
     }) })
     expect(store.snapshot().map(item => item.pending?.phase)).toEqual([undefined, 'running'])
     active = []
+    await publishQueue([])
     two.resolve({ application: 'applied' })
     await vi.waitFor(() => { expect(store.snapshot()[1]?.pending).toBeUndefined() })
     store.dismissNotice()
@@ -566,6 +598,7 @@ it('adopts an active install discovered during the install refresh', async () =>
     await vi.waitFor(() => expect(store.snapshot()[0]?.pending).toMatchObject({ kind: 'install' }))
     expect(installWorkbench).not.toHaveBeenCalled()
     active = false
+    await store.load()
     wait.resolve({ application: 'applied', changed: true, stage: 'install', target: progressEntry.packageName })
     await installing
     expect(store.snapshot()[0]?.pending).toBeUndefined()
@@ -587,6 +620,7 @@ it('reuses a pending operation for install and update clicks', async () => {
     expect(installWorkbench).not.toHaveBeenCalled()
     expect(updateWorkbench).not.toHaveBeenCalled()
     active = false
+    await store.load()
     wait.resolve({ application: 'applied', changed: true, stage: 'install', target: progressEntry.packageName })
     await vi.waitFor(() => expect(store.snapshot()[0]?.pending).toBeUndefined())
   } finally { store.dispose(); root(); await ctx.fiber.dispose() }
@@ -674,4 +708,210 @@ it('reads installed documents, resolves relative images, and restores favorites 
     await store.load(true)
     expect(ctx.slots.entriesOfSlot('sidebar.panellist')).toHaveLength(0)
   } finally { store.dispose(); root(); window.localStorage.clear(); await ctx.fiber.dispose() }
+})
+
+it('releases a disappeared install even while the terminal reply is delayed', async () => {
+  const terminal = deferred<WorkbenchInstallResult>()
+  const { ctx, store, root, publishQueue } = await mountProgress({ wait: () => terminal.promise })
+  try {
+    await store.load()
+    await publishQueue([{ name: progressEntry.packageName, version: progressEntry.version,
+      requestId: 'gone', kind: 'install', phase: 'running' }])
+    await vi.waitFor(() => { expect(store.snapshot()[0]?.pending?.phase).toBe('running') })
+    await publishQueue([])
+    await vi.waitFor(() => { expect(store.snapshot()[0]?.pending).toBeUndefined() })
+  } finally { terminal.resolve({ application: 'failed' }); store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
+it('recovers eight active jobs without holding one result request per job and cancels the last by id', async () => {
+  const entries = Array.from({ length: 8 }, (_, index) => ({ ...progressEntry, packageName: '@qinglion/dsh-test-' + String(index) }))
+  const tasks: ActiveInstallFixture[] = entries.map(entry => ({ name: entry.packageName, version: entry.version,
+    kind: 'install', phase: 'queued', requestId: entry.packageName }))
+  const { ctx, root, store, publishQueue, getWorkbenchInstallResult, cancelWorkbenchInstall } = await mountProgress({
+    catalog: async () => ({ ok: true, value: { entries, stale: false } }),
+    active: () => tasks, wait: async () => ({ application: 'cancelled' }),
+  })
+  try {
+    await store.load()
+    expect(store.snapshot().filter(item => item.pending)).toHaveLength(8)
+    expect(getWorkbenchInstallResult).not.toHaveBeenCalled()
+    const last = tasks.at(-1)
+    if (!last) throw new Error('Expected queued jobs')
+    const completion = store.install(last.name)
+    await store.cancel(last.name)
+    expect(cancelWorkbenchInstall).toHaveBeenCalledExactlyOnceWith(last.requestId)
+    await publishQueue(tasks.slice(0, -1))
+    await completion
+    expect(getWorkbenchInstallResult).toHaveBeenCalledExactlyOnceWith(last.requestId)
+    expect(store.snapshot().filter(item => item.pending)).toHaveLength(7)
+    expect(store.notice()).toBeUndefined()
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
+it('ignores a late admission response after failure, including while a retry is already running', async () => {
+  const admission = deferred<Answer<ActiveInstallFixture>>()
+  const { ctx, root, store, publishQueue, startWorkbenchInstall } = await mountProgress({
+    start: () => admission.promise,
+    wait: async () => ({ application: 'failed', diagnostic: 'download refused' }),
+  })
+  try {
+    await store.load()
+    const first = store.install(progressEntry.packageName)
+    const firstId = startWorkbenchInstall.mock.calls[0]?.[3]
+    if (!firstId) throw new Error('Expected first submission')
+    const old = { name: progressEntry.packageName, version: progressEntry.version,
+      kind: 'install', phase: 'running', requestId: firstId } as const
+    await publishQueue([old])
+    await publishQueue([])
+    await expect(first).rejects.toThrow('download refused')
+    expect(store.snapshot()[0]?.pending).toBeUndefined()
+    const retry = store.install(progressEntry.packageName)
+    const nextId = startWorkbenchInstall.mock.calls[1]?.[3]
+    if (!nextId) throw new Error('Expected retry submission')
+    await publishQueue([{ ...old, requestId: nextId }])
+    await vi.waitFor(() => { expect(store.snapshot()[0]?.pending?.phase).toBe('running') })
+    admission.resolve({ ok: true, value: old })
+    await publishQueue([old])
+    expect(store.snapshot()[0]?.pending?.phase).toBe('running')
+    await publishQueue([])
+    await expect(retry).rejects.toThrow('download refused')
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
+it('recovers an accepted submission after its HTTP acknowledgement disconnects and cancels without an install error', async () => {
+  const active: ActiveInstallFixture[] = []
+  const { ctx, root, store, publishQueue, cancelWorkbenchInstall } = await mountProgress({
+    active: () => active, start: async (record) => {
+      active.push({ ...record, phase: 'preparing' })
+      return { ok: false, error: { code: 'gateway/internal', message: 'client api: startWorkbenchInstall failed: disconnected' } }
+    }, wait: async () => ({ application: 'cancelled' }),
+  })
+  try {
+    await store.load()
+    const click = store.install(progressEntry.packageName)
+    const cancel = store.cancel(progressEntry.packageName)
+    await vi.waitFor(() => { expect(store.snapshot()[0]?.pending?.phase).toBe('preparing') })
+    await cancel
+    expect(cancelWorkbenchInstall).toHaveBeenCalledExactlyOnceWith(active[0]?.requestId)
+    await publishQueue(active.map(record => ({ ...record, phase: 'cancelling' })))
+    await store.cancel(progressEntry.packageName)
+    expect(cancelWorkbenchInstall).toHaveBeenCalledTimes(1)
+    await publishQueue([])
+    await click
+    expect(store.snapshot()[0]?.pending).toBeUndefined()
+    expect(store.notice()).toBeUndefined()
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
+it('adopts the original request after both admission and its reconciliation lose the connection', async () => {
+  let online = true
+  const { ctx, store, root, publishQueue, startWorkbenchInstall, cancelWorkbenchInstall } = await mountProgress({
+    start: async () => {
+      online = false
+      return { ok: false, error: { code: 'gateway/internal', message: 'client api: disconnected' } }
+    },
+    active: () => { if (!online) throw new Error('offline'); return [] },
+    wait: async () => ({ application: 'cancelled' }),
+  })
+  try {
+    await store.load()
+    await expect(store.install(progressEntry.packageName)).rejects.toMatchObject({ code: 'install-outcome-unknown' })
+    const id = startWorkbenchInstall.mock.calls[0]?.[3]
+    if (!id) throw new Error('Expected original request id')
+    expect(store.snapshot()[0]?.pending).toBeUndefined()
+    online = true
+    await publishQueue([{ name: progressEntry.packageName, version: progressEntry.version,
+      kind: 'install', requestId: id, phase: 'running' }])
+    await vi.waitFor(() => { expect(store.snapshot()[0]?.pending?.phase).toBe('running') })
+    await store.cancel(progressEntry.packageName)
+    expect(cancelWorkbenchInstall).toHaveBeenCalledExactlyOnceWith(id)
+    await publishQueue([])
+    await vi.waitFor(() => { expect(store.snapshot()[0]?.pending).toBeUndefined() })
+    expect(store.notice()).toBeUndefined()
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
+it('settles a fast preflight failure before admission replies even when active frames were coalesced away', async () => {
+  const ack = deferred<Answer<ActiveInstallFixture>>()
+  const { ctx, root, store, publishQueue, startWorkbenchInstall } = await mountProgress({
+    start: () => ack.promise, wait: async () => ({ application: 'failed', diagnostic: 'rejected in preflight' }),
+  })
+  try {
+    await store.load()
+    const click = store.install(progressEntry.packageName)
+    const id = startWorkbenchInstall.mock.calls[0]?.[3]
+    if (!id) throw new Error('Expected submission')
+    const rejection = expect(click).rejects.toThrow('rejected in preflight')
+    await publishQueue([])
+    await rejection
+    expect(store.snapshot()[0]?.pending).toBeUndefined()
+    ack.resolve({ ok: true, value: { name: progressEntry.packageName, version: progressEntry.version,
+      kind: 'install', phase: 'queued', requestId: id } })
+    await Promise.resolve()
+    expect(store.snapshot()[0]?.pending).toBeUndefined()
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
+it('recovers a live job when an older empty stream frame arrives after the active snapshot read', async () => {
+  const record = { name: progressEntry.packageName, version: progressEntry.version,
+    kind: 'install', phase: 'running', requestId: 'live' } as const
+  let active = true
+  const { ctx, root, store, publishQueue, cancelWorkbenchInstall, getWorkbenchInstallResult } = await mountProgress({
+    active: () => active ? [record] : [], wait: async () => active ? null : { application: 'cancelled' },
+  })
+  try {
+    await store.load()
+    await publishQueue([])
+    await vi.waitFor(() => {
+      expect(getWorkbenchInstallResult).toHaveBeenCalledWith(record.requestId)
+      expect(store.snapshot()[0]?.pending?.phase).toBe('running')
+    })
+    await store.cancel(progressEntry.packageName)
+    expect(cancelWorkbenchInstall).toHaveBeenCalledExactlyOnceWith(record.requestId)
+    active = false
+    await publishQueue([])
+    await vi.waitFor(() => { expect(store.snapshot()[0]?.pending).toBeUndefined() })
+    expect(store.notice()).toBeUndefined()
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
+it('submits eight clicks as short admissions and can cancel while all eight are still pending', async () => {
+  const entries = Array.from({ length: 8 }, (_, index) => ({ ...progressEntry, packageName: '@qinglion/dsh-test-' + String(index) }))
+  const tasks: ActiveInstallFixture[] = []
+  const { ctx, root, store, publishQueue, startWorkbenchInstall, cancelWorkbenchInstall, getWorkbenchInstallResult } = await mountProgress({
+    catalog: async () => ({ ok: true, value: { entries, stale: false } }), active: () => tasks,
+    start: async (record) => { tasks.push(record); return { ok: true, value: record } },
+    wait: async () => ({ application: 'cancelled' }),
+  })
+  try {
+    await store.load()
+    const clicks = entries.map(entry => store.install(entry.packageName))
+    await vi.waitFor(() => { expect(startWorkbenchInstall).toHaveBeenCalledTimes(8) })
+    await publishQueue(tasks)
+    expect(getWorkbenchInstallResult).not.toHaveBeenCalled()
+    const last = tasks.at(-1)
+    if (!last) throw new Error('Expected eight admissions')
+    await store.cancel(last.name)
+    expect(cancelWorkbenchInstall).toHaveBeenCalledExactlyOnceWith(last.requestId)
+    await publishQueue([])
+    await Promise.all(clicks)
+    expect(store.snapshot().every(item => !item.pending)).toBe(true)
+    expect(store.notice()).toBeUndefined()
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
+it('keeps the activation visible when cancellation arrives too late', async () => {
+  const record = { name: progressEntry.packageName, version: progressEntry.version,
+    kind: 'install', phase: 'applying', requestId: 'late' } as const
+  const { ctx, root, store, publishQueue, cancelWorkbenchInstall } = await mountProgress({
+    active: () => [record], wait: async () => ({ application: 'applied' }),
+  })
+  cancelWorkbenchInstall.mockResolvedValue({ ok: true, value: { status: 'too-late' } })
+  try {
+    await store.load()
+    await expect(store.cancel(record.name)).rejects.toMatchObject({ code: 'cancel-too-late' })
+    expect(store.snapshot()[0]?.pending?.phase).toBe('applying')
+    await publishQueue([])
+    await vi.waitFor(() => { expect(store.snapshot()[0]?.pending).toBeUndefined() })
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
 })

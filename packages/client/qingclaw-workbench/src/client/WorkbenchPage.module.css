@@ -176,7 +176,12 @@
   line-height: 1.4;
 }
 
-.queued,
+.installActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.stageLabel,
 .progress {
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;

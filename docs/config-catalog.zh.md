@@ -6490,7 +6490,7 @@ export interface Config {
 
 ## `@qinglion/dsh-qingclaw-workbench`
 
-- `source`: [`packages/client/qingclaw-workbench/src/index.ts:65`](../packages/client/qingclaw-workbench/src/index.ts)
+- `source`: [`packages/client/qingclaw-workbench/src/index.ts:79`](../packages/client/qingclaw-workbench/src/index.ts)
 
 ```ts config-catalog
 /** Host settings for the public feed boundary and optional durable cache. */

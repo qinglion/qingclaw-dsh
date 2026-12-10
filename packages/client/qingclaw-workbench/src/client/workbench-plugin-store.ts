@@ -70,6 +70,7 @@ export interface WorkbenchPluginStore {
   snapshot(): readonly WorkbenchPluginItem[]
   install(id: string): Promise<void>
   update(id: string): Promise<void>
+  cancel(id: string): Promise<void>
   /** Re-read the professional licence, for a viewer back from the subscription page. */
   refreshEntitlement(): Promise<void>
   /** The failure a notice surface must show now, clearing it once that surface dismissed it. */
@@ -170,6 +171,10 @@ export function compatibilityNoticeKey(issue: WorkbenchIncompatibleVersion): Wor
  * @returns the locale key and any version details to display.
  */
 export function workbenchFailureNotice(error: unknown, fallback: WorkbenchLocaleKey): [WorkbenchLocaleKey, WorkbenchIncompatibleVersion?] {
+  if (error instanceof Error && 'code' in error) {
+    if (error.code === 'cancel-too-late') return ['cancelTooLate']
+    if (error.code === 'install-outcome-unknown') return ['operationInterrupted']
+  }
   if (error instanceof WorkbenchCompatibilityError) return [compatibilityNoticeKey(error.versions), error.versions]
   return [needsSignIn(error) ? 'signInRequired' : needsPro(error) ? 'proRequired' : fallback]
 }
@@ -190,8 +195,27 @@ function updateId(storage: Storage, key: string, id: string, included: boolean):
 
 /** One running operation, the stage it reached, and the promise that settles it. */
 interface PendingOperation extends WorkbenchPendingOperation {
-  readonly requestId?: PluginInstallRequestId
+  readonly task?: InstallTask
   readonly promise: Promise<void>
+}
+
+interface InstallTask {
+  record: WorkbenchActiveInstall
+  readonly completion: PromiseWithResolvers<void>
+  observed: boolean
+  readonly identified: PromiseWithResolvers<void>
+  finished: boolean
+  probing?: boolean
+  cancellation?: Promise<void>
+}
+
+/** A disconnected HTTP carrier cannot tell the client whether the Host committed a request. */
+function transportFault(error: { readonly code: string; readonly message: string }): boolean {
+  return error.code === 'gateway/cancelled' || (error.code === 'gateway/internal' && error.message.startsWith('client api:'))
+}
+
+function unknownOutcome(): Error {
+  return Object.assign(new Error('Installation outcome unavailable'), { code: 'install-outcome-unknown' })
 }
 
 /**
@@ -225,6 +249,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   let licence: ProEntitlement | undefined
   const notices: WorkbenchNotice[] = []
   let noticeSeq = 0
+  const completed = new Set<PluginInstallRequestId>()
   let queueRevision = 0
   let reading: Promise<void> | undefined
   let disposed = false
@@ -267,8 +292,8 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     return entry
   }
 
-  function track(id: string, view: WorkbenchPendingOperation, requestId: PluginInstallRequestId | undefined, promise: Promise<void>): void {
-    pending.set(id, { ...view, ...requestId === undefined ? {} : { requestId }, promise })
+  function track(id: string, view: WorkbenchPendingOperation, task: InstallTask | undefined, promise: Promise<void>): void {
+    pending.set(id, { ...view, ...task === undefined ? {} : { task }, promise })
     notify()
   }
 
@@ -290,7 +315,8 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     if (result.application === 'restart-required') restartRequired.add(id)
     // Wait out inventory reads started before the Host committed the change, then read the new inventory.
     if (reading) await reading.catch(() => undefined)
-    await load()
+    // A transient inventory read error does not change an already confirmed installation.
+    await load().catch(() => undefined)
     notify()
   }
 
@@ -345,42 +371,170 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     if (active.ok && revision === queueRevision) observeQueue(active.value)
   }
 
+  function createTask(record: WorkbenchActiveInstall, fromClick: boolean): InstallTask {
+    const completion = Promise.withResolvers<void>()
+    const task: InstallTask = { record, completion, observed: !fromClick, identified: Promise.withResolvers<void>(), finished: false }
+    if (fromClick) interactive.add(completion.promise)
+    else task.identified.resolve()
+    void completion.promise.catch((error: unknown) => {
+      if (disposed || interactive.has(completion.promise)) return
+      const [key, versions] = workbenchFailureNotice(error, record.kind === 'install' ? 'installError' : 'updateError')
+      showNotice(key, versions, entries.find(entry => entry.packageName === record.name)?.title ?? record.name)
+    })
+    track(record.name, { kind: record.kind, phase: record.phase }, task, completion.promise)
+    return task
+  }
+
+  function observeRecord(task: InstallTask, record: WorkbenchActiveInstall): void {
+    const current = pending.get(record.name)
+    const changed = current?.phase !== record.phase || current.kind !== record.kind
+    task.record = record
+    task.observed = true
+    task.identified.resolve()
+    if (changed) track(record.name, { kind: record.kind, phase: record.phase }, task, task.completion.promise)
+  }
+
+  // Drop the busy state on authoritative removal, independently of the receipt or inventory RPC.
+  function release(task: InstallTask): void {
+    task.finished = true
+    task.identified.resolve()
+    forget(task.record.name, task.completion.promise)
+    queueRevision++
+  }
+
+  function rememberCompletion(id: PluginInstallRequestId): void {
+    completed.add(id)
+    if (completed.size > 256) {
+      const oldest = completed.values().next().value
+      if (oldest !== undefined) completed.delete(oldest)
+    }
+  }
+
+  type Receipt = Awaited<ReturnType<typeof ctx.remote.qingclawWorkbench.getWorkbenchInstallResult>>
+  async function finish(task: InstallTask, confirmed = true, known?: Receipt): Promise<void> {
+    if (task.finished) return
+    if (confirmed) rememberCompletion(task.record.requestId)
+    release(task)
+    try {
+      let answer = known ?? await ctx.remote.qingclawWorkbench.getWorkbenchInstallResult(task.record.requestId).catch(() => undefined)
+      if (!answer || (!answer.ok && transportFault(answer.error))) {
+        answer = await ctx.remote.qingclawWorkbench.getWorkbenchInstallResult(task.record.requestId).catch(() => undefined)
+      }
+      if (!answer || (!answer.ok && transportFault(answer.error))) {
+        completed.delete(task.record.requestId)
+        throw unknownOutcome()
+      }
+      if (!answer.ok) throw remoteFailure(answer.error)
+      if (answer.value === null) {
+        // A stream frame captured before a successful admission read can arrive afterwards.
+        // Only the Host can distinguish a still-active job from a receipt lost on restart.
+        const active = await ctx.remote.qingclawWorkbench.getActiveInstalls().catch(() => undefined)
+        completed.delete(task.record.requestId)
+        const record = active?.ok && active.value.find(item => item.requestId === task.record.requestId)
+        if (record && !disposed && !pending.has(record.name)) {
+          task.finished = false
+          observeRecord(task, record)
+          return
+        }
+        throw unknownOutcome()
+      }
+      if (!confirmed) rememberCompletion(task.record.requestId)
+      if (answer.value.application !== 'cancelled') await settle(task.record.name, answer.value, task.record.version)
+      task.completion.resolve()
+    } catch (error) { task.completion.reject(error) }
+  }
+
+  // Fast preflight failures may never appear in an active frame. A missing optimistic job only
+  // leaves the queue when we can read its receipt; an empty snapshot before admission is normal.
+  async function probeUnseen(task: InstallTask): Promise<void> {
+    if (task.probing) return
+    task.probing = true
+    const revision = queueRevision
+    const id = task.record.requestId
+    try {
+      const answer = await ctx.remote.qingclawWorkbench.getWorkbenchInstallResult(id).catch(() => undefined)
+      if (!answer || task.record.requestId !== id) return
+      if (answer.ok ? answer.value !== null : !transportFault(answer.error)) await finish(task, true, answer)
+    } finally {
+      delete task.probing
+      if (!disposed && !task.observed && !task.finished && revision !== queueRevision) void probeUnseen(task)
+    }
+  }
+
   function observeQueue(records: readonly WorkbenchActiveInstall[]): void {
     if (disposed) return
+    const names = new Map(records.map(record => [record.name, record]))
+    for (const operation of [...pending.values()]) {
+      const task = operation.task
+      if (!task) continue
+      const next = names.get(task.record.name)
+      if (!task.observed) {
+        if (!next) void probeUnseen(task)
+        continue
+      }
+      if (next && completed.has(next.requestId)) continue
+      if (next?.requestId !== task.record.requestId) void finish(task)
+    }
     for (const record of records) {
-      const current = pending.get(record.name)
-      if (current?.requestId !== record.requestId) {
-        adopt(record)
-      } else if (current.phase !== record.phase) {
-        pending.set(record.name, { ...current, phase: record.phase })
-        notify()
+      if (completed.has(record.requestId)) continue
+      const current = pending.get(record.name)?.task
+      if (current && (current.record.requestId === record.requestId || (!current.observed && current.record.version === record.version))) {
+        observeRecord(current, record)
+      } else if (!current) {
+        createTask(record, false)
       }
     }
   }
 
-  /** Await an installation this client did not start, reporting its outcome through the shared settlement. */
-  function adopt(record: WorkbenchActiveInstall): void {
-    const previous = pending.get(record.name)
-    const promise = (async () => {
-      const answer = await ctx.remote.qingclawWorkbench.waitForWorkbenchInstall(record.requestId)
-      if (!answer.ok) throw remoteFailure(answer.error)
-      const result = answer.value
-      if (result === null) {
-        await load(true)
-        notify()
-        return
+  // Admission and the queue stream use separate transports. A short read closes the gap when both
+  // the active and terminal frames reached this client before the admission acknowledgement.
+  async function reconcileAdmission(task: InstallTask, canonical: boolean): Promise<void> {
+    const revision = queueRevision
+    const active = await ctx.remote.qingclawWorkbench.getActiveInstalls().catch(() => undefined)
+    if (task.finished || task.observed) return
+    if (!active?.ok) throw unknownOutcome()
+    const found = active.value.find(record => canonical ? record.requestId === task.record.requestId
+      : record.name === task.record.name && record.version === task.record.version)
+    if (found) {
+      if (revision === queueRevision) observeRecord(task, found)
+      else await reconcileAdmission(task, canonical)
+    } else { await finish(task, canonical) }
+  }
+
+  async function submit(task: InstallTask): Promise<void> {
+    const { name, version, kind, requestId } = task.record
+    try {
+      const ack = await ctx.remote.qingclawWorkbench.startWorkbenchInstall(name, version, kind, requestId).catch(() => undefined)
+      if (task.finished) return
+      if (ack && !ack.ok && !transportFault(ack.error)) throw remoteFailure(ack.error)
+      if (ack?.ok) {
+        if (!task.observed) { queueRevision++; task.record = ack.value }
+        task.identified.resolve()
       }
-      await settle(record.name, result, record.version)
+      if (!task.observed) await reconcileAdmission(task, ack?.ok === true)
+    } catch (error) {
+      if (task.finished || task.observed) return
+      release(task)
+      task.completion.reject(error)
+    }
+  }
+
+  async function cancel(id: string): Promise<void> {
+    const task = pending.get(id)?.task
+    if (!task || task.finished || task.record.phase === 'cancelling') return
+    if (task.cancellation) return task.cancellation
+    const cancelling = (async () => {
+      // An immediate click can predate the acknowledgement, especially when two windows join
+      // the same release. Cancel the canonical id confirmed by either the stream or admission.
+      await task.identified.promise
+      if (task.finished) return
+      const reply = await ctx.remote.qingclawWorkbench.cancelWorkbenchInstall(task.record.requestId)
+      if (!reply.ok) throw transportFault(reply.error) ? unknownOutcome() : remoteFailure(reply.error)
+      if (reply.value.status === 'not-running') { await finish(task); return }
+      if (reply.value.status === 'too-late') throw Object.assign(new Error('Activation already started'), { code: 'cancel-too-late' })
     })()
-    // A second window can receive the canonical id of a request its click joined.
-    if (previous?.phase === 'queued' && interactive.has(previous.promise)) interactive.add(promise)
-    track(record.name, { kind: record.kind, phase: record.phase }, record.requestId, promise)
-    void promise.catch((error: unknown) => {
-      if (disposed || interactive.has(promise)) return
-      const [key, versions] = workbenchFailureNotice(error, record.kind === 'install' ? 'installError' : 'updateError')
-      const title = entries.find(entry => entry.packageName === record.name)?.title ?? record.name
-      showNotice(key, versions, title)
-    }).finally(() => { forget(record.name, promise) })
+    task.cancellation = cancelling
+    try { await cancelling } finally { delete task.cancellation }
   }
 
   function candidateIssue(entry: WorkbenchCatalogEntry): WorkbenchIncompatibleVersion | undefined {
@@ -445,16 +599,9 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     const incompatible = candidateIssue(entry)
     if (incompatible) throw new WorkbenchCompatibilityError(incompatible)
     const requestId = randomUUID() as PluginInstallRequestId
-    const promise = Promise.resolve().then(async () => {
-      const result = kind === 'install'
-        ? await ctx.remote.qingclawWorkbench.installWorkbench(entry.packageName, entry.version, requestId)
-        : await ctx.remote.qingclawWorkbench.updateWorkbench(entry.packageName, entry.version, requestId)
-      if (!result.ok) throw remoteFailure(result.error)
-      await settle(id, result.value, entry.version)
-    })
-    interactive.add(promise)
-    track(id, { kind, phase: 'queued' }, requestId, promise)
-    try { await promise } finally { forget(id, promise) }
+    const task = createTask({ name: id, version: entry.version, kind, requestId, phase: 'queued' }, true)
+    void submit(task)
+    return task.completion.promise
   }
 
   async function install(id: string): Promise<void> {
@@ -550,7 +697,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   // Restore already-installed launchers and in-flight installations before the user opens the directory.
   void load().catch(() => undefined)
   return {
-    load, snapshot: project, install, update, uninstall, setEnabled, refreshEntitlement,
+    load, snapshot: project, install, update, cancel, uninstall, setEnabled, refreshEntitlement,
     notice: () => notices[0],
     notifyNotice: showNotice,
     dismissNotice() { notices.shift(); notify() },
@@ -577,6 +724,13 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     dispose() {
       if (disposed) return
       disposed = true
+      for (const { task } of pending.values()) {
+        if (!task) continue
+        task.finished = true
+        task.identified.resolve()
+        task.completion.reject(unknownOutcome())
+      }
+      pending.clear()
       void queueStream.dispose()
       disposers.forEach(dispose => dispose())
       window.removeEventListener('storage', storageChanged)

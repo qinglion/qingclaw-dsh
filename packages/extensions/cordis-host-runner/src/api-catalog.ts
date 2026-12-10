@@ -3841,6 +3841,24 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the installation outcome the product UI reports.',
       },
       {
+        signature: '@Remote startWorkbenchInstall(name: string, version: string, kind: WorkbenchActiveInstall[\'kind\'], requestId: PluginInstallRequestId): Promise<WorkbenchActiveInstall>',
+        description: 'Admit one exact release without holding a transport connection while it waits for other installs.',
+        parameters: [{ name: 'name', description: 'catalog package name.' }, { name: 'version', description: 'selected exact version.' }, { name: 'kind', description: 'action requested by the card.' }, { name: 'requestId', description: 'unique client id; retries with this id receive the same admission.' }],
+        returns: 'the canonical job, also used for cancellation and reading the final outcome.',
+      },
+      {
+        signature: '@Remote getWorkbenchInstallResult(requestId: PluginInstallRequestId): Promise<WorkbenchInstallResult | null>',
+        description: 'Read a settled outcome without holding a connection for an active job.',
+        parameters: [{ name: 'requestId', description: 'canonical id from admission or a queue snapshot.' }],
+        returns: 'the recent final outcome, or null if still active or no longer retained.',
+      },
+      {
+        signature: '@Remote async cancelWorkbenchInstall(requestId: PluginInstallRequestId): Promise<PluginInstallCancellation>',
+        description: 'Remove a queued/preparing request or cancel the native writer and await restoration.',
+        parameters: [{ name: 'requestId', description: 'canonical install request.' }],
+        returns: 'whether cancellation completed, activation already started, or the job already ended.',
+      },
+      {
         signature: '@Remote async getActiveInstalls(): Promise<readonly WorkbenchActiveInstall[]>',
         description: 'The installations this Host still runs, so a client that reloaded mid-install can show their progress and await their outcome instead of starting a second installation.',
         parameters: [],
@@ -13765,7 +13783,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkbenchPendingOperation',
-    declaration: 'export interface WorkbenchPendingOperation {\n    readonly kind: \'install\' | \'update\' | \'uninstall\' | \'toggle\';\n    readonly phase: \'queued\' | \'preparing\' | \'running\' | \'applying\';\n}',
+    declaration: 'export interface WorkbenchPendingOperation {\n    readonly kind: \'install\' | \'update\' | \'uninstall\' | \'toggle\';\n    readonly phase: \'queued\' | \'preparing\' | \'running\' | \'applying\' | \'cancelling\';\n}',
   },
   {
     name: 'WorkbenchVideo',

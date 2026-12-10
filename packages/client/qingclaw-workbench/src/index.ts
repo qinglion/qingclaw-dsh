@@ -10,7 +10,7 @@ import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typer
 import {
   fetchOfficialFeed, parseCacheRecord, serializeCacheRecord, type WorkbenchCacheRecord,
 } from './feed.ts'
-import type { BundleInfo, ChangeResult, PluginInstallRequestId, PluginRegistryAccess } from '@deepseek-ai/dsh-plugin-manager/types'
+import type { BundleInfo, ChangeResult, PluginInstallCancellation, PluginInstallRequestId, PluginRegistryAccess } from '@deepseek-ai/dsh-plugin-manager/types'
 import type {
   ProEntitlement, WorkbenchActiveInstall, WorkbenchCatalogEntry, WorkbenchCatalogResult, WorkbenchFeedResult, WorkbenchInstallResult,
 } from './types.ts'
@@ -27,6 +27,7 @@ const DEFAULT_FEED_URL = 'https://qingclaw.com/api/workbench-feed'
 /** Minimal native installer the workbench host installs a listed package through. */
 interface BundleInstaller {
   readonly [symbols.original]?: BundleInstaller
+  cancelInstall(requestId: PluginInstallRequestId): Promise<PluginInstallCancellation>
   listVersionExemptions(): { exemptions: Record<string, string[]> }
   listBundles(): Promise<readonly BundleInfo[]>
   installBundleWithSource(spec: string, options: {
@@ -41,6 +42,19 @@ interface BundleInstaller {
 
 interface InstallJob {
   record: WorkbenchActiveInstall
+  readonly completion: PromiseWithResolvers<WorkbenchInstallResult>
+  readonly manager: BundleInstaller
+  readonly preflight: AbortController
+  native: boolean
+  cancellation?: Promise<PluginInstallCancellation>
+  run(): Promise<WorkbenchInstallResult>
+}
+
+/** Keep recent outcomes for short result reads after a completion frame (the catalog holds at most 500 entries). */
+const INSTALL_HISTORY_LIMIT = 512
+
+interface FinishedInstall {
+  readonly record: WorkbenchActiveInstall
   readonly result: Promise<WorkbenchInstallResult>
 }
 
@@ -116,6 +130,8 @@ export default class QingClawWorkbench extends TypertRemoteService {
   private readonly registry: WorkbenchRegistryAccess
   private readonly registryAddress: string
   private readonly activeInstalls = new Map<string, InstallJob>()
+  private executing: InstallJob | undefined
+  private readonly finishedInstalls = new Map<PluginInstallRequestId, FinishedInstall>()
   private readonly installListeners = new Set<() => void>()
 
   /**
@@ -163,7 +179,7 @@ export default class QingClawWorkbench extends TypertRemoteService {
    */
   @Remote
   async installWorkbench(name: string, version: string, requestId: PluginInstallRequestId): Promise<WorkbenchInstallResult> {
-    return this.enqueueInstall(name, version, 'install', requestId)
+    return this.enqueueInstall(name, version, 'install', requestId).completion.promise
   }
 
   /**
@@ -175,7 +191,56 @@ export default class QingClawWorkbench extends TypertRemoteService {
    */
   @Remote
   async updateWorkbench(name: string, version: string, requestId: PluginInstallRequestId): Promise<WorkbenchInstallResult> {
-    return this.enqueueInstall(name, version, 'update', requestId)
+    return this.enqueueInstall(name, version, 'update', requestId).completion.promise
+  }
+
+  /**
+   * Admit one exact release without holding a transport connection while it waits for other installs.
+   * @param name - catalog package name.
+   * @param version - selected exact version.
+   * @param kind - action requested by the card.
+   * @param requestId - unique client id; retries with this id receive the same admission.
+   * @returns the canonical job, also used for cancellation and reading the final outcome.
+   */
+  @Remote
+  startWorkbenchInstall(name: string, version: string, kind: WorkbenchActiveInstall['kind'],
+    requestId: PluginInstallRequestId): Promise<WorkbenchActiveInstall> {
+    this.assertOpen()
+    const previous = this.finishedInstalls.get(requestId)?.record
+    if (previous) {
+      if (previous.name !== name || previous.version !== version) throw new Error('Conflicting workbench installation request')
+      return Promise.resolve(previous)
+    }
+    return Promise.resolve(this.enqueueInstall(name, version, kind, requestId).record)
+  }
+
+  /**
+   * Read a settled outcome without holding a connection for an active job.
+   * @param requestId - canonical id from admission or a queue snapshot.
+   * @returns the recent final outcome, or null if still active or no longer retained.
+   */
+  @Remote
+  getWorkbenchInstallResult(requestId: PluginInstallRequestId): Promise<WorkbenchInstallResult | null> {
+    this.assertOpen()
+    return this.finishedInstalls.get(requestId)?.result ?? Promise.resolve(null)
+  }
+
+  /**
+   * Remove a queued/preparing request or cancel the native writer and await restoration.
+   * @param requestId - canonical install request.
+   * @returns whether cancellation completed, activation already started, or the job already ended.
+   */
+  @Remote
+  async cancelWorkbenchInstall(requestId: PluginInstallRequestId): Promise<PluginInstallCancellation> {
+    const job = this.installByRequest(requestId)
+    if (!job) return { status: 'not-running' }
+    if (job.record.phase === 'applying') return { status: 'too-late' }
+    if (job.native) {
+      job.cancellation ??= this.cancelNativeInstall(job)
+      return job.cancellation
+    }
+    this.cancelPreflight(job)
+    return { status: 'cancelled' }
   }
 
   /**
@@ -221,7 +286,25 @@ export default class QingClawWorkbench extends TypertRemoteService {
   @Remote
   async waitForWorkbenchInstall(requestId: PluginInstallRequestId): Promise<WorkbenchInstallResult | null> {
     this.assertOpen()
-    return this.installByRequest(requestId)?.result ?? null
+    return this.installByRequest(requestId)?.completion.promise ?? null
+  }
+
+  private cancelPreflight(job: InstallJob): void {
+    job.preflight.abort()
+    job.completion.resolve({ application: 'cancelled' })
+    this.finishInstall(job)
+  }
+
+  private async cancelNativeInstall(job: InstallJob): Promise<PluginInstallCancellation> {
+    try {
+      const reply = await job.manager.cancelInstall(job.record.requestId)
+      if (reply.status === 'too-late') return reply
+      // The first HMR attempt can have just ended. Keep its retry cancelled and confirm the final outcome.
+      const outcome = await job.completion.promise
+      return outcome.application === 'cancelled' ? { status: 'cancelled' } : { status: 'not-running' }
+    } finally {
+      delete job.cancellation
+    }
   }
 
   private installSnapshot(): WorkbenchActiveInstall[] {
@@ -244,34 +327,71 @@ export default class QingClawWorkbench extends TypertRemoteService {
   }
 
   private enqueueInstall(name: string, version: string, kind: WorkbenchActiveInstall['kind'],
-    requestId: PluginInstallRequestId): Promise<WorkbenchInstallResult> {
+    requestId: PluginInstallRequestId): InstallJob {
     this.assertOpen()
-    if (typeof name !== 'string' || name.length > 214 || !WORKBENCH_PACKAGE.test(name)
+    if (!['install', 'update'].includes(kind) || typeof name !== 'string' || name.length > 214 || !WORKBENCH_PACKAGE.test(name)
       || typeof version !== 'string' || version.length > 255 || !WORKBENCH_VERSION.test(version)) {
       throw new Error('Unknown workbench version')
     }
     const existing = this.activeInstalls.get(name)
     const withId = this.installByRequest(requestId)
     if (withId && withId !== existing) throw new Error('Conflicting workbench installation request')
-    if (existing?.record.version === version) return existing.result
+    if (existing?.record.version === version) return existing
     if (existing) throw new Error('Another version of this workbench is being installed.')
     const verb = kind === 'install' ? '安装' : '升级'
     const manager = this.ctx.get('pluginManager') as BundleInstaller | undefined
     if (manager === undefined) throw new Error(`当前运行环境不支持${verb}工作台。`)
-    const previous = [...this.activeInstalls.values()].at(-1)
-    const selection = previous ? this.captureSelection(manager, name) : Promise.resolve(undefined)
-    // Bind the selection while waiting and keep FIFO order even if a preceding preflight rejects.
-    const result = Promise.allSettled([previous?.result ?? Promise.resolve(), selection] as const).then(async ([, observed]) => {
-      this.assertOpen()
-      if (observed.status === 'rejected') throw observed.reason
-      this.installPhase(job, 'preparing')
-      const listed = await this.listedEntry(name, version, true)
-      return this.installListed(listed, kind, requestId, manager, observed.value)
-    }).finally(() => { this.activeInstalls.delete(name); this.notifyInstalls() })
-    const job: InstallJob = { record: { name, version, kind, requestId, phase: previous ? 'queued' : 'preparing' }, result }
+    // Account and source belong to the selection made at admission, even while another writer owns the profile.
+    const waiting = this.executing !== undefined
+    const selection = waiting ? this.captureSelection(manager, name) : Promise.resolve(undefined)
+    // A queued job may fail this read before the writer releases its turn.
+    void selection.catch(() => undefined)
+    const completion = Promise.withResolvers<WorkbenchInstallResult>()
+    // Short admission callers read failures through getWorkbenchInstallResult after the job leaves the queue.
+    void completion.promise.catch(() => undefined)
+    const preflight = new AbortController()
+    const job: InstallJob = { manager, completion, preflight, native: false,
+      record: { name, version, kind, requestId, phase: waiting ? 'queued' : 'preparing' },
+      run: async () => {
+        const observed = await selection
+        preflight.signal.throwIfAborted()
+        const listed = await this.listedEntry(name, version, preflight.signal)
+        preflight.signal.throwIfAborted()
+        return this.installListed(listed, job, observed)
+      },
+    }
+    this.finishedInstalls.delete(requestId)
     this.activeInstalls.set(name, job)
     this.notifyInstalls()
-    return result
+    this.startNextInstall()
+    return job
+  }
+
+  private startNextInstall(): void {
+    if (this.closing || this.executing) return
+    const job = this.activeInstalls.values().next().value
+    if (!job) return
+    this.executing = job
+    this.installPhase(job, 'preparing')
+    void job.run().then(
+      (outcome) => { job.completion.resolve(outcome); this.finishInstall(job) },
+      (cause: unknown) => { job.completion.reject(cause); this.finishInstall(job) },
+    )
+  }
+
+  private finishInstall(job: InstallJob): void {
+    const { name, requestId } = job.record
+    // A cancelled preflight may finish after this name has already been retried.
+    if (this.activeInstalls.get(name) !== job) return
+    this.finishedInstalls.set(requestId, { record: job.record, result: job.completion.promise })
+    if (this.finishedInstalls.size > INSTALL_HISTORY_LIMIT) {
+      const oldest = this.finishedInstalls.keys().next()
+      if (!oldest.done) this.finishedInstalls.delete(oldest.value)
+    }
+    this.activeInstalls.delete(name)
+    if (this.executing === job) this.executing = undefined
+    this.notifyInstalls()
+    this.startNextInstall()
   }
 
   private async captureSelection(manager: BundleInstaller, name: string): Promise<QueuedSelection> {
@@ -283,9 +403,9 @@ export default class QingClawWorkbench extends TypertRemoteService {
 
   /** Install one listed release for the signed-in account and report the outcome. */
   private async installListed(
-    entry: WorkbenchCatalogEntry, kind: WorkbenchActiveInstall['kind'], requestId: PluginInstallRequestId,
-    manager: BundleInstaller, observed?: QueuedSelection,
+    entry: WorkbenchCatalogEntry, job: InstallJob, observed?: QueuedSelection,
   ): Promise<WorkbenchInstallResult> {
+    const { manager, preflight, record: { kind, requestId } } = job
     if (entry.engines) {
       const incompatible = catalogVersionIssue(entry, manager.listVersionExemptions().exemptions, getDshRuntimeVersion())
       if (incompatible) return { application: 'failed', diagnostic: 'incompatible-version', incompatible }
@@ -305,7 +425,9 @@ export default class QingClawWorkbench extends TypertRemoteService {
     }
     // Sign-in is checked first so a signed-out visitor is asked to sign in
     // rather than told to upgrade; the free plan can browse but cannot install.
+    preflight.signal.throwIfAborted()
     const { token } = await this.registry.authorization(entry.registry, observed?.session)
+    preflight.signal.throwIfAborted()
     const entitlement = await this.getEntitlement()
     if (!entitlement.active) {
       throw new RemoteError('qingclaw-workbench/pro-required', 'Installing a workbench requires the professional licence.', {})
@@ -318,12 +440,16 @@ export default class QingClawWorkbench extends TypertRemoteService {
     const prior = replaceLocal
       ? { name: entry.packageName, source: installed?.source ?? null, replaceLocal: true as const }
       : { name: entry.packageName, source: source ?? null }
+    preflight.signal.throwIfAborted()
+    job.native = true
     let result = await manager.installBundleWithSource(archive, options, prior)
     // Preserve the running copy through the source-checked replacement if HMR requires one.
     if (!replaceLocal && result.error?.code === 'already-installed' && source !== undefined) {
+      if (job.cancellation || job.record.phase === 'cancelling') return { application: 'cancelled' }
       this.assertInstallProfile(manager)
       result = await manager.installBundleWithSource(archive, options, { name: entry.packageName, source, replaceLocal: true })
     }
+    if (result.application === 'cancelled' && (job.cancellation || job.record.phase === 'cancelling')) return { application: 'cancelled' }
     return workbenchInstallOutcome(result)
   }
 
@@ -366,9 +492,10 @@ export default class QingClawWorkbench extends TypertRemoteService {
   }
 
   /** The catalog entry that names one exact listed version. */
-  private async listedEntry(name: string, version: string, requireFresh = false): Promise<WorkbenchCatalogEntry> {
-    const { entries, stale } = await this.directory.get(requireFresh)
-    if (stale && requireFresh) throw unavailable('network')
+  private async listedEntry(name: string, version: string, preflight?: AbortSignal): Promise<WorkbenchCatalogEntry> {
+    const entries = preflight
+      ? await this.directory.forInstall(preflight).catch((cause: unknown) => { throw unavailable('network', cause) })
+      : (await this.directory.get(false)).entries
     const entry = entries.find(item => item.packageName === name && item.version === version)
     if (!entry) throw new Error('Unknown workbench version')
     return entry
@@ -386,7 +513,7 @@ export default class QingClawWorkbench extends TypertRemoteService {
     this.registry = new WorkbenchRegistryAccess(ctx, this.lifetime.signal)
     ctx.on('plugin-manager/install-state', (progress) => {
       const job = this.installByRequest(progress.requestId)
-      if (job && job.record.phase !== 'queued' && progress.phase !== 'cancelling') this.installPhase(job, progress.phase === 'applying' ? 'applying' : 'running')
+      if (job?.native) this.installPhase(job, progress.phase === 'installing' ? 'running' : progress.phase)
     })
     if (config.cacheFile !== undefined && !isAbsolute(config.cacheFile)) {
       throw new Error('qingclaw-workbench: cacheFile must be absolute')
@@ -400,6 +527,10 @@ export default class QingClawWorkbench extends TypertRemoteService {
     ctx.effect(() => async () => {
       this.closing = true
       this.lifetime.abort()
+      for (const job of this.activeInstalls.values()) {
+        if (job.native) continue
+        this.cancelPreflight(job)
+      }
       await this.pending?.catch(() => undefined)
     }, 'qingclaw-workbench: stop feed refresh')
   }

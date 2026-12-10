@@ -35,6 +35,7 @@ interface ItemActions {
   t: TranslateNS<typeof NS>
   installBlocked: boolean
   profileBusy: boolean
+  onCancel: () => void
   onInstall(): void
   onUpgrade(): void
   onUpdate(): void
@@ -52,7 +53,9 @@ function WorkbenchProgress({ pending, t, name }: {
   t: TranslateNS<typeof NS>
   name: string
 }): ReactNode {
-  if (pending.phase === 'queued') return <span role="status" className={css.queued}>{t('queued')}</span>
+  if (pending.phase === 'queued' || pending.phase === 'cancelling') {
+    return <span role="status" className={css.stageLabel}>{t(pending.phase)}</span>
+  }
   const stage = installStages.indexOf(pending.phase)
   const label = pending.phase === 'running' ? t(pending.kind === 'update' ? 'updating' : 'installing') : t(pending.phase)
   return <span className={css.progress}>
@@ -92,7 +95,7 @@ function WorkbenchCompatibility({ item, t }: Pick<ItemActions, 'item' | 't'>): R
 }
 
 function WorkbenchActions({
-  item, t, installBlocked, profileBusy, onInstall, onUpgrade, onUpdate, onClientUpdate, onFavorite,
+  item, t, installBlocked, profileBusy, onCancel, onInstall, onUpgrade, onUpdate, onClientUpdate, onFavorite,
 }: ItemActions): ReactNode {
   const pending = item.pending
   const favoriteLabel = t(item.favorite ? 'unfavorite' : 'favorite')
@@ -102,7 +105,12 @@ function WorkbenchActions({
   const needsClient = blocked ? blocked.clientTooOld : !item.updateAvailable && !item.installable && item.incompatible?.clientTooOld
   let action: ReactNode
   if (pendingInstall) {
-    action = <WorkbenchProgress pending={pending} t={t} name={item.title} />
+    action = <div className={css.installActions}>
+      <WorkbenchProgress pending={pending} t={t} name={item.title} />
+      {pending.phase !== 'applying' && pending.phase !== 'cancelling' &&
+        <Button size="sm" variant="ghost" aria-label={t('cancelOperation', { name: item.title })}
+          onClick={onCancel}>{t('cancel')}</Button>}
+    </div>
   } else if (needsClient) {
     action = onClientUpdate
       ? <Button variant="outline" size="sm" disabled={profileBusy} onClick={onClientUpdate}>{t('clientUpdate')}</Button>
@@ -340,6 +348,7 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, openClientUpd
 
   function actions(item: WorkbenchPluginItem): ItemActions {
     return { item, t, profileBusy, installBlocked,
+      onCancel: () => { void act(() => pluginStore.cancel(item.id), 'cancelError', item.title) },
       onInstall: () => { void act(() => pluginStore.install(item.id), 'installError', item.title) },
       // The licence lands on the account, so coming back from its page re-reads it
       // and lets the same card offer the installation.

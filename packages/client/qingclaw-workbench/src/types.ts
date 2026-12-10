@@ -106,7 +106,7 @@ export interface WorkbenchIncompatibleVersion {
 export interface WorkbenchPendingOperation {
   readonly kind: 'install' | 'update' | 'uninstall' | 'toggle'
   /** Queue wait, preflight, package installation, or activation on the Host. */
-  readonly phase: 'queued' | 'preparing' | 'running' | 'applying'
+  readonly phase: 'queued' | 'preparing' | 'running' | 'applying' | 'cancelling'
 }
 
 /** One installation the Host still runs, for clients that mount while it is in flight. */

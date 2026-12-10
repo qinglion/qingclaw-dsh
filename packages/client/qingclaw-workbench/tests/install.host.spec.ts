@@ -1,7 +1,7 @@
 import * as appBoot from '@deepseek-ai/dsh-app-boot'
 import { Context, symbols } from '@deepseek-ai/cordis'
 import { expect, it, vi } from 'vitest'
-import type { BundleInfo, PluginInstallRequestId } from '@deepseek-ai/dsh-plugin-manager/types'
+import type { BundleInfo, PluginInstallCancellation, PluginInstallRequestId } from '@deepseek-ai/dsh-plugin-manager/types'
 import { workbenchVersionIssue } from '../src/catalog-installation.ts'
 import QingClawWorkbench from '../src/index.ts'
 import type { WorkbenchCatalogEntry } from '../src/types.ts'
@@ -25,9 +25,11 @@ async function fixture(options: {
   install?: (spec: string, settings: unknown, prior: { name: string; source: string | null; replaceLocal?: true }) => Promise<unknown>
   bundles?: readonly Pick<BundleInfo, 'name' | 'installed' | 'enabled' | 'availability' | 'source'>[]
   remove?: (name: string, source: string) => Promise<unknown>
+  cancel?: (id: PluginInstallRequestId) => Promise<PluginInstallCancellation>
   manager?: boolean
   session?: () => { origin: string; token: string } | null
   directoryGate?: Promise<void>
+  beforeDirectory?: (signal?: AbortSignal | null) => Promise<void>
   entries?: WorkbenchCatalogEntry[]
   exemptions?: Record<string, string[]>
   plan?: 'pro' | 'free'
@@ -36,6 +38,7 @@ async function fixture(options: {
 } = {}) {
   const ctx = new Context()
   const installBundle = vi.fn(options.install ?? (async () => ({ application: 'applied', changed: true })))
+  const cancelInstall = vi.fn(options.cancel ?? (async () => ({ status: 'not-running' as const })))
   const removeBundle = vi.fn(options.remove ?? (async () => ({ application: 'applied' })))
   ctx.provide('deepseekAccount', {
     getPlatformSession: async () => options.session ? options.session() : { origin: 'https://qingclaw.com', token: 'platform-token' },
@@ -50,11 +53,13 @@ async function fixture(options: {
     listBundles: async () => options.bundles?.map(bundle => ({ ...bundle })) ?? [],
     listVersionExemptions: () => ({ exemptions: options.exemptions ?? {} }),
     installBundleWithSource: installBundle,
+    cancelInstall,
     removeBundle,
   })
-  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (url) => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (url, init) => {
     const href = url instanceof Request ? url.url : url.toString()
     if (href.endsWith('/workbenches/index.json')) {
+      await options.beforeDirectory?.(init?.signal)
       await options.directoryGate
       return Response.json({ schemaVersion: 1, workbenches: options.entries ?? [entry] })
     }
@@ -64,7 +69,7 @@ async function fixture(options: {
   }))
   await ctx.plugin(QingClawWorkbench, { feedUrl: 'https://qingclaw.com/api/workbench-feed',
     cacheTtlMs: 300_000, fetchTimeoutMs: 5, maxResponseBytes: 64 * 1024 })
-  return { ctx, installBundle, removeBundle }
+  return { ctx, installBundle, cancelInstall, removeBundle }
 }
 
 it('installs one listed version through the native manager with the account registry token', async () => {
@@ -213,6 +218,122 @@ const second = { ...entry, packageName: '@qinglion/second', panelId: 'second' }
 const secondId = 'request-second' as PluginInstallRequestId
 const third = { ...entry, packageName: '@qinglion/third', panelId: 'third' }
 const thirdId = 'request-third' as PluginInstallRequestId
+
+it('admits more than six requests immediately and removes middle jobs without bypassing the active writer', async () => {
+  const gate = Promise.withResolvers<{ application: string }>()
+  const entries = Array.from({ length: 9 }, (_, i) => ({ ...entry, packageName: '@qinglion/desk-' + String(i), panelId: 'desk-' + String(i) }))
+  const { ctx, installBundle, cancelInstall } = await fixture({
+    entries, install: async (_archive, _opts, prior) => prior.name === entries[0]!.packageName ? gate.promise : { application: 'applied' },
+  })
+  try {
+    const market = ctx.qingclawWorkbench
+    const admitted = await Promise.all(entries.map((row, i) => market.startWorkbenchInstall(
+      row.packageName, row.version, 'install', ('job-' + String(i)) as PluginInstallRequestId,
+    )))
+    await vi.waitFor(() => { expect(installBundle).toHaveBeenCalledOnce() })
+    const middle = admitted[3]!
+    const last = admitted.at(-1)!
+    const duplicate = await market.startWorkbenchInstall(middle.name, middle.version, 'install', secondId)
+    expect(duplicate.requestId).toBe(middle.requestId)
+    expect(await market.cancelWorkbenchInstall(middle.requestId)).toEqual({ status: 'cancelled' })
+    expect(await market.cancelWorkbenchInstall(last.requestId)).toEqual({ status: 'cancelled' })
+    expect(await market.cancelWorkbenchInstall(last.requestId)).toEqual({ status: 'not-running' })
+    expect(await market.getWorkbenchInstallResult(middle.requestId)).toEqual({ application: 'cancelled' })
+    expect(await market.getWorkbenchInstallResult(admitted[1]!.requestId)).toBeNull()
+    const retry = await market.startWorkbenchInstall(middle.name, middle.version, 'install', thirdId)
+    const finished = market.waitForWorkbenchInstall(retry.requestId)
+    expect(installBundle).toHaveBeenCalledOnce()
+    expect(cancelInstall).not.toHaveBeenCalled()
+    gate.resolve({ application: 'applied' })
+    expect(await finished).toMatchObject({ application: 'applied' })
+    const remaining = entries.filter(row => row.packageName !== middle.name && row.packageName !== last.name)
+    expect(installBundle.mock.calls.map(([, , prior]) => prior.name)).toEqual([...remaining.map(row => row.packageName), middle.name])
+    // A transport retry with the original id recovers its receipt and does not install again.
+    expect((await market.startWorkbenchInstall(middle.name, middle.version, 'install', middle.requestId)).requestId).toBe(middle.requestId)
+    expect(await market.getActiveInstalls()).toEqual([])
+  } finally { gate.resolve({ application: 'applied' }); vi.unstubAllGlobals(); await ctx.fiber.dispose() }
+})
+
+it('cancels a stuck preparation, starts the next item and ignores a late response after the same name is retried', async () => {
+  const firstRead = Promise.withResolvers<AbortSignal | null | undefined>()
+  const delayed = Promise.withResolvers<undefined>()
+  let calls = 0
+  const { ctx, installBundle, cancelInstall } = await fixture({ entries: [entry, second], beforeDirectory: async (signal) => {
+    if (calls++ === 0) { firstRead.resolve(signal); await delayed.promise }
+  } })
+  try {
+    const market = ctx.qingclawWorkbench
+    await market.startWorkbenchInstall(entry.packageName, entry.version, 'install', requestId)
+    await market.startWorkbenchInstall(second.packageName, second.version, 'install', secondId)
+    const signal = await firstRead.promise
+    const next = market.waitForWorkbenchInstall(secondId)
+    expect(await market.cancelWorkbenchInstall(requestId)).toEqual({ status: 'cancelled' })
+    expect(signal?.aborted).toBe(true)
+    expect(await next).toEqual({ application: 'applied' })
+    expect(await market.getWorkbenchInstallResult(requestId)).toEqual({ application: 'cancelled' })
+    const retry = await market.startWorkbenchInstall(entry.packageName, entry.version, 'install', thirdId)
+    const recovered = market.waitForWorkbenchInstall(retry.requestId)
+    delayed.resolve(undefined)
+    expect(await recovered).toEqual({ application: 'applied' })
+    expect(installBundle.mock.calls.map(([, , prior]) => prior.name)).toEqual([second.packageName, entry.packageName])
+    expect(cancelInstall).not.toHaveBeenCalled()
+  } finally { delayed.resolve(undefined); vi.unstubAllGlobals(); await ctx.fiber.dispose() }
+})
+
+it('holds the writer for native cancellation and rollback, and refuses cancellation after activation starts', async () => {
+  const rollback = Promise.withResolvers<{ application: string }>()
+  const activate = Promise.withResolvers<{ application: string }>()
+  const { ctx, installBundle, cancelInstall } = await fixture({ entries: [entry, second],
+    install: async (_archive, _opts, prior) => prior.name === entry.packageName ? rollback.promise : activate.promise,
+    cancel: async (id) => {
+      ctx.emit('plugin-manager/install-state', { requestId: id, phase: 'cancelling' })
+      await rollback.promise
+      return { status: 'cancelled' }
+    },
+  })
+  try {
+    const market = ctx.qingclawWorkbench
+    const first = market.installWorkbench(entry.packageName, entry.version, requestId)
+    const next = market.installWorkbench(second.packageName, second.version, secondId)
+    await vi.waitFor(() => { expect(installBundle).toHaveBeenCalledOnce() })
+    const cancelling = market.cancelWorkbenchInstall(requestId)
+    expect(await market.getActiveInstalls()).toMatchObject([{ phase: 'cancelling' }, { phase: 'queued' }])
+    expect(await market.getWorkbenchInstallResult(requestId)).toBeNull()
+    expect(installBundle).toHaveBeenCalledOnce()
+    rollback.resolve({ application: 'cancelled' })
+    expect(await cancelling).toEqual({ status: 'cancelled' })
+    expect(await first).toEqual({ application: 'cancelled' })
+    await vi.waitFor(() => { expect(installBundle).toHaveBeenCalledTimes(2) })
+    ctx.emit('plugin-manager/install-state', { requestId: secondId, phase: 'applying' })
+    expect(await market.cancelWorkbenchInstall(secondId)).toEqual({ status: 'too-late' })
+    expect(cancelInstall).toHaveBeenCalledExactlyOnceWith(requestId)
+    activate.resolve({ application: 'applied' })
+    await next
+    expect(await market.getWorkbenchInstallResult(secondId)).toEqual({ application: 'applied' })
+  } finally {
+    rollback.resolve({ application: 'cancelled' }); activate.resolve({ application: 'applied' })
+    vi.unstubAllGlobals(); await ctx.fiber.dispose()
+  }
+})
+
+it('cancels an HMR update in the gap between native attempts, before the source-checked replacement starts', async () => {
+  const attempt = Promise.withResolvers<{ application: string; error: { code: string } }>()
+  const source = 'https://npm.qingclaw.com/@qinglion/desk/-/desk-0.9.0.tgz'
+  const { ctx, installBundle } = await fixture({ install: () => attempt.promise,
+    bundles: [{ name: entry.packageName, availability: 'profile', installed: true, enabled: true, source }],
+    cancel: async () => ({ status: 'not-running' }),
+  })
+  try {
+    const market = ctx.qingclawWorkbench
+    const update = market.updateWorkbench(entry.packageName, entry.version, requestId)
+    await vi.waitFor(() => { expect(installBundle).toHaveBeenCalledOnce() })
+    attempt.resolve({ application: 'failed', error: { code: 'already-installed' } })
+    const cancellation = market.cancelWorkbenchInstall(requestId)
+    expect(await cancellation).toEqual({ status: 'cancelled' })
+    expect(await update).toEqual({ application: 'cancelled' })
+    expect(installBundle).toHaveBeenCalledOnce()
+  } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
+})
 
 it('immediately registers a slow catalog preflight, deduplicates it and recovers its failure', async () => {
   const directory = Promise.withResolvers<undefined>()
