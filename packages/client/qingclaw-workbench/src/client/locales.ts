@@ -4,6 +4,8 @@ export const NS = 'qingclaw.workbench'
 /** Simplified Chinese plugin catalog messages. */
 export const zh = {
   incompatible: '版本不兼容',
+  awaitingCompatibleRelease: '等待插件适配',
+  updateIncompatible: '新版暂不兼容',
   incompatibleVersion: '插件 {version} 与青狮龙虾内核 {runtimeVersion} 不兼容。请等待插件发布兼容版本。',
   unsupportedRange: '插件 {version} 支持的青狮龙虾内核为 {requiredRange}，当前为 {runtimeVersion}。请等待兼容的插件版本',
   clientUpdate: '先升级客户端',
@@ -72,6 +74,8 @@ export type WorkbenchLocaleKey = keyof typeof zh
 /** English plugin catalog messages. */
 export const en = {
   incompatible: 'Incompatible',
+  awaitingCompatibleRelease: 'Awaiting compatible release',
+  updateIncompatible: 'Update incompatible',
   incompatibleVersion: 'Plugin {version} is incompatible with QingClaw runtime {runtimeVersion}. Wait for a compatible plugin release.',
   unsupportedRange: 'Plugin {version} supports QingClaw runtime {requiredRange}. You have {runtimeVersion}. Wait for a compatible plugin release.',
   clientUpdate: 'Update QingClaw first',
@@ -137,6 +141,8 @@ export const en = {
 /** Japanese messages. */
 export const ja: Record<WorkbenchLocaleKey, string> = {
   incompatible: 'バージョン非互換',
+  awaitingCompatibleRelease: '対応版をお待ちください',
+  updateIncompatible: '新版は未対応',
   incompatibleVersion: 'プラグイン {version} は QingClaw ランタイム {runtimeVersion} に対応していません。対応版の公開をお待ちください。',
   unsupportedRange: 'プラグイン {version} の対応ランタイムは {requiredRange} です。現在は {runtimeVersion} です。対応版の公開をお待ちください。',
   clientUpdate: '先に QingClaw を更新',
@@ -202,6 +208,8 @@ export const ja: Record<WorkbenchLocaleKey, string> = {
 /** Spanish messages. */
 export const es: Record<WorkbenchLocaleKey, string> = {
   incompatible: 'Versión incompatible',
+  awaitingCompatibleRelease: 'Pendiente de una versión compatible',
+  updateIncompatible: 'Actualización incompatible',
   incompatibleVersion: 'El plugin {version} no es compatible con el entorno QingClaw {runtimeVersion}. Espera a que se publique una versión compatible.',
   unsupportedRange: 'El plugin {version} admite el entorno QingClaw {requiredRange}. Tienes {runtimeVersion}. Espera a que se publique una versión compatible.',
   clientUpdate: 'Actualizar QingClaw primero',
@@ -267,6 +275,8 @@ export const es: Record<WorkbenchLocaleKey, string> = {
 /** French messages. */
 export const fr: Record<WorkbenchLocaleKey, string> = {
   incompatible: 'Version incompatible',
+  awaitingCompatibleRelease: 'En attente d’une version compatible',
+  updateIncompatible: 'Mise à jour incompatible',
   incompatibleVersion: 'L’extension {version} est incompatible avec le moteur QingClaw {runtimeVersion}. Attendez la publication d’une version compatible.',
   unsupportedRange: 'L’extension {version} prend en charge le moteur QingClaw {requiredRange}. Vous utilisez {runtimeVersion}. Attendez la publication d’une version compatible.',
   clientUpdate: 'Mettre QingClaw à jour',
@@ -332,6 +342,8 @@ export const fr: Record<WorkbenchLocaleKey, string> = {
 /** German messages. */
 export const de: Record<WorkbenchLocaleKey, string> = {
   incompatible: 'Version inkompatibel',
+  awaitingCompatibleRelease: 'Kompatible Version ausstehend',
+  updateIncompatible: 'Update inkompatibel',
   incompatibleVersion: 'Plugin {version} ist mit der QingClaw-Laufzeit {runtimeVersion} inkompatibel. Warte auf eine kompatible Plugin-Version.',
   unsupportedRange: 'Plugin {version} unterstützt die QingClaw-Laufzeit {requiredRange}. Du verwendest {runtimeVersion}. Warte auf eine kompatible Plugin-Version.',
   clientUpdate: 'Zuerst QingClaw aktualisieren',
@@ -397,6 +409,8 @@ export const de: Record<WorkbenchLocaleKey, string> = {
 /** Russian messages. */
 export const ru: Record<WorkbenchLocaleKey, string> = {
   incompatible: 'Версия несовместима',
+  awaitingCompatibleRelease: 'Ожидается совместимая версия',
+  updateIncompatible: 'Обновление несовместимо',
   incompatibleVersion: 'Плагин {version} несовместим со средой QingClaw {runtimeVersion}. Дождитесь совместимой версии плагина.',
   unsupportedRange: 'Плагин {version} поддерживает среду QingClaw {requiredRange}. У вас {runtimeVersion}. Дождитесь совместимой версии плагина.',
   clientUpdate: 'Сначала обновить QingClaw',
@@ -462,6 +476,8 @@ export const ru: Record<WorkbenchLocaleKey, string> = {
 /** Portuguese messages. */
 export const pt: Record<WorkbenchLocaleKey, string> = {
   incompatible: 'Versão incompatível',
+  awaitingCompatibleRelease: 'Aguardando versão compatível',
+  updateIncompatible: 'Atualização incompatível',
   incompatibleVersion: 'O plugin {version} é incompatível com o ambiente QingClaw {runtimeVersion}. Aguarde uma versão compatível do plugin.',
   unsupportedRange: 'O plugin {version} suporta o ambiente QingClaw {requiredRange}. Você usa {runtimeVersion}. Aguarde uma versão compatível do plugin.',
   clientUpdate: 'Atualizar o QingClaw primeiro',

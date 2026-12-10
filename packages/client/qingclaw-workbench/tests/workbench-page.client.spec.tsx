@@ -132,29 +132,54 @@ it('keeps the working installation and opens the desktop updater before a releas
   page()
   const card = within(await screen.findByRole('article', { name: notes.title }))
   expect(card.getByText('已安装 1.0.0')).toBeTruthy()
-  expect(card.getByText(/插件 2.0.0 要求青狮龙虾内核 0.2.3-alpha.4/)).toBeTruthy()
+  expect(card.queryByText(/alpha\./)).toBeNull()
   expect(card.queryByRole('button', { name: '更新到 2.0.0' })).toBeNull()
   fireEvent.click(card.getByRole('button', { name: zh.clientUpdate }))
   expect(openClientUpdate).toHaveBeenCalledOnce()
   expect(store.update).not.toHaveBeenCalled()
   fireEvent.click(card.getByRole('button', { name: '查看研究笔记详情' }))
   const detail = within(await screen.findByRole('region', { name: notes.title }))
+  expect(detail.getByText(t('requiresClientUpdate', candidateIncompatible))).toBeTruthy()
   expect(detail.getByRole('switch').getAttribute('aria-checked')).toBe('true')
   expect(detail.getByRole('button', { name: zh.clientUpdate })).toBeTruthy()
 })
 
-it('shows the exact supported range when the latest release still requires the older runtime', async () => {
+it('shows one waiting status on the card and explains both unsupported plugin versions in the details', async () => {
   const issue = { version: '0.3.1', runtimeVersion: '0.2.3-alpha.4', requiredRange: '0.2.3-alpha.2' }
   const { page } = setup([{ ...notes, version: '0.3.1', installedVersion: '0.2.13',
     incompatible: { ...issue, version: '0.2.13' }, candidateIncompatible: issue, updateAvailable: true }])
   page()
   const card = within(await screen.findByRole('article', { name: notes.title }))
-  expect(card.getByText(/插件 0.3.1 支持的青狮龙虾内核为 0.2.3-alpha.2，当前为 0.2.3-alpha.4/)).toBeTruthy()
+  expect(card.getByText('等待插件适配')).toBeTruthy()
+  expect(card.queryByText(zh.incompatible)).toBeNull()
+  expect(card.queryByText(/alpha\./)).toBeNull()
   expect(card.queryByRole('button', { name: '更新到 0.3.1' })).toBeNull()
   expect(card.queryByRole('button', { name: zh.clientUpdate })).toBeNull()
   fireEvent.click(card.getByRole('button', { name: '查看研究笔记详情' }))
   const detail = within(await screen.findByRole('region', { name: notes.title }))
-  expect(detail.getByText(/插件 0.3.1.*请等待兼容的插件版本/)).toBeTruthy()
+  expect(detail.getByText(t('installedIncompatible', { ...issue, version: '0.2.13' }))).toBeTruthy()
+  expect(detail.getByText(t('unsupportedRange', issue))).toBeTruthy()
+})
+
+it('identifies a blocked newer release separately from a compatible installation', async () => {
+  const candidateIncompatible = { version: '2.0.0', runtimeVersion: '0.2.3-alpha.6', requiredRange: '0.2.3-alpha.5' }
+  const { page } = setup([{ ...notes, candidateIncompatible, installedVersion: '1.0.0',
+    updateAvailable: true, version: '2.0.0', marketManaged: true }])
+  page()
+  const card = within(await screen.findByRole('article', { name: notes.title }))
+  expect(card.getByText('新版暂不兼容')).toBeTruthy()
+  expect(card.getByText('已安装 1.0.0')).toBeTruthy()
+  expect(card.queryByRole('button', { name: '更新到 2.0.0' })).toBeNull()
+  expect(card.queryByText(/alpha\./)).toBeNull()
+})
+
+it('shows the waiting status when the installed incompatible plugin is the latest release', async () => {
+  const incompatible = { version: notes.version, runtimeVersion: '0.2.3-alpha.6', requiredRange: '0.2.3-alpha.5' }
+  const { page } = setup([{ ...notes, incompatible, candidateIncompatible: incompatible, installedVersion: notes.version }])
+  page()
+  const card = within(await screen.findByRole('article', { name: notes.title }))
+  expect(card.getByText('等待插件适配')).toBeTruthy()
+  expect(card.queryByText(/alpha\./)).toBeNull()
 })
 
 it('guides a newer runtime to the compatible plugin update from the card and detail', async () => {
@@ -163,7 +188,8 @@ it('guides a newer runtime to the compatible plugin update from the card and det
     installedVersion: '1.0.0', engines: { dsh: '0.2.3-alpha.4' }, incompatible: issue }])
   page()
   const card = within(await screen.findByRole('article', { name: notes.title }))
-  expect(card.getByText(/请更新插件到 2.0.0/)).toBeTruthy()
+  expect(card.getByRole('button', { name: '更新到 2.0.0' })).toBeTruthy()
+  expect(card.queryByText(/alpha\./)).toBeNull()
   expect(card.queryByRole('button', { name: zh.clientUpdate })).toBeNull()
   fireEvent.click(card.getByRole('button', { name: '查看研究笔记详情' }))
   const detail = within(await screen.findByRole('region', { name: notes.title }))

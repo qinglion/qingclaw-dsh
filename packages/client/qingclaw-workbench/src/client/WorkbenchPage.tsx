@@ -81,16 +81,16 @@ function compatibilityNoticeKey(issue: WorkbenchIncompatibleVersion): WorkbenchL
   return issue.requiredRange ? 'unsupportedRange' : 'incompatibleVersion'
 }
 
-function WorkbenchCompatibility({ item, t, className }: Pick<ItemActions, 'item' | 't'> & { className: string | undefined }): ReactNode {
+function WorkbenchCompatibility({ item, t }: Pick<ItemActions, 'item' | 't'>): ReactNode {
   const candidate = acquisitionIssue(item)
   const installed = item.incompatible
   const compatibleUpdate = item.updateAvailable && !candidate && item.engines !== undefined
   return <>
-    {installed && installed.version !== candidate?.version && <p className={className}>
+    {installed && installed.version !== candidate?.version && <p className={css.summary}>
       {compatibleUpdate ? t('updateInstalledPlugin', { ...installed, targetVersion: item.version })
         : t(item.updateAvailable ? 'installedIncompatible' : compatibilityNoticeKey(installed), { ...installed })}
     </p>}
-    {candidate && <p className={className}>
+    {candidate && <p className={css.summary}>
       {t(compatibilityNoticeKey(candidate), { ...candidate })}
     </p>}
   </>
@@ -108,7 +108,7 @@ function WorkbenchActions({ item, t, pending, busy, onInstall, onUpgrade, onUpda
       ? <Button variant="outline" size="sm" disabled={busy} onClick={onClientUpdate}>{t('clientUpdate')}</Button>
       : <Tag tone="neutral">{t('clientUpdate')}</Tag>
   } else if (blocked) {
-    action = <Tag tone="neutral">{t('incompatible')}</Tag>
+    action = <Tag tone="neutral">{t(installed && !item.incompatible ? 'updateIncompatible' : 'awaitingCompatibleRelease')}</Tag>
   } else if (item.upgradeRequired && !pendingInstall && (!installed || item.updateAvailable)) {
     action = <UpgradeAction t={t} onUpgrade={onUpgrade} />
   } else if (installed && item.updateAvailable) {
@@ -133,7 +133,7 @@ function WorkbenchActions({ item, t, pending, busy, onInstall, onUpgrade, onUpda
     </button>
     {action}
     {installed && (item.incompatible
-      ? !needsClient && !blocked && <Tag tone="neutral">{t('incompatible')}</Tag>
+      ? !needsClient && !blocked && <Tag tone="neutral">{t(item.updateAvailable ? 'incompatible' : 'awaitingCompatibleRelease')}</Tag>
       : item.enabled
         ? (!item.updateAvailable || blocked) && !pendingInstall &&
           <span className={css.installed} title={item.restartRequired ? t('restartApplies') : undefined}>
@@ -173,7 +173,6 @@ function WorkbenchCard({ onDetails, ...actions }: ItemActions & {
       {item.category && <span className={css.category}>{item.category}</span>}
       {actions.pending && (actions.pending.kind === 'install' || actions.pending.kind === 'update') &&
         <WorkbenchProgress pending={actions.pending} t={t} name={item.title} />}
-      <WorkbenchCompatibility item={item} t={t} className={css.description} />
       <WorkbenchActions {...actions} />
     </div>
   </article>
@@ -250,7 +249,7 @@ function WorkbenchDetail({ item, t, actions, onBack }: {
     </header>
     {actions.pending && (actions.pending.kind === 'install' || actions.pending.kind === 'update') &&
       <WorkbenchProgress pending={actions.pending} t={t} name={item.title} />}
-    <WorkbenchCompatibility item={item} t={t} className={css.summary} />
+    <WorkbenchCompatibility item={item} t={t} />
     {item.description && <p className={css.summary}>{item.description}</p>}
     <WorkbenchPreviews item={item} t={t} />
     {item.links?.length ? <section className={css.linksSection}>
