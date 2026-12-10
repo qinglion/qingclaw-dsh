@@ -26,6 +26,7 @@ const NOTICE_HOLD_MS = 6000
 export function WorkbenchNoticeToast({ useNotice, dismissNotice, t }: Pick<WorkbenchNoticeProps, 'useNotice' | 'dismissNotice' | 't'>): ReactNode {
   const notice = useNotice(current => current)
   if (notice === undefined) return null
-  return <Toast key={notice.seq} text={t(notice.key, { ...notice.versions })} holdMs={NOTICE_HOLD_MS}
+  const message = t(notice.key, { ...notice.versions })
+  return <Toast key={notice.seq} text={notice.pluginName ? `${notice.pluginName} · ${message}` : message} holdMs={NOTICE_HOLD_MS}
     icon={<IconWarningOutlineRegular />} onDone={dismissNotice} />
 }

@@ -1,5 +1,5 @@
 import * as appBoot from '@deepseek-ai/dsh-app-boot'
-import { Context } from '@deepseek-ai/cordis'
+import { Context, symbols } from '@deepseek-ai/cordis'
 import { expect, it, vi } from 'vitest'
 import type { BundleInfo, PluginInstallRequestId } from '@deepseek-ai/dsh-plugin-manager/types'
 import { workbenchVersionIssue } from '../src/catalog-installation.ts'
@@ -26,6 +26,8 @@ async function fixture(options: {
   bundles?: readonly Pick<BundleInfo, 'name' | 'installed' | 'enabled' | 'availability' | 'source'>[]
   remove?: (name: string, source: string) => Promise<unknown>
   manager?: boolean
+  session?: () => { origin: string; token: string } | null
+  directoryGate?: Promise<void>
   entries?: WorkbenchCatalogEntry[]
   exemptions?: Record<string, string[]>
   plan?: 'pro' | 'free'
@@ -36,7 +38,7 @@ async function fixture(options: {
   const installBundle = vi.fn(options.install ?? (async () => ({ application: 'applied', changed: true })))
   const removeBundle = vi.fn(options.remove ?? (async () => ({ application: 'applied' })))
   ctx.provide('deepseekAccount', {
-    getPlatformSession: async () => ({ origin: 'https://qingclaw.com', token: 'platform-token' }),
+    getPlatformSession: async () => options.session ? options.session() : { origin: 'https://qingclaw.com', token: 'platform-token' },
     getProfile: async () => ({ status: 'ready', value: {
       plan: options.plan ?? 'pro',
       subscriptionEndsAt: null,
@@ -44,17 +46,20 @@ async function fixture(options: {
     } }),
   })
   if (options.manager !== false) ctx.provide('pluginManager', {
-    listBundles: async () => options.bundles ?? [],
+    [symbols.tracker]: { property: 'ctx' },
+    listBundles: async () => options.bundles?.map(bundle => ({ ...bundle })) ?? [],
     listVersionExemptions: () => ({ exemptions: options.exemptions ?? {} }),
     installBundleWithSource: installBundle,
     removeBundle,
   })
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (url) => {
-    if (String(url).endsWith('/workbenches/index.json')) {
+    const href = url instanceof Request ? url.url : url.toString()
+    if (href.endsWith('/workbenches/index.json')) {
+      await options.directoryGate
       return Response.json({ schemaVersion: 1, workbenches: options.entries ?? [entry] })
     }
-    if (String(url).endsWith('/auth-api/v0/dsh/registry/read-grant')) return Response.json(grant)
-    if (String(url).includes('/-/user/org.couchdb.user:')) return Response.json({ token: 'registry-bearer' })
+    if (href.endsWith('/auth-api/v0/dsh/registry/read-grant')) return Response.json(grant)
+    if (href.includes('/-/user/org.couchdb.user:')) return Response.json({ token: 'registry-bearer' })
     return new Response(null, { status: 404 })
   }))
   await ctx.plugin(QingClawWorkbench, { feedUrl: 'https://qingclaw.com/api/workbench-feed',
@@ -200,26 +205,156 @@ it.each([
   ['unparseable', false],
 ])('guides to a client upgrade only below the supported range (%s)', (range, older) => {
   const issue = { name: entry.packageName, version: entry.version, runtimeVersion: '0.2.3-alpha.5',
-    requirements: { 'engines.dsh': String(range) } }
+    requirements: { 'engines.dsh': range } }
   expect(workbenchVersionIssue(issue).clientTooOld === true).toBe(older)
 })
 
-it('exposes an in-flight installation so a reloaded client can recover it', async () => {
-  let release!: (value: { application: string }) => void
-  const gate = new Promise<{ application: string }>((resolve) => { release = resolve })
-  const { ctx, installBundle } = await fixture({ install: () => gate })
+const second = { ...entry, packageName: '@qinglion/second', panelId: 'second' }
+const secondId = 'request-second' as PluginInstallRequestId
+const third = { ...entry, packageName: '@qinglion/third', panelId: 'third' }
+const thirdId = 'request-third' as PluginInstallRequestId
+
+it('immediately registers a slow catalog preflight, deduplicates it and recovers its failure', async () => {
+  const directory = Promise.withResolvers<undefined>()
+  const { ctx, installBundle } = await fixture({ directoryGate: directory.promise, entries: [second] })
   try {
-    const pending = ctx.qingclawWorkbench.installWorkbench(entry.packageName, entry.version, requestId)
+    const market = ctx.qingclawWorkbench
+    const first = market.installWorkbench(entry.packageName, entry.version, requestId)
+    const duplicate = market.installWorkbench(entry.packageName, entry.version, 'another-window' as PluginInstallRequestId)
+    const recovered = market.waitForWorkbenchInstall(requestId)
+    const next = market.installWorkbench(second.packageName, second.version, secondId)
+    expect(await market.getActiveInstalls()).toMatchObject([
+      { requestId, phase: 'preparing' }, { requestId: secondId, phase: 'queued' },
+    ])
+    expect(installBundle).not.toHaveBeenCalled()
+    const rejected = [first, duplicate, recovered].map(p => expect(p).rejects.toThrow('Unknown workbench version'))
+    directory.resolve(undefined)
+    await Promise.all(rejected)
+    expect(await next).toEqual({ application: 'applied' })
+    expect(installBundle).toHaveBeenCalledOnce()
+  } finally { directory.resolve(undefined); vi.unstubAllGlobals(); await ctx.fiber.dispose() }
+})
+
+it('broadcasts FIFO stages and shares one install with duplicate clicks and a reconnect before it starts', async () => {
+  const firstGate = Promise.withResolvers<{ application: string }>()
+  const secondGate = Promise.withResolvers<{ application: string }>()
+  const { ctx, installBundle } = await fixture({
+    entries: [entry, second, third],
+    install: async (_spec, _opts, prior) => {
+      if (prior.name === entry.packageName) return firstGate.promise
+      if (prior.name === second.packageName) return secondGate.promise
+      return { application: 'applied' }
+    },
+  })
+  const subscription = new AbortController()
+  try {
+    const market = ctx.qingclawWorkbench
+    const stream = market.watchActiveInstalls(subscription.signal)[Symbol.asyncIterator]()
+    expect((await stream.next()).value).toEqual([])
+    const first = market.installWorkbench(entry.packageName, entry.version, requestId)
+    await vi.waitFor(() => { expect(installBundle).toHaveBeenCalledOnce() })
+    expect((await stream.next()).value).toEqual([
+      { name: entry.packageName, version: entry.version, kind: 'install', phase: 'preparing', requestId },
+    ])
+    ctx.emit('plugin-manager/install-state', { requestId, phase: 'installing' })
+    expect((await stream.next()).value).toMatchObject([{ requestId, phase: 'running' }])
+    const queued = market.installWorkbench(second.packageName, second.version, secondId)
+    const duplicate = market.installWorkbench(second.packageName, second.version, 'another-window' as PluginInstallRequestId)
+    const last = market.installWorkbench(third.packageName, third.version, thirdId)
     await vi.waitFor(async () => {
-      expect(await ctx.qingclawWorkbench.getActiveInstalls()).toEqual([
-        { name: entry.packageName, version: entry.version, kind: 'install', requestId },
+      expect(await market.getActiveInstalls()).toMatchObject([
+        { requestId, phase: 'running' }, { requestId: secondId, phase: 'queued' }, { requestId: thirdId, phase: 'queued' },
       ])
     })
-    expect(installBundle).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ requestId }),
-      { name: entry.packageName, source: null })
-    release({ application: 'applied' })
-    expect(await pending).toEqual({ application: 'applied' })
-    expect(await ctx.qingclawWorkbench.getActiveInstalls()).toEqual([])
+    const recovered = market.waitForWorkbenchInstall(secondId)
+    expect(installBundle).toHaveBeenCalledOnce()
+    ctx.emit('plugin-manager/install-state', { requestId, phase: 'applying' })
+    expect((await stream.next()).value).toMatchObject([
+      { requestId, phase: 'applying' }, { requestId: secondId, phase: 'queued' }, { requestId: thirdId, phase: 'queued' },
+    ])
+    const failed = expect(first).rejects.toThrow('offline')
+    firstGate.reject(new Error('offline'))
+    await failed
+    await vi.waitFor(() => { expect(installBundle).toHaveBeenCalledTimes(2) })
+    expect(installBundle).toHaveBeenNthCalledWith(2, expect.any(String), expect.objectContaining({ requestId: secondId }),
+      { name: second.packageName, source: null })
+    secondGate.resolve({ application: 'restart-required' })
+    for (const result of await Promise.all([queued, duplicate, recovered])) expect(result).toEqual({ application: 'restart-required' })
+    expect(await last).toEqual({ application: 'applied' })
+    expect(installBundle).toHaveBeenCalledTimes(3)
+    expect(await market.getActiveInstalls()).toEqual([])
+    expect(await market.waitForWorkbenchInstall(secondId)).toBeNull()
+    subscription.abort()
+    expect((await stream.next()).done).toBe(true)
+  } finally { subscription.abort(); vi.unstubAllGlobals(); await ctx.fiber.dispose() }
+})
+
+it.each(['removed', 'replaced', 'disabled', 'appeared'] as const)(
+  'preserves the user’s latest choice when a queued reserved installation is %s', async (change) => {
+    const gate = Promise.withResolvers<{ application: string }>()
+    const old = { name: reservedEntry.packageName, version: '0.9.0', source: reservedEntry.packageName + '@0.9.0',
+      availability: 'profile' as const, enabled: true, installed: true }
+    const bundles = change === 'appeared' ? [] : [old]
+    const { ctx, installBundle } = await fixture({ entries: [entry, { ...reservedEntry, panelId: 'review' }], bundles,
+      install: () => gate.promise })
+    try {
+      const market = ctx.qingclawWorkbench
+      const first = market.installWorkbench(entry.packageName, entry.version, requestId)
+      await vi.waitFor(() => { expect(installBundle).toHaveBeenCalledOnce() })
+      const next = change === 'appeared'
+        ? market.installWorkbench(reservedEntry.packageName, reservedEntry.version, secondId)
+        : market.updateWorkbench(reservedEntry.packageName, reservedEntry.version, secondId)
+      await vi.waitFor(async () => { expect(await market.getActiveInstalls()).toHaveLength(2) })
+      if (change === 'removed') bundles.length = 0
+      if (change === 'disabled') old.enabled = false
+      if (change === 'replaced') old.source = 'link:/user/workbench'
+      if (change === 'appeared') bundles.push({ ...old, source: 'link:/user/workbench' })
+      gate.resolve({ application: 'applied' })
+      await first
+      expect(await next).toEqual({ application: 'failed', diagnostic: '排队期间插件安装状态已变化，请刷新后重试。' })
+      expect(installBundle).toHaveBeenCalledOnce()
+    } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
+  },
+)
+
+it('checks the latest directory before installing a queued release withdrawn from the catalog', async () => {
+  const gate = Promise.withResolvers<{ application: string }>()
+  const entries = [entry, second]
+  const { ctx, installBundle } = await fixture({ entries, install: () => gate.promise })
+  try {
+    const market = ctx.qingclawWorkbench
+    expect((await market.getWorkbenchCatalog(false)).entries).toHaveLength(2)
+    const first = market.installWorkbench(entry.packageName, entry.version, requestId)
+    await vi.waitFor(() => { expect(installBundle).toHaveBeenCalledOnce() })
+    const next = market.installWorkbench(second.packageName, second.version, secondId)
+    const failed = expect(next).rejects.toThrow('Unknown workbench version')
+    entries.pop()
+    gate.resolve({ application: 'applied' })
+    await Promise.all([first, failed])
+    expect(installBundle).toHaveBeenCalledOnce()
+  } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
+})
+
+it('refuses a queued install on a different account, then runs the new account’s next request', async () => {
+  const gate = Promise.withResolvers<{ application: string }>()
+  let token = 'first-account'
+  const { ctx, installBundle } = await fixture({ entries: [entry, second, third],
+    session: () => ({ origin: 'https://qingclaw.com', token }),
+    install: async () => gate.promise,
+  })
+  try {
+    const market = ctx.qingclawWorkbench
+    const first = market.installWorkbench(entry.packageName, entry.version, requestId)
+    await vi.waitFor(() => { expect(installBundle).toHaveBeenCalledOnce() })
+    const next = market.installWorkbench(second.packageName, second.version, secondId)
+    await vi.waitFor(async () => { expect(await market.getActiveInstalls()).toHaveLength(2) })
+    const rejected = expect(next).rejects.toThrow('青狮账号已切换')
+    token = 'new-account'
+    const last = market.installWorkbench(third.packageName, third.version, thirdId)
+    await vi.waitFor(async () => { expect(await market.getActiveInstalls()).toHaveLength(3) })
+    gate.resolve({ application: 'applied' })
+    await Promise.all([first, rejected, last])
+    expect(installBundle.mock.calls.map(call => call[2].name)).toEqual([entry.packageName, third.packageName])
   } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
 })
 

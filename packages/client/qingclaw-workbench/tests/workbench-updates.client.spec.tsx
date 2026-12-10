@@ -20,6 +20,7 @@ async function mount(installedVersion: () => string | undefined, enabled = () =>
   const setBundleEnabled = vi.fn(async (_name: string, _enabled: boolean) => ({ ok: true, value: { application: 'applied' } }))
   ctx.provide('remote', {
     $on: () => () => {},
+    $stream: () => Object.assign([], { dispose() {} }),
     qingclawWorkbench: {
       getWorkbenchCatalog: async () => ({ ok: true, value: { entries: [catalog], stale: false } }),
       getActiveInstalls: async () => ({ ok: true, value: [] }),
@@ -36,7 +37,6 @@ async function mount(installedVersion: () => string | undefined, enabled = () =>
       },
       removeBundle,
       setBundleEnabled,
-      waitForInstall: async () => ({ ok: true, value: null }),
     },
   } as never)
   ctx.provide('accountUi', { getSnapshot: () => ({ view: undefined, failed: false }) } as never)

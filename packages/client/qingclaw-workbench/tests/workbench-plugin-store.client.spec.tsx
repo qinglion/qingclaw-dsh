@@ -4,7 +4,7 @@ import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { expect, it, vi } from 'vitest'
 import { workbenchArchive } from '../src/market-source.ts'
 import { createWorkbenchPluginStore, needsSignIn, WorkbenchCompatibilityError } from '../src/client/workbench-plugin-store.ts'
-import type { ProEntitlement, WorkbenchCatalogEntry, WorkbenchInstallResult } from '../src/types.ts'
+import type { ProEntitlement, WorkbenchActiveInstall, WorkbenchCatalogEntry, WorkbenchInstallResult } from '../src/types.ts'
 
 /** One Host answer as the Remote boundary delivers it. */
 type Answer<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string } }
@@ -24,9 +24,9 @@ it('installs the exact private package and restores favorites and panel launcher
   const getWorkbenchCatalog = vi.fn(async () => ({ ok: true, value: { entries: [entry], stale: offline } }))
   const getWorkbenchReadme = vi.fn(async (): Promise<Answer<string>> => ({ ok: true, value: 'private registry document' }))
   const readBundleDetail = vi.fn(async () => ({ ok: true, value: { status: 'found', path: 'README.md', markdown: 'installed document' } }))
-  ctx.provide('remote', { $on: () => () => {}, qingclawWorkbench: { getWorkbenchCatalog, getWorkbenchReadme, installWorkbench,
+  ctx.provide('remote', { $on: () => () => {}, $stream: () => Object.assign([], { dispose() {} }), qingclawWorkbench: { getWorkbenchCatalog, getWorkbenchReadme, installWorkbench,
     getActiveInstalls: async () => ({ ok: true, value: [] }) }, pluginManager: {
-    readBundleDetail, waitForInstall: async () => ({ ok: true, value: null }),
+    readBundleDetail,
     listBundles: async () => ({ ok: true, value: installed ? [{ name: entry.packageName, version: installedVersion, installed: true, availability: 'profile' }] : [] }),
   } } as never)
   ctx.provide('accountUi', { getSnapshot: () => ({ view: undefined, failed: false }) } as never)
@@ -94,7 +94,7 @@ it('lists an installed plugin with its own entry point without adding a launcher
   await ctx.plugin(SlotRegistry)
   const entry = { packageName: '@qinglion/dsh-clip', version: '1.0.0', title: '底栏工具', description: '只在底栏出现',
     category: '工具', author: 'QingClaw', registry: 'https://npm.qingclaw.com/' }
-  ctx.provide('remote', { $on: () => () => {}, qingclawWorkbench: {
+  ctx.provide('remote', { $on: () => () => {}, $stream: () => Object.assign([], { dispose() {} }), qingclawWorkbench: {
     getWorkbenchCatalog: async () => ({ ok: true, value: { entries: [entry], stale: false } }),
     getActiveInstalls: async () => ({ ok: true, value: [] }),
   }, pluginManager: {
@@ -177,14 +177,15 @@ it('publishes operation failures for the overlay that shows them', async () => {
     let notified = 0
     const stop = store.subscribe(() => { notified += 1 })
     store.notifyNotice('installError')
-    // The sequence identifies one showing, so the same message restarts the toast.
     expect(store.notice()).toEqual({ key: 'installError', seq: 1 })
     expect(notified).toBe(1)
     store.notifyNotice('installError')
+    expect(store.notice()).toEqual({ key: 'installError', seq: 1 })
+    store.dismissNotice()
     expect(store.notice()).toEqual({ key: 'installError', seq: 2 })
     store.dismissNotice()
     expect(store.notice()).toBeUndefined()
-    expect(notified).toBe(3)
+    expect(notified).toBe(4)
     stop()
   } finally { store.dispose(); root(); await ctx.fiber.dispose() }
 })
@@ -199,10 +200,12 @@ function deferred<T>() {
 const progressEntry = { packageName: '@qinglion/dsh-desk', version: '1.0.0', panelId: 'desk', title: 'Desk',
   description: '', category: '', author: '', registry: 'https://npm.qingclaw.com/' }
 
+type ActiveInstallFixture = Omit<WorkbenchActiveInstall, 'requestId'> & { readonly requestId: string }
+
 /** A Host whose installation events and active-install recovery the test drives. */
 async function mountProgress(options: {
-  active?: () => readonly { name: string; version: string; kind: 'install' | 'update'; requestId: string }[]
-  wait?: () => Promise<unknown>
+  active?: () => readonly ActiveInstallFixture[]
+  wait?: (requestId: string) => Promise<unknown>
   stale?: () => boolean
   catalog?: () => Promise<unknown>
   bundles?: () => Promise<unknown>
@@ -215,6 +218,9 @@ async function mountProgress(options: {
   const ctx = new Context()
   await ctx.plugin(SlotRegistry)
   let installed = false
+  const queue = new TransformStream<{ value: readonly ActiveInstallFixture[]; accept(): void }>()
+  const writer = queue.writable.getWriter()
+  const publishQueue = (value: readonly ActiveInstallFixture[]) => writer.write({ value, accept() {} })
   const handlers = new Map<string, (payload: never) => void>()
   const installWorkbench = vi.fn(async (_name: string, _version: string, _requestId: string): Promise<Answer<WorkbenchInstallResult>> =>
     ({ ok: true, value: { application: 'applied' } }))
@@ -238,12 +244,15 @@ async function mountProgress(options: {
   let entitlementRead: () => Answer<ProEntitlement> | Promise<Answer<ProEntitlement>> =
     options.entitlement ?? (() => ({ ok: true, value: { active: false, plan: null, endsAt: null } }))
   ctx.provide('remote', {
+    $stream: () => Object.assign(queue.readable, { dispose: () => writer.close() }),
     $on: (event: string, handler: (payload: never) => void) => { handlers.set(event, handler); return () => { handlers.delete(event) } },
     qingclawWorkbench: {
       getWorkbenchCatalog: options.catalog ?? (async () => ({
         ok: true, value: { entries: [progressEntry], stale: options.stale?.() ?? false } })),
       getActiveInstalls: async () => { const value = options.active?.() ?? []; await options.activeDelay; return { ok: true, value } },
       getWorkbenchReadme,
+      waitForWorkbenchInstall: async (requestId: string) =>
+        ({ ok: true, value: await (options.wait?.(requestId) ?? Promise.resolve(null)) }),
       installWorkbench,
       updateWorkbench,
       getEntitlement: async () => entitlementRead(),
@@ -252,7 +261,6 @@ async function mountProgress(options: {
       listBundles: options.bundles ?? (async () => ({ ok: true, value: installed
         ? [{ name: progressEntry.packageName, version: progressEntry.version, installed: true, availability: 'profile',
           source: workbenchArchive(progressEntry.registry, progressEntry.packageName, progressEntry.version) }] : [] })),
-      waitForInstall: async () => ({ ok: true, value: await (options.wait?.() ?? Promise.resolve(null)) }),
       readBundleDetail,
       removeBundle,
       setBundleEnabled,
@@ -266,36 +274,94 @@ async function mountProgress(options: {
   const store = createWorkbenchPluginStore(ctx)
   const emit = (event: string, payload: unknown): void => { handlers.get(event)?.(payload as never) }
   return { ctx, store, root, installWorkbench, updateWorkbench, removeBundle, setBundleEnabled,
-    readBundleDetail, getWorkbenchReadme, emit,
+    readBundleDetail, getWorkbenchReadme, emit, publishQueue,
     setInstalled: (value: boolean) => { installed = value },
     setEntitlement: (read: () => Answer<ProEntitlement> | Promise<Answer<ProEntitlement>>) => { entitlementRead = read } }
 }
 
 it('keeps the running installation in the store across page switches and deduplicates clicks', async () => {
   const gate = deferred<Answer<WorkbenchInstallResult>>()
-  const { ctx, store, root, installWorkbench, emit, setInstalled } = await mountProgress()
+  const { ctx, store, root, installWorkbench, publishQueue, setInstalled } = await mountProgress()
   installWorkbench.mockImplementation(() => gate.promise)
   try {
     await store.load()
     const installing = store.install(progressEntry.packageName)
     await vi.waitFor(() => expect(installWorkbench).toHaveBeenCalledTimes(1))
-    expect(store.snapshot()[0]?.pending).toMatchObject({ kind: 'install', phase: 'running' })
+    expect(store.snapshot()[0]?.pending).toMatchObject({ kind: 'install', phase: 'queued' })
     void store.install(progressEntry.packageName)
     await Promise.resolve()
     expect(installWorkbench).toHaveBeenCalledTimes(1)
     const requestId = installWorkbench.mock.calls[0]?.[2] ?? ''
-    // Another row's stage and the run's own earlier states leave this installation where it is.
-    emit('plugin-manager/install-state', { requestId: 'other', phase: 'applying' })
-    emit('plugin-manager/install-state', { requestId, phase: 'installing' })
-    expect(store.snapshot()[0]?.pending).toMatchObject({ phase: 'running' })
-    emit('plugin-manager/install-state', { requestId, phase: 'applying' })
-    expect(store.snapshot()[0]?.pending).toMatchObject({ phase: 'applying' })
+    const record = { name: progressEntry.packageName, version: progressEntry.version, requestId, kind: 'install' as const }
+    for (const phase of ['preparing', 'running', 'applying'] as const) {
+      await publishQueue([{ ...record, phase }])
+      await vi.waitFor(() => { expect(store.snapshot()[0]?.pending?.phase).toBe(phase) })
+    }
     setInstalled(true)
     gate.resolve({ ok: true, value: { application: 'applied' } })
     await installing
     expect(store.snapshot()[0]?.pending).toBeUndefined()
     expect(store.snapshot()[0]?.installed).toBe(true)
   } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
+it('submits distinct clicks immediately while an earlier package runs, even during a slow page refresh', async () => {
+  const other = { ...progressEntry, packageName: '@qinglion/dsh-other' }
+  const catalog = { ok: true, value: { entries: [progressEntry, other], stale: false } }
+  const slowRefresh = deferred<typeof catalog>()
+  const readCatalog = vi.fn(async () => catalog)
+  const first = deferred<Answer<WorkbenchInstallResult>>()
+  const second = deferred<Answer<WorkbenchInstallResult>>()
+  const { ctx, store, root, publishQueue, installWorkbench } = await mountProgress({ catalog: readCatalog })
+  installWorkbench.mockImplementationOnce(() => first.promise).mockImplementationOnce(() => second.promise)
+  try {
+    await store.load()
+    readCatalog.mockImplementationOnce(() => slowRefresh.promise)
+    const refreshing = store.load(true)
+    const one = store.install(progressEntry.packageName)
+    const two = store.install(other.packageName)
+    const repeated = store.install(other.packageName)
+    expect(store.snapshot().map(item => item.pending?.phase)).toEqual(['queued', 'queued'])
+    await Promise.resolve()
+    expect(installWorkbench.mock.calls.map(([name]) => name)).toEqual([progressEntry.packageName, other.packageName])
+    const [firstRecord, secondRecord] = installWorkbench.mock.calls.map(([name, version, requestId]) =>
+      ({ name, version, requestId, kind: 'install' as const }))
+    if (!firstRecord || !secondRecord) throw new Error('Expected both installations')
+    await publishQueue([{ ...firstRecord, phase: 'running' }, { ...secondRecord, phase: 'queued' }])
+    await vi.waitFor(() => { expect(store.snapshot().map(item => item.pending?.phase)).toEqual(['running', 'queued']) })
+    first.resolve({ ok: true, value: { application: 'failed', diagnostic: 'Failed to install first package' } })
+    await expect(one).rejects.toThrow('Failed to install first package')
+    expect(store.snapshot().map(item => item.pending?.phase)).toEqual([undefined, 'queued'])
+    await publishQueue([{ ...secondRecord, phase: 'applying' }])
+    await vi.waitFor(() => { expect(store.snapshot()[1]?.pending?.phase).toBe('applying') })
+    slowRefresh.resolve(catalog)
+    await refreshing
+    second.resolve({ ok: true, value: { application: 'applied' } })
+    await Promise.all([two, repeated])
+    expect(store.snapshot().every(item => !item.pending)).toBe(true)
+  } finally { slowRefresh.resolve(catalog); store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
+it('keeps live queue progress when a delayed directory read returns an older stage', async () => {
+  const baseline = deferred<undefined>()
+  const record: ActiveInstallFixture = { name: progressEntry.packageName, version: '1.0.0', kind: 'install', requestId: 'a', phase: 'queued' }
+  let active = true
+  let requested = false
+  const wait = deferred<unknown>()
+  const { ctx, store, root, publishQueue } = await mountProgress({
+    active: () => { requested = true; return active ? [record] : [] }, activeDelay: baseline.promise, wait: () => wait.promise,
+  })
+  try {
+    await vi.waitFor(() => { expect(requested).toBe(true) })
+    await publishQueue([{ ...record, phase: 'applying' }])
+    await vi.waitFor(() => { expect(store.snapshot()[0]?.pending?.phase).toBe('applying') })
+    baseline.resolve(undefined)
+    await store.load()
+    expect(store.snapshot()[0]?.pending?.phase).toBe('applying')
+    active = false
+    wait.resolve({ application: 'applied' })
+    await vi.waitFor(() => { expect(store.snapshot()[0]?.pending).toBeUndefined() })
+  } finally { baseline.resolve(undefined); store.dispose(); root(); await ctx.fiber.dispose() }
 })
 
 it('serializes catalog and inventory refreshes queued during rapid panel switches', async () => {
@@ -326,16 +392,16 @@ it('serializes catalog and inventory refreshes queued during rapid panel switche
   }
 })
 
-it('adopts an installation the Host still runs and settles it through waitForInstall', async () => {
+it('adopts an installation the Host still runs and settles it through the workbench wait RPC', async () => {
   const wait = deferred<unknown>()
   let active = true
   const { ctx, store, root, setInstalled } = await mountProgress({
-    active: () => active ? [{ name: progressEntry.packageName, version: '1.0.0', kind: 'install', requestId: 'req-1' }] : [],
+    active: () => active ? [{ name: progressEntry.packageName, version: '1.0.0', kind: 'install', phase: 'queued', requestId: 'req-1' }] : [],
     wait: () => wait.promise,
   })
   try {
     await store.load()
-    expect(store.snapshot()[0]?.pending).toMatchObject({ kind: 'install', phase: 'running' })
+    expect(store.snapshot()[0]?.pending).toMatchObject({ kind: 'install', phase: 'queued' })
     setInstalled(true)
     active = false
     wait.resolve({ application: 'applied', changed: true, stage: 'install', target: progressEntry.packageName })
@@ -349,7 +415,7 @@ it('clears an adopted installation that failed or vanished without a second inst
     const wait = deferred<unknown>()
     let active = true
     const { ctx, store, root, installWorkbench } = await mountProgress({
-      active: () => active ? [{ name: progressEntry.packageName, version: '1.0.0', kind: 'update', requestId: 'req-2' }] : [],
+      active: () => active ? [{ name: progressEntry.packageName, version: '1.0.0', kind: 'update', phase: 'preparing', requestId: 'req-2' }] : [],
       wait: () => wait.promise,
     })
     try {
@@ -361,6 +427,53 @@ it('clears an adopted installation that failed or vanished without a second inst
       expect(installWorkbench).not.toHaveBeenCalled()
     } finally { store.dispose(); root(); await ctx.fiber.dispose() }
   }
+})
+
+it('leaves the error with the caller when its click joined another window’s request', async () => {
+  const failed = deferred<WorkbenchInstallResult>()
+  const { ctx, store, root, publishQueue, installWorkbench } = await mountProgress({ wait: () => failed.promise })
+  installWorkbench.mockImplementationOnce(async () => ({ ok: true, value: await failed.promise }))
+  try {
+    await store.load()
+    const click = store.install(progressEntry.packageName)
+    await publishQueue([{ name: progressEntry.packageName, version: progressEntry.version, kind: 'install', phase: 'running', requestId: 'other' }])
+    await vi.waitFor(() => { expect(store.snapshot()[0]?.pending?.phase).toBe('running') })
+    failed.resolve({ application: 'failed', diagnostic: 'archive unavailable' })
+    await expect(click).rejects.toThrow('archive unavailable')
+    await vi.waitFor(() => { expect(store.snapshot()[0]?.pending).toBeUndefined() })
+    expect(store.notice()).toBeUndefined()
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
+it('reports the failed plugin after a reload while another queued job continues', async () => {
+  const other = { ...progressEntry, packageName: '@qinglion/dsh-other', title: 'Other' }
+  const tasks = [progressEntry, other].map(entry => ({ name: entry.packageName, version: entry.version,
+    kind: 'install' as const, phase: 'queued' as const, requestId: entry.packageName }))
+  let active: readonly ActiveInstallFixture[] = tasks
+  const one = deferred<WorkbenchInstallResult>()
+  const two = deferred<WorkbenchInstallResult>()
+  const { ctx, store, root, publishQueue, installWorkbench } = await mountProgress({
+    catalog: async () => ({ ok: true, value: { entries: [progressEntry, other], stale: false } }),
+    active: () => active, wait: id => id === progressEntry.packageName ? one.promise : two.promise,
+  })
+  try {
+    await store.load()
+    expect(store.snapshot().map(item => item.pending?.phase)).toEqual(['queued', 'queued'])
+    active = tasks.slice(1).map(task => ({ ...task, phase: 'running' }))
+    await publishQueue(active)
+    const incompatible = { version: progressEntry.version, runtimeVersion: '0.2.3-alpha.4', requiredRange: '>=0.3.0', clientTooOld: true }
+    one.resolve({ application: 'failed', incompatible })
+    await vi.waitFor(() => { expect(store.notice()).toEqual({
+      key: 'requiresClientUpdate', seq: 1, pluginName: progressEntry.title, versions: incompatible,
+    }) })
+    expect(store.snapshot().map(item => item.pending?.phase)).toEqual([undefined, 'running'])
+    active = []
+    two.resolve({ application: 'applied' })
+    await vi.waitFor(() => { expect(store.snapshot()[1]?.pending).toBeUndefined() })
+    store.dismissNotice()
+    expect(store.notice()).toBeUndefined()
+    expect(installWorkbench).not.toHaveBeenCalled()
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
 })
 
 it('shows uninstall and toggle operations as pending while they run', async () => {
@@ -392,6 +505,7 @@ it('refuses an update while the catalog is offline', async () => {
     setInstalled(true)
     await store.load(true)
     stale = true
+    await store.load(true)
     await expect(store.update(progressEntry.packageName)).rejects.toThrow('请联网刷新工作台目录后更新')
   } finally { store.dispose(); root(); await ctx.fiber.dispose() }
 })
@@ -444,7 +558,7 @@ it('adopts an active install discovered during the install refresh', async () =>
   const wait = deferred<unknown>()
   let active = true
   const { ctx, store, root, installWorkbench } = await mountProgress({
-    active: () => active ? [{ name: progressEntry.packageName, version: '1.0.0', kind: 'install', requestId: 'req-3' }] : [],
+    active: () => active ? [{ name: progressEntry.packageName, version: '1.0.0', kind: 'install', phase: 'queued', requestId: 'req-3' }] : [],
     wait: () => wait.promise,
   })
   try {
@@ -462,7 +576,7 @@ it('reuses a pending operation for install and update clicks', async () => {
   const wait = deferred<unknown>()
   let active = true
   const { ctx, store, root, installWorkbench, updateWorkbench } = await mountProgress({
-    active: () => active ? [{ name: progressEntry.packageName, version: '1.0.0', kind: 'install', requestId: 'req-4' }] : [],
+    active: () => active ? [{ name: progressEntry.packageName, version: '1.0.0', kind: 'install', phase: 'queued', requestId: 'req-4' }] : [],
     wait: () => wait.promise,
   })
   try {
@@ -478,12 +592,13 @@ it('reuses a pending operation for install and update clicks', async () => {
   } finally { store.dispose(); root(); await ctx.fiber.dispose() }
 })
 
-it('resolves an update whose refresh shows the workbench removed', async () => {
+it('uses the latest inventory when a workbench was removed before acquisition', async () => {
   const { ctx, store, root, updateWorkbench, setInstalled } = await mountProgress()
   try {
     setInstalled(true)
     await store.load(true)
     setInstalled(false)
+    await store.load(true)
     await store.update(progressEntry.packageName)
     expect(updateWorkbench).not.toHaveBeenCalled()
   } finally { store.dispose(); root(); await ctx.fiber.dispose() }

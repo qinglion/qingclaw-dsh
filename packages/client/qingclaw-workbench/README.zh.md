@@ -33,7 +33,7 @@ kind: "package-reference"
 
 插件目录会用运行中的内核版本检查上架版本声明的 `engines.dsh` 范围。客户端低于要求时，请先升级青狮龙虾，仍兼容的已装插件可以继续使用。客户端升级后，已装插件如不兼容会保留在本地。若有支持当前客户端的新版插件，可从卡片更新；若上架版本也不兼容，卡片显示「等待插件适配」，点击插件名称可查看具体版本要求。目录缺少声明时，宿主会从同一官网的公开插件索引按包名、私服和确切版本补全。安装和启用时，插件管理器仍会检查实际插件。
 
-安装与更新在 Host 内运行，状态保存在客户端 store 中：切换页面或重载客户端不会中断安装，也不会丢失进度。运行期间卡片与详情页在操作按钮上方显示一行阶段：阶段文字（「安装中」「启用中」）加一条不确定态进度条。这里不显示百分比，因为 pnpm 没有可作分母的总数：`Progress: resolved, reused, downloaded, added` 统计的是当前已解析的包数，按它算出的比例会随依赖图增长而回退，在绝大多数包都被复用时长期贴近 0，只在结束时才到 100。安装途中挂载的客户端通过 `getActiveInstalls()` 接管该安装，并等待管理器的 `waitForInstall(requestId)`，而不是再发起一次安装；发起安装的客户端提供的 `requestId` 用于关联管理器的 `install-state` 事件。
+可以连续点击多个插件的「安装」或「更新」。宿主按顺序处理，单个插件失败后会继续处理下一个。卡片和详情页会显示「排队中」，轮到该插件时，进度条依次显示准备、安装和启用三个阶段。只要宿主仍在运行，切换页面或刷新后都可以继续查看进度。
 
 插件可以用同一个 ID 注册 `main` 主面板和 `sidebar.panellist` 侧栏入口，方便在本地打开。把这个 ID 填入 `package.json` 的 `qingclaw.workbench.panelId`。已上架的插件如果只注册了主面板，目录会为它补上侧栏入口。通过其他位置提供入口的插件可以省略 `panelId`。
 
@@ -67,4 +67,4 @@ kind: "package-reference"
 <a id="dev-note"></a>
 ### 开发备注
 
-读取工作台目录请调用 `getWorkbenchCatalog(refresh)`。展示学习内容的已有集成依赖 `getFeed(refresh)` 的响应格式，后续修改应保持兼容。安装与更新由 `installWorkbench(name, version, requestId)`、`updateWorkbench(name, version, requestId)` 在 Host 内完成，npm 令牌不进入浏览器；调用方的 `requestId` 用于管理器的进度事件与恢复，`getActiveInstalls()` 列出 Host 仍在运行的安装，供重载后的客户端接管。`getWorkbenchReadme(name, version, language)` 使用同一令牌读取压缩包。产品内的其他 Host 插件通过 `registryAuthorization(registry)` 读取私服，该接口返回账号令牌且不进入 Remote 接口。卸载过程中 pnpm 校验私服依赖时，Host 插件管理器复用同一份短时读授权。
+读取工作台目录请调用 `getWorkbenchCatalog(refresh)`。展示学习内容的已有集成依赖 `getFeed(refresh)` 的响应格式，后续修改应保持兼容。安装与更新由 `installWorkbench(name, version, requestId)`、`updateWorkbench(name, version, requestId)` 在 Host 内完成，npm 令牌不进入浏览器；客户端通过 `getActiveInstalls()` 恢复已提交的请求，通过 `watchActiveInstalls()` 接收阶段变化，并通过 `waitForWorkbenchInstall(requestId)` 等待结果。`getWorkbenchReadme(name, version, language)` 使用同一令牌读取压缩包。产品内的其他 Host 插件通过 `registryAuthorization(registry)` 读取私服，该接口返回账号令牌且不进入 Remote 接口。卸载过程中 pnpm 校验私服依赖时，Host 插件管理器复用同一份短时读授权。

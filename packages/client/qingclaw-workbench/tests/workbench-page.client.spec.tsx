@@ -122,7 +122,7 @@ it('shows an incompatible installed version and reports which update the Host re
   const card = within(await screen.findByRole('article', { name: notes.title }))
   expect(card.getByText(zh.incompatible)).toBeTruthy()
   fireEvent.click(card.getByRole('button', { name: '更新到 0.3.1' }))
-  await waitFor(() => expect(store.notifyNotice).toHaveBeenCalledWith('incompatibleVersion', candidate))
+  await waitFor(() => { expect(store.notifyNotice).toHaveBeenCalledWith('incompatibleVersion', candidate, notes.title) })
 })
 
 it('keeps the working installation and opens the desktop updater before a release requiring a newer runtime', async () => {
@@ -235,17 +235,17 @@ it('reports a refused operation through the floating notice instead of a banner 
   page()
   const card = within(await screen.findByRole('article', { name: media.title }))
   fireEvent.click(card.getByRole('button', { name: zh.install }))
-  await waitFor(() => expect(store.notifyNotice).toHaveBeenCalledWith('signInRequired'))
+  await waitFor(() => { expect(store.notifyNotice).toHaveBeenCalledWith('signInRequired', undefined, media.title) })
   // The market keeps its cards and spacing; nothing is pushed into the grid.
   expect(screen.queryByRole('alert')).toBeNull()
   expect(screen.getByRole('article', { name: media.title })).toBeTruthy()
   store.install.mockRejectedValueOnce(Object.assign(new Error('Pro'), { code: 'qingclaw-workbench/pro-required' }))
   fireEvent.click(card.getByRole('button', { name: zh.install }))
-  await waitFor(() => expect(store.notifyNotice).toHaveBeenLastCalledWith('proRequired'))
+  await waitFor(() => { expect(store.notifyNotice).toHaveBeenLastCalledWith('proRequired', undefined, media.title) })
   // A failure the registry did not classify keeps the operation's own message.
   store.install.mockRejectedValueOnce(new Error('disk full'))
   fireEvent.click(card.getByRole('button', { name: zh.install }))
-  await waitFor(() => expect(store.notifyNotice).toHaveBeenLastCalledWith('installError'))
+  await waitFor(() => { expect(store.notifyNotice).toHaveBeenLastCalledWith('installError', undefined, media.title) })
 })
 
 it('offers the professional upgrade instead of an installation the registry would refuse', async () => {
@@ -276,7 +276,7 @@ it('offers the upgrade instead of an update the registry would refuse', async ()
   expect(openSubscriptionPage).toHaveBeenCalledOnce()
   // An update already running keeps reporting its progress instead of swapping the action.
   update(media.id, { pending: { kind: 'update', phase: 'running' } })
-  await waitFor(() => expect(card.getByRole('button', { name: zh.updating })).toBeTruthy())
+  await waitFor(() => expect(card.getByRole('progressbar').getAttribute('aria-valuetext')).toBe(zh.updating))
 })
 
 it('shows the workbench details and installs the exact selection from that page', async () => {
@@ -468,37 +468,66 @@ it('preserves the tab, search, and category when returning from a workbench deta
   expect(screen.getByRole('article', { name: media.title })).toBeTruthy()
 })
 
-it('shows one stage while an installation runs, and keeps it when leaving and returning to the page', async () => {
-  const other = { ...notes, id: 'other', packageName: '@example/other', title: '其他工作台',
-    installed: false, installable: true }
-  const { page, update } = setup([{ ...media, pending: { kind: 'install', phase: 'running' } }, other])
+it('keeps other installations and updates available while the active plugin reports progress', async () => {
+  const other = { ...media, id: 'other', packageName: '@example/other', title: '其他工作台' }
+  const { page, update, store } = setup([{ ...media, pending: { kind: 'install', phase: 'preparing' } },
+    other, { ...notes, updateAvailable: true }])
   const view = page()
   const card = within(await screen.findByRole('article', { name: media.title }))
-  expect(card.getByRole('button', { name: zh.installing })).toBeTruthy()
-  const progress = within(card.getByRole('status', { name: '自媒体工作台的安装进度' }))
-  expect(progress.getByText(zh.installing)).toBeTruthy()
-  // The stage is the only progress statement: pnpm reports no total a percentage could divide by.
-  expect(progress.queryByText(/\d+%/u)).toBeNull()
-  const blocked = within(screen.getByRole('article', { name: other.title }))
-    .getByRole<HTMLButtonElement>('button', { name: zh.install })
-  expect(blocked.disabled).toBe(true)
+  expect(card.getByRole('progressbar', { name: '自媒体工作台的安装进度' }).getAttribute('aria-valuetext')).toBe(zh.preparing)
+  expect(card.getAllByText(zh.preparing)).toHaveLength(1)
+  expect(card.queryByRole('button', { name: zh.install })).toBeNull()
+
+  const next = within(screen.getByRole('article', { name: other.title }))
+  const install = next.getByRole<HTMLButtonElement>('button', { name: zh.install })
+  expect(install.disabled).toBe(false)
+  fireEvent.click(install)
+  expect(store.install).toHaveBeenCalledWith(other.id)
+  const installed = within(screen.getByRole('article', { name: notes.title }))
+  fireEvent.click(installed.getByRole('button', { name: '更新到 1.0.0' }))
+  expect(store.update).toHaveBeenCalledWith(notes.id)
+
+  update(other.id, { pending: { kind: 'install', phase: 'queued' } })
+  update(media.id, { pending: { kind: 'install', phase: 'running' } })
+  expect(await next.findByText(zh.queued)).toBeTruthy()
+  expect(next.queryByRole('progressbar')).toBeNull()
+  expect(next.queryByRole('button', { name: zh.install })).toBeNull()
   view.unmount()
   page()
   const returned = within(await screen.findByRole('article', { name: media.title }))
-  expect(returned.getByRole('button', { name: zh.installing })).toBeTruthy()
+  const bar = returned.getByRole('progressbar')
+  expect(bar.getAttribute('aria-valuetext')).toBe(zh.installing)
+  expect(bar.hasAttribute('aria-valuenow')).toBe(false)
+  expect(bar.querySelectorAll('[data-complete]')).toHaveLength(1)
+  expect(returned.queryByText(/\d+%/u)).toBeNull()
   update(media.id, { pending: { kind: 'install', phase: 'applying' } })
-  await waitFor(() => expect(returned.getByRole('button', { name: zh.applying })).toBeTruthy())
-  expect(within(returned.getByRole('status', { name: '自媒体工作台的安装进度' })).getByText(zh.applying)).toBeTruthy()
+  await waitFor(() => expect(bar.getAttribute('aria-valuetext')).toBe(zh.applying))
+  expect(bar.querySelectorAll('[data-complete]')).toHaveLength(2)
+  expect(bar.querySelectorAll('[data-current]')).toHaveLength(1)
 })
 
-it('shows the same stage on the product page', async () => {
-  const { page } = setup([{ ...media, installed: true, installable: false,
-    installedVersion: '0.9.0', updateAvailable: true, pending: { kind: 'update', phase: 'running' } }])
+it('shows one stage on the product page and protects other profile changes until the queue finishes', async () => {
+  const { page, update } = setup([{ ...media, pending: { kind: 'install', phase: 'running' } },
+    { ...notes, marketManaged: true, toggleable: true, updateAvailable: true, version: '2.0.0' }])
   page()
-  fireEvent.click(within(await screen.findByRole('article', { name: media.title }))
-    .getByRole('button', { name: '查看自媒体工作台详情' }))
-  const detail = within(await screen.findByRole('region', { name: media.title }))
-  expect(detail.getByRole('button', { name: zh.updating })).toBeTruthy()
-  const progress = within(detail.getByRole('status', { name: '自媒体工作台的安装进度' }))
-  expect(progress.getByText(zh.installing)).toBeTruthy()
+  fireEvent.click(within(await screen.findByRole('article', { name: notes.title }))
+    .getByRole('button', { name: '查看研究笔记详情' }))
+  const detail = within(await screen.findByRole('region', { name: notes.title }))
+  expect(detail.getByRole<HTMLButtonElement>('button', { name: '更新到 2.0.0' }).disabled).toBe(false)
+  expect(detail.getByRole<HTMLButtonElement>('button', { name: '卸载研究笔记' }).disabled).toBe(true)
+  expect(detail.getByRole<HTMLButtonElement>('switch').disabled).toBe(true)
+  update(notes.id, { pending: { kind: 'update', phase: 'queued' } })
+  expect(await detail.findByText(zh.queued)).toBeTruthy()
+  expect(detail.queryByRole('button', { name: '更新到 2.0.0' })).toBeNull()
+  update(notes.id, { pending: { kind: 'update', phase: 'running' } })
+  const bar = await detail.findByRole('progressbar', { name: '研究笔记的安装进度' })
+  expect(bar.getAttribute('aria-valuetext')).toBe(zh.updating)
+  expect(detail.getAllByText(zh.updating)).toHaveLength(1)
+})
+
+it('holds new installations while a removal changes the profile', async () => {
+  const { page } = setup([media, { ...notes, pending: { kind: 'uninstall', phase: 'applying' } }])
+  page()
+  const card = within(await screen.findByRole('article', { name: media.title }))
+  expect(card.getByRole<HTMLButtonElement>('button', { name: zh.install }).disabled).toBe(true)
 })

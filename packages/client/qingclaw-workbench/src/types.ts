@@ -105,8 +105,8 @@ export interface WorkbenchIncompatibleVersion {
 /** The operation one workbench row is running, and the stage it reached. */
 export interface WorkbenchPendingOperation {
   readonly kind: 'install' | 'update' | 'uninstall' | 'toggle'
-  /** `running` while the Host fetches and links packages; `applying` while the installed bundle activates. */
-  readonly phase: 'running' | 'applying'
+  /** Queue wait, preflight, package installation, or activation on the Host. */
+  readonly phase: 'queued' | 'preparing' | 'running' | 'applying'
 }
 
 /** One installation the Host still runs, for clients that mount while it is in flight. */
@@ -114,6 +114,7 @@ export interface WorkbenchActiveInstall {
   readonly name: string
   readonly version: string
   readonly kind: 'install' | 'update'
+  readonly phase: WorkbenchPendingOperation['phase']
   readonly requestId: PluginInstallRequestId
 }
 

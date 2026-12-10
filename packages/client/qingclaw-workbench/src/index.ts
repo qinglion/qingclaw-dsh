@@ -2,7 +2,7 @@
 
 import { isAbsolute } from 'node:path'
 import { readFile } from 'node:fs/promises'
-import type { Context } from '@deepseek-ai/cordis'
+import { symbols, type Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { evaluatePluginCompatibility, getDshRuntimeVersion } from '@deepseek-ai/dsh-app-boot'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
@@ -17,8 +17,8 @@ import type {
 import { readRegistryReadme } from './readme.ts'
 import { OFFICIAL_REGISTRY, WorkbenchDirectory } from './catalog.ts'
 import { catalogManagedSource, isReplaceableWorkbench, workbenchInstallOutcome, workbenchVersionIssue } from './catalog-installation.ts'
-import { isReservedWorkbenchPackage, workbenchArchive } from './market-source.ts'
-import { WorkbenchRegistryAccess, type RegistryAuthorization } from './registry-auth.ts'
+import { isReservedWorkbenchPackage, WORKBENCH_PACKAGE, WORKBENCH_VERSION, workbenchArchive } from './market-source.ts'
+import { WorkbenchRegistryAccess, type AccountSession, type RegistryAuthorization } from './registry-auth.ts'
 
 export type * from './types.ts'
 
@@ -26,6 +26,7 @@ const DEFAULT_FEED_URL = 'https://qingclaw.com/api/workbench-feed'
 
 /** Minimal native installer the workbench host installs a listed package through. */
 interface BundleInstaller {
+  readonly [symbols.original]?: BundleInstaller
   listVersionExemptions(): { exemptions: Record<string, string[]> }
   listBundles(): Promise<readonly BundleInfo[]>
   installBundleWithSource(spec: string, options: {
@@ -36,6 +37,16 @@ interface BundleInstaller {
     authToken: string
     requestId: PluginInstallRequestId
   }, prior: { readonly name: string; readonly source: string | null; readonly replaceLocal?: true }): Promise<Pick<ChangeResult, 'application' | 'error'>>
+}
+
+interface InstallJob {
+  record: WorkbenchActiveInstall
+  readonly result: Promise<WorkbenchInstallResult>
+}
+
+interface QueuedSelection {
+  readonly installed: Pick<BundleInfo, 'source' | 'version' | 'availability' | 'installed' | 'enabled'> | undefined
+  readonly session: AccountSession | null
 }
 
 /** Minimal account reader used for the professional entitlement gate. */
@@ -104,7 +115,8 @@ export default class QingClawWorkbench extends TypertRemoteService {
   private readonly directory: WorkbenchDirectory
   private readonly registry: WorkbenchRegistryAccess
   private readonly registryAddress: string
-  private readonly activeInstalls = new Map<string, WorkbenchActiveInstall>()
+  private readonly activeInstalls = new Map<string, InstallJob>()
+  private readonly installListeners = new Set<() => void>()
 
   /**
    * Fetch the public directory of desktop-compatible workbenches.
@@ -151,8 +163,7 @@ export default class QingClawWorkbench extends TypertRemoteService {
    */
   @Remote
   async installWorkbench(name: string, version: string, requestId: PluginInstallRequestId): Promise<WorkbenchInstallResult> {
-    this.assertOpen()
-    return this.installListed(await this.listedEntry(name, version, true), '安装', 'install', requestId)
+    return this.enqueueInstall(name, version, 'install', requestId)
   }
 
   /**
@@ -164,8 +175,7 @@ export default class QingClawWorkbench extends TypertRemoteService {
    */
   @Remote
   async updateWorkbench(name: string, version: string, requestId: PluginInstallRequestId): Promise<WorkbenchInstallResult> {
-    this.assertOpen()
-    return this.installListed(await this.listedEntry(name, version, true), '升级', 'update', requestId)
+    return this.enqueueInstall(name, version, 'update', requestId)
   }
 
   /**
@@ -176,50 +186,154 @@ export default class QingClawWorkbench extends TypertRemoteService {
   @Remote
   async getActiveInstalls(): Promise<readonly WorkbenchActiveInstall[]> {
     this.assertOpen()
-    return [...this.activeInstalls.values()]
+    return Promise.resolve(this.installSnapshot())
+  }
+
+  /**
+   * Follow the current queue and its execution stages; each frame replaces the previous snapshot.
+   * @param signal - lifetime of this client's subscription.
+   * @returns active requests in submission order, including the first snapshot after reconnect.
+   */
+  @Remote({ mode: 'stream' })
+  async *watchActiveInstalls(signal: AbortSignal): AsyncIterable<readonly WorkbenchActiveInstall[]> {
+    const lifetime = AbortSignal.any([signal, this.lifetime.signal])
+    let wake = Promise.withResolvers<void>()
+    const changed = (): void => { wake.resolve() }
+    this.installListeners.add(changed)
+    lifetime.addEventListener('abort', changed, { once: true })
+    try {
+      while (!lifetime.aborted) {
+        yield this.installSnapshot()
+        await wake.promise
+        wake = Promise.withResolvers<void>()
+      }
+    } finally {
+      this.installListeners.delete(changed)
+      lifetime.removeEventListener('abort', changed)
+    }
+  }
+
+  /**
+   * Join an operation from its queued preflight through native installation and any source-checked retry.
+   * @param requestId - canonical request id from the queue snapshot.
+   * @returns the operation outcome, or null if it settled before the caller joined.
+   */
+  @Remote
+  async waitForWorkbenchInstall(requestId: PluginInstallRequestId): Promise<WorkbenchInstallResult | null> {
+    this.assertOpen()
+    return this.installByRequest(requestId)?.result ?? null
+  }
+
+  private installSnapshot(): WorkbenchActiveInstall[] {
+    return Array.from(this.activeInstalls.values(), job => job.record)
+  }
+
+  private installByRequest(id: PluginInstallRequestId): InstallJob | undefined {
+    for (const job of this.activeInstalls.values()) if (job.record.requestId === id) return job
+    return undefined
+  }
+
+  private notifyInstalls(): void {
+    for (const notify of this.installListeners) notify()
+  }
+
+  private installPhase(job: InstallJob, phase: WorkbenchActiveInstall['phase']): void {
+    if (job.record.phase === phase) return
+    job.record = { ...job.record, phase }
+    this.notifyInstalls()
+  }
+
+  private enqueueInstall(name: string, version: string, kind: WorkbenchActiveInstall['kind'],
+    requestId: PluginInstallRequestId): Promise<WorkbenchInstallResult> {
+    this.assertOpen()
+    if (typeof name !== 'string' || name.length > 214 || !WORKBENCH_PACKAGE.test(name)
+      || typeof version !== 'string' || version.length > 255 || !WORKBENCH_VERSION.test(version)) {
+      throw new Error('Unknown workbench version')
+    }
+    const existing = this.activeInstalls.get(name)
+    const withId = this.installByRequest(requestId)
+    if (withId && withId !== existing) throw new Error('Conflicting workbench installation request')
+    if (existing?.record.version === version) return existing.result
+    if (existing) throw new Error('Another version of this workbench is being installed.')
+    const verb = kind === 'install' ? '安装' : '升级'
+    const manager = this.ctx.get('pluginManager') as BundleInstaller | undefined
+    if (manager === undefined) throw new Error(`当前运行环境不支持${verb}工作台。`)
+    const previous = [...this.activeInstalls.values()].at(-1)
+    const selection = previous ? this.captureSelection(manager, name) : Promise.resolve(undefined)
+    // Bind the selection while waiting and keep FIFO order even if a preceding preflight rejects.
+    const result = Promise.allSettled([previous?.result ?? Promise.resolve(), selection] as const).then(async ([, observed]) => {
+      this.assertOpen()
+      if (observed.status === 'rejected') throw observed.reason
+      this.installPhase(job, 'preparing')
+      const listed = await this.listedEntry(name, version, true)
+      return this.installListed(listed, kind, requestId, manager, observed.value)
+    }).finally(() => { this.activeInstalls.delete(name); this.notifyInstalls() })
+    const job: InstallJob = { record: { name, version, kind, requestId, phase: previous ? 'queued' : 'preparing' }, result }
+    this.activeInstalls.set(name, job)
+    this.notifyInstalls()
+    return result
+  }
+
+  private async captureSelection(manager: BundleInstaller, name: string): Promise<QueuedSelection> {
+    const [bundles, session] = await Promise.all([manager.listBundles(), this.registry.session()])
+    const selected = bundles.find(bundle => bundle.name === name)
+    if (!selected) return { installed: undefined, session }
+    return { installed: { ...selected }, session }
   }
 
   /** Install one listed release for the signed-in account and report the outcome. */
   private async installListed(
-    entry: WorkbenchCatalogEntry, verb: string, kind: WorkbenchActiveInstall['kind'], requestId: PluginInstallRequestId,
+    entry: WorkbenchCatalogEntry, kind: WorkbenchActiveInstall['kind'], requestId: PluginInstallRequestId,
+    manager: BundleInstaller, observed?: QueuedSelection,
   ): Promise<WorkbenchInstallResult> {
-    const manager = this.ctx.get('pluginManager') as BundleInstaller | undefined
-    if (manager === undefined) throw new Error(`当前运行环境不支持${verb}工作台。`)
     if (entry.engines) {
       const incompatible = catalogVersionIssue(entry, manager.listVersionExemptions().exemptions, getDshRuntimeVersion())
       if (incompatible) return { application: 'failed', diagnostic: 'incompatible-version', incompatible }
     }
     const installed = (await manager.listBundles()).find(bundle => bundle.name === entry.packageName)
+    if (observed && (observed.installed?.source !== installed?.source || observed.installed?.version !== installed?.version
+      || observed.installed?.availability !== installed?.availability || observed.installed?.installed !== installed?.installed
+      || observed.installed?.enabled !== installed?.enabled || (kind === 'update' && !installed?.installed && !installed?.enabled))) {
+      return { application: 'failed', diagnostic: '排队期间插件安装状态已变化，请刷新后重试。' }
+    }
     const source = installed === undefined ? undefined : this.marketBundleSource(installed)
     const replaceLocal = source === undefined && (installed === undefined
-      ? isReservedWorkbenchPackage(entry.packageName) : isReplaceableWorkbench(installed))
+      ? observed === undefined && isReservedWorkbenchPackage(entry.packageName) : isReplaceableWorkbench(installed))
     if (source === undefined && installed !== undefined
       && (installed.installed || installed.enabled || installed.availability !== 'missing') && !replaceLocal) {
       return { application: 'failed', diagnostic: '当前配置已有同名插件，插件目录无法覆盖。' }
     }
     // Sign-in is checked first so a signed-out visitor is asked to sign in
     // rather than told to upgrade; the free plan can browse but cannot install.
-    const { token } = await this.registry.authorization(entry.registry)
+    const { token } = await this.registry.authorization(entry.registry, observed?.session)
     const entitlement = await this.getEntitlement()
     if (!entitlement.active) {
-      throw new RemoteError('qingclaw-workbench/pro-required', `${verb} a workbench requires the professional licence.`, {})
+      throw new RemoteError('qingclaw-workbench/pro-required', 'Installing a workbench requires the professional licence.', {})
     }
     const archive = workbenchArchive(entry.registry, entry.packageName, entry.version)
     // The registry is pinned so a Host fallback registry never becomes the package transport.
     const options = { enabled: true, saveExact: true, registry: entry.registry,
       expected: { name: entry.packageName, version: entry.version }, authToken: token, requestId }
-    this.activeInstalls.set(entry.packageName, { name: entry.packageName, version: entry.version, kind, requestId })
-    try {
-      const prior = replaceLocal
-        ? { name: entry.packageName, source: installed?.source ?? null, replaceLocal: true as const }
-        : { name: entry.packageName, source: source ?? null }
-      let result = await manager.installBundleWithSource(archive, options, prior)
-      // Preserve the running copy through the source-checked replacement if HMR requires one.
-      if (!replaceLocal && result.error?.code === 'already-installed' && source !== undefined) {
-        result = await manager.installBundleWithSource(archive, options, { name: entry.packageName, source, replaceLocal: true })
-      }
-      return workbenchInstallOutcome(result)
-    } finally { this.activeInstalls.delete(entry.packageName) }
+    this.assertInstallProfile(manager)
+    const prior = replaceLocal
+      ? { name: entry.packageName, source: installed?.source ?? null, replaceLocal: true as const }
+      : { name: entry.packageName, source: source ?? null }
+    let result = await manager.installBundleWithSource(archive, options, prior)
+    // Preserve the running copy through the source-checked replacement if HMR requires one.
+    if (!replaceLocal && result.error?.code === 'already-installed' && source !== undefined) {
+      this.assertInstallProfile(manager)
+      result = await manager.installBundleWithSource(archive, options, { name: entry.packageName, source, replaceLocal: true })
+    }
+    return workbenchInstallOutcome(result)
+  }
+
+  private assertInstallProfile(manager: BundleInstaller): void {
+    this.assertOpen()
+    // Cordis can wrap the same service in a fresh tracing proxy on every lookup.
+    const current = this.ctx.get('pluginManager') as BundleInstaller | undefined
+    if ((manager[symbols.original] ?? manager) !== (current?.[symbols.original] ?? current)) {
+      throw new Error('安装配置已切换，请在当前配置中重试。')
+    }
   }
 
   /**
@@ -253,7 +367,7 @@ export default class QingClawWorkbench extends TypertRemoteService {
 
   /** The catalog entry that names one exact listed version. */
   private async listedEntry(name: string, version: string, requireFresh = false): Promise<WorkbenchCatalogEntry> {
-    const { entries, stale } = await this.directory.get(false)
+    const { entries, stale } = await this.directory.get(requireFresh)
     if (stale && requireFresh) throw unavailable('network')
     const entry = entries.find(item => item.packageName === name && item.version === version)
     if (!entry) throw new Error('Unknown workbench version')
@@ -270,6 +384,10 @@ export default class QingClawWorkbench extends TypertRemoteService {
     this.directory = new WorkbenchDirectory(new URL('/workbenches/index.json', origin),
       { ...config, registry }, this.lifetime.signal)
     this.registry = new WorkbenchRegistryAccess(ctx, this.lifetime.signal)
+    ctx.on('plugin-manager/install-state', (progress) => {
+      const job = this.installByRequest(progress.requestId)
+      if (job && job.record.phase !== 'queued' && progress.phase !== 'cancelling') this.installPhase(job, progress.phase === 'applying' ? 'applying' : 'running')
+    })
     if (config.cacheFile !== undefined && !isAbsolute(config.cacheFile)) {
       throw new Error('qingclaw-workbench: cacheFile must be absolute')
     }

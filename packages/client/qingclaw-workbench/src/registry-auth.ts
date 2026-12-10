@@ -49,7 +49,7 @@ export interface RegistryAuthorization {
 }
 
 /** An account session as the exchange reads it. */
-type AccountSession = NonNullable<Awaited<ReturnType<AccountSessionReader['getPlatformSession']>>>
+export type AccountSession = NonNullable<Awaited<ReturnType<AccountSessionReader['getPlatformSession']>>>
 
 /**
  * Exchange the signed-in account's platform grant for private-registry read tokens.
@@ -66,14 +66,26 @@ export class WorkbenchRegistryAccess {
   constructor(private readonly ctx: Context, private readonly lifetime: AbortSignal) {}
 
   /**
+   * Read the Host-only session that owns a queued installation.
+   * @returns the current account session, or null when signed out.
+   */
+  async session(): Promise<AccountSession | null> {
+    return await this.reader()?.getPlatformSession() ?? null
+  }
+
+  /**
    * The bearer token that authorizes reads from one registry for the current account.
    * @param registry - the registry URL a catalog entry names.
+   * @param expected - session that queued the installation, when it waited for another package.
    * @returns the token and its expiry; a cached one while it stays valid.
    */
-  async authorization(registry: string): Promise<RegistryAuthorization> {
+  async authorization(registry: string, expected?: AccountSession | null): Promise<RegistryAuthorization> {
     this.lifetime.throwIfAborted()
-    const session = await this.reader()?.getPlatformSession() ?? null
+    const session = await this.session()
     if (session === null) throw signInRequired()
+    if (expected !== undefined && (expected?.origin !== session.origin || expected.token !== session.token)) {
+      throw new Error('青狮账号已切换，请使用当前账号重试。')
+    }
     const key = [registry, session.origin, session.token].join('\n')
     const cached = this.cached.get(key)
     if (cached !== undefined && cached.expiresAt - REFRESH_MARGIN_MS > Date.now()) return cached

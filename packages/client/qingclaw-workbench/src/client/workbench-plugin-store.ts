@@ -4,7 +4,7 @@ import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings-account/client'
-import type { PluginInstallProgress, PluginInstallRequestId } from '@deepseek-ai/dsh-plugin-manager/types'
+import type { PluginInstallRequestId } from '@deepseek-ai/dsh-plugin-manager/types'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type {} from '@qinglion/dsh-qingclaw-workbench/remote'
 import { catalogManagedSource, isReplaceableWorkbench, workbenchInstallOutcome, workbenchVersionIssue } from '../catalog-installation.ts'
@@ -46,6 +46,7 @@ export interface WorkbenchNotice {
   readonly key: WorkbenchLocaleKey
   readonly seq: number
   readonly versions?: WorkbenchIncompatibleVersion
+  readonly pluginName?: string
 }
 
 /** An installation rejected by the Host's version compatibility check. */
@@ -74,7 +75,7 @@ export interface WorkbenchPluginStore {
   /** The failure a notice surface must show now, clearing it once that surface dismissed it. */
   notice(): WorkbenchNotice | undefined
   /** Report one localized operation failure as a transient notice. */
-  notifyNotice(key: WorkbenchLocaleKey, versions?: WorkbenchIncompatibleVersion): void
+  notifyNotice(key: WorkbenchLocaleKey, versions?: WorkbenchIncompatibleVersion, pluginName?: string): void
   /** Clear the notice after its toast finished. */
   dismissNotice(): void
   uninstall(id: string): Promise<void>
@@ -152,6 +153,27 @@ export function needsPro(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === PRO_REQUIRED
 }
 
+/**
+ * Choose the next step for an incompatible release.
+ * @param issue - plugin and client version requirements from the Host.
+ * @returns the locale key for the compatibility notice.
+ */
+export function compatibilityNoticeKey(issue: WorkbenchIncompatibleVersion): WorkbenchLocaleKey {
+  if (issue.clientTooOld) return 'requiresClientUpdate'
+  return issue.requiredRange ? 'unsupportedRange' : 'incompatibleVersion'
+}
+
+/**
+ * Select a notice for a failed plugin action.
+ * @param error - failure returned by the Host or the client compatibility check.
+ * @param fallback - notice key for the attempted action.
+ * @returns the locale key and any version details to display.
+ */
+export function workbenchFailureNotice(error: unknown, fallback: WorkbenchLocaleKey): [WorkbenchLocaleKey, WorkbenchIncompatibleVersion?] {
+  if (error instanceof WorkbenchCompatibilityError) return [compatibilityNoticeKey(error.versions), error.versions]
+  return [needsSignIn(error) ? 'signInRequired' : needsPro(error) ? 'proRequired' : fallback]
+}
+
 function readIds(storage: Storage, key: string): Set<string> {
   try {
     const value: unknown = JSON.parse(storage.getItem(key) ?? '[]')
@@ -168,7 +190,6 @@ function updateId(storage: Storage, key: string, id: string, included: boolean):
 
 /** One running operation, the stage it reached, and the promise that settles it. */
 interface PendingOperation extends WorkbenchPendingOperation {
-  readonly id: string
   readonly requestId?: PluginInstallRequestId
   readonly promise: Promise<void>
 }
@@ -183,6 +204,8 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   const listeners = new Set<() => void>()
   const sidebars = new Map<string, () => void>()
   const pending = new Map<string, PendingOperation>()
+  // Interactive callers report their own errors. Recovered tasks have no caller after a reload.
+  const interactive = new WeakSet<Promise<void>>()
   const restartRequired = new Set<string>()
   /** Removals the Host applied to the profile that the installed inventory may still list until a restart. */
   const removed = new Set<string>()
@@ -200,11 +223,17 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   let incompatibleBundles = new Map<string, WorkbenchIncompatibleVersion>()
   /** The signed-in account's professional licence; absent while signed out or when the account cannot answer. */
   let licence: ProEntitlement | undefined
-  let notice: WorkbenchNotice | undefined
+  const notices: WorkbenchNotice[] = []
   let noticeSeq = 0
+  let queueRevision = 0
   let reading: Promise<void> | undefined
   let disposed = false
   const notify = (): void => { if (!disposed) for (const listener of listeners) listener() }
+  function showNotice(key: WorkbenchLocaleKey, versions?: WorkbenchIncompatibleVersion, pluginName?: string): void {
+    notices.push({ key, seq: ++noticeSeq,
+      ...versions === undefined ? {} : { versions }, ...pluginName === undefined ? {} : { pluginName } })
+    notify()
+  }
   const hasMain = (id: string | undefined): boolean =>
     id !== undefined && ctx.slots.entriesOfSlot('main').some(entry => entry.options.key === id)
   const hasSidebar = (id: string): boolean => ctx.slots.entriesOfSlot('sidebar.panellist').some(entry => entry.options.id === id)
@@ -239,19 +268,12 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   }
 
   function track(id: string, view: WorkbenchPendingOperation, requestId: PluginInstallRequestId | undefined, promise: Promise<void>): void {
-    pending.set(id, { ...view, id, ...requestId === undefined ? {} : { requestId }, promise })
+    pending.set(id, { ...view, ...requestId === undefined ? {} : { requestId }, promise })
     notify()
   }
 
-  function patch(id: string, changes: Partial<WorkbenchPendingOperation>): void {
-    const current = pending.get(id)
-    /* v8 ignore next -- callers resolve the operation first; settlement can only forget it between the two reads. */
-    if (current === undefined) return
-    pending.set(id, { ...current, ...changes })
-    notify()
-  }
-
-  function forget(id: string): void {
+  function forget(id: string, promise: Promise<void>): void {
+    if (pending.get(id)?.promise !== promise) return
     pending.delete(id)
     notify()
   }
@@ -266,7 +288,9 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       throw new Error(result.diagnostic ?? result.application)
     }
     if (result.application === 'restart-required') restartRequired.add(id)
-    await load(true)
+    // Wait out inventory reads started before the Host committed the change, then read the new inventory.
+    if (reading) await reading.catch(() => undefined)
+    await load()
     notify()
   }
 
@@ -315,20 +339,30 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       if (!installed.has(name)) removed.delete(name)
     }
     syncSidebars()
-    // A client that mounted while an installation runs adopts it instead of offering a second install.
+    // A delayed snapshot must not replace a newer queue frame received during this RPC.
+    const revision = queueRevision
     const active = await ctx.remote.qingclawWorkbench.getActiveInstalls()
+    if (active.ok && revision === queueRevision) observeQueue(active.value)
+  }
+
+  function observeQueue(records: readonly WorkbenchActiveInstall[]): void {
     if (disposed) return
-    if (active.ok) {
-      for (const record of active.value) {
-        if (!pending.has(record.name)) adopt(record)
+    for (const record of records) {
+      const current = pending.get(record.name)
+      if (current?.requestId !== record.requestId) {
+        adopt(record)
+      } else if (current.phase !== record.phase) {
+        pending.set(record.name, { ...current, phase: record.phase })
+        notify()
       }
     }
   }
 
   /** Await an installation this client did not start, reporting its outcome through the shared settlement. */
   function adopt(record: WorkbenchActiveInstall): void {
+    const previous = pending.get(record.name)
     const promise = (async () => {
-      const answer = await ctx.remote.pluginManager.waitForInstall(record.requestId)
+      const answer = await ctx.remote.qingclawWorkbench.waitForWorkbenchInstall(record.requestId)
       if (!answer.ok) throw remoteFailure(answer.error)
       const result = answer.value
       if (result === null) {
@@ -336,11 +370,17 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
         notify()
         return
       }
-      await settle(record.name, workbenchInstallOutcome(result), record.version)
+      await settle(record.name, result, record.version)
     })()
-    track(record.name, { kind: record.kind, phase: 'running' }, record.requestId, promise)
-    // The client that started the installation reports its failure; a recovering client re-reads the inventory.
-    void promise.catch(() => undefined).finally(() => { forget(record.name) })
+    // A second window can receive the canonical id of a request its click joined.
+    if (previous?.phase === 'queued' && interactive.has(previous.promise)) interactive.add(promise)
+    track(record.name, { kind: record.kind, phase: record.phase }, record.requestId, promise)
+    void promise.catch((error: unknown) => {
+      if (disposed || interactive.has(promise)) return
+      const [key, versions] = workbenchFailureNotice(error, record.kind === 'install' ? 'installError' : 'updateError')
+      const title = entries.find(entry => entry.packageName === record.name)?.title ?? record.name
+      showNotice(key, versions, title)
+    }).finally(() => { forget(record.name, promise) })
   }
 
   function candidateIssue(entry: WorkbenchCatalogEntry): WorkbenchIncompatibleVersion | undefined {
@@ -390,11 +430,13 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
 
   async function run(id: string, kind: 'install' | 'update'): Promise<void> {
     const existing = pending.get(id)
-    if (existing !== undefined) return existing.promise
-    // Refresh first so an installation the Host already runs is adopted, never duplicated.
-    await load(true)
-    const adopted = pending.get(id)
-    if (adopted !== undefined) return adopted.promise
+    if (existing !== undefined) { interactive.add(existing.promise); return existing.promise }
+    // A rendered card already knows its exact release. The Host validates it again at the front of the queue.
+    if (entries.length === 0 || offline) {
+      await load(offline)
+      const adopted = pending.get(id)
+      if (adopted !== undefined) { interactive.add(adopted.promise); return adopted.promise }
+    }
     const entry = find(id)
     const has = present(id)
     if (kind === 'install' && has && !replaceable.has(id)) return
@@ -403,15 +445,16 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     const incompatible = candidateIssue(entry)
     if (incompatible) throw new WorkbenchCompatibilityError(incompatible)
     const requestId = randomUUID() as PluginInstallRequestId
-    const promise = (async () => {
+    const promise = Promise.resolve().then(async () => {
       const result = kind === 'install'
         ? await ctx.remote.qingclawWorkbench.installWorkbench(entry.packageName, entry.version, requestId)
         : await ctx.remote.qingclawWorkbench.updateWorkbench(entry.packageName, entry.version, requestId)
       if (!result.ok) throw remoteFailure(result.error)
       await settle(id, result.value, entry.version)
-    })()
-    track(id, { kind, phase: 'running' }, requestId, promise)
-    try { await promise } finally { forget(id) }
+    })
+    interactive.add(promise)
+    track(id, { kind, phase: 'queued' }, requestId, promise)
+    try { await promise } finally { forget(id, promise) }
   }
 
   async function install(id: string): Promise<void> {
@@ -419,8 +462,6 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   }
 
   async function update(id: string): Promise<void> {
-    const existing = pending.get(id)
-    if (existing !== undefined) return existing.promise
     if (!present(id)) return install(id)
     return run(id, 'update')
   }
@@ -454,7 +495,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       notify()
     })()
     track(id, { kind: 'uninstall', phase: 'applying' }, undefined, promise)
-    try { await promise } finally { forget(id) }
+    try { await promise } finally { forget(id, promise) }
   }
 
   async function setEnabled(id: string, enabled: boolean): Promise<void> {
@@ -473,21 +514,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       notify()
     })()
     track(id, { kind: 'toggle', phase: 'applying' }, undefined, promise)
-    try { await promise } finally { forget(id) }
-  }
-
-  const byRequest = (requestId: PluginInstallRequestId | undefined): PendingOperation | undefined => {
-    if (requestId === undefined) return undefined
-    for (const operation of pending.values()) {
-      if (operation.requestId === requestId) return operation
-    }
-    return undefined
-  }
-
-  const installState = (progress: PluginInstallProgress): void => {
-    const operation = byRequest(progress.requestId)
-    if (operation === undefined) return
-    if (progress.phase === 'applying') patch(operation.id, { phase: 'applying' })
+    try { await promise } finally { forget(id, promise) }
   }
 
   const changed = (): void => { void load().then(notify, notify) }
@@ -501,10 +528,21 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     ctx.on('connection/reset', profileChanged),
     // A licence that starts or lapses elsewhere changes which action the market offers.
     ctx.on('account-ui/change', changed),
-    ctx.remote.$on('plugin-manager/install-state', installState),
     ctx.slots.subscribe('main', () => { syncSidebars(); notify() }),
     ctx.slots.inject('sidebar.panellist', () => { syncSidebars(); return clearSidebars }),
   ]
+  const queueStream = ctx.remote.$stream<readonly WorkbenchActiveInstall[]>({
+    name: 'workbench installation queue',
+    open: signal => ctx.remote.qingclawWorkbench.watchActiveInstalls(signal),
+    ended: () => new Error('Workbench installation queue stream ended'),
+  })
+  void (async () => {
+    for await (const frame of queueStream) {
+      queueRevision++
+      observeQueue(frame.value)
+      frame.accept()
+    }
+  })().catch(() => { if (!disposed) changed() })
   const storageChanged = (event: StorageEvent): void => {
     if (event.key === null || event.key === FAVORITES) notify()
   }
@@ -513,9 +551,9 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   void load().catch(() => undefined)
   return {
     load, snapshot: project, install, update, uninstall, setEnabled, refreshEntitlement,
-    notice: () => notice,
-    notifyNotice(key, versions) { notice = { key, seq: ++noticeSeq, ...versions === undefined ? {} : { versions } }; notify() },
-    dismissNotice() { notice = undefined; notify() },
+    notice: () => notices[0],
+    notifyNotice: showNotice,
+    dismissNotice() { notices.shift(); notify() },
     async readReadme(id, version, language) {
       const entry = find(id)
       if (entry.version !== version) throw new Error('工作台版本已变更')
@@ -537,7 +575,9 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     setFavorite(id, favorite) { find(id); updateId(storage, FAVORITES, id, favorite); notify() },
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
     dispose() {
+      if (disposed) return
       disposed = true
+      void queueStream.dispose()
       disposers.forEach(dispose => dispose())
       window.removeEventListener('storage', storageChanged)
       listeners.clear()

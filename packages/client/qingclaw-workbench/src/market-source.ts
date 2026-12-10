@@ -24,6 +24,7 @@ export function isReservedWorkbenchPackage(name: string): boolean {
 
 const numericIdentifier = /(?:0|[1-9]\d*)/.source
 const prereleaseIdentifier = /(?:0|[1-9]\d*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)/.source
+/** Exact SemVer accepted for catalog releases and their registry archives. */
 export const WORKBENCH_VERSION = new RegExp(
   `^${numericIdentifier}\\.${numericIdentifier}\\.${numericIdentifier}`
   + `(?:-${prereleaseIdentifier}(?:\\.${prereleaseIdentifier})*)?`
