@@ -4,7 +4,7 @@ import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { expect, it, vi } from 'vitest'
 import { workbenchArchive } from '../src/market-source.ts'
 import { createWorkbenchPluginStore, needsSignIn, WorkbenchCompatibilityError } from '../src/client/workbench-plugin-store.ts'
-import type { ProEntitlement, WorkbenchInstallResult } from '../src/types.ts'
+import type { ProEntitlement, WorkbenchCatalogEntry, WorkbenchInstallResult } from '../src/types.ts'
 
 /** One Host answer as the Remote boundary delivers it. */
 type Answer<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string } }
@@ -12,7 +12,7 @@ type Answer<T> = { ok: true; value: T } | { ok: false; error: { code: string; me
 it('installs the exact private package and restores favorites and panel launchers on reload', async () => {
   const ctx = new Context()
   await ctx.plugin(SlotRegistry)
-  const entry = { packageName: '@qinglion/dsh-media-desk', version: '2.7.2', panelId: 'media-desk', title: '自媒体工作台',
+  const entry: WorkbenchCatalogEntry = { packageName: '@qinglion/dsh-media-desk', version: '2.7.2', panelId: 'media-desk', title: '自媒体工作台',
     description: '创作', category: '工具', author: 'QingClaw', registry: 'https://npm.qingclaw.com/' }
   let installed = false
   let installedVersion = entry.version
@@ -61,6 +61,12 @@ it('installs the exact private package and restores favorites and panel launcher
     const incompatible = await store.install(entry.packageName).catch((error: unknown) => error)
     expect(incompatible).toBeInstanceOf(WorkbenchCompatibilityError)
     expect(incompatible).toMatchObject({ versions })
+    expect(store.snapshot()[0]?.candidateIncompatible).toEqual(versions)
+    const attempts = installWorkbench.mock.calls.length
+    await expect(store.install(entry.packageName)).rejects.toBeInstanceOf(WorkbenchCompatibilityError)
+    expect(installWorkbench).toHaveBeenCalledTimes(attempts)
+    getWorkbenchCatalog.mockResolvedValueOnce({ ok: true, value: { entries: [{ ...entry, engines: { dsh: '^0.2.3' } }], stale: false } })
+    expect((await store.load(true))[0]?.candidateIncompatible).toBeUndefined()
     await store.install(entry.packageName)
     expect(installWorkbench).toHaveBeenLastCalledWith(entry.packageName, entry.version, expect.any(String))
     expect(await store.readReadme(entry.packageName, entry.version, 'zh')).toMatchObject({ markdown: 'installed document' })

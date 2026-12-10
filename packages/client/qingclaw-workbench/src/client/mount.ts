@@ -40,7 +40,12 @@ export function registerWorkbenchUi(ctx: Context): void {
   const t = ctx.locale.bind(NS)
   const pluginStore = createWorkbenchPluginStore(ctx)
   ctx.effect(() => () => { pluginStore.dispose() }, 'qingclaw-workbench: catalog')
+  const desktop = (globalThis as typeof globalThis & {
+    dshDesktop?: { protocolVersion: number; updates?: { open(): Promise<void> } }
+  }).dshDesktop
+  const updates = desktop?.protocolVersion === 1 ? desktop.updates : undefined
   const injected = (): WorkbenchPageInjected => ({
+    ...(updates && { openClientUpdate: () => updates.open() }),
     pluginStore,
     hooks: { locale: ctx.locale },
     openSubscriptionPage: (onReturned) => { ctx.qingclawPlatform.open('pricing', onReturned) },

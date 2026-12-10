@@ -4,6 +4,7 @@ import { isAbsolute } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+import { evaluatePluginCompatibility, getDshRuntimeVersion } from '@deepseek-ai/dsh-app-boot'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import {
@@ -15,7 +16,7 @@ import type {
 } from './types.ts'
 import { readRegistryReadme } from './readme.ts'
 import { OFFICIAL_REGISTRY, WorkbenchDirectory } from './catalog.ts'
-import { catalogManagedSource, isReplaceableWorkbench, workbenchInstallOutcome } from './catalog-installation.ts'
+import { catalogManagedSource, isReplaceableWorkbench, workbenchInstallOutcome, workbenchVersionIssue } from './catalog-installation.ts'
 import { isReservedWorkbenchPackage, workbenchArchive } from './market-source.ts'
 import { WorkbenchRegistryAccess, type RegistryAuthorization } from './registry-auth.ts'
 
@@ -25,6 +26,7 @@ const DEFAULT_FEED_URL = 'https://qingclaw.com/api/workbench-feed'
 
 /** Minimal native installer the workbench host installs a listed package through. */
 interface BundleInstaller {
+  listVersionExemptions(): { exemptions: Record<string, string[]> }
   listBundles(): Promise<readonly BundleInfo[]>
   installBundleWithSource(spec: string, options: {
     enabled: boolean
@@ -34,7 +36,6 @@ interface BundleInstaller {
     authToken: string
     requestId: PluginInstallRequestId
   }, prior: { readonly name: string; readonly source: string | null; readonly replaceLocal?: true }): Promise<Pick<ChangeResult, 'application' | 'error'>>
-  removeBundle(name: string, source: string): Promise<Pick<ChangeResult, 'application' | 'error'>>
 }
 
 /** Minimal account reader used for the professional entitlement gate. */
@@ -113,7 +114,16 @@ export default class QingClawWorkbench extends TypertRemoteService {
   @Remote
   async getWorkbenchCatalog(refresh: boolean): Promise<WorkbenchCatalogResult> {
     this.assertOpen()
-    return this.directory.get(refresh)
+    const result = await this.directory.get(refresh)
+    if (!result.entries.some(entry => entry.engines)) return result
+    const manager = this.ctx.get('pluginManager') as BundleInstaller | undefined
+    const exemptions = manager?.listVersionExemptions().exemptions ?? {}
+    const runtime = getDshRuntimeVersion()
+    const entries = result.entries.map((entry) => {
+      const candidateIncompatible = catalogVersionIssue(entry, exemptions, runtime)
+      return candidateIncompatible ? { ...entry, candidateIncompatible } : entry
+    })
+    return { ...result, entries }
   }
 
   /**
@@ -142,7 +152,7 @@ export default class QingClawWorkbench extends TypertRemoteService {
   @Remote
   async installWorkbench(name: string, version: string, requestId: PluginInstallRequestId): Promise<WorkbenchInstallResult> {
     this.assertOpen()
-    return this.installListed(await this.listedEntry(name, version), '安装', 'install', requestId)
+    return this.installListed(await this.listedEntry(name, version, true), '安装', 'install', requestId)
   }
 
   /**
@@ -155,7 +165,7 @@ export default class QingClawWorkbench extends TypertRemoteService {
   @Remote
   async updateWorkbench(name: string, version: string, requestId: PluginInstallRequestId): Promise<WorkbenchInstallResult> {
     this.assertOpen()
-    return this.installListed(await this.listedEntry(name, version), '升级', 'update', requestId)
+    return this.installListed(await this.listedEntry(name, version, true), '升级', 'update', requestId)
   }
 
   /**
@@ -175,6 +185,10 @@ export default class QingClawWorkbench extends TypertRemoteService {
   ): Promise<WorkbenchInstallResult> {
     const manager = this.ctx.get('pluginManager') as BundleInstaller | undefined
     if (manager === undefined) throw new Error(`当前运行环境不支持${verb}工作台。`)
+    if (entry.engines) {
+      const incompatible = catalogVersionIssue(entry, manager.listVersionExemptions().exemptions, getDshRuntimeVersion())
+      if (incompatible) return { application: 'failed', diagnostic: 'incompatible-version', incompatible }
+    }
     const installed = (await manager.listBundles()).find(bundle => bundle.name === entry.packageName)
     const source = installed === undefined ? undefined : this.marketBundleSource(installed)
     const replaceLocal = source === undefined && (installed === undefined
@@ -200,12 +214,9 @@ export default class QingClawWorkbench extends TypertRemoteService {
         ? { name: entry.packageName, source: installed?.source ?? null, replaceLocal: true as const }
         : { name: entry.packageName, source: source ?? null }
       let result = await manager.installBundleWithSource(archive, options, prior)
-      // With HMR the manager refuses to install over a running copy; stop it and install again.
+      // Preserve the running copy through the source-checked replacement if HMR requires one.
       if (!replaceLocal && result.error?.code === 'already-installed' && source !== undefined) {
-        result = await manager.removeBundle(entry.packageName, source)
-        if (result.application === 'applied' && result.error === undefined) {
-          result = await manager.installBundleWithSource(archive, options, { name: entry.packageName, source: null })
-        }
+        result = await manager.installBundleWithSource(archive, options, { name: entry.packageName, source, replaceLocal: true })
       }
       return workbenchInstallOutcome(result)
     } finally { this.activeInstalls.delete(entry.packageName) }
@@ -241,8 +252,9 @@ export default class QingClawWorkbench extends TypertRemoteService {
   }
 
   /** The catalog entry that names one exact listed version. */
-  private async listedEntry(name: string, version: string): Promise<WorkbenchCatalogEntry> {
-    const { entries } = await this.directory.get(false)
+  private async listedEntry(name: string, version: string, requireFresh = false): Promise<WorkbenchCatalogEntry> {
+    const { entries, stale } = await this.directory.get(false)
+    if (stale && requireFresh) throw unavailable('network')
     const entry = entries.find(item => item.packageName === name && item.version === version)
     if (!entry) throw new Error('Unknown workbench version')
     return entry
@@ -380,6 +392,14 @@ export default class QingClawWorkbench extends TypertRemoteService {
       this.ctx.logger.warn('QingClaw Workbench could not update its feed cache', cause)
     }
   }
+}
+
+/** Compare catalog metadata for one release with the same profile exemptions used at activation. */
+function catalogVersionIssue(entry: WorkbenchCatalogEntry, exemptions: Record<string, string[]>, runtime: string) {
+  if (entry.engines === undefined) return
+  const manifest = { name: entry.packageName, version: entry.version, engines: entry.engines }
+  const issue = evaluatePluginCompatibility(manifest, exemptions, runtime)
+  return issue && !issue.exempted ? workbenchVersionIssue(issue) : undefined
 }
 
 function publicHttpUrl(value: string, name = 'feedUrl'): URL {

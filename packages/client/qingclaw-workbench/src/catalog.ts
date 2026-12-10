@@ -1,6 +1,7 @@
 import { readFile, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { withPublishedWorkbenchRanges } from './catalog-range-fallback.ts'
 import { readBoundedBody } from './feed.ts'
 import { WORKBENCH_PACKAGE, WORKBENCH_VERSION } from './market-source.ts'
 import type { WorkbenchCatalogEntry, WorkbenchCatalogResult } from './types.ts'
@@ -36,6 +37,7 @@ export function parseWorkbenchCatalog(value: unknown, source: URL, registry = OF
   return value.workbenches.map((row: unknown) => {
     if (!record(row)) throw new Error('Invalid workbench entry')
     const { packageName, panelId, version, title, description, author, category } = row
+    const dsh = record(row.engines) && typeof row.engines.dsh === 'string' ? row.engines.dsh : undefined
     const entryRegistry = row.registry
     // A listed plugin may open from a surface of its own, so only a declared panel id is checked.
     if (typeof packageName !== 'string' || !WORKBENCH_PACKAGE.test(packageName) || packageName.length > 214
@@ -66,6 +68,7 @@ export function parseWorkbenchCatalog(value: unknown, source: URL, registry = OF
       : []
     const repositoryUrl = url(row.repositoryUrl, source, false)
     return { packageName, version, title, description, author, category, registry: expectedRegistry,
+      ...(dsh === undefined ? {} : { engines: { dsh } }),
       ...(panelId === undefined ? {} : { panelId }),
       ...(previewUrl ? { previewUrl } : {}), ...(iconUrl ? { iconUrl } : {}),
       ...(previews.length ? { previews } : {}), ...(links.length ? { links } : {}),
@@ -89,7 +92,8 @@ export async function fetchWorkbenchCatalog(
     signal: AbortSignal.any([lifetime, AbortSignal.timeout(timeout)]) })
   if (!response.ok) throw new Error(`Workbench catalog HTTP ${response.status}`)
   const bytes = await readBoundedBody(response, limit)
-  return parseWorkbenchCatalog(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)), source, registry)
+  const entries = parseWorkbenchCatalog(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)), source, registry)
+  return withPublishedWorkbenchRanges(entries, source, timeout, limit, lifetime)
 }
 
 interface CatalogOptions {
@@ -141,7 +145,9 @@ export class WorkbenchDirectory {
     if (!record(value) || value.source !== this.source.href) return
     if (typeof value.fetchedAt !== 'number' || !Number.isFinite(value.fetchedAt) || value.fetchedAt > Date.now()) return
     try {
-      this.lastGood = { entries: parseWorkbenchCatalog(value, this.source, this.registry), fetchedAt: value.fetchedAt }
+      // A previous client cached just the cards. Refresh once to fill in release requirements.
+      const fetchedAt = value.compatibility === 1 ? value.fetchedAt : -Infinity
+      this.lastGood = { entries: parseWorkbenchCatalog(value, this.source, this.registry), fetchedAt }
     } catch (_invalidCachedCatalog) { /* A malformed cached directory must be fetched again. */ }
   }
 
@@ -159,7 +165,7 @@ export class WorkbenchDirectory {
     const fetchedAt = Date.now()
     this.lastGood = { entries, fetchedAt }
     if (this.filename) {
-      const data = JSON.stringify({ source: this.source.href, fetchedAt, schemaVersion: 1, workbenches: entries })
+      const data = JSON.stringify({ source: this.source.href, fetchedAt, schemaVersion: 1, compatibility: 1, workbenches: entries })
       try { await writeFileAtomic(this.filename, data, { mode: 0o600, dirMode: 0o700 }) }
       catch (_cacheWriteFailed) { /* Keep fresh online entries when the optional disk cache is unwritable. */ }
     }

@@ -52,10 +52,11 @@ function setup(initial = [media, notes]) {
     readReadme: vi.fn(async (_id: string, _version: string, _language: string) => ({ markdown: '## 使用指南\n\n在灵感页新建素材。' })),
     dispose: vi.fn(),
   } satisfies WorkbenchPluginStore
+  const openClientUpdate = vi.fn(async () => {})
   const openSubscriptionPage = vi.fn<(onReturned?: () => void) => void>()
   const page = () => render(<WorkbenchPage t={t} pluginStore={store} openSubscriptionPage={openSubscriptionPage}
-    renderSlot={() => null} />)
-  return { store, page, update, openSubscriptionPage }
+    openClientUpdate={openClientUpdate} renderSlot={() => null} />)
+  return { store, page, update, openSubscriptionPage, openClientUpdate }
 }
 
 it('keeps project creation out of the market', async () => {
@@ -122,6 +123,53 @@ it('shows an incompatible installed version and reports which update the Host re
   expect(card.getByText(zh.incompatible)).toBeTruthy()
   fireEvent.click(card.getByRole('button', { name: '更新到 0.3.1' }))
   await waitFor(() => expect(store.notifyNotice).toHaveBeenCalledWith('incompatibleVersion', candidate))
+})
+
+it('keeps the working installation and opens the desktop updater before a release requiring a newer runtime', async () => {
+  const candidateIncompatible = { version: '2.0.0', runtimeVersion: '0.2.3-alpha.2', requiredRange: '0.2.3-alpha.4', clientTooOld: true as const }
+  const { store, page, openClientUpdate } = setup([{ ...notes, candidateIncompatible, installedVersion: '1.0.0',
+    updateAvailable: true, version: '2.0.0', marketManaged: true, toggleable: true }])
+  page()
+  const card = within(await screen.findByRole('article', { name: notes.title }))
+  expect(card.getByText('已安装 1.0.0')).toBeTruthy()
+  expect(card.getByText(/插件 2.0.0 要求青狮龙虾内核 0.2.3-alpha.4/)).toBeTruthy()
+  expect(card.queryByRole('button', { name: '更新到 2.0.0' })).toBeNull()
+  fireEvent.click(card.getByRole('button', { name: zh.clientUpdate }))
+  expect(openClientUpdate).toHaveBeenCalledOnce()
+  expect(store.update).not.toHaveBeenCalled()
+  fireEvent.click(card.getByRole('button', { name: '查看研究笔记详情' }))
+  const detail = within(await screen.findByRole('region', { name: notes.title }))
+  expect(detail.getByRole('switch').getAttribute('aria-checked')).toBe('true')
+  expect(detail.getByRole('button', { name: zh.clientUpdate })).toBeTruthy()
+})
+
+it('shows the exact supported range when the latest release still requires the older runtime', async () => {
+  const issue = { version: '0.3.1', runtimeVersion: '0.2.3-alpha.4', requiredRange: '0.2.3-alpha.2' }
+  const { page } = setup([{ ...notes, version: '0.3.1', installedVersion: '0.2.13',
+    incompatible: { ...issue, version: '0.2.13' }, candidateIncompatible: issue, updateAvailable: true }])
+  page()
+  const card = within(await screen.findByRole('article', { name: notes.title }))
+  expect(card.getByText(/插件 0.3.1 支持的青狮龙虾内核为 0.2.3-alpha.2，当前为 0.2.3-alpha.4/)).toBeTruthy()
+  expect(card.queryByRole('button', { name: '更新到 0.3.1' })).toBeNull()
+  expect(card.queryByRole('button', { name: zh.clientUpdate })).toBeNull()
+  fireEvent.click(card.getByRole('button', { name: '查看研究笔记详情' }))
+  const detail = within(await screen.findByRole('region', { name: notes.title }))
+  expect(detail.getByText(/插件 0.3.1.*请等待兼容的插件版本/)).toBeTruthy()
+})
+
+it('guides a newer runtime to the compatible plugin update from the card and detail', async () => {
+  const issue = { version: '1.0.0', runtimeVersion: '0.2.3-alpha.4' }
+  const { store, page } = setup([{ ...notes, version: '2.0.0', updateAvailable: true,
+    installedVersion: '1.0.0', engines: { dsh: '0.2.3-alpha.4' }, incompatible: issue }])
+  page()
+  const card = within(await screen.findByRole('article', { name: notes.title }))
+  expect(card.getByText(/请更新插件到 2.0.0/)).toBeTruthy()
+  expect(card.queryByRole('button', { name: zh.clientUpdate })).toBeNull()
+  fireEvent.click(card.getByRole('button', { name: '查看研究笔记详情' }))
+  const detail = within(await screen.findByRole('region', { name: notes.title }))
+  expect(detail.getByText(/请更新插件到 2.0.0/)).toBeTruthy()
+  fireEvent.click(detail.getByRole('button', { name: '更新到 2.0.0' }))
+  expect(store.update).toHaveBeenCalledWith(notes.id)
 })
 
 it('revalidates the catalog when returning to the panel and shows cached cards while it loads', async () => {

@@ -1,6 +1,8 @@
+import * as appBoot from '@deepseek-ai/dsh-app-boot'
 import { Context } from '@deepseek-ai/cordis'
 import { expect, it, vi } from 'vitest'
 import type { BundleInfo, PluginInstallRequestId } from '@deepseek-ai/dsh-plugin-manager/types'
+import { workbenchVersionIssue } from '../src/catalog-installation.ts'
 import QingClawWorkbench from '../src/index.ts'
 import type { WorkbenchCatalogEntry } from '../src/types.ts'
 
@@ -25,6 +27,7 @@ async function fixture(options: {
   remove?: (name: string, source: string) => Promise<unknown>
   manager?: boolean
   entries?: WorkbenchCatalogEntry[]
+  exemptions?: Record<string, string[]>
   plan?: 'pro' | 'free'
   /** Wallet subscription state; a professional plan normally carries one. */
   subscriptionActive?: boolean
@@ -42,6 +45,7 @@ async function fixture(options: {
   })
   if (options.manager !== false) ctx.provide('pluginManager', {
     listBundles: async () => options.bundles ?? [],
+    listVersionExemptions: () => ({ exemptions: options.exemptions ?? {} }),
     installBundleWithSource: installBundle,
     removeBundle,
   })
@@ -129,9 +133,75 @@ it('passes the rejected plugin and runtime versions to the market client', async
   try {
     expect(await ctx.qingclawWorkbench.updateWorkbench(entry.packageName, entry.version, requestId)).toEqual({
       application: 'failed', diagnostic: 'incompatible-version',
-      incompatible: { version: entry.version, runtimeVersion: '0.2.3-alpha.4' },
+      incompatible: { version: entry.version, runtimeVersion: '0.2.3-alpha.4', requiredRange: '0.2.3-alpha.2' },
     })
   } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
+})
+
+it('preserves an installed plugin on an older client and upgrades it once the new client can run the candidate', async () => {
+  const previousRuntime = '0.2.3-alpha.5'
+  const nextRuntime = '0.2.3-alpha.6'
+  const runtime = vi.spyOn(appBoot, 'getDshRuntimeVersion').mockReturnValue(previousRuntime)
+  const candidate = { ...entry, engines: { dsh: nextRuntime } }
+  const source = 'https://npm.qingclaw.com/@qinglion/desk/-/desk-0.9.0.tgz'
+  const oldManifest = { name: entry.packageName, version: '0.9.0', engines: { dsh: previousRuntime } }
+  const old: Pick<BundleInfo, 'name' | 'installed' | 'enabled' | 'availability' | 'source' | 'error' | 'version'> = {
+    name: entry.packageName, version: oldManifest.version, source, availability: 'profile', enabled: true, installed: true,
+  }
+  const { ctx, installBundle, removeBundle } = await fixture({ entries: [candidate], bundles: [old] })
+  try {
+    const incompatible = { version: entry.version, runtimeVersion: previousRuntime, requiredRange: nextRuntime, clientTooOld: true }
+    const market = ctx.qingclawWorkbench
+    expect(appBoot.evaluatePluginCompatibility(oldManifest, {}, previousRuntime)).toBeUndefined()
+    expect((await market.getWorkbenchCatalog(false)).entries[0]?.candidateIncompatible).toEqual(incompatible)
+    expect(await market.updateWorkbench(entry.packageName, entry.version, requestId))
+      .toEqual({ application: 'failed', diagnostic: 'incompatible-version', incompatible })
+    expect(installBundle).not.toHaveBeenCalled()
+    expect(removeBundle).not.toHaveBeenCalled()
+
+    runtime.mockReturnValue(nextRuntime)
+    const rejected = appBoot.evaluatePluginCompatibility(oldManifest, {}, nextRuntime)
+    if (!rejected) throw new Error('Expected an incompatible installed plugin')
+    expect(workbenchVersionIssue(rejected)).toEqual({
+      version: oldManifest.version, runtimeVersion: nextRuntime, requiredRange: previousRuntime,
+    })
+    old.error = { code: 'incompatible-version', incompatible: [rejected] }
+    expect((await market.getWorkbenchCatalog(false)).entries[0]?.candidateIncompatible).toBeUndefined()
+    expect(await market.updateWorkbench(entry.packageName, entry.version, requestId)).toEqual({ application: 'applied' })
+    expect(installBundle).toHaveBeenCalledExactlyOnceWith('https://npm.qingclaw.com/@qinglion/desk/-/desk-1.0.0.tgz',
+      expect.objectContaining({ expected: { name: entry.packageName, version: entry.version } }), { name: entry.packageName, source })
+    expect(removeBundle).not.toHaveBeenCalled()
+  } finally { runtime.mockRestore(); vi.unstubAllGlobals(); await ctx.fiber.dispose() }
+})
+
+it('honors exact profile exemptions for a declared mismatch and rechecks them when starting an install', async () => {
+  const runtime = appBoot.getDshRuntimeVersion()
+  const candidate = { ...entry, engines: { dsh: '0.1.0' } }
+  const key = `${entry.packageName}@${entry.version}`
+  const exemptions = { [key]: [runtime] }
+  const { ctx, installBundle } = await fixture({ entries: [candidate], exemptions })
+  try {
+    const market = ctx.qingclawWorkbench
+    expect((await market.getWorkbenchCatalog(false)).entries[0]?.candidateIncompatible).toBeUndefined()
+    expect(await market.installWorkbench(entry.packageName, entry.version, requestId)).toEqual({ application: 'applied' })
+    exemptions[key] = []
+    const incompatible = { version: entry.version, runtimeVersion: runtime, requiredRange: candidate.engines.dsh }
+    expect(await market.installWorkbench(entry.packageName, entry.version, requestId))
+      .toEqual({ application: 'failed', diagnostic: 'incompatible-version', incompatible })
+    expect(installBundle).toHaveBeenCalledOnce()
+  } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
+})
+
+it.each([
+  ['>=0.2.3-alpha.6 <0.3', true],
+  ['0.2.3-alpha.4 || 0.2.3-alpha.6', false],
+  ['<0.2.3-alpha.4', false],
+  ['>1.0.0 <0.9.0', false],
+  ['unparseable', false],
+])('guides to a client upgrade only below the supported range (%s)', (range, older) => {
+  const issue = { name: entry.packageName, version: entry.version, runtimeVersion: '0.2.3-alpha.5',
+    requirements: { 'engines.dsh': String(range) } }
+  expect(workbenchVersionIssue(issue).clientTooOld === true).toBe(older)
 })
 
 it('exposes an in-flight installation so a reloaded client can recover it', async () => {
@@ -247,20 +317,17 @@ it.each(['applied', 'failed'])('rechecks the original official source before ret
   const { ctx, installBundle, removeBundle } = await fixture({
     entries: [reservedEntry],
     bundles: [{ name: reservedEntry.packageName, installed: true, enabled: true, availability: 'profile', source }],
-    install: async (_spec, _options, prior) => prior.source === null
-      ? { application: 'applied' }
+    install: async (_spec, _options, prior) => prior.replaceLocal
+      ? { application, ...application === 'failed' ? { error: { code: 'operation-error' } } : {} }
       : { application: 'failed', error: { code: 'already-installed' } },
-    remove: async () => ({ application, ...application === 'failed' ? { error: { code: 'operation-error' } } : {} }),
   })
   try {
     expect(await ctx.qingclawWorkbench.updateWorkbench(reservedEntry.packageName, reservedEntry.version, requestId))
       .toMatchObject({ application })
     expect(installBundle).toHaveBeenNthCalledWith(1, expect.any(String), expect.any(Object), { name: reservedEntry.packageName, source })
-    expect(removeBundle).toHaveBeenCalledWith(reservedEntry.packageName, source)
-    if (application === 'applied') {
-      expect(installBundle).toHaveBeenNthCalledWith(2, expect.any(String), expect.any(Object),
-        { name: reservedEntry.packageName, source: null })
-    } else expect(installBundle).toHaveBeenCalledTimes(1)
+    expect(installBundle).toHaveBeenNthCalledWith(2, expect.any(String), expect.any(Object),
+      { name: reservedEntry.packageName, source, replaceLocal: true })
+    expect(removeBundle).not.toHaveBeenCalled()
   } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
 })
 

@@ -7,7 +7,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings-account/client'
 import type { PluginInstallProgress, PluginInstallRequestId } from '@deepseek-ai/dsh-plugin-manager/types'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type {} from '@qinglion/dsh-qingclaw-workbench/remote'
-import { catalogManagedSource, isReplaceableWorkbench, workbenchInstallOutcome } from '../catalog-installation.ts'
+import { catalogManagedSource, isReplaceableWorkbench, workbenchInstallOutcome, workbenchVersionIssue } from '../catalog-installation.ts'
 import type {
   ProEntitlement, WorkbenchActiveInstall, WorkbenchCatalogEntry, WorkbenchIncompatibleVersion,
   WorkbenchInstallResult, WorkbenchPendingOperation,
@@ -195,6 +195,8 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   let replaceable = new Map<string, string | undefined>()
   /** Installed bundles the profile has selected; a disabled one stays installed but inert. */
   let enabledBundles = new Set<string>()
+  // Older catalogs omit engine requirements. Remember a rejection for that exact release until the profile or Host changes.
+  const rejectedCandidates = new Map<string, WorkbenchIncompatibleVersion>()
   let incompatibleBundles = new Map<string, WorkbenchIncompatibleVersion>()
   /** The signed-in account's professional licence; absent while signed out or when the account cannot answer. */
   let licence: ProEntitlement | undefined
@@ -255,8 +257,11 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   }
 
   /** Apply one settled installation outcome and refresh the inventory before notifying. */
-  async function settle(id: string, result: WorkbenchInstallResult): Promise<void> {
-    if (result.incompatible !== undefined) throw new WorkbenchCompatibilityError(result.incompatible, result.diagnostic)
+  async function settle(id: string, result: WorkbenchInstallResult, candidateVersion?: string): Promise<void> {
+    if (result.incompatible !== undefined) {
+      if (candidateVersion === result.incompatible.version) rejectedCandidates.set(id, result.incompatible)
+      throw new WorkbenchCompatibilityError(result.incompatible, result.diagnostic)
+    }
     if (result.application === 'failed' || result.application === 'cancelled' || result.application === 'overridden') {
       throw new Error(result.diagnostic ?? result.application)
     }
@@ -286,6 +291,9 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     if (!bundles.ok) throw new Error(bundles.error.message)
     licence = entitlement
     entries = catalog.value.entries
+    for (const entry of entries) {
+      if (entry.engines) rejectedCandidates.delete(entry.packageName)
+    }
     offline = catalog.value.stale
     const registries = new Map(entries.map(entry => [entry.packageName, entry.registry]))
     managed = new Map(bundles.value.flatMap((bundle) => {
@@ -301,7 +309,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     enabledBundles = new Set(bundles.value.filter(bundle => bundle.enabled).map(bundle => bundle.name))
     incompatibleBundles = new Map(bundles.value.flatMap((bundle) => {
       const issue = bundle.error?.incompatible?.[0]
-      return issue === undefined ? [] : [[bundle.name, { version: issue.version, runtimeVersion: issue.runtimeVersion }]]
+      return issue === undefined ? [] : [[bundle.name, workbenchVersionIssue(issue)]]
     }))
     for (const name of removed) {
       if (!installed.has(name)) removed.delete(name)
@@ -328,16 +336,23 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
         notify()
         return
       }
-      await settle(record.name, workbenchInstallOutcome(result))
+      await settle(record.name, workbenchInstallOutcome(result), record.version)
     })()
     track(record.name, { kind: record.kind, phase: 'running' }, record.requestId, promise)
     // The client that started the installation reports its failure; a recovering client re-reads the inventory.
     void promise.catch(() => undefined).finally(() => { forget(record.name) })
   }
 
+  function candidateIssue(entry: WorkbenchCatalogEntry): WorkbenchIncompatibleVersion | undefined {
+    if (entry.engines) return entry.candidateIncompatible
+    const rejected = rejectedCandidates.get(entry.packageName)
+    return entry.candidateIncompatible ?? (rejected?.version === entry.version ? rejected : undefined)
+  }
+
   function project(): readonly WorkbenchPluginItem[] {
     const favorites = readIds(storage, FAVORITES)
     return entries.map((entry) => {
+      const candidateIncompatible = candidateIssue(entry)
       const has = present(entry.packageName)
       const installedVersion = has ? installed.get(entry.packageName) : undefined
       const incompatible = has ? incompatibleBundles.get(entry.packageName) : undefined
@@ -345,6 +360,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       const marketManaged = has && managed.has(entry.packageName)
       const otherSource = has && replaceable.has(entry.packageName)
       return { ...entry, id: entry.packageName, installed: has, installable: (!has || otherSource) && !offline,
+        ...candidateIncompatible === undefined ? {} : { candidateIncompatible },
         ...incompatible === undefined ? {} : { incompatible },
         upgradeRequired: !offline && licence?.active === false,
         enabled: !has || enabledBundles.has(entry.packageName),
@@ -384,13 +400,15 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     if (kind === 'install' && has && !replaceable.has(id)) return
     if (kind === 'update' && !(has && (managed.has(id) || replaceable.has(id)))) return
     if (offline) throw new Error(kind === 'install' ? '请联网刷新工作台目录后安装' : '请联网刷新工作台目录后更新')
+    const incompatible = candidateIssue(entry)
+    if (incompatible) throw new WorkbenchCompatibilityError(incompatible)
     const requestId = randomUUID() as PluginInstallRequestId
     const promise = (async () => {
       const result = kind === 'install'
         ? await ctx.remote.qingclawWorkbench.installWorkbench(entry.packageName, entry.version, requestId)
         : await ctx.remote.qingclawWorkbench.updateWorkbench(entry.packageName, entry.version, requestId)
       if (!result.ok) throw remoteFailure(result.error)
-      await settle(id, result.value)
+      await settle(id, result.value, entry.version)
     })()
     track(id, { kind, phase: 'running' }, requestId, promise)
     try { await promise } finally { forget(id) }
@@ -473,12 +491,14 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   }
 
   const changed = (): void => { void load().then(notify, notify) }
+  const profileChanged = (): void => { rejectedCandidates.clear(); changed() }
   function clearSidebars(): void {
     for (const remove of sidebars.values()) remove()
     sidebars.clear()
   }
   const disposers = [
-    ctx.remote.$on('plugin-manager/changed', changed),
+    ctx.remote.$on('plugin-manager/changed', profileChanged),
+    ctx.on('connection/reset', profileChanged),
     // A licence that starts or lapses elsewhere changes which action the market offers.
     ctx.on('account-ui/change', changed),
     ctx.remote.$on('plugin-manager/install-state', installState),

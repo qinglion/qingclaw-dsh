@@ -8,6 +8,7 @@
   "files": [
     "src/feed.ts",
     "src/catalog.ts",
+    "src/catalog-range-fallback.ts",
     "src/catalog-installation.ts",
     "src/market-source.ts",
     "src/readme.ts",
@@ -20,6 +21,8 @@
     { "path": "../../../vendor/schemastery" },
     { "path": "../../typert/protocol" },
     { "path": "../../util/atomic-write" },
+    { "path": "../../util/plugin-market-index" },
+    { "path": "../../boot/app-boot" },
     { "path": "../../boot/plugin-manager" }
   ]
 }

@@ -87,6 +87,19 @@ it('registers one transactional sidebar/main pair and removes both with its owne
   expect(subject.ctx.locale.bind(NS)('panel')).toBe('panel')
 })
 
+it('opens the native update prompt from the market on a desktop carrier', async () => {
+  const { ctx, declare } = await bench()
+  declare()
+  const open = vi.fn(async () => {})
+  vi.stubGlobal('dshDesktop', { protocolVersion: 1, updates: { open } })
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  await ctx.plugin({ inject: ['remote', 'slots', 'locale', 'qingclawPlatform'], apply: registerWorkbenchUi })
+  const main = ctx.slots.entries('main').find(entry => entry.options.key === PANEL_ID)
+  const injected = (main?.inject as () => { openClientUpdate(): Promise<void> })()
+  await injected.openClientUpdate()
+  expect(open).toHaveBeenCalledOnce()
+})
+
 it('contributes experimental navigation only when its destination is available', async () => {
   const { ctx, declare } = await bench()
   declare()

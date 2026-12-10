@@ -211,6 +211,7 @@
 }
 
 .actions {
+  flex-wrap: wrap;
   align-self: stretch;
   gap: 5px;
   margin-top: auto;

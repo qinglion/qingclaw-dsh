@@ -103,3 +103,23 @@ it('reopens verified catalog entries after an offline restart, rejects another s
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+it('refreshes a recent legacy catalog after upgrading the client and preserves the range for offline restarts', async () => {
+  const dir = await privateFixtureDirectory('qingclaw-compat-directory-')
+  const options = { cacheFile: join(dir, 'feed.json'), cacheTtlMs: 300_000, maxResponseBytes: 64_000, fetchTimeoutMs: 2000 }
+  const create = () => new WorkbenchDirectory(url, options, new AbortController().signal)
+  const release = { ...entry, engines: { dsh: '>=0.2.3-alpha.4' } }
+  const file = join(dir, 'workbench-catalog-v1.json')
+  const fetch = vi.fn(async () => Response.json({ schemaVersion: 1, workbenches: [release] }))
+  vi.stubGlobal('fetch', fetch)
+  try {
+    await writeFile(file, JSON.stringify({ source: url.href, fetchedAt: Date.now(), schemaVersion: 1, workbenches: [entry] }))
+    expect(await create().get(false)).toEqual({ entries: [release], stale: false })
+    expect(fetch).toHaveBeenCalledOnce()
+    fetch.mockRejectedValue(new Error('offline'))
+    expect(await create().get(true)).toEqual({ entries: [release], stale: true })
+  } finally {
+    vi.unstubAllGlobals()
+    await rm(dir, { recursive: true, force: true })
+  }
+})

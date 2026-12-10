@@ -61,6 +61,10 @@ export interface WorkbenchLink {
 export interface WorkbenchCatalogEntry {
   readonly packageName: string
   readonly version: string
+  /** Runtime range from the manifest of this exact catalog release. */
+  readonly engines?: { readonly dsh: string }
+  /** Present when the current profile cannot install the listed release on its running DSH version. */
+  readonly candidateIncompatible?: WorkbenchIncompatibleVersion
   /** Main panel this release opens; absent when it registers its entry point elsewhere. */
   readonly panelId?: string
   readonly title: string
@@ -92,6 +96,10 @@ export interface WorkbenchInstallResult {
 export interface WorkbenchIncompatibleVersion {
   readonly version: string
   readonly runtimeVersion: string
+  /** Declared runtime range, when the rejected requirements share one range. */
+  readonly requiredRange?: string
+  /** The running version is below every supported version in the declared range. */
+  readonly clientTooOld?: true
 }
 
 /** The operation one workbench row is running, and the stage it reached. */

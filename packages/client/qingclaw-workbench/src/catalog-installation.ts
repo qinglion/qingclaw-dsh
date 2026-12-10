@@ -1,9 +1,28 @@
 /** Match the catalog's management actions to the installation recorded in the profile. */
-import type { BundleInfo, ChangeResult } from '@deepseek-ai/dsh-plugin-manager/types'
+import minVersion from 'semver/ranges/min-version.js'
+import validRange from 'semver/ranges/valid.js'
+import type { BundleInfo, ChangeResult, IncompatiblePlugin } from '@deepseek-ai/dsh-plugin-manager/types'
 import { isReservedWorkbenchPackage, marketSource } from './market-source.ts'
-import type { WorkbenchInstallResult } from './types.ts'
+import type { WorkbenchIncompatibleVersion, WorkbenchInstallResult } from './types.ts'
 
 type CatalogBundle = Pick<BundleInfo, 'name' | 'availability' | 'source' | 'enabled' | 'installed'>
+
+/**
+ * Identify when the declared runtime requirements can only be met by upgrading the client.
+ * @param issue - one rejection from the app-boot evaluator or plugin manager.
+ * @returns the rejected versions and any unambiguous supported range and upgrade direction.
+ */
+export function workbenchVersionIssue(issue: IncompatiblePlugin): WorkbenchIncompatibleVersion {
+  const { version, runtimeVersion } = issue
+  const ranges = new Set(Object.values(issue.requirements))
+  const [requiredRange] = ranges
+  if (ranges.size !== 1 || !requiredRange?.trim()) return { version, runtimeVersion }
+  const options = { includePrerelease: true, loose: false }
+  const valid = validRange(requiredRange, options)
+  const minimum = valid === null ? null : minVersion(valid, options)
+  return { version, runtimeVersion, requiredRange,
+    ...(minimum && minimum.compare(runtimeVersion) > 0 ? { clientTooOld: true } : {}) }
+}
 
 /**
  * Carry a package operation's actionable incompatibility details through the market API.
@@ -13,7 +32,7 @@ type CatalogBundle = Pick<BundleInfo, 'name' | 'availability' | 'source' | 'enab
 export function workbenchInstallOutcome(result: Pick<ChangeResult, 'application' | 'error'>): WorkbenchInstallResult {
   const diagnostic = result.error?.diagnostic ?? result.error?.code
   const issue = result.error?.incompatible?.[0]
-  const incompatible = issue === undefined ? undefined : { version: issue.version, runtimeVersion: issue.runtimeVersion }
+  const incompatible = issue === undefined ? undefined : workbenchVersionIssue(issue)
   return {
     application: result.application,
     ...diagnostic === undefined ? {} : { diagnostic },

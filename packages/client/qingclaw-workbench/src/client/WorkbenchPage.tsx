@@ -9,12 +9,14 @@ import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, Translate
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { LocaleSnapshot } from '@deepseek-ai/dsh-client-locale/client'
 import type { NS, WorkbenchLocaleKey } from './locales.ts'
-import type { WorkbenchPendingOperation } from '../types.ts'
+import type { WorkbenchIncompatibleVersion, WorkbenchPendingOperation } from '../types.ts'
 import { needsPro, needsSignIn, WorkbenchCompatibilityError, type WorkbenchPluginItem, type WorkbenchPluginStore } from './workbench-plugin-store.ts'
 import css from './WorkbenchPage.module.css'
 
 export interface WorkbenchPageInjected {
   readonly pluginStore: WorkbenchPluginStore
+  /** Opens the native update prompt when running in the desktop application. */
+  readonly openClientUpdate?: () => Promise<void>
   readonly hooks: { readonly locale: HostObservable<LocaleSnapshot> }
   /** Show the page where the professional licence is bought, for a listing this account cannot install yet. */
   readonly openSubscriptionPage: (onReturned?: () => void) => void
@@ -36,6 +38,7 @@ interface ItemActions {
   onInstall(): void
   onUpgrade(): void
   onUpdate(): void
+  onClientUpdate?: (() => void) | undefined
   onUninstall(): void
   onSetEnabled(enabled: boolean): void
   onFavorite(): void
@@ -68,48 +71,76 @@ function UpgradeAction({ t, onUpgrade }: Pick<ItemActions, 't' | 'onUpgrade'>): 
   </Button>
 }
 
-function WorkbenchActions({ item, t, pending, busy, onInstall, onUpgrade, onUpdate, onFavorite }: ItemActions): ReactNode {
+/** Only present a market requirement when the listing can replace or install a package. */
+function acquisitionIssue(item: WorkbenchPluginItem) {
+  return item.updateAvailable || item.installable ? item.candidateIncompatible : undefined
+}
+
+function compatibilityNoticeKey(issue: WorkbenchIncompatibleVersion): WorkbenchLocaleKey {
+  if (issue.clientTooOld) return 'requiresClientUpdate'
+  return issue.requiredRange ? 'unsupportedRange' : 'incompatibleVersion'
+}
+
+function WorkbenchCompatibility({ item, t, className }: Pick<ItemActions, 'item' | 't'> & { className: string | undefined }): ReactNode {
+  const candidate = acquisitionIssue(item)
+  const installed = item.incompatible
+  const compatibleUpdate = item.updateAvailable && !candidate && item.engines !== undefined
+  return <>
+    {installed && installed.version !== candidate?.version && <p className={className}>
+      {compatibleUpdate ? t('updateInstalledPlugin', { ...installed, targetVersion: item.version })
+        : t(item.updateAvailable ? 'installedIncompatible' : compatibilityNoticeKey(installed), { ...installed })}
+    </p>}
+    {candidate && <p className={className}>
+      {t(compatibilityNoticeKey(candidate), { ...candidate })}
+    </p>}
+  </>
+}
+
+function WorkbenchActions({ item, t, pending, busy, onInstall, onUpgrade, onUpdate, onClientUpdate, onFavorite }: ItemActions): ReactNode {
   const favoriteLabel = t(item.favorite ? 'unfavorite' : 'favorite')
   const pendingInstall = pending !== undefined && (pending.kind === 'install' || pending.kind === 'update')
   const installed = item.installed && !item.installable && pending?.kind !== 'install'
-  let installLabel: WorkbenchLocaleKey = item.installable ? 'install' : 'offlineInstall'
-  if (item.installed && item.installable) installLabel = 'installOfficial'
+  const blocked = !pendingInstall && acquisitionIssue(item)
+  const needsClient = blocked ? blocked.clientTooOld : !item.updateAvailable && !item.installable && item.incompatible?.clientTooOld
+  let action: ReactNode
+  if (needsClient) {
+    action = onClientUpdate
+      ? <Button variant="outline" size="sm" disabled={busy} onClick={onClientUpdate}>{t('clientUpdate')}</Button>
+      : <Tag tone="neutral">{t('clientUpdate')}</Tag>
+  } else if (blocked) {
+    action = <Tag tone="neutral">{t('incompatible')}</Tag>
+  } else if (item.upgradeRequired && !pendingInstall && (!installed || item.updateAvailable)) {
+    action = <UpgradeAction t={t} onUpgrade={onUpgrade} />
+  } else if (installed && item.updateAvailable) {
+    action = <Button variant="primary" size="sm" disabled={busy} onClick={onUpdate}
+      icon={<IconDownloadOutlineRegular size={14} />}>
+      {t(pending?.kind === 'update' ? 'updating' : 'update', { version: item.version })}
+    </Button>
+  } else if (!installed) {
+    const installLabel: WorkbenchLocaleKey = !item.installable ? 'offlineInstall' : item.installed ? 'installOfficial' : 'install'
+    action = <Button variant="primary" size="sm" disabled={busy || !item.installable} onClick={onInstall}
+      title={busy && !pendingInstall ? t('anotherInstall') : undefined} icon={<IconDownloadOutlineRegular size={14} />}>
+      {t(pending === undefined ? installLabel
+        : pending.kind === 'update' ? 'updating'
+          : pending.phase === 'applying' ? 'applying' : 'installing')}
+    </Button>
+  }
   return <div className={css.actions}>
     <button type="button" className={css.favorite} aria-label={favoriteLabel}
       aria-pressed={item.favorite} title={favoriteLabel} onClick={onFavorite}>
       <span className={css.star} aria-hidden="true">{item.favorite ? '★' : '☆'}</span>
       {t(item.favorite ? 'saved' : 'favorite')}
     </button>
-    {installed
-      ? <>
-        {item.updateAvailable && (item.upgradeRequired && !pendingInstall
-          // The registry refuses an update without the licence too, so its action
-          // leads to the purchase instead of a failure notice.
-          ? <UpgradeAction t={t} onUpgrade={onUpgrade} />
-          : <Button variant="primary" size="sm" disabled={busy} onClick={onUpdate}
-            icon={<IconDownloadOutlineRegular size={14} />}>
-            {t(pending?.kind === 'update' ? 'updating' : 'update', { version: item.version })}
-          </Button>)}
-        {item.incompatible
-          ? <Tag tone="neutral">{t('incompatible')}</Tag>
-          : item.enabled
-            ? !item.updateAvailable && !pendingInstall &&
-            <span className={css.installed} title={item.restartRequired ? t('restartApplies') : undefined}>
-              <IconCheckOutlineRegular size={14} />
-              {t('installed')}
-            </span>
-            : <Tag tone="neutral">{t('disabled')}</Tag>}
-      </>
-      : item.upgradeRequired
-        // A licence is bought on the Platform, so the action leads there instead of
-        // promising an installation the registry will refuse.
-        ? <UpgradeAction t={t} onUpgrade={onUpgrade} />
-        : <Button variant="primary" size="sm" disabled={busy || !item.installable} onClick={onInstall}
-          title={busy && !pendingInstall ? t('anotherInstall') : undefined} icon={<IconDownloadOutlineRegular size={14} />}>
-          {t(pending === undefined ? installLabel
-            : pending.kind === 'update' ? 'updating'
-              : pending.phase === 'applying' ? 'applying' : 'installing')}
-        </Button>}
+    {action}
+    {installed && (item.incompatible
+      ? !needsClient && !blocked && <Tag tone="neutral">{t('incompatible')}</Tag>
+      : item.enabled
+        ? (!item.updateAvailable || blocked) && !pendingInstall &&
+          <span className={css.installed} title={item.restartRequired ? t('restartApplies') : undefined}>
+            <IconCheckOutlineRegular size={14} />
+            {blocked && item.installedVersion ? t('installedVersion', { version: item.installedVersion }) : t('installed')}
+          </span>
+        : <Tag tone="neutral">{t('disabled')}</Tag>)}
   </div>
 }
 
@@ -142,6 +173,7 @@ function WorkbenchCard({ onDetails, ...actions }: ItemActions & {
       {item.category && <span className={css.category}>{item.category}</span>}
       {actions.pending && (actions.pending.kind === 'install' || actions.pending.kind === 'update') &&
         <WorkbenchProgress pending={actions.pending} t={t} name={item.title} />}
+      <WorkbenchCompatibility item={item} t={t} className={css.description} />
       <WorkbenchActions {...actions} />
     </div>
   </article>
@@ -218,7 +250,7 @@ function WorkbenchDetail({ item, t, actions, onBack }: {
     </header>
     {actions.pending && (actions.pending.kind === 'install' || actions.pending.kind === 'update') &&
       <WorkbenchProgress pending={actions.pending} t={t} name={item.title} />}
-    {item.incompatible && <p className={css.summary}>{t('incompatibleVersion', { ...item.incompatible })}</p>}
+    <WorkbenchCompatibility item={item} t={t} className={css.summary} />
     {item.description && <p className={css.summary}>{item.description}</p>}
     <WorkbenchPreviews item={item} t={t} />
     {item.links?.length ? <section className={css.linksSection}>
@@ -243,8 +275,8 @@ function WorkbenchDetail({ item, t, actions, onBack }: {
 }
 
 /** Keep the current catalog visible during refresh and discard out-of-order responses. */
-export function WorkbenchPage({ pluginStore, openSubscriptionPage, renderSlot, t }: Pick<WorkbenchPageProps,
-  'pluginStore' | 'openSubscriptionPage' | 'renderSlot' | 't'>): ReactNode {
+export function WorkbenchPage({ pluginStore, openSubscriptionPage, openClientUpdate, renderSlot, t }: Pick<WorkbenchPageProps,
+  'pluginStore' | 'openSubscriptionPage' | 'openClientUpdate' | 'renderSlot' | 't'>): ReactNode {
   const [items, setItems] = useState<readonly WorkbenchPluginItem[] | undefined>(() => {
     const cached = pluginStore.snapshot()
     return cached.length > 0 ? cached : undefined
@@ -291,7 +323,7 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, renderSlot, t
     try {
       await action()
     } catch (error) {
-      if (error instanceof WorkbenchCompatibilityError) pluginStore.notifyNotice('incompatibleVersion', error.versions)
+      if (error instanceof WorkbenchCompatibilityError) pluginStore.notifyNotice(compatibilityNoticeKey(error.versions), error.versions)
       else pluginStore.notifyNotice(needsSignIn(error) ? 'signInRequired' : needsPro(error) ? 'proRequired' : failure)
     }
   }
@@ -318,6 +350,7 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, renderSlot, t
       // The licence lands on the account, so coming back from its page re-reads it
       // and lets the same card offer the installation.
       onUpgrade: () => { openSubscriptionPage(() => { void pluginStore.refreshEntitlement() }) },
+      onClientUpdate: openClientUpdate && (() => { void act(openClientUpdate, 'clientUpdateFailed') }),
       onUpdate: () => { void act(() => pluginStore.update(item.id), 'updateError') },
       onUninstall: () => { void act(() => pluginStore.uninstall(item.id), 'uninstallError') },
       onSetEnabled: (enabled) => { void act(() => pluginStore.setEnabled(item.id, enabled), 'toggleError') },
