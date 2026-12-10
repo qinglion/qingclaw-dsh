@@ -461,7 +461,7 @@ it('reports the failed plugin after a reload while another queued job continues'
     expect(store.snapshot().map(item => item.pending?.phase)).toEqual(['queued', 'queued'])
     active = tasks.slice(1).map(task => ({ ...task, phase: 'running' }))
     await publishQueue(active)
-    const incompatible = { version: progressEntry.version, runtimeVersion: '0.2.3-alpha.4', requiredRange: '>=0.3.0', clientTooOld: true }
+    const incompatible = { version: progressEntry.version, runtimeVersion: '0.2.3-alpha.4', requiredRange: '>=0.3.0', clientTooOld: true } as const
     one.resolve({ application: 'failed', incompatible })
     await vi.waitFor(() => { expect(store.notice()).toEqual({
       key: 'requiresClientUpdate', seq: 1, pluginName: progressEntry.title, versions: incompatible,
