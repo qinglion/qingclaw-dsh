@@ -109,7 +109,7 @@ export interface Config {
   readonly lockedFile?: string
   /** Absolute file caching the last observed licence for offline starts. */
   readonly licenceFile?: string
-  /** Kept for compatibility with older profiles. Authorization uses reserved package names and market provenance. */
+  /** Kept for compatibility with older profiles. Authorization checks reserved package names and the saved installation source. */
   readonly fallbackPrefix: string
 }
 

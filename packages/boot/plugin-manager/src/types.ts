@@ -28,7 +28,10 @@ export interface PluginRegistryAccess {
   readonly scope: string
   /** Registry URL authorized to receive the token. */
   readonly registry: string
-  /** @returns the short-lived token for this registry and scope. */
+  /**
+   * Authorize private package reads for the current account.
+   * @returns the short-lived token for this registry and scope.
+   */
   authorization(): Promise<{ readonly token: string }>
 }
 

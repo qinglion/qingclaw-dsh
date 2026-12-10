@@ -409,6 +409,12 @@ Manage profile files and apply their declared reload lifecycle.
  */
 @Remote async listPlugins(): Promise<PluginInfo[]>
 
+/**
+ * Find entries explicitly inserted by the profile's own patch, including IDs shared with selected bundle rows.
+ * @returns Direct profile rows and their saved enablement.
+ */
+async listDirectProfilePlugins(): Promise<(Pick<PluginInfo, 'moduleName' | 'enabled'> & { entryId?: PluginEntryId; patchId: string })[]>
+
 /** Read installed, installation-provided, and offline Official catalog bundles, plus selected non-bundle names.
  * A dependency without a bundle patch is listed, as a `not-bundle` problem, only while it is selected.
  * @returns Package versions, manifest descriptions, the installable spec of profile dependencies, rows, optional
@@ -468,12 +474,31 @@ Manage profile files and apply their declared reload lifecycle.
  */
 @Remote setPluginEnabled(id: PluginEntryId, enabled: boolean): Promise<ChangeResult>
 
+/**
+ * Assign stable ids and disable matching anonymous profile rows in one Host configuration operation.
+ * @param match - selects module names to suspend from raw profile insertions.
+ * @param beforeSuspend - durably records the rows before writing the profile patch.
+ * @returns the saved and runtime outcome of the profile patch change.
+ */
+async suspendAnonymousProfilePlugins( match: (moduleName: string) => boolean, beforeSuspend: (rows: readonly AnonymousProfilePluginRow[]) => Promise<void>, ): Promise<ChangeResult>
+
+/**
+ * Change a Loader entry only while its module still matches the Host caller's observation.
+ * @param id - Loader entry identity. A saved patch ID can identify a row awaiting restart.
+ * @param enabled - whether the plugin should run.
+ * @param expectedModule - exact module name required under the profile writer lock, when supplied.
+ * @param expectedPatchId - saved ID used by a Host caller when the current Loader has no entry for that row.
+ * @returns saved and runtime outcomes, including higher-priority overrides.
+ */
+setPluginEnabledWithModule(id: PluginEntryId | undefined, enabled: boolean, expectedModule?: string, expectedPatchId?: string): Promise<ChangeResult>
+
 /** Select or remove a bundle layer while retaining installed dependencies.
  * @param name Bundle package name.
  * @param enabled Whether the bundle contributes its patch layer.
+ * @param source Installed source expected by a caller working from an inventory record.
  * @returns Persisted and runtime outcomes.
  */
-@Remote setBundleEnabled(name: string, enabled: boolean): Promise<ChangeResult>
+@Remote setBundleEnabled(name: string, enabled: boolean, source?: string): Promise<ChangeResult>
 
 /**
  * Install a package using the same pnpm implementation as dsh plugin. GitHub
@@ -492,6 +517,16 @@ Manage profile files and apply their declared reload lifecycle.
  */
 @Remote installBundle(spec: string, options?: InstallBundleOptions): Promise<ChangeResult>
 
+/**
+ * Install a bundle while an optional source assertion still holds under the profile writer lock.
+ * @param spec Package spec passed to pnpm.
+ * @param options Installation settings.
+ * @param prior Expected package and current source. Null requires no managed installation. An explicit replacement
+ * allows a validated legacy copy or the exact managed source to be replaced after preserving its installed files.
+ * @returns Package-manager diagnostics and activation outcome.
+ */
+installBundleWithSource(spec: string, options?: InstallBundleOptions, prior?: { readonly name: string; readonly source: string | null; readonly replaceLocal?: true }): Promise<ChangeResult>
+
 /** Recover the result of an active installation without cancelling it.
  * @param requestId The id supplied when installation started.
  * @returns The installation's outcome after it settles, or null if no active request has that id.
@@ -506,12 +541,13 @@ Manage profile files and apply their declared reload lifecycle.
  */
 @Remote async cancelInstall(requestId: PluginInstallRequestId): Promise<PluginInstallCancellation>
 
-/** Unload and remove a profile-owned bundle dependency through dsh plugin's pnpm path; a selected name no
- * dependency holds is only deselected.
+/** Unload and remove a profile-owned bundle dependency through dsh plugin's pnpm path. A selected name no
+ * dependency holds is only deselected. Private registry authorization precedes deselection when pnpm needs it.
  * @param name Installed dependency or selected bundle name.
+ * @param source Installed source expected by a caller working from an inventory record.
  * @returns Removal diagnostics and the remaining profile state.
  */
-@Remote removeBundle(name: string): Promise<ChangeResult>
+@Remote removeBundle(name: string, source?: string): Promise<ChangeResult>
 ```
 
 Source: [`packages/boot/plugin-manager/src/index.ts`](../../packages/boot/plugin-manager/src/index.ts)
@@ -607,6 +643,22 @@ Types: [Agent](core.zh.md)
 
 Source: [`packages/extensions/plugin-recommendations/src/index.ts`](../../packages/extensions/plugin-recommendations/src/index.ts)
 
+<a id="ctxpluginregistryaccess--pluginregistryaccess"></a>
+
+### `ctx.pluginRegistryAccess` — `PluginRegistryAccess`
+
+Host-only access to one deployment's private npm scope.
+
+```ts cordis-catalog
+/**
+ * Authorize private package reads for the current account.
+ * @returns the short-lived token for this registry and scope.
+ */
+authorization(): Promise<{ readonly token: string }>
+```
+
+Source: [`packages/boot/plugin-manager/src/types.ts`](../../packages/boot/plugin-manager/src/types.ts)
+
 <a id="ctxpluginregistryprobe--pluginregistryprobe"></a>
 
 ### `ctx.pluginRegistryProbe` — `PluginRegistryProbe`
@@ -681,6 +733,34 @@ Host-cached public learning feed exposed through the generated `qingclawWorkbenc
  * @returns one record per in-flight workbench installation, empty when none runs.
  */
 @Remote async getActiveInstalls(): Promise<readonly WorkbenchActiveInstall[]>
+
+/**
+ * Follow the current queue and its execution stages; each frame replaces the previous snapshot.
+ * @param signal - lifetime of this client's subscription.
+ * @returns active requests in submission order, including the first snapshot after reconnect.
+ */
+@Remote({ mode: 'stream' }) async *watchActiveInstalls(signal: AbortSignal): AsyncIterable<readonly WorkbenchActiveInstall[]>
+
+/**
+ * Join an operation from its queued preflight through native installation and any source-checked retry.
+ * @param requestId - canonical request id from the queue snapshot.
+ * @returns the operation outcome, or null if it settled before the caller joined.
+ */
+@Remote async waitForWorkbenchInstall(requestId: PluginInstallRequestId): Promise<WorkbenchInstallResult | null>
+
+/**
+ * Identify an installed bundle managed by the catalog.
+ * @param bundle - the installed bundle's profile inventory record.
+ * @returns the saved market archive or standard registry dependency for a reserved name.
+ */
+marketBundleSource(bundle: Pick<BundleInfo, 'name' | 'installed' | 'availability' | 'source'>): string | undefined
+
+/**
+ * Check whether QingClaw reserves a complete package name for an official workbench.
+ * @param name - the package name as recorded by the Host.
+ * @returns whether the official licence applies regardless of its installation source.
+ */
+isReservedPackage(name: string): boolean
 
 /**
  * The registry token that authorizes private reads for the signed-in account.

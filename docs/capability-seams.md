@@ -7,6 +7,8 @@ A service can be a core spine service, a swappable capability seam, a bundle/com
 
 ```mermaid
 flowchart LR
+  pkg_plugin_manager["plugin-manager"]
+  svc_pluginRegistryAccess["ctx.pluginRegistryAccess<br/>Private registry read access"]
   pkg_qingclaw_workbench["qingclaw-workbench"]
   svc_qingclawWorkbench["ctx.qingclawWorkbench<br/>QingClaw workbench catalog and installation"]
   pkg_qingclaw_entitlement["qingclaw-entitlement"]
@@ -45,7 +47,6 @@ flowchart LR
   pkg_app_boot["app-boot"]
   pkg_client_ui_plugin_manager["client-ui-plugin-manager"]
   svc_pluginRegistryProbe["ctx.pluginRegistryProbe<br/>Host registry response comparison"]
-  pkg_plugin_manager["plugin-manager"]
   svc_pluginManager["ctx.pluginManager<br/>Current-profile plugin and bundle management"]
   pkg_client_ui_connector_account["client-ui-connector-account"]
   svc_connectorAccounts["ctx.connectorAccounts<br/>Connector accounts on the Plugins page"]
@@ -503,12 +504,14 @@ flowchart LR
   pkg_permission_presets --> svc_permissionPresets
   pkg_plan_mode --> svc_planMode
   pkg_plugin_manager --> svc_pluginManager
+  pkg_plugin_manager --> svc_pluginRegistryAccess
   pkg_plugin_market --> svc_pluginMarket
   pkg_plugin_package_inventory_deepseek --> svc_deepseekLlmApiExtensions
   pkg_plugin_recommendations --> svc_pluginRecommendations
   pkg_ptc_runtime --> svc_ptcRuntime
   pkg_ptc_runtime_node --> svc_ptcRuntime
   pkg_pwsh_local --> svc_shell
+  pkg_qingclaw_workbench --> svc_pluginRegistryAccess
   pkg_qingclaw_workbench --> svc_qingclawWorkbench
   pkg_read_aloud --> svc_readAloud
   pkg_remote_config --> svc_remoteConfig
@@ -663,6 +666,7 @@ flowchart LR
   svc_pluginMarket --> pkg_client_ui_plugin_market
   svc_pluginMarket --> pkg_plugin_market
   svc_pluginRecommendations --> pkg_client_ui_plugin_recommendations
+  svc_pluginRegistryAccess --> pkg_plugin_manager
   svc_pluginRegistryProbe --> pkg_client_ui_plugin_manager
   svc_profileContext --> pkg_plugin_manager
   svc_ptcRuntime --> pkg_tool_registry_ptc
@@ -787,6 +791,7 @@ flowchart LR
 
 | ctx key | Role | Owner | Implementations | Direct consumers | Companion plugins | Note |
 | --- | --- | --- | --- | --- | --- | --- |
+| `ctx.pluginRegistryAccess` | `seam` | [`plugin-manager`](../packages/boot/plugin-manager) | `qingclaw-workbench` | [`plugin-manager`](../packages/boot/plugin-manager) | - | Supplies a short-lived read token for one npm registry and scope during package operations. |
 | `ctx.qingclawWorkbench` | `service` | `qingclaw-workbench` | - | `qingclaw-entitlement` | - | Serves the QingClaw workbench directory, private registry installations, progress and account entitlement. |
 | `ctx.remoteConfig` | `core` | [`remote-config`](../packages/boot/remote-config) | - | - | - | Retrieves and persists validated configuration by default on Desktop; consumers own the resulting product behavior. |
 | `ctx.remoteConnection` | `service` | [`client-remote-connection`](../packages/client/remote-connection) | - | - | - | Owns QR invitations, approved pairing requests, Remote browser credentials and the anonymous login document; its Client provides approval controls and an independent Token-link shortcut. |

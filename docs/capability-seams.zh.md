@@ -9,6 +9,8 @@
 
 ```mermaid
 flowchart LR
+  pkg_plugin_manager["plugin-manager"]
+  svc_pluginRegistryAccess["ctx.pluginRegistryAccess<br/>Private registry read access"]
   pkg_qingclaw_workbench["qingclaw-workbench"]
   svc_qingclawWorkbench["ctx.qingclawWorkbench<br/>QingClaw workbench catalog and installation"]
   pkg_qingclaw_entitlement["qingclaw-entitlement"]
@@ -47,7 +49,6 @@ flowchart LR
   pkg_app_boot["app-boot"]
   pkg_client_ui_plugin_manager["client-ui-plugin-manager"]
   svc_pluginRegistryProbe["ctx.pluginRegistryProbe<br/>Host registry response comparison"]
-  pkg_plugin_manager["plugin-manager"]
   svc_pluginManager["ctx.pluginManager<br/>Current-profile plugin and bundle management"]
   pkg_client_ui_connector_account["client-ui-connector-account"]
   svc_connectorAccounts["ctx.connectorAccounts<br/>Connector accounts on the Plugins page"]
@@ -505,12 +506,14 @@ flowchart LR
   pkg_permission_presets --> svc_permissionPresets
   pkg_plan_mode --> svc_planMode
   pkg_plugin_manager --> svc_pluginManager
+  pkg_plugin_manager --> svc_pluginRegistryAccess
   pkg_plugin_market --> svc_pluginMarket
   pkg_plugin_package_inventory_deepseek --> svc_deepseekLlmApiExtensions
   pkg_plugin_recommendations --> svc_pluginRecommendations
   pkg_ptc_runtime --> svc_ptcRuntime
   pkg_ptc_runtime_node --> svc_ptcRuntime
   pkg_pwsh_local --> svc_shell
+  pkg_qingclaw_workbench --> svc_pluginRegistryAccess
   pkg_qingclaw_workbench --> svc_qingclawWorkbench
   pkg_read_aloud --> svc_readAloud
   pkg_remote_config --> svc_remoteConfig
@@ -665,6 +668,7 @@ flowchart LR
   svc_pluginMarket --> pkg_client_ui_plugin_market
   svc_pluginMarket --> pkg_plugin_market
   svc_pluginRecommendations --> pkg_client_ui_plugin_recommendations
+  svc_pluginRegistryAccess --> pkg_plugin_manager
   svc_pluginRegistryProbe --> pkg_client_ui_plugin_manager
   svc_profileContext --> pkg_plugin_manager
   svc_ptcRuntime --> pkg_tool_registry_ptc
@@ -789,6 +793,7 @@ flowchart LR
 
 | ctx 键 | 角色 | 所属包 | 实现 | 直接消费方 | 配套插件 | 说明 |
 | --- | --- | --- | --- | --- | --- | --- |
+| `ctx.pluginRegistryAccess` | `seam` | [`plugin-manager`](../packages/boot/plugin-manager) | `qingclaw-workbench` | [`plugin-manager`](../packages/boot/plugin-manager) | - | 包操作时，为指定的 npm 私服和作用域提供短期只读令牌。 |
 | `ctx.qingclawWorkbench` | `service` | `qingclaw-workbench` | - | `qingclaw-entitlement` | - | 提供青狮工作台目录、私服安装及进度查询和账号授权信息。 |
 | `ctx.remoteConfig` | `core` | [`remote-config`](../packages/boot/remote-config) | - | - | - | 在 Desktop 上默认获取并持久保存已校验的配置；消费者负责由此产生的产品行为。 |
 | `ctx.remoteConnection` | `service` | [`client-remote-connection`](../packages/client/remote-connection) | - | - | - | 管理二维码邀请、获批的配对申请、Remote 浏览器凭据和匿名登录文档；Client 提供审批控件及独立的 Token 链接入口。 |

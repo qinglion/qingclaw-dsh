@@ -3678,7 +3678,7 @@ export interface PlanModeConfig {
 
 - `inject`: `loader` · `profileContext`
 - `refs`: [`NpmFileSource`](subsystems/boot.md)
-- `source`: [`packages/boot/plugin-manager/src/index.ts:58`](../packages/boot/plugin-manager/src/index.ts)
+- `source`: [`packages/boot/plugin-manager/src/index.ts:59`](../packages/boot/plugin-manager/src/index.ts)
 
 ```ts config-catalog
 /** The pnpm executable, registries, and limits for diagnostics, lookups and connection checks. */
@@ -6466,7 +6466,7 @@ export interface Config extends Omit<ProtocolConfig, 'models'>, ModelListingConf
 
 ## `@qinglion/dsh-qingclaw-entitlement`
 
-- `source`: [`packages/account/qingclaw-entitlement/src/index.ts:84`](../packages/account/qingclaw-entitlement/src/index.ts)
+- `source`: [`packages/account/qingclaw-entitlement/src/index.ts:105`](../packages/account/qingclaw-entitlement/src/index.ts)
 
 ```ts config-catalog
 /** Settings for the licence poll and its durable records. */
@@ -6477,7 +6477,7 @@ export interface Config {
   readonly lockedFile?: string
   /** Absolute file caching the last observed licence for offline starts. */
   readonly licenceFile?: string
-  /** Package-name prefix treated as a workbench when the catalog cannot answer. */
+  /** Kept for compatibility with older profiles. Authorization checks reserved package names and the saved installation source. */
   readonly fallbackPrefix: string
 }
 ```
@@ -6488,7 +6488,7 @@ export interface Config {
 
 ## `@qinglion/dsh-qingclaw-workbench`
 
-- `source`: [`packages/client/qingclaw-workbench/src/index.ts:54`](../packages/client/qingclaw-workbench/src/index.ts)
+- `source`: [`packages/client/qingclaw-workbench/src/index.ts:65`](../packages/client/qingclaw-workbench/src/index.ts)
 
 ```ts config-catalog
 /** Host settings for the public feed boundary and optional durable cache. */

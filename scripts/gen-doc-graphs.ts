@@ -108,6 +108,15 @@ const GROUP_ORDER = [
 
 const SERVICE_ROLES: ServiceRole[] = [
   {
+    key: 'pluginRegistryAccess',
+    pkg: 'plugin-manager',
+    title: 'Private registry read access',
+    mode: 'seam',
+    implementations: ['qingclaw-workbench'],
+    consumers: ['plugin-manager'],
+    note: 'Supplies a short-lived read token for one npm registry and scope during package operations.',
+  },
+  {
     key: 'qingclawWorkbench',
     pkg: 'qingclaw-workbench',
     title: 'QingClaw workbench catalog and installation',

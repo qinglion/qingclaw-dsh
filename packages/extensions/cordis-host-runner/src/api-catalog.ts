@@ -3521,6 +3521,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['{PluginManagerError} `PLUGIN_MANAGER_PROFILE_READ_FAILED` to in-process callers when the profile patches cannot be read; Remote callers receive `gateway/internal`.'],
       },
       {
+        signature: 'async listDirectProfilePlugins(): Promise<(Pick<PluginInfo, \'moduleName\' | \'enabled\'> & { entryId?: PluginEntryId; patchId: string })[]>',
+        description: 'Find entries explicitly inserted by the profile\'s own patch, including IDs shared with selected bundle rows.',
+        parameters: [],
+        returns: 'Direct profile rows and their saved enablement.',
+      },
+      {
         signature: '@Remote listBundles(): Promise<BundleInfo[]>',
         description: 'Read installed, installation-provided, and offline Official catalog bundles, plus selected non-bundle names. A dependency without a bundle patch is listed, as a `not-bundle` problem, only while it is selected.',
         parameters: [],
@@ -3558,9 +3564,21 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'Saved and runtime outcomes, including higher-priority overrides.',
       },
       {
-        signature: '@Remote setBundleEnabled(name: string, enabled: boolean): Promise<ChangeResult>',
+        signature: 'async suspendAnonymousProfilePlugins( match: (moduleName: string) => boolean, beforeSuspend: (rows: readonly AnonymousProfilePluginRow[]) => Promise<void>, ): Promise<ChangeResult>',
+        description: 'Assign stable ids and disable matching anonymous profile rows in one Host configuration operation.',
+        parameters: [{ name: 'match', description: 'selects module names to suspend from raw profile insertions.' }, { name: 'beforeSuspend', description: 'durably records the rows before writing the profile patch.' }],
+        returns: 'the saved and runtime outcome of the profile patch change.',
+      },
+      {
+        signature: 'setPluginEnabledWithModule(id: PluginEntryId | undefined, enabled: boolean, expectedModule?: string, expectedPatchId?: string): Promise<ChangeResult>',
+        description: 'Change a Loader entry only while its module still matches the Host caller\'s observation.',
+        parameters: [{ name: 'id', description: 'Loader entry identity. A saved patch ID can identify a row awaiting restart.' }, { name: 'enabled', description: 'whether the plugin should run.' }, { name: 'expectedModule', description: 'exact module name required under the profile writer lock, when supplied.' }, { name: 'expectedPatchId', description: 'saved ID used by a Host caller when the current Loader has no entry for that row.' }],
+        returns: 'saved and runtime outcomes, including higher-priority overrides.',
+      },
+      {
+        signature: '@Remote setBundleEnabled(name: string, enabled: boolean, source?: string): Promise<ChangeResult>',
         description: 'Select or remove a bundle layer while retaining installed dependencies.',
-        parameters: [{ name: 'name', description: 'Bundle package name.' }, { name: 'enabled', description: 'Whether the bundle contributes its patch layer.' }],
+        parameters: [{ name: 'name', description: 'Bundle package name.' }, { name: 'enabled', description: 'Whether the bundle contributes its patch layer.' }, { name: 'source', description: 'Installed source expected by a caller working from an inventory record.' }],
         returns: 'Persisted and runtime outcomes.',
       },
       {
@@ -3568,6 +3586,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Install a package using the same pnpm implementation as dsh plugin. GitHub repositories get a connection check bounded by githubConnectionTimeoutMs before pnpm starts; only network failures or timeouts stop installation, and a stop streams the check\'s diagnostic as the installation\'s install-log run under its request id, while pnpm owns authentication and transport fallback. An HTTP(S) Git URL on another host is installed over SSH instead when access probes bounded by gitTransportTimeoutMs find that only SSH can read it. A run that fails, is cancelled, or adds a package without a bundle patch restores `package.json` and `pnpm-lock.yaml` as they were; downloaded files can stay.',
         parameters: [{ name: 'spec', description: 'One package spec, including local paths relative to the invocation directory.' }, { name: 'options', description: 'Whether to activate the installed bundle (defaults to true), the request id a cancellation names, the pending build scripts to allow, whether to save an exact dependency, the registry asked first, and a short-lived bearer token for that registry\'s reads.' }],
         returns: 'Package-manager diagnostics, the registries asked, and the observed activation outcome.',
+      },
+      {
+        signature: 'installBundleWithSource(spec: string, options?: InstallBundleOptions, prior?: { readonly name: string; readonly source: string | null; readonly replaceLocal?: true }): Promise<ChangeResult>',
+        description: 'Install a bundle while an optional source assertion still holds under the profile writer lock.',
+        parameters: [{ name: 'spec', description: 'Package spec passed to pnpm.' }, { name: 'options', description: 'Installation settings.' }, { name: 'prior', description: 'Expected package and current source. Null requires no managed installation. An explicit replacement allows a validated legacy copy or the exact managed source to be replaced after preserving its installed files.' }],
+        returns: 'Package-manager diagnostics and activation outcome.',
       },
       {
         signature: '@Remote async waitForInstall(requestId: PluginInstallRequestId): Promise<ChangeResult | null>',
@@ -3582,9 +3606,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: '`cancelled` once the Git check or pnpm exited and the files are restored, `too-late` once the bundle is being applied, `not-running` for any other id.',
       },
       {
-        signature: '@Remote removeBundle(name: string): Promise<ChangeResult>',
-        description: 'Unload and remove a profile-owned bundle dependency through dsh plugin\'s pnpm path; a selected name no dependency holds is only deselected.',
-        parameters: [{ name: 'name', description: 'Installed dependency or selected bundle name.' }],
+        signature: '@Remote removeBundle(name: string, source?: string): Promise<ChangeResult>',
+        description: 'Unload and remove a profile-owned bundle dependency through dsh plugin\'s pnpm path. A selected name no dependency holds is only deselected. Private registry authorization precedes deselection when pnpm needs it.',
+        parameters: [{ name: 'name', description: 'Installed dependency or selected bundle name.' }, { name: 'source', description: 'Installed source expected by a caller working from an inventory record.' }],
         returns: 'Removal diagnostics and the remaining profile state.',
       },
     ],
@@ -3639,6 +3663,29 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Read the current catalog text for a logged card.',
         parameters: [{ name: 'agent', description: 'Exact live root resolved by the Gateway from the Session id.' }, { name: 'cardId', description: 'The card\'s id, never a package supplied by the browser.' }],
         returns: 'the plugin\'s title, description and selection, `connector` for an installed official connector, `installable` with the connector catalog\'s title and description, in every shipped language, of an official connector the profile does not hold, or a refusal when the card names no available official plugin.',
+      },
+    ],
+  },
+  {
+    key: 'pluginRegistryAccess',
+    summary: 'Host-only access to one deployment\'s private npm scope.',
+    description: 'Host-only access to one deployment\'s private npm scope.',
+    methods: [
+      {
+        signature: 'readonly scope: string',
+        description: 'Registry scope, including its leading `@`.',
+        parameters: [],
+      },
+      {
+        signature: 'readonly registry: string',
+        description: 'Registry URL authorized to receive the token.',
+        parameters: [],
+      },
+      {
+        signature: 'authorization(): Promise<{ readonly token: string }>',
+        description: 'Authorize private package reads for the current account.',
+        parameters: [],
+        returns: 'the short-lived token for this registry and scope.',
       },
     ],
   },
@@ -3798,6 +3845,30 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'The installations this Host still runs, so a client that reloaded mid-install can show their progress and await their outcome instead of starting a second installation.',
         parameters: [],
         returns: 'one record per in-flight workbench installation, empty when none runs.',
+      },
+      {
+        signature: '@Remote({ mode: \'stream\' }) async *watchActiveInstalls(signal: AbortSignal): AsyncIterable<readonly WorkbenchActiveInstall[]>',
+        description: 'Follow the current queue and its execution stages; each frame replaces the previous snapshot.',
+        parameters: [{ name: 'signal', description: 'lifetime of this client\'s subscription.' }],
+        returns: 'active requests in submission order, including the first snapshot after reconnect.',
+      },
+      {
+        signature: '@Remote async waitForWorkbenchInstall(requestId: PluginInstallRequestId): Promise<WorkbenchInstallResult | null>',
+        description: 'Join an operation from its queued preflight through native installation and any source-checked retry.',
+        parameters: [{ name: 'requestId', description: 'canonical request id from the queue snapshot.' }],
+        returns: 'the operation outcome, or null if it settled before the caller joined.',
+      },
+      {
+        signature: 'marketBundleSource(bundle: Pick<BundleInfo, \'name\' | \'installed\' | \'availability\' | \'source\'>): string | undefined',
+        description: 'Identify an installed bundle managed by the catalog.',
+        parameters: [{ name: 'bundle', description: 'the installed bundle\'s profile inventory record.' }],
+        returns: 'the saved market archive or standard registry dependency for a reserved name.',
+      },
+      {
+        signature: 'isReservedPackage(name: string): boolean',
+        description: 'Check whether QingClaw reserves a complete package name for an official workbench.',
+        parameters: [{ name: 'name', description: 'the package name as recorded by the Host.' }],
+        returns: 'whether the official licence applies regardless of its installation source.',
       },
       {
         signature: 'registryAuthorization(registry: string): Promise<RegistryAuthorization>',
@@ -7507,6 +7578,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'AnalyticsPreset',
     declaration: 'export type AnalyticsPreset = \'creator\' | \'ptc\' | \'minimal\' | \'standard\';',
+  },
+  {
+    name: 'AnonymousProfilePluginRow',
+    declaration: 'export interface AnonymousProfilePluginRow {\n    readonly patchId: string;\n    readonly moduleName: string;\n}',
   },
   {
     name: 'AnonymousTranslationProvider',
@@ -13650,11 +13725,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkbenchActiveInstall',
-    declaration: 'export interface WorkbenchActiveInstall {\n    readonly name: string;\n    readonly version: string;\n    readonly kind: \'install\' | \'update\';\n    readonly requestId: PluginInstallRequestId;\n}',
+    declaration: 'export interface WorkbenchActiveInstall {\n    readonly name: string;\n    readonly version: string;\n    readonly kind: \'install\' | \'update\';\n    readonly phase: WorkbenchPendingOperation[\'phase\'];\n    readonly requestId: PluginInstallRequestId;\n}',
   },
   {
     name: 'WorkbenchCatalogEntry',
-    declaration: 'export interface WorkbenchCatalogEntry {\n    readonly packageName: string;\n    readonly version: string;\n    readonly panelId?: string;\n    readonly title: string;\n    readonly description: string;\n    readonly author: string;\n    readonly category: string;\n    readonly registry: string;\n    readonly previewUrl?: string;\n    readonly iconUrl?: string;\n    readonly previews?: readonly string[];\n    readonly links?: readonly WorkbenchLink[];\n    readonly repositoryUrl?: string;\n}',
+    declaration: 'export interface WorkbenchCatalogEntry {\n    readonly packageName: string;\n    readonly version: string;\n    readonly engines?: {\n        readonly dsh: string;\n    };\n    readonly candidateIncompatible?: WorkbenchIncompatibleVersion;\n    readonly panelId?: string;\n    readonly title: string;\n    readonly description: string;\n    readonly author: string;\n    readonly category: string;\n    readonly registry: string;\n    readonly previewUrl?: string;\n    readonly iconUrl?: string;\n    readonly previews?: readonly string[];\n    readonly links?: readonly WorkbenchLink[];\n    readonly repositoryUrl?: string;\n}',
   },
   {
     name: 'WorkbenchCatalogResult',
@@ -13677,12 +13752,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type WorkbenchFeedSource = \'network\' | \'cache\' | \'last-good\';',
   },
   {
+    name: 'WorkbenchIncompatibleVersion',
+    declaration: 'export interface WorkbenchIncompatibleVersion {\n    readonly version: string;\n    readonly runtimeVersion: string;\n    readonly requiredRange?: string;\n    readonly clientTooOld?: true;\n}',
+  },
+  {
     name: 'WorkbenchInstallResult',
-    declaration: 'export interface WorkbenchInstallResult {\n    readonly application: \'applied\' | \'restart-required\' | \'overridden\' | \'failed\' | \'cancelled\';\n    readonly diagnostic?: string;\n}',
+    declaration: 'export interface WorkbenchInstallResult {\n    readonly application: \'applied\' | \'restart-required\' | \'overridden\' | \'failed\' | \'cancelled\';\n    readonly diagnostic?: string;\n    readonly incompatible?: WorkbenchIncompatibleVersion;\n}',
   },
   {
     name: 'WorkbenchLink',
     declaration: 'export interface WorkbenchLink {\n    readonly url: string;\n    readonly title: string;\n    readonly image?: string;\n}',
+  },
+  {
+    name: 'WorkbenchPendingOperation',
+    declaration: 'export interface WorkbenchPendingOperation {\n    readonly kind: \'install\' | \'update\' | \'uninstall\' | \'toggle\';\n    readonly phase: \'queued\' | \'preparing\' | \'running\' | \'applying\';\n}',
   },
   {
     name: 'WorkbenchVideo',
