@@ -121,6 +121,19 @@ it('reports the installation outcome the catalog hides, including why it did not
   } finally { vi.unstubAllGlobals(); await coded.ctx.fiber.dispose() }
 })
 
+it('passes the rejected plugin and runtime versions to the market client', async () => {
+  const { ctx } = await fixture({ install: async () => ({ application: 'failed',
+    error: { code: 'incompatible-version', incompatible: [{ name: entry.packageName, version: entry.version,
+      runtimeVersion: '0.2.3-alpha.4', requirements: { 'engines.dsh': '0.2.3-alpha.2' } }] },
+  }) })
+  try {
+    expect(await ctx.qingclawWorkbench.updateWorkbench(entry.packageName, entry.version, requestId)).toEqual({
+      application: 'failed', diagnostic: 'incompatible-version',
+      incompatible: { version: entry.version, runtimeVersion: '0.2.3-alpha.4' },
+    })
+  } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
+})
+
 it('exposes an in-flight installation so a reloaded client can recover it', async () => {
   let release!: (value: { application: string }) => void
   const gate = new Promise<{ application: string }>((resolve) => { release = resolve })

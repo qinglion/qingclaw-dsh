@@ -9,13 +9,13 @@ import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typer
 import {
   fetchOfficialFeed, parseCacheRecord, serializeCacheRecord, type WorkbenchCacheRecord,
 } from './feed.ts'
-import type { BundleInfo, PluginInstallRequestId, PluginRegistryAccess } from '@deepseek-ai/dsh-plugin-manager/types'
+import type { BundleInfo, ChangeResult, PluginInstallRequestId, PluginRegistryAccess } from '@deepseek-ai/dsh-plugin-manager/types'
 import type {
   ProEntitlement, WorkbenchActiveInstall, WorkbenchCatalogEntry, WorkbenchCatalogResult, WorkbenchFeedResult, WorkbenchInstallResult,
 } from './types.ts'
 import { readRegistryReadme } from './readme.ts'
 import { OFFICIAL_REGISTRY, WorkbenchDirectory } from './catalog.ts'
-import { catalogManagedSource, isReplaceableWorkbench } from './catalog-installation.ts'
+import { catalogManagedSource, isReplaceableWorkbench, workbenchInstallOutcome } from './catalog-installation.ts'
 import { isReservedWorkbenchPackage, workbenchArchive } from './market-source.ts'
 import { WorkbenchRegistryAccess, type RegistryAuthorization } from './registry-auth.ts'
 
@@ -33,14 +33,8 @@ interface BundleInstaller {
     expected: { readonly name: string; readonly version: string }
     authToken: string
     requestId: PluginInstallRequestId
-  }, prior: { readonly name: string; readonly source: string | null; readonly replaceLocal?: true }): Promise<{
-    application: WorkbenchInstallResult['application']
-    error?: { code?: string; diagnostic?: string }
-  }>
-  removeBundle(name: string, source: string): Promise<{
-    application: WorkbenchInstallResult['application']
-    error?: { code?: string; diagnostic?: string }
-  }>
+  }, prior: { readonly name: string; readonly source: string | null; readonly replaceLocal?: true }): Promise<Pick<ChangeResult, 'application' | 'error'>>
+  removeBundle(name: string, source: string): Promise<Pick<ChangeResult, 'application' | 'error'>>
 }
 
 /** Minimal account reader used for the professional entitlement gate. */
@@ -213,8 +207,7 @@ export default class QingClawWorkbench extends TypertRemoteService {
           result = await manager.installBundleWithSource(archive, options, { name: entry.packageName, source: null })
         }
       }
-      const diagnostic = result.error?.diagnostic ?? result.error?.code
-      return { application: result.application, ...diagnostic === undefined ? {} : { diagnostic } }
+      return workbenchInstallOutcome(result)
     } finally { this.activeInstalls.delete(entry.packageName) }
   }
 

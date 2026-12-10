@@ -3,7 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { expect, it, vi } from 'vitest'
 import { workbenchArchive } from '../src/market-source.ts'
-import { createWorkbenchPluginStore, needsSignIn } from '../src/client/workbench-plugin-store.ts'
+import { createWorkbenchPluginStore, needsSignIn, WorkbenchCompatibilityError } from '../src/client/workbench-plugin-store.ts'
 import type { ProEntitlement, WorkbenchInstallResult } from '../src/types.ts'
 
 /** One Host answer as the Remote boundary delivers it. */
@@ -56,6 +56,11 @@ it('installs the exact private package and restores favorites and panel launcher
     expect(needsSignIn(unreadable)).toBe(true)
     installWorkbench.mockResolvedValueOnce({ ok: true, value: { application: 'failed', diagnostic: '私服拒绝安装' } })
     await expect(store.install(entry.packageName)).rejects.toThrow('私服拒绝安装')
+    const versions = { version: entry.version, runtimeVersion: '0.2.3-alpha.4' }
+    installWorkbench.mockResolvedValueOnce({ ok: true, value: { application: 'failed', incompatible: versions } })
+    const incompatible = await store.install(entry.packageName).catch((error: unknown) => error)
+    expect(incompatible).toBeInstanceOf(WorkbenchCompatibilityError)
+    expect(incompatible).toMatchObject({ versions })
     await store.install(entry.packageName)
     expect(installWorkbench).toHaveBeenLastCalledWith(entry.packageName, entry.version, expect.any(String))
     expect(await store.readReadme(entry.packageName, entry.version, 'zh')).toMatchObject({ markdown: 'installed document' })

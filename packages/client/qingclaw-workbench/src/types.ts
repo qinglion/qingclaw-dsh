@@ -84,6 +84,14 @@ export interface WorkbenchInstallResult {
   readonly application: 'applied' | 'restart-required' | 'overridden' | 'failed' | 'cancelled'
   /** Why the installation ended without applying, when the Host reported a reason. */
   readonly diagnostic?: string
+  /** Versions involved when the Host rejects the plugin's compatibility requirements. */
+  readonly incompatible?: WorkbenchIncompatibleVersion
+}
+
+/** Plugin version and the running DSH version that rejected it. */
+export interface WorkbenchIncompatibleVersion {
+  readonly version: string
+  readonly runtimeVersion: string
 }
 
 /** The operation one workbench row is running, and the stage it reached. */

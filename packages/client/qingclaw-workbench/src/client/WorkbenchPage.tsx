@@ -10,7 +10,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { LocaleSnapshot } from '@deepseek-ai/dsh-client-locale/client'
 import type { NS, WorkbenchLocaleKey } from './locales.ts'
 import type { WorkbenchPendingOperation } from '../types.ts'
-import { needsPro, needsSignIn, type WorkbenchPluginItem, type WorkbenchPluginStore } from './workbench-plugin-store.ts'
+import { needsPro, needsSignIn, WorkbenchCompatibilityError, type WorkbenchPluginItem, type WorkbenchPluginStore } from './workbench-plugin-store.ts'
 import css from './WorkbenchPage.module.css'
 
 export interface WorkbenchPageInjected {
@@ -90,13 +90,15 @@ function WorkbenchActions({ item, t, pending, busy, onInstall, onUpgrade, onUpda
             icon={<IconDownloadOutlineRegular size={14} />}>
             {t(pending?.kind === 'update' ? 'updating' : 'update', { version: item.version })}
           </Button>)}
-        {item.enabled
-          ? !item.updateAvailable && !pendingInstall &&
+        {item.incompatible
+          ? <Tag tone="neutral">{t('incompatible')}</Tag>
+          : item.enabled
+            ? !item.updateAvailable && !pendingInstall &&
             <span className={css.installed} title={item.restartRequired ? t('restartApplies') : undefined}>
               <IconCheckOutlineRegular size={14} />
               {t('installed')}
             </span>
-          : <Tag tone="neutral">{t('disabled')}</Tag>}
+            : <Tag tone="neutral">{t('disabled')}</Tag>}
       </>
       : item.upgradeRequired
         // A licence is bought on the Platform, so the action leads there instead of
@@ -216,6 +218,7 @@ function WorkbenchDetail({ item, t, actions, onBack }: {
     </header>
     {actions.pending && (actions.pending.kind === 'install' || actions.pending.kind === 'update') &&
       <WorkbenchProgress pending={actions.pending} t={t} name={item.title} />}
+    {item.incompatible && <p className={css.summary}>{t('incompatibleVersion', { ...item.incompatible })}</p>}
     {item.description && <p className={css.summary}>{item.description}</p>}
     <WorkbenchPreviews item={item} t={t} />
     {item.links?.length ? <section className={css.linksSection}>
@@ -288,7 +291,8 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, renderSlot, t
     try {
       await action()
     } catch (error) {
-      pluginStore.notifyNotice(needsSignIn(error) ? 'signInRequired' : needsPro(error) ? 'proRequired' : failure)
+      if (error instanceof WorkbenchCompatibilityError) pluginStore.notifyNotice('incompatibleVersion', error.versions)
+      else pluginStore.notifyNotice(needsSignIn(error) ? 'signInRequired' : needsPro(error) ? 'proRequired' : failure)
     }
   }
 

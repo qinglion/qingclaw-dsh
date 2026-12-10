@@ -7,9 +7,10 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings-account/client'
 import type { PluginInstallProgress, PluginInstallRequestId } from '@deepseek-ai/dsh-plugin-manager/types'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type {} from '@qinglion/dsh-qingclaw-workbench/remote'
-import { catalogManagedSource, isReplaceableWorkbench } from '../catalog-installation.ts'
+import { catalogManagedSource, isReplaceableWorkbench, workbenchInstallOutcome } from '../catalog-installation.ts'
 import type {
-  ProEntitlement, WorkbenchActiveInstall, WorkbenchCatalogEntry, WorkbenchInstallResult, WorkbenchPendingOperation,
+  ProEntitlement, WorkbenchActiveInstall, WorkbenchCatalogEntry, WorkbenchIncompatibleVersion,
+  WorkbenchInstallResult, WorkbenchPendingOperation,
 } from '../types.ts'
 import type { WorkbenchLocaleKey } from './locales.ts'
 import { workbenchPanelIcon } from './WorkbenchPanelIcon.tsx'
@@ -25,6 +26,8 @@ export interface WorkbenchPluginItem extends WorkbenchCatalogEntry {
   readonly toggleable: boolean
   /** Version the profile currently has installed, when the Host reports one. */
   readonly installedVersion?: string
+  /** Compatibility failure for the saved installation, rather than the version now listed in the catalog. */
+  readonly incompatible?: WorkbenchIncompatibleVersion
   /** A newer catalog version replaces the installed one. */
   readonly updateAvailable: boolean
   /** Whether the installed plugin is enabled in the profile. */
@@ -42,6 +45,14 @@ export interface WorkbenchPluginItem extends WorkbenchCatalogEntry {
 export interface WorkbenchNotice {
   readonly key: WorkbenchLocaleKey
   readonly seq: number
+  readonly versions?: WorkbenchIncompatibleVersion
+}
+
+/** An installation rejected by the Host's version compatibility check. */
+export class WorkbenchCompatibilityError extends Error {
+  constructor(readonly versions: WorkbenchIncompatibleVersion, diagnostic?: string) {
+    super(diagnostic ?? 'incompatible-version')
+  }
 }
 
 /** Installed package README with a resolver for its relative image paths. */
@@ -63,7 +74,7 @@ export interface WorkbenchPluginStore {
   /** The failure a notice surface must show now, clearing it once that surface dismissed it. */
   notice(): WorkbenchNotice | undefined
   /** Report one localized operation failure as a transient notice. */
-  notifyNotice(key: WorkbenchLocaleKey): void
+  notifyNotice(key: WorkbenchLocaleKey, versions?: WorkbenchIncompatibleVersion): void
   /** Clear the notice after its toast finished. */
   dismissNotice(): void
   uninstall(id: string): Promise<void>
@@ -184,6 +195,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   let replaceable = new Map<string, string | undefined>()
   /** Installed bundles the profile has selected; a disabled one stays installed but inert. */
   let enabledBundles = new Set<string>()
+  let incompatibleBundles = new Map<string, WorkbenchIncompatibleVersion>()
   /** The signed-in account's professional licence; absent while signed out or when the account cannot answer. */
   let licence: ProEntitlement | undefined
   let notice: WorkbenchNotice | undefined
@@ -244,6 +256,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
 
   /** Apply one settled installation outcome and refresh the inventory before notifying. */
   async function settle(id: string, result: WorkbenchInstallResult): Promise<void> {
+    if (result.incompatible !== undefined) throw new WorkbenchCompatibilityError(result.incompatible, result.diagnostic)
     if (result.application === 'failed' || result.application === 'cancelled' || result.application === 'overridden') {
       throw new Error(result.diagnostic ?? result.application)
     }
@@ -286,6 +299,10 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       && (bundle.installed || bundle.availability === 'installation' || replaceable.has(bundle.name)))
       .map(bundle => [bundle.name, bundle.version]))
     enabledBundles = new Set(bundles.value.filter(bundle => bundle.enabled).map(bundle => bundle.name))
+    incompatibleBundles = new Map(bundles.value.flatMap((bundle) => {
+      const issue = bundle.error?.incompatible?.[0]
+      return issue === undefined ? [] : [[bundle.name, { version: issue.version, runtimeVersion: issue.runtimeVersion }]]
+    }))
     for (const name of removed) {
       if (!installed.has(name)) removed.delete(name)
     }
@@ -311,8 +328,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
         notify()
         return
       }
-      const diagnostic = result.error?.diagnostic ?? result.error?.code
-      await settle(record.name, { application: result.application, ...diagnostic === undefined ? {} : { diagnostic } })
+      await settle(record.name, workbenchInstallOutcome(result))
     })()
     track(record.name, { kind: record.kind, phase: 'running' }, record.requestId, promise)
     // The client that started the installation reports its failure; a recovering client re-reads the inventory.
@@ -324,10 +340,12 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     return entries.map((entry) => {
       const has = present(entry.packageName)
       const installedVersion = has ? installed.get(entry.packageName) : undefined
+      const incompatible = has ? incompatibleBundles.get(entry.packageName) : undefined
       const operation = pending.get(entry.packageName)
       const marketManaged = has && managed.has(entry.packageName)
       const otherSource = has && replaceable.has(entry.packageName)
       return { ...entry, id: entry.packageName, installed: has, installable: (!has || otherSource) && !offline,
+        ...incompatible === undefined ? {} : { incompatible },
         upgradeRequired: !offline && licence?.active === false,
         enabled: !has || enabledBundles.has(entry.packageName),
         favorite: favorites.has(entry.packageName),
@@ -432,11 +450,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       if (!present(id) || source === undefined || (observed !== undefined && source !== observed)) return
       const result = await ctx.remote.pluginManager.setBundleEnabled(entry.packageName, enabled, source)
       if (!result.ok) throw remoteFailure(result.error)
-      const { application, error } = result.value
-      if (application === 'failed' || application === 'cancelled') {
-        throw new Error(error?.diagnostic ?? error?.code ?? application)
-      }
-      if (application === 'restart-required') restartRequired.add(id)
+      if (result.value.application !== 'overridden') return await settle(id, workbenchInstallOutcome(result.value))
       await load(true)
       notify()
     })()
@@ -480,7 +494,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   return {
     load, snapshot: project, install, update, uninstall, setEnabled, refreshEntitlement,
     notice: () => notice,
-    notifyNotice(key) { notice = { key, seq: ++noticeSeq }; notify() },
+    notifyNotice(key, versions) { notice = { key, seq: ++noticeSeq, ...versions === undefined ? {} : { versions } }; notify() },
     dismissNotice() { notice = undefined; notify() },
     async readReadme(id, version, language) {
       const entry = find(id)

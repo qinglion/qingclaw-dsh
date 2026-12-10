@@ -3,6 +3,8 @@ export const NS = 'qingclaw.workbench'
 
 /** Simplified Chinese plugin catalog messages. */
 export const zh = {
+  incompatible: '版本不兼容',
+  incompatibleVersion: '插件 {version} 与青狮龙虾内核 {runtimeVersion} 不兼容。请等待插件发布兼容版本。',
   panel: '青狮插件',
   viewDetails: '查看{name}详情',
   backToWorkbench: '返回青狮插件',
@@ -62,6 +64,8 @@ export type WorkbenchLocaleKey = keyof typeof zh
 
 /** English plugin catalog messages. */
 export const en = {
+  incompatible: 'Incompatible',
+  incompatibleVersion: 'Plugin {version} is incompatible with QingClaw runtime {runtimeVersion}. Wait for a compatible plugin release.',
   panel: 'QingClaw plugins',
   viewDetails: 'View details for {name}',
   backToWorkbench: 'Back to QingClaw plugins',
@@ -118,6 +122,8 @@ export const en = {
 
 /** Japanese messages. */
 export const ja: Record<WorkbenchLocaleKey, string> = {
+  incompatible: 'バージョン非互換',
+  incompatibleVersion: 'プラグイン {version} は QingClaw ランタイム {runtimeVersion} に対応していません。対応版の公開をお待ちください。',
   panel: 'QingClaw プラグイン',
   viewDetails: '{name} の詳細を見る',
   backToWorkbench: 'QingClaw プラグインに戻る',
@@ -174,6 +180,8 @@ export const ja: Record<WorkbenchLocaleKey, string> = {
 
 /** Spanish messages. */
 export const es: Record<WorkbenchLocaleKey, string> = {
+  incompatible: 'Versión incompatible',
+  incompatibleVersion: 'El plugin {version} no es compatible con el entorno QingClaw {runtimeVersion}. Espera a que se publique una versión compatible.',
   panel: 'Plugins de QingClaw',
   viewDetails: 'Ver detalles de {name}',
   backToWorkbench: 'Volver a los plugins de QingClaw',
@@ -230,6 +238,8 @@ export const es: Record<WorkbenchLocaleKey, string> = {
 
 /** French messages. */
 export const fr: Record<WorkbenchLocaleKey, string> = {
+  incompatible: 'Version incompatible',
+  incompatibleVersion: 'L’extension {version} est incompatible avec le moteur QingClaw {runtimeVersion}. Attendez la publication d’une version compatible.',
   panel: 'Extensions QingClaw',
   viewDetails: 'Voir les détails de {name}',
   backToWorkbench: 'Retour aux extensions QingClaw',
@@ -286,6 +296,8 @@ export const fr: Record<WorkbenchLocaleKey, string> = {
 
 /** German messages. */
 export const de: Record<WorkbenchLocaleKey, string> = {
+  incompatible: 'Version inkompatibel',
+  incompatibleVersion: 'Plugin {version} ist mit der QingClaw-Laufzeit {runtimeVersion} inkompatibel. Warte auf eine kompatible Plugin-Version.',
   panel: 'QingClaw-Plugins',
   viewDetails: 'Details zu {name} anzeigen',
   backToWorkbench: 'Zurück zu den QingClaw-Plugins',
@@ -342,6 +354,8 @@ export const de: Record<WorkbenchLocaleKey, string> = {
 
 /** Russian messages. */
 export const ru: Record<WorkbenchLocaleKey, string> = {
+  incompatible: 'Версия несовместима',
+  incompatibleVersion: 'Плагин {version} несовместим со средой QingClaw {runtimeVersion}. Дождитесь совместимой версии плагина.',
   panel: 'Плагины QingClaw',
   viewDetails: 'Подробнее о {name}',
   backToWorkbench: 'Назад к плагинам QingClaw',
@@ -398,6 +412,8 @@ export const ru: Record<WorkbenchLocaleKey, string> = {
 
 /** Portuguese messages. */
 export const pt: Record<WorkbenchLocaleKey, string> = {
+  incompatible: 'Versão incompatível',
+  incompatibleVersion: 'O plugin {version} é incompatível com o ambiente QingClaw {runtimeVersion}. Aguarde uma versão compatível do plugin.',
   panel: 'Plugins do QingClaw',
   viewDetails: 'Ver detalhes de {name}',
   backToWorkbench: 'Voltar aos plugins do QingClaw',

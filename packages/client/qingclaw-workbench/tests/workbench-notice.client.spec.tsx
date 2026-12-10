@@ -33,3 +33,8 @@ it('shows the localized failure and dismisses it after the reader had time to re
   act(() => { vi.runAllTimers() })
   expect(dismissNotice).toHaveBeenCalledOnce()
 })
+
+it('shows the rejected plugin and runtime versions instead of suggesting a retry', () => {
+  mount({ key: 'incompatibleVersion', seq: 1, versions: { version: '0.3.1', runtimeVersion: '0.2.3-alpha.4' } })
+  expect(screen.getByRole('alert').textContent).toBe('插件 0.3.1 与青狮龙虾内核 0.2.3-alpha.4 不兼容。请等待插件发布兼容版本。')
+})

@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { WorkbenchPage } from '../src/client/WorkbenchPage.tsx'
 import type { WorkbenchPluginItem, WorkbenchPluginStore } from '../src/client/workbench-plugin-store.ts'
+import { WorkbenchCompatibilityError } from '../src/client/workbench-plugin-store.ts'
 import { NS, zh } from '../src/client/locales.ts'
 
 afterEach(cleanup)
@@ -108,6 +109,19 @@ it('keeps existing cards on refresh failure and lets the user retry', async () =
   fireEvent.click(screen.getByRole('button', { name: zh.refresh }))
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
   expect(store.load).toHaveBeenLastCalledWith(true)
+})
+
+it('shows an incompatible installed version and reports which update the Host rejected', async () => {
+  const runtimeVersion = '0.2.3-alpha.4'
+  const installedVersion = { version: '0.2.13', runtimeVersion }
+  const candidate = { version: '0.3.1', runtimeVersion }
+  const { store, page } = setup([{ ...notes, version: candidate.version, updateAvailable: true, incompatible: installedVersion }])
+  store.update.mockRejectedValueOnce(new WorkbenchCompatibilityError(candidate))
+  page()
+  const card = within(await screen.findByRole('article', { name: notes.title }))
+  expect(card.getByText(zh.incompatible)).toBeTruthy()
+  fireEvent.click(card.getByRole('button', { name: '更新到 0.3.1' }))
+  await waitFor(() => expect(store.notifyNotice).toHaveBeenCalledWith('incompatibleVersion', candidate))
 })
 
 it('revalidates the catalog when returning to the panel and shows cached cards while it loads', async () => {
