@@ -32,7 +32,7 @@ const ERROR_STEPS: Record<ManagementError['code'], string> = {
 const FAILURE_STEPS: Partial<Record<PluginInstallFailureKind, string>> = {
   'pnpm-missing': 'pnpm is not available to DSH; tell the user to install pnpm.',
   'timeout': 'Retry, or retry with another registry.',
-  'not-found': 'Check the package name and version with the user, then retry.',
+  'not-found': 'Check which package and registry the diagnostic names. The missing package may be an existing profile dependency. Correct its registry access or package spec, then retry install_bundle. Keep local projects in their workspace.',
   'no-matching-version': 'Retry with a published version.',
   'network': 'Retry later or pass another registry.',
   'disk-full': 'Tell the user to free disk space, then retry.',

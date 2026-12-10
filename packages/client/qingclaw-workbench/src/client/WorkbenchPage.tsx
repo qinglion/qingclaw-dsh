@@ -203,12 +203,12 @@ function WorkbenchDetail({ item, t, actions, onBack }: {
         <span className={css.packageName}>{item.packageName}</span>
       </div>
       <WorkbenchActions {...actions} />
-      {item.installed && <Button variant="outline" size="sm" className={css.danger}
+      {item.marketManaged && <Button variant="outline" size="sm" className={css.danger}
         icon={<IconTrashOutlineRegular size={13} />} disabled={actions.busy}
         aria-label={t('uninstallLabel', { name: item.title })} onClick={startUninstall}>
         {t('uninstall')}
       </Button>}
-      {item.installed && <Switch checked={item.enabled} label={t('enableToggle', { name: item.title })}
+      {item.marketManaged && <Switch checked={item.enabled} label={t('enableToggle', { name: item.title })}
         disabled={actions.busy} onChange={actions.onSetEnabled} />}
     </header>
     {actions.pending && (actions.pending.kind === 'install' || actions.pending.kind === 'update') &&

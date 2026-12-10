@@ -412,6 +412,21 @@ it.each([true, false])('rejects incompatible installed manifests before activati
   expect(outcome.output).toContain('and node_modules')
 })
 
+it('keeps scoped registry routing and authentication for both preflight and the frozen repair', async () => {
+  const { dir, context, pnpm } = fixture()
+  const routes = ['--registry=https://public.example/', '--config.@fixture:registry=https://private.example/']
+  const env = { 'npm_config_//private.example/:_authToken': 'fixture-token' }
+  writeFileSync(join(dir, 'pnpm-lock.yaml'), 'original-lock\n')
+  pnpm.mutate = (target) => { installGuarded(target, 'incompatible') }
+  const outcome = await runProfilePnpm(context, ['add', 'incompatible', ...routes], {
+    execution: 'service', outputBytes: 8192, env,
+  })
+  expect(outcome.exitCode).toBe(1)
+  expect(command.run.mock.calls[0]?.[1]).toEqual(expect.arrayContaining(routes))
+  expect(command.run.mock.lastCall?.[1]).toEqual(['install', '--frozen-lockfile', ...routes])
+  expect(command.run.mock.lastCall?.[2]).toMatchObject({ env: expect.objectContaining(env) })
+})
+
 it.each([
   ['another package', 'other', '1.1.0'],
   ['another version', 'extra', '1.0.5'],

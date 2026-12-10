@@ -2,18 +2,11 @@ import { readFile, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { readBoundedBody } from './feed.ts'
+import { WORKBENCH_PACKAGE, WORKBENCH_VERSION } from './market-source.ts'
 import type { WorkbenchCatalogEntry, WorkbenchCatalogResult } from './types.ts'
 
 /** The private registry the QingClaw catalog publishes to unless a deployment names another one. */
 export const OFFICIAL_REGISTRY = 'https://npm.qingclaw.com/'
-const PACKAGE = /^@qinglion\/[a-z0-9][a-z0-9._-]*$/
-const numericIdentifier = /(?:0|[1-9]\d*)/.source
-const prereleaseIdentifier = /(?:0|[1-9]\d*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)/.source
-const VERSION = new RegExp(
-  `^${numericIdentifier}\\.${numericIdentifier}\\.${numericIdentifier}`
-  + `(?:-${prereleaseIdentifier}(?:\\.${prereleaseIdentifier})*)?`
-  + /(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.source,
-)
 const PANEL = /^[a-z][a-z0-9._-]{0,127}$/
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -45,10 +38,10 @@ export function parseWorkbenchCatalog(value: unknown, source: URL, registry = OF
     const { packageName, panelId, version, title, description, author, category } = row
     const entryRegistry = row.registry
     // A listed plugin may open from a surface of its own, so only a declared panel id is checked.
-    if (typeof packageName !== 'string' || !PACKAGE.test(packageName) || packageName.length > 214
+    if (typeof packageName !== 'string' || !WORKBENCH_PACKAGE.test(packageName) || packageName.length > 214
       || (panelId !== undefined && (typeof panelId !== 'string' || !PANEL.test(panelId)
         || ['plugins', 'qingclaw-workbench'].includes(panelId)))
-      || typeof version !== 'string' || !VERSION.test(version) || version.length > 255
+      || typeof version !== 'string' || !WORKBENCH_VERSION.test(version) || version.length > 255
       || (entryRegistry !== expectedRegistry && entryRegistry !== expectedRegistry.slice(0, -1))
       || typeof title !== 'string' || !title.trim() || typeof description !== 'string'
       || typeof author !== 'string' || typeof category !== 'string'

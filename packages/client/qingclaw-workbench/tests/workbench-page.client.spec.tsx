@@ -16,7 +16,7 @@ const media: WorkbenchPluginItem = {
   id: 'media', title: '自媒体工作台', description: '制作图文内容', author: '内容团队',
   category: '创作', version: '1.0.0', packageName: '@example/media',
   panelId: 'media', registry: 'https://npm.qingclaw.com/',
-  installed: false, installable: true, favorite: false, updateAvailable: false, enabled: true,
+  installed: false, marketManaged: false, installable: true, favorite: false, updateAvailable: false, enabled: true,
   upgradeRequired: false, previewUrl: 'https://example.com/media-preview.png',
 }
 const notes: WorkbenchPluginItem = {
@@ -275,7 +275,7 @@ it('offers an update when the catalog version is newer than the installed one', 
 })
 
 it('uninstalls an installed workbench from its detail page after a confirmation', async () => {
-  const { store, page } = setup([{ ...media, installed: true, installable: false }])
+  const { store, page } = setup([{ ...media, installed: true, marketManaged: true, installable: false }])
   page()
   fireEvent.click(within(await screen.findByRole('article', { name: media.title }))
     .getByRole('button', { name: '查看自媒体工作台详情' }))
@@ -290,7 +290,7 @@ it('uninstalls an installed workbench from its detail page after a confirmation'
 })
 
 it('marks a disabled workbench and toggles it from its page', async () => {
-  const { store, page } = setup([{ ...media, installed: true, installable: false, enabled: false }])
+  const { store, page } = setup([{ ...media, installed: true, marketManaged: true, installable: false, enabled: false }])
   page()
   const card = within(await screen.findByRole('article', { name: media.title }))
   expect(card.getByText(zh.disabled)).toBeTruthy()
@@ -317,7 +317,7 @@ it('keeps the installed label when the plugin takes effect after restart', async
   const clip: WorkbenchPluginItem = {
     id: 'clip', title: '底栏工具', description: '只在底栏出现', author: '青狮', category: '工具',
     version: '1.0.0', packageName: '@example/clip', registry: 'https://npm.qingclaw.com/',
-    installed: true, installable: false, favorite: false, updateAvailable: false,
+    installed: true, marketManaged: true, installable: false, favorite: false, updateAvailable: false,
     enabled: true, upgradeRequired: false, restartRequired: true,
   }
   const { page } = setup([clip])
@@ -328,13 +328,24 @@ it('keeps the installed label when the plugin takes effect after restart', async
 })
 
 it('shows installed status and uninstall on the product page', async () => {
-  const { page } = setup([{ ...media, installed: true, installable: false }])
+  const { page } = setup([{ ...media, installed: true, marketManaged: true, installable: false }])
   page()
   fireEvent.click(within(await screen.findByRole('article', { name: media.title }))
     .getByRole('button', { name: '查看自媒体工作台详情' }))
   const detail = within(await screen.findByRole('region', { name: media.title }))
   expect(detail.getByText(zh.installed)).toBeTruthy()
   expect(detail.getByRole('button', { name: '卸载自媒体工作台' })).toBeTruthy()
+})
+
+it('shows installed status without market management controls for a same-name local copy', async () => {
+  const { page } = setup([{ ...media, installed: true, installable: false }])
+  page()
+  fireEvent.click(within(await screen.findByRole('article', { name: media.title }))
+    .getByRole('button', { name: '查看自媒体工作台详情' }))
+  const detail = within(await screen.findByRole('region', { name: media.title }))
+  expect(detail.getByText(zh.installed)).toBeTruthy()
+  expect(detail.queryByRole('button', { name: '卸载自媒体工作台' })).toBeNull()
+  expect(detail.queryByRole('switch', { name: '启用自媒体工作台' })).toBeNull()
 })
 
 it('preserves the tab, search, and category when returning from a workbench detail', async () => {

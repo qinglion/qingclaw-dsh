@@ -37,19 +37,19 @@ The QingClaw distribution bundle mounts it; a profile configures it through its 
 | `pollMs` | Licence re-read interval; `0` disables the timer. Defaults to ten minutes. |
 | `lockedFile` | Absolute JSON file holding the workbenches the lapse disabled. |
 | `licenceFile` | Absolute JSON cache of the last observed licence, used when the account cannot answer. |
-| `fallbackPrefix` | Package-name prefix treated as a workbench when the catalog cannot answer. Defaults to `@qinglion/`. |
+| `fallbackPrefix` | Accepted for compatibility with existing profiles. The saved installation source determines ownership. |
 
-The plugin reads the licence from `ctx.deepseekAccount`: `getPlatformSession()` decides whether anyone is signed in, and `getProfile()` supplies the plan, period, and wallet state. The workbench service supplies only the catalog of listed package names. A professional licence means `plan === 'pro'`, an unexpired period, and an active wallet subscription, the same rule the platform applies.
+The plugin reads the licence from `ctx.deepseekAccount`: `getPlatformSession()` decides whether anyone is signed in, and `getProfile()` supplies the plan, period, and wallet state. The workbench service identifies market installations by the profile's saved archive URL and supplies display titles. A professional licence means `plan === 'pro'`, an unexpired period, and an active wallet subscription, the same rule the platform applies.
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
 1. On startup and on every poll, the plugin compares the live licence with the durable record.
-2. When the licence lapses, it lists profile-installed workbench bundles that are currently enabled, writes their names to `lockedFile`, and calls `ctx.pluginManager.setBundleEnabled(name, false)` for each. The bundle selection is persisted, so a restart keeps them off.
-3. When the licence returns, it re-enables exactly the recorded names and deletes the record. Workbenches that were already disabled by the user are never recorded or restored, and names that are no longer installed are dropped.
+2. When the licence lapses, it records enabled workbenches acquired from the QingClaw market and disables them while their saved source still matches. The bundle selection is persisted, so a restart keeps them off.
+3. When the licence returns, it re-enables the recorded market workbenches and deletes the record. It drops names referring to a removed or locally replaced installation.
 4. A workbench enabled while the licence is lapsed is disabled again, but it is not added to the record: renewal restores the set captured at the lapse, not later manual changes.
 5. When that enable attempt starts, the Host emits `qingclaw-entitlement/upgrade-required`; the Client half shows a modal with the catalog title, an **Upgrade** button that opens the embedded pricing page, and **Not now**. A signed-out account is not prompted this way: without a grant the card cannot verify a licence.
-6. While the prompt is open, and for five minutes after it closes, the Client half checks the entitlement every five seconds and retries the enable once it is active; the Host also re-reads the licence every five seconds for five minutes as a backup. A completed payment restores the recorded workbenches without waiting for the normal poll or a restart.
+6. After an upgrade prompt, the Host re-reads the licence every five seconds for five minutes. When payment completes during that window, the Host restores the recorded workbenches and retries the requested enable while its original market source still matches.
 
 Disabling a bundle stops its Loader rows. Its tools, prompt sections, remotes, and timers are fiber effects, so they leave with the rows; restoring the bundle starts them again. The plugin never edits a workbench package.
 

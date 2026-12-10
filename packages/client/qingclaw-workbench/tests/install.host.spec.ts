@@ -1,6 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import { expect, it, vi } from 'vitest'
-import type { PluginInstallRequestId } from '@deepseek-ai/dsh-plugin-manager/types'
+import type { BundleInfo, PluginInstallRequestId } from '@deepseek-ai/dsh-plugin-manager/types'
 import QingClawWorkbench from '../src/index.ts'
 import type { WorkbenchCatalogEntry } from '../src/types.ts'
 
@@ -19,7 +19,9 @@ const grant = {
 
 /** A Host with a listed workbench, one installation implementation, and the account grant it exchanges. */
 async function fixture(options: {
-  install?: (spec: string, settings: unknown) => Promise<unknown>
+  install?: (spec: string, settings: unknown, prior: { name: string; source: string | null }) => Promise<unknown>
+  bundles?: readonly Pick<BundleInfo, 'name' | 'installed' | 'enabled' | 'availability' | 'source'>[]
+  remove?: (name: string, source: string) => Promise<unknown>
   manager?: boolean
   entries?: WorkbenchCatalogEntry[]
   plan?: 'pro' | 'free'
@@ -28,6 +30,7 @@ async function fixture(options: {
 } = {}) {
   const ctx = new Context()
   const installBundle = vi.fn(options.install ?? (async () => ({ application: 'applied', changed: true })))
+  const removeBundle = vi.fn(options.remove ?? (async () => ({ application: 'applied' })))
   ctx.provide('deepseekAccount', {
     getPlatformSession: async () => ({ origin: 'https://qingclaw.com', token: 'platform-token' }),
     getProfile: async () => ({ status: 'ready', value: {
@@ -36,7 +39,11 @@ async function fixture(options: {
       subscriptionActive: options.subscriptionActive ?? (options.plan ?? 'pro') === 'pro',
     } }),
   })
-  if (options.manager !== false) ctx.provide('pluginManager', { installBundle })
+  if (options.manager !== false) ctx.provide('pluginManager', {
+    listBundles: async () => options.bundles ?? [],
+    installBundleWithSource: installBundle,
+    removeBundle,
+  })
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (url) => {
     if (String(url).endsWith('/workbenches/index.json')) {
       return Response.json({ schemaVersion: 1, workbenches: options.entries ?? [entry] })
@@ -47,7 +54,7 @@ async function fixture(options: {
   }))
   await ctx.plugin(QingClawWorkbench, { feedUrl: 'https://qingclaw.com/api/workbench-feed',
     cacheTtlMs: 300_000, fetchTimeoutMs: 5, maxResponseBytes: 64 * 1024 })
-  return { ctx, installBundle }
+  return { ctx, installBundle, removeBundle }
 }
 
 it('installs one listed version through the native manager with the account registry token', async () => {
@@ -57,7 +64,7 @@ it('installs one listed version through the native manager with the account regi
     expect(installBundle).toHaveBeenCalledWith('https://npm.qingclaw.com/@qinglion/desk/-/desk-1.0.0.tgz', {
       enabled: true, saveExact: true, registry: entry.registry,
       expected: { name: entry.packageName, version: entry.version }, authToken: 'registry-bearer', requestId,
-    })
+    }, { name: entry.packageName, source: null })
   } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
 })
 
@@ -124,10 +131,52 @@ it('exposes an in-flight installation so a reloaded client can recover it', asyn
         { name: entry.packageName, version: entry.version, kind: 'install', requestId },
       ])
     })
-    expect(installBundle).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ requestId }))
+    expect(installBundle).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ requestId }),
+      { name: entry.packageName, source: null })
     release({ application: 'applied' })
     expect(await pending).toEqual({ application: 'applied' })
     expect(await ctx.qingclawWorkbench.getActiveInstalls()).toEqual([])
+  } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
+})
+
+it.each([
+  'file:/profile/desk.tgz',
+  'link:/projects/desk',
+  '@qinglion/desk@1.0.0',
+  'https://npm.example/@qinglion/desk/-/desk-1.0.0.tgz',
+  'https://npm.qingclaw.com/@qinglion/other/-/other-1.0.0.tgz',
+  'https://npm.qingclaw.com/@qinglion/desk/-/desk-1.0.0.tgz?copy=local',
+])('protects a same-name installation from an alternate source (%s)', async (source) => {
+  const { ctx, installBundle, removeBundle } = await fixture({
+    bundles: [{ name: entry.packageName, installed: true, enabled: true, availability: 'profile', source }],
+  })
+  try {
+    for (const result of [
+      await ctx.qingclawWorkbench.installWorkbench(entry.packageName, entry.version, requestId),
+      await ctx.qingclawWorkbench.updateWorkbench(entry.packageName, entry.version, requestId),
+    ]) expect(result).toEqual({ application: 'failed', diagnostic: '当前配置已有同名插件，插件目录无法覆盖。' })
+    expect(installBundle).not.toHaveBeenCalled()
+    expect(removeBundle).not.toHaveBeenCalled()
+  } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
+})
+
+it.each(['applied', 'failed'])('rechecks the original source and requires it to be cleared before retrying (%s)', async (application) => {
+  const source = 'https://npm.qingclaw.com/@qinglion/desk/-/desk-0.1.0-alpha.1.tgz'
+  const { ctx, installBundle, removeBundle } = await fixture({
+    bundles: [{ name: entry.packageName, installed: true, enabled: true, availability: 'profile', source }],
+    install: async (_spec, _options, prior) => prior.source === null
+      ? { application: 'applied' }
+      : { application: 'failed', error: { code: 'already-installed' } },
+    remove: async () => ({ application, ...application === 'failed' ? { error: { code: 'operation-error' } } : {} }),
+  })
+  try {
+    expect(await ctx.qingclawWorkbench.updateWorkbench(entry.packageName, entry.version, requestId))
+      .toMatchObject({ application })
+    expect(installBundle).toHaveBeenNthCalledWith(1, expect.any(String), expect.any(Object), { name: entry.packageName, source })
+    expect(removeBundle).toHaveBeenCalledWith(entry.packageName, source)
+    if (application === 'applied') {
+      expect(installBundle).toHaveBeenNthCalledWith(2, expect.any(String), expect.any(Object), { name: entry.packageName, source: null })
+    } else expect(installBundle).toHaveBeenCalledTimes(1)
   } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
 })
 

@@ -13,22 +13,17 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { dshPath } from '@deepseek-ai/dsh-home-paths'
-import type {} from '@deepseek-ai/dsh-plugin-manager/types'
+import type { BundleInfo as ManagerBundleInfo } from '@deepseek-ai/dsh-plugin-manager/types'
 import type {} from '@deepseek-ai/dsh-deepseek-account'
 import type {} from './events.ts'
 
 /** One profile bundle as the plugin manager reports it. */
-interface BundleInfo {
-  readonly name: string
-  readonly installed: boolean
-  readonly enabled: boolean
-  readonly availability: 'installation' | 'profile' | 'missing'
-}
+type BundleInfo = Pick<ManagerBundleInfo, 'name' | 'installed' | 'enabled' | 'availability' | 'source'>
 
 /** The plugin-manager slice this gate drives. */
 interface BundleManager {
   listBundles(): Promise<readonly BundleInfo[]>
-  setBundleEnabled(name: string, enabled: boolean): Promise<{
+  setBundleEnabled(name: string, enabled: boolean, source: string): Promise<{
     readonly application: string
     readonly error?: { readonly code?: string }
   }>
@@ -45,8 +40,9 @@ interface Licence {
   readonly signedIn?: boolean
 }
 
-/** The workbench catalog this gate reads for the installed package names. */
+/** The market identifies its own installed releases and supplies display titles. */
 interface WorkbenchReader {
+  marketBundleSource(bundle: BundleInfo): string | undefined
   getWorkbenchCatalog(refresh: boolean): Promise<{
     readonly entries: readonly { readonly packageName: string; readonly title: string }[]
   }>
@@ -88,7 +84,7 @@ export interface Config {
   readonly lockedFile?: string
   /** Absolute file caching the last observed licence for offline starts. */
   readonly licenceFile?: string
-  /** Package-name prefix treated as a workbench when the catalog cannot answer. */
+  /** Kept for compatibility with older profiles. Ownership comes from the profile's installation source. */
   readonly fallbackPrefix: string
 }
 
@@ -108,18 +104,19 @@ export const name = 'qingclaw-entitlement'
 /**
  * Watch the signed-in licence and suspend or restore the workbenches it governs.
  * @param ctx - Host context supplying the plugin manager and account services.
- * @param config - licence poll cadence, durable files, and the fallback prefix.
+ * @param config - licence poll cadence and durable files.
  */
 export function apply(ctx: Context, config: Config): void {
   const lockedFile = config.lockedFile ?? dshPath('state', 'qingclaw-entitlement', 'locked.json')
   const licenceFile = config.licenceFile ?? dshPath('state', 'qingclaw-entitlement', 'licence.json')
   const manager = (): BundleManager | undefined => ctx.get('pluginManager') as BundleManager | undefined
+  const workbench = (): WorkbenchReader | undefined => ctx.get('qingclawWorkbench') as WorkbenchReader | undefined
   let running: Promise<void> | undefined
   let closed = false
-  let latest: Licence | undefined
   let latestCatalog: ReadonlyMap<string, string> | undefined
   let upgradeWatch: ReturnType<typeof setInterval> | undefined
   let selfOperation = false
+  const pendingEnables = new Map<string, string>()
 
   const warn = (message: string, error?: unknown): void => {
     if (error === undefined) ctx.logger.warn(message)
@@ -171,7 +168,6 @@ export function apply(ctx: Context, config: Config): void {
     const cached = await readJson<Licence>(licenceFile)
     const observed = await readLicence()
     if (observed !== undefined) {
-      latest = observed
       try {
         await writeJson(licenceFile, observed)
       } catch (error) {
@@ -181,36 +177,34 @@ export function apply(ctx: Context, config: Config): void {
     }
     if (cached === undefined) return undefined
     const endsAt = cached.endsAt === null ? undefined : Date.parse(cached.endsAt)
-    latest = { ...cached, active: cached.active && (endsAt === undefined || endsAt > Date.now()) }
-    return latest
+    return { ...cached, active: cached.active && (endsAt === undefined || endsAt > Date.now()) }
   }
 
   /** Catalog titles by package name, or undefined when the catalog cannot answer. */
   const catalogEntries = async (): Promise<ReadonlyMap<string, string> | undefined> => {
-    const workbench = ctx.get('qingclawWorkbench') as WorkbenchReader | undefined
-    if (workbench === undefined) return undefined
+    const market = workbench()
+    if (market === undefined) return undefined
     try {
-      const catalog = await workbench.getWorkbenchCatalog(false)
+      const catalog = await market.getWorkbenchCatalog(false)
       latestCatalog = new Map(catalog.entries.map(entry => [entry.packageName, entry.title]))
       return latestCatalog
     } catch (error) {
-      warn('qingclaw-entitlement: the workbench catalog is unavailable; using the package prefix', error)
+      warn('qingclaw-entitlement: the workbench catalog is unavailable', error)
       return undefined
     }
   }
 
-  const isWorkbench = (bundle: BundleInfo, catalog: ReadonlyMap<string, string> | undefined): boolean =>
-    bundle.installed && bundle.availability === 'profile' && bundle.name !== SELF
-      && (catalog?.has(bundle.name) === true || bundle.name.startsWith(config.fallbackPrefix))
+  const ownedSource = (market: WorkbenchReader, bundle: BundleInfo): string | undefined =>
+    bundle.name !== SELF && bundle.availability === 'profile' ? market.marketBundleSource(bundle) : undefined
 
   /** Run one manager toggle without letting the gate react to its own operation. */
-  const setEnabled = async (bundles: BundleManager, name: string, enabled: boolean): Promise<{
+  const setEnabled = async (bundles: BundleManager, name: string, enabled: boolean, source: string): Promise<{
     readonly application: string
     readonly error?: { readonly code?: string }
   }> => {
     selfOperation = true
     try {
-      return await bundles.setBundleEnabled(name, enabled)
+      return await bundles.setBundleEnabled(name, enabled, source)
     } finally {
       selfOperation = false
     }
@@ -219,23 +213,24 @@ export function apply(ctx: Context, config: Config): void {
   /** Remember the finished set and disable every enabled workbench. */
   const lock = async (): Promise<void> => {
     const bundles = manager()
-    if (bundles === undefined) return
-    const catalog = await catalogEntries()
-    const enabled = (await bundles.listBundles())
-      .filter(bundle => isWorkbench(bundle, catalog) && bundle.enabled)
-      .map(bundle => bundle.name)
+    const market = workbench()
+    if (bundles === undefined || market === undefined) return
+    const enabled = (await bundles.listBundles()).flatMap((bundle) => {
+      const source = bundle.enabled ? ownedSource(market, bundle) : undefined
+      return source === undefined ? [] : [{ name: bundle.name, source }]
+    })
     if (enabled.length === 0) return
     if (await readJson<LockRecord>(lockedFile) === undefined) {
       try {
-        await writeJson(lockedFile, { version: 1, lockedAt: Date.now(), bundles: enabled })
+        await writeJson(lockedFile, { version: 1, lockedAt: Date.now(), bundles: enabled.map(bundle => bundle.name) })
       } catch (error) {
         warn('qingclaw-entitlement: could not record the enabled workbenches; leaving them running', error)
         return
       }
     }
-    for (const name of enabled) {
+    for (const { name, source } of enabled) {
       try {
-        const result = await setEnabled(bundles, name, false)
+        const result = await setEnabled(bundles, name, false, source)
         if (result.application !== 'applied' && result.application !== 'restart-required') {
           warn(`qingclaw-entitlement: could not disable ${name} (${result.error?.code ?? result.application})`)
         }
@@ -248,16 +243,18 @@ export function apply(ctx: Context, config: Config): void {
   /** Re-enable the recorded workbenches, dropping names that no longer exist. */
   const restore = async (): Promise<void> => {
     const bundles = manager()
-    if (bundles === undefined) return
+    const market = workbench()
+    if (bundles === undefined || market === undefined) return
     const record = await readJson<LockRecord>(lockedFile)
     if (record === undefined) return
     const installed = new Map((await bundles.listBundles()).map(bundle => [bundle.name, bundle]))
     const pending: string[] = []
     for (const name of record.bundles) {
       const bundle = installed.get(name)
-      if (bundle === undefined || !bundle.installed || bundle.enabled) continue
+      const source = bundle === undefined || bundle.enabled ? undefined : ownedSource(market, bundle)
+      if (source === undefined) continue
       try {
-        const result = await setEnabled(bundles, name, true)
+        const result = await setEnabled(bundles, name, true, source)
         const code = result.error?.code
         const applied = result.application === 'applied' || result.application === 'restart-required'
         if (!applied && code !== 'not-bundle' && code !== 'unknown-bundle') pending.push(name)
@@ -278,8 +275,8 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   const stopUpgradeWatch = (): void => {
-    if (upgradeWatch === undefined) return
-    clearInterval(upgradeWatch)
+    pendingEnables.clear()
+    if (upgradeWatch !== undefined) clearInterval(upgradeWatch)
     upgradeWatch = undefined
   }
 
@@ -302,25 +299,32 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   /** Ask the browser for the upgrade prompt when a signed-in free user enables a workbench. */
-  const noticeEnable = async (target: string): Promise<void> => {
-    const observed = latest ?? await currentLicence()
-    if (observed === undefined) return
+  const noticeEnable = async (target: string, source: string, observed: Licence): Promise<void> => {
     const licence = effective(observed)
     if (licence.active || licence.signedIn !== true) return
+    pendingEnables.set(target, source)
+    watchForUpgrade()
     const catalog = latestCatalog ?? await catalogEntries()
     const title = catalog?.get(target)
-    if (title === undefined && !target.startsWith(config.fallbackPrefix)) return
     ctx.emit('qingclaw-entitlement/upgrade-required', { packageName: target, title: title ?? target })
-    watchForUpgrade()
+  }
+
+  /** Retry the requested enable after payment while the original market source still owns that name. */
+  const restoreAfterUpgrade = async (): Promise<void> => {
+    const requested = [...pendingEnables]
+    stopUpgradeWatch()
+    await restore()
+    const bundles = manager()
+    if (bundles !== undefined) {
+      for (const [name, source] of requested) await setEnabled(bundles, name, true, source)
+    }
   }
 
   const run = async (): Promise<void> => {
     const licence = await currentLicence()
     if (licence === undefined || closed) return
-    if (licence.active) {
-      await restore()
-      stopUpgradeWatch()
-    } else await lock()
+    if (licence.active) await restoreAfterUpgrade()
+    else await lock()
   }
 
   const reconcile = (): Promise<void> => {
@@ -337,14 +341,16 @@ export function apply(ctx: Context, config: Config): void {
     if (operation.target === null) return
     const target = operation.target
     void (async () => {
+      const bundles = manager()
+      const market = workbench()
+      if (bundles === undefined || market === undefined) return
+      const bundle = (await bundles.listBundles()).find(item => item.name === target)
+      const source = bundle === undefined ? undefined : ownedSource(market, bundle)
+      if (source === undefined) return
       const licence = await currentLicence()
-      if (licence?.active === true) {
-        await restore()
-        stopUpgradeWatch()
-        return
-      }
-      await noticeEnable(target)
-    })()
+      if (licence?.active === true) await restoreAfterUpgrade()
+      else if (licence !== undefined) await noticeEnable(target, source, licence)
+    })().catch((error: unknown) => { warn('qingclaw-entitlement: could not check the plugin enable', error) })
   })
   ctx.on('plugin-manager/changed', () => { void reconcile() })
   ctx.on('deepseek-account/signed-out', () => { void reconcile() })

@@ -7,6 +7,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings-account/client'
 import type { PluginInstallProgress, PluginInstallRequestId } from '@deepseek-ai/dsh-plugin-manager/types'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type {} from '@qinglion/dsh-qingclaw-workbench/remote'
+import { marketSource } from '../market-source.ts'
 import type {
   ProEntitlement, WorkbenchActiveInstall, WorkbenchCatalogEntry, WorkbenchInstallResult, WorkbenchPendingOperation,
 } from '../types.ts'
@@ -18,6 +19,8 @@ export interface WorkbenchPluginItem extends WorkbenchCatalogEntry {
   readonly id: string
   readonly iconUrl?: string
   readonly installed: boolean
+  /** The profile has the market release whose source this catalog can manage. */
+  readonly marketManaged: boolean
   /** Version the profile currently has installed, when the Host reports one. */
   readonly installedVersion?: string
   /** A newer catalog version replaces the installed one. */
@@ -173,8 +176,8 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   let entries: readonly WorkbenchCatalogEntry[] = []
   let offline = false
   let installed = new Map<string, string | undefined>()
-  /** Bundles the profile owns, which a new catalog version can replace; shipped copies cannot be updated. */
-  let managed = new Set<string>()
+  /** The catalog releases that can be updated from the profile's saved acquisition source. */
+  let managed = new Map<string, string>()
   /** Installed bundles the profile has selected; a disabled one stays installed but inert. */
   let enabledBundles = new Set<string>()
   /** The signed-in account's professional licence; absent while signed out or when the account cannot answer. */
@@ -269,7 +272,12 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     offline = catalog.value.stale
     installed = new Map(bundles.value.filter(bundle => bundle.availability !== 'missing'
       && (bundle.installed || bundle.availability === 'installation')).map(bundle => [bundle.name, bundle.version]))
-    managed = new Set(bundles.value.filter(bundle => bundle.installed).map(bundle => bundle.name))
+    const registries = new Map(entries.map(entry => [entry.packageName, entry.registry]))
+    managed = new Map(bundles.value.flatMap((bundle) => {
+      const registry = registries.get(bundle.name)
+      const source = registry === undefined ? undefined : marketSource(registry, bundle.name, bundle.source)
+      return bundle.installed && source !== undefined ? [[bundle.name, source]] : []
+    }))
     enabledBundles = new Set(bundles.value.filter(bundle => bundle.enabled).map(bundle => bundle.name))
     for (const name of removed) {
       if (!installed.has(name)) removed.delete(name)
@@ -310,11 +318,13 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       const has = present(entry.packageName)
       const installedVersion = has ? installed.get(entry.packageName) : undefined
       const operation = pending.get(entry.packageName)
+      const marketManaged = has && managed.has(entry.packageName)
       return { ...entry, id: entry.packageName, installed: has, installable: !has && !offline,
         upgradeRequired: !offline && licence?.active === false,
         enabled: !has || enabledBundles.has(entry.packageName),
         favorite: favorites.has(entry.packageName),
-        updateAvailable: has && managed.has(entry.packageName) && installedVersion !== undefined
+        marketManaged,
+        updateAvailable: marketManaged && installedVersion !== undefined
           && compareVersions(installedVersion, entry.version) < 0,
         ...(installedVersion === undefined ? {} : { installedVersion }),
         restartRequired: has && restartRequired.has(entry.packageName) && !hasMain(entry.panelId),
@@ -382,8 +392,9 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     const promise = (async () => {
       await load(true)
       const entry = find(id)
-      if (!present(id)) return
-      const result = await ctx.remote.pluginManager.removeBundle(entry.packageName)
+      const source = managed.get(id)
+      if (!present(id) || source === undefined) return
+      const result = await ctx.remote.pluginManager.removeBundle(entry.packageName, source)
       if (!result.ok) throw remoteFailure(result.error)
       const { application, error } = result.value
       if (application === 'failed' || application === 'cancelled') {
@@ -405,8 +416,9 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     const promise = (async () => {
       await load(true)
       const entry = find(id)
-      if (!present(id)) return
-      const result = await ctx.remote.pluginManager.setBundleEnabled(entry.packageName, enabled)
+      const source = managed.get(id)
+      if (!present(id) || source === undefined) return
+      const result = await ctx.remote.pluginManager.setBundleEnabled(entry.packageName, enabled, source)
       if (!result.ok) throw remoteFailure(result.error)
       const { application, error } = result.value
       if (application === 'failed' || application === 'cancelled') {

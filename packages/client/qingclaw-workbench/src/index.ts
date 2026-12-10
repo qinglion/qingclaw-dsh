@@ -9,12 +9,13 @@ import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typer
 import {
   fetchOfficialFeed, parseCacheRecord, serializeCacheRecord, type WorkbenchCacheRecord,
 } from './feed.ts'
-import type { PluginInstallRequestId, PluginRegistryAccess } from '@deepseek-ai/dsh-plugin-manager/types'
+import type { BundleInfo, PluginInstallRequestId, PluginRegistryAccess } from '@deepseek-ai/dsh-plugin-manager/types'
 import type {
   ProEntitlement, WorkbenchActiveInstall, WorkbenchCatalogEntry, WorkbenchCatalogResult, WorkbenchFeedResult, WorkbenchInstallResult,
 } from './types.ts'
 import { readRegistryReadme } from './readme.ts'
 import { OFFICIAL_REGISTRY, WorkbenchDirectory } from './catalog.ts'
+import { marketSource, workbenchArchive } from './market-source.ts'
 import { WorkbenchRegistryAccess, type RegistryAuthorization } from './registry-auth.ts'
 
 export type * from './types.ts'
@@ -23,19 +24,22 @@ const DEFAULT_FEED_URL = 'https://qingclaw.com/api/workbench-feed'
 
 /** Minimal native installer the workbench host installs a listed package through. */
 interface BundleInstaller {
-  installBundle(spec: string, options: {
+  listBundles(): Promise<readonly BundleInfo[]>
+  installBundleWithSource(spec: string, options: {
     enabled: boolean
     saveExact: boolean
     registry: string
     expected: { readonly name: string; readonly version: string }
     authToken: string
     requestId: PluginInstallRequestId
-  }): Promise<{
+  }, prior: { readonly name: string; readonly source: string | null }): Promise<{
     application: WorkbenchInstallResult['application']
     error?: { code?: string; diagnostic?: string }
   }>
-  /** Present on the Host manager the desktop ships; used only to clear a running copy before an update. */
-  removeBundle?(name: string): Promise<{ application: string; error?: { code?: string } }>
+  removeBundle(name: string, source: string): Promise<{
+    application: WorkbenchInstallResult['application']
+    error?: { code?: string; diagnostic?: string }
+  }>
 }
 
 /** Minimal account reader used for the professional entitlement gate. */
@@ -103,6 +107,7 @@ export default class QingClawWorkbench extends TypertRemoteService {
   private pending: Promise<WorkbenchFeedResult> | undefined
   private readonly directory: WorkbenchDirectory
   private readonly registry: WorkbenchRegistryAccess
+  private readonly registryAddress: string
   private readonly activeInstalls = new Map<string, WorkbenchActiveInstall>()
 
   /**
@@ -175,6 +180,12 @@ export default class QingClawWorkbench extends TypertRemoteService {
   ): Promise<WorkbenchInstallResult> {
     const manager = this.ctx.get('pluginManager') as BundleInstaller | undefined
     if (manager === undefined) throw new Error(`当前运行环境不支持${verb}工作台。`)
+    const installed = (await manager.listBundles()).find(bundle => bundle.name === entry.packageName)
+    const source = installed === undefined ? undefined : this.marketBundleSource(installed)
+    if (source === undefined && installed !== undefined
+      && (installed.installed || installed.enabled || installed.availability !== 'missing')) {
+      return { application: 'failed', diagnostic: '当前配置已有同名插件，插件目录无法覆盖。' }
+    }
     // Sign-in is checked first so a signed-out visitor is asked to sign in
     // rather than told to upgrade; the free plan can browse but cannot install.
     const { token } = await this.registry.authorization(entry.registry)
@@ -182,22 +193,34 @@ export default class QingClawWorkbench extends TypertRemoteService {
     if (!entitlement.active) {
       throw new RemoteError('qingclaw-workbench/pro-required', `${verb} a workbench requires the professional licence.`, {})
     }
-    const leaf = entry.packageName.split('/')[1]
-    const archive = new URL(`${entry.packageName}/-/${leaf}-${entry.version}.tgz`, entry.registry).href
+    const archive = workbenchArchive(entry.registry, entry.packageName, entry.version)
     // The registry is pinned so a Host fallback registry never becomes the package transport.
     const options = { enabled: true, saveExact: true, registry: entry.registry,
       expected: { name: entry.packageName, version: entry.version }, authToken: token, requestId }
     this.activeInstalls.set(entry.packageName, { name: entry.packageName, version: entry.version, kind, requestId })
     try {
-      let result = await manager.installBundle(archive, options)
+      let result = await manager.installBundleWithSource(archive, options, { name: entry.packageName, source: source ?? null })
       // With HMR the manager refuses to install over a running copy; stop it and install again.
-      if (result.error?.code === 'already-installed' && manager.removeBundle !== undefined) {
-        await manager.removeBundle(entry.packageName)
-        result = await manager.installBundle(archive, options)
+      if (result.error?.code === 'already-installed' && source !== undefined) {
+        result = await manager.removeBundle(entry.packageName, source)
+        if (result.application === 'applied' && result.error === undefined) {
+          result = await manager.installBundleWithSource(archive, options, { name: entry.packageName, source: null })
+        }
       }
       const diagnostic = result.error?.diagnostic ?? result.error?.code
       return { application: result.application, ...diagnostic === undefined ? {} : { diagnostic } }
     } finally { this.activeInstalls.delete(entry.packageName) }
+  }
+
+  /**
+   * Identify a bundle acquired from the market by its recorded QingClaw archive.
+   * @param bundle - the installed bundle's profile inventory record.
+   * @returns the saved market source when it proves where the bundle was acquired.
+   */
+  marketBundleSource(bundle: Pick<BundleInfo, 'name' | 'installed' | 'availability' | 'source'>): string | undefined {
+    return bundle.installed && bundle.availability !== 'installation'
+      ? marketSource(this.registryAddress, bundle.name, bundle.source)
+      : undefined
   }
 
   /**
@@ -225,6 +248,7 @@ export default class QingClawWorkbench extends TypertRemoteService {
     this.feedUrl = publicHttpUrl(config.feedUrl)
     const origin = publicHttpUrl(process.env.QINGCLAW_PLATFORM_ORIGIN || 'https://qingclaw.com')
     const registry = registryUrl(config.registry)
+    this.registryAddress = registry
     this.directory = new WorkbenchDirectory(new URL('/workbenches/index.json', origin),
       { ...config, registry }, this.lifetime.signal)
     this.registry = new WorkbenchRegistryAccess(ctx, this.lifetime.signal)

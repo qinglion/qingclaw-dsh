@@ -1,6 +1,6 @@
 /** Current-profile plugin and bundle management over shared dsh plugin operations. */
 import { randomUUID } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -33,7 +33,7 @@ import { bundleManifest, directDependencies, readProfileRegistry, registryArgume
 import { classifyInstallFailure } from './install-failure.ts'
 import { officialBundleInstallTarget } from './official-install-target.ts'
 import { dependencySpec, InvalidInstallSpecError, parseInstallSpec, pinnedGitOrigin, type ParsedInstallSpec } from './install-spec.ts'
-import { attributeFailure, normalizeRegistry, NPMMIRROR_REGISTRY, registryAuthEnvironment, registryPlan } from './registry.ts'
+import { attributeFailure, normalizeRegistry, NPMMIRROR_REGISTRY, OFFICIAL_NPM_REGISTRY, registryAuthEnvironment, registryPlan } from './registry.ts'
 import { flatten, writePluginEnabled } from './patch.ts'
 import { incompatiblePlugin, ManagementFailure } from './failure.ts'
 import { PluginManagerError, readProfileState } from './error.ts'
@@ -292,6 +292,25 @@ function parsedForRegistry(spec: string): ParsedInstallSpec {
     if (!(error instanceof InvalidInstallSpecError)) throw error
     return { kind: 'registry', spec, name: spec }
   }
+}
+
+/** Whether one acquisition fetches from the account-scoped registry. */
+function usesScopedRegistry(spec: ParsedInstallSpec, prefix: string, registry: string): boolean {
+  const scopedArchive = registry + prefix
+  if (spec.kind === 'tarball') return spec.host !== undefined && new URL(spec.spec).href.startsWith(scopedArchive)
+  if (spec.kind !== 'registry') return false
+  const range = spec.range ?? ''
+  if (range.startsWith('npm:')) return range.startsWith(`npm:${prefix}`)
+  if (range.startsWith(scopedArchive)) return true
+  // A named spec can point to a local directory, archive, Git source, or another registry protocol.
+  return spec.name.startsWith(prefix) && (range.startsWith('catalog:') || !/[:/\\]/u.test(range))
+}
+
+/** A scoped registry route and its process-only credential. */
+interface ScopedRegistryAccess {
+  readonly registry: string
+  readonly flag: string
+  readonly env: Record<string, string>
 }
 
 /** Only registry package names are retained before installation resolves its target. */
@@ -1020,11 +1039,13 @@ export class PluginManager extends TypertRemoteService {
   /** Select or remove a bundle layer while retaining installed dependencies.
    * @param name Bundle package name.
    * @param enabled Whether the bundle contributes its patch layer.
+   * @param source Installed source expected by a caller working from an inventory record.
    * @returns Persisted and runtime outcomes.
    */
   @Remote
-  setBundleEnabled(name: string, enabled: boolean): Promise<ChangeResult> {
+  setBundleEnabled(name: string, enabled: boolean, source?: string): Promise<ChangeResult> {
     return this.change(result => this.configure(async () => {
+      if (source !== undefined) this.assertInstallSource(name, source)
       await this.selectBundle(name, enabled)
       Object.assign(result, enabled ? await this.publishAndReload(this.bundleRows(name).map(row => row.id)) : await this.reload())
     }), { stage: 'enable', target: name, enabled }, 'bundle')
@@ -1047,6 +1068,18 @@ export class PluginManager extends TypertRemoteService {
    */
   @Remote
   installBundle(spec: string, options?: InstallBundleOptions): Promise<ChangeResult> {
+    return this.installBundleWithSource(spec, options)
+  }
+
+  /**
+   * Install a bundle while an optional source assertion still holds under the profile writer lock.
+   * @param spec Package spec passed to pnpm.
+   * @param options Installation settings.
+   * @param prior Expected package and current source. Null requires no existing installation of that package.
+   * @returns Package-manager diagnostics and activation outcome.
+   */
+  installBundleWithSource(spec: string, options?: InstallBundleOptions,
+    prior?: { readonly name: string; readonly source: string | null }): Promise<ChangeResult> {
     const requestId = options?.requestId
     const control: InstallControl = { abort: new AbortController(), phase: 'installing', result: Promise.resolve(null) }
     const stopped = (): boolean => control.abort.signal.aborted || this.abort.signal.aborted
@@ -1057,6 +1090,7 @@ export class PluginManager extends TypertRemoteService {
     const result = this.change(async (result) => {
       if (spec.trim() === '' || spec.startsWith('-')) throw new ManagementFailure('invalid-spec')
       if (stopped()) throw new InstallCancelledError()
+      if (prior !== undefined) this.assertInstallSource(prior.name, prior.source)
       const before = readProfileManifest('dsh', this.profile.dir).dependencies ?? {}
       // With HMR, an installed package is removed before another version is installed, so its plugins stop first.
       const known = specPackageName(spec, before, this.profile.dir)
@@ -1104,8 +1138,20 @@ export class PluginManager extends TypertRemoteService {
         try { installSpec = await transport }
         finally { this.packageOperations.delete(transport) }
         if (stopped()) throw new InstallCancelledError()
+        // A local source can still share a lockfile with authenticated registry packages.
+        const requested = typeof options?.registry === 'string' ? normalizeRegistry(options.registry) : options?.registry
+        const incoming = parsedForRegistry(installSpec)
+        const scoped = await this.scopedRegistryAccess(incoming, requested, options?.authToken).catch((error: unknown) => {
+          if (stopped()) throw new InstallCancelledError()
+          throw error
+        })
+        if (stopped()) throw new InstallCancelledError()
+        const registries = await this.registries()
+        const resolved = registries.resolved === null ? null : normalizeRegistry(registries.resolved)
+        const asked = scoped !== undefined && requested === scoped.registry ? undefined : requested
+        const plan = [...new Set(registryPlan(asked, registries).map(registry =>
+          scoped !== undefined && (registry ?? resolved) === scoped.registry ? OFFICIAL_NPM_REGISTRY : registry))]
         // The last run is the result's; the registries asked stay listed whatever the outcome.
-        const plan = registryPlan(options?.registry, await this.registries())
         let run: PackageResult | undefined
         let used: Registry = null
         for (const [index, registry] of plan.entries()) {
@@ -1115,11 +1161,13 @@ export class PluginManager extends TypertRemoteService {
           result.registries.push(registry)
           used = registry
           announce('installing', { registry, index: index + 1, total: plan.length })
-          const environment = options?.authToken === undefined ? {} : registryAuthEnvironment(registry, options.authToken)
-          run = await this.runPnpm(
-            ['add', installSpec, ...options?.saveExact === true ? ['--save-exact'] : [], ...registryArguments(registry)],
-            control.abort.signal, requestId, options?.expected, environment,
-          )
+          const environment = {
+            ...registry === requested ? registryAuthEnvironment(registry, options?.authToken) : {},
+            ...scoped?.env,
+          }
+          const args = ['add', installSpec, ...options?.saveExact === true ? ['--save-exact'] : [], ...registryArguments(registry)]
+          if (scoped !== undefined) args.push(scoped.flag)
+          run = await this.runPnpm(args, control.abort.signal, requestId, options?.expected, environment)
           result.packageResult = run
           if (stopped()) throw new InstallCancelledError()
           // A compatibility refusal is the package's own answer, so no other registry is asked.
@@ -1223,20 +1271,23 @@ export class PluginManager extends TypertRemoteService {
   /** Unload and remove a profile-owned bundle dependency through dsh plugin's pnpm path. A selected name no
    * dependency holds is only deselected. Private registry authorization precedes deselection when pnpm needs it.
    * @param name Installed dependency or selected bundle name.
+   * @param source Installed source expected by a caller working from an inventory record.
    * @returns Removal diagnostics and the remaining profile state.
    */
   @Remote
-  removeBundle(name: string): Promise<ChangeResult> {
+  removeBundle(name: string, source?: string): Promise<ChangeResult> {
     return this.change(async (result) => {
       const removal = await this.configure(async () => {
         const bundle = this.listing(new Set([name])).find(item => item.name === name)
+        if (source !== undefined && bundle?.source !== source) throw new Error('The installed plugin source changed.')
         if (bundle === undefined || !bundle.removable) throw new ManagementFailure('not-removable')
         if (this.ownerContext.get('hmr') === undefined && (this.profile.startedBundles.includes(name)
           || (bundle.error === undefined && this.bundleRows(name).some(row => [...this.ctx.loader.entries()]
             .some(entry => entry.options.id === row.id && entry.fiber !== undefined))))) {
           throw new ManagementFailure('stop-profile')
         }
-        const access = bundle.installed ? await this.removalRegistryAccess() : undefined
+        const access = bundle.installed ? await this.scopedRegistryAccess() : undefined
+        this.abort.signal.throwIfAborted()
         const contributions = bundle.error === undefined ? this.bundleRows(name) : []
         if (bundle.enabled) {
           await this.selectBundle(name, false)
@@ -1252,9 +1303,13 @@ export class PluginManager extends TypertRemoteService {
       // Keep the public default registry separate from the account-backed package scope.
       let registry = this.installedFrom.has(name) ? this.installedFrom.get(name) : this.configuredRegistries.registry
       if (registry !== undefined && registry === removal.access?.registry) registry = this.configuredRegistries.registry
+      if (removal.access !== undefined) {
+        const resolved = registry ?? (await this.registries()).resolved
+        if (typeof resolved === 'string' && normalizeRegistry(resolved) === removal.access.registry) registry = OFFICIAL_NPM_REGISTRY
+      }
       const args = ['remove', name]
-      if (typeof registry === 'string' && registry !== removal.access?.registry) args.push(`--config.registry=${registry}`)
-      if (removal.access !== undefined) args.push(`--config.${removal.access.scope}:registry=${removal.access.registry}`)
+      if (typeof registry === 'string') args.push(`--config.registry=${registry}`)
+      if (removal.access !== undefined) args.push(removal.access.flag)
       result.packageResult = await this.runPnpm(args, undefined, undefined, undefined, removal.access?.env)
       if (result.packageResult.exitCode !== 0 || result.packageResult.timedOut === true) {
         throw new Error(result.packageResult.output)
@@ -1264,19 +1319,34 @@ export class PluginManager extends TypertRemoteService {
     }, { stage: 'remove', target: name }, 'remove')
   }
 
-  /** Acquire credentials before deselecting any bundle. pnpm verifies the whole lockfile, including retained packages. */
-  private async removalRegistryAccess(): Promise<{ scope: string; registry: string; env: Record<string, string> } | undefined> {
+  /** Check both managed installations and unmanaged packages before issuing package-manager writes. */
+  private assertInstallSource(name: string, source: string | null): void {
+    const bundle = this.readBundles(new Set([name]))[0]
+    if (source !== null) {
+      if (bundle?.source !== source) throw new Error('The installed plugin source changed.')
+      return
+    }
+    if (bundle?.installed || bundle?.enabled || bundle?.availability === 'installation'
+      || Object.hasOwn(directDependencies(readProfileManifest('dsh', this.profile.dir)), name)
+      || lstatSync(join(this.profile.dir, 'node_modules', name), { throwIfNoEntry: false }) !== undefined) {
+      throw new Error('A plugin with this name is already present in the profile.')
+    }
+  }
+
+  /** Prepare scoped credentials when the incoming source or a saved dependency needs them. */
+  private async scopedRegistryAccess(
+    incoming?: ParsedInstallSpec, requested?: Registry, token?: string,
+  ): Promise<ScopedRegistryAccess | undefined> {
     const access = this.ownerContext.get('pluginRegistryAccess')
     if (access === undefined) return undefined
-    const dependencies = directDependencies(readProfileManifest('dsh', this.profile.dir))
-    const prefix = `${access.scope}/`
-    const needsRegistry = Object.entries(dependencies).some(([name, spec]) =>
-      (typeof spec === 'string' && spec.startsWith('npm:') ? spec.slice(4) : name).startsWith(prefix))
-    if (!needsRegistry) return undefined
     const registry = normalizeRegistry(access.registry)
-    const { token } = await access.authorization()
-    this.abort.signal.throwIfAborted()
-    return { scope: access.scope, registry, env: registryAuthEnvironment(registry, token) }
+    const prefix = `${access.scope}/`
+    const dependencies = directDependencies(readProfileManifest('dsh', this.profile.dir))
+    const retained = Object.entries(dependencies).some(([name, spec]) => typeof spec === 'string'
+      && usesScopedRegistry(parsedForRegistry(dependencySpec(name, spec, this.profile.dir)), prefix, registry))
+    if (!retained && (incoming === undefined || !usesScopedRegistry(incoming, prefix, registry))) return undefined
+    const authToken = requested === registry && token !== undefined ? token : (await access.authorization()).token
+    return { registry, flag: `--config.${access.scope}:registry=${registry}`, env: registryAuthEnvironment(registry, authToken) }
   }
 
   /** The rows a bundle's patch inserts and the existing rows it changes; an unreadable patch throws. */

@@ -43,6 +43,27 @@ afterEach(() => {
 })
 
 describe('desktop external plugin profile', () => {
+  it('recovers a displaced user workbench before starting the Host with its existing profile patch', async () => {
+    const { manager } = setup()
+    await manager.applyRelease()
+    const profile = manager.paths.profile
+    const name = '@local/lawyer-workbench'
+    const source = join(profile, 'node_modules', '.ignored', name)
+    mkdirSync(source, { recursive: true })
+    writeFileSync(join(source, 'package.json'), JSON.stringify({ name, version: '1.0.0' }))
+    writeFileSync(join(source, 'user-file'), 'workspace contents')
+    const patch = JSON.stringify([{ insert: [{ id: 'lawyer-workbench', name }] }])
+    writeFileSync(join(profile, 'cordis.patch.yml'), patch)
+
+    await manager.applyRelease()
+    const userFile = join(profile, 'node_modules', name, 'user-file')
+    expect(readFileSync(userFile, 'utf8')).toBe('workspace contents')
+    writeFileSync(userFile, 'edited')
+    await manager.applyRelease()
+    expect(readFileSync(userFile, 'utf8')).toBe('edited')
+    expect(readFileSync(join(profile, 'cordis.patch.yml'), 'utf8')).toBe(patch)
+  })
+
   it('preserves installed packages, profile state, and the lockfile when preparing a launch', async () => {
     const { manager } = setup()
     await manager.applyRelease()

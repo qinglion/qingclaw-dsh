@@ -2,13 +2,14 @@
 import { Context } from '@deepseek-ai/cordis'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { expect, it, vi } from 'vitest'
+import { workbenchArchive } from '../src/market-source.ts'
 import { compareVersions, createWorkbenchPluginStore } from '../src/client/workbench-plugin-store.ts'
 
 const name = '@qinglion/dsh-desk'
 const entry = { packageName: name, version: '2.0.0', panelId: 'desk', title: '工作台',
   description: '制作图文内容', author: '作者', category: '工具', registry: 'https://npm.qingclaw.com/' }
 
-async function mount(installedVersion: () => string | undefined, enabled = () => true) {
+async function mount(installedVersion: () => string | undefined, enabled = () => true, sourceOverride?: string) {
   const ctx = new Context()
   await ctx.plugin(SlotRegistry)
   const updateWorkbench = vi.fn(async () => ({ ok: true, value: { application: 'applied' } }))
@@ -27,7 +28,8 @@ async function mount(installedVersion: () => string | undefined, enabled = () =>
       listBundles: async () => {
         const version = installedVersion()
         return { ok: true, value: version === undefined ? []
-          : [{ name, version, installed: true, enabled: enabled(), availability: 'profile' }] }
+          : [{ name, version, installed: true, enabled: enabled(), availability: 'profile',
+            source: sourceOverride ?? workbenchArchive(entry.registry, name, version) }] }
       },
       removeBundle,
       setBundleEnabled,
@@ -67,10 +69,23 @@ it('keeps a removed workbench uninstalled while the inventory still lists it', a
   try {
     await store.uninstall(name)
 
-    expect(removeBundle).toHaveBeenCalledWith(name)
+    expect(removeBundle).toHaveBeenCalledWith(name, workbenchArchive(entry.registry, name, '2.0.0'))
     expect((await store.load())[0]).toMatchObject({
       installed: false, installable: true, updateAvailable: false,
     })
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
+it('does not offer a market update for a same-name local installation', async () => {
+  const { ctx, store, root, removeBundle, setBundleEnabled } = await mount(() => '1.9.0', undefined, 'file:/projects/local-desk.tgz')
+  try {
+    expect((await store.load())[0]).toMatchObject({
+      installed: true, installedVersion: '1.9.0', updateAvailable: false, installable: false, marketManaged: false,
+    })
+    await store.uninstall(name)
+    await store.setEnabled(name, false)
+    expect(removeBundle).not.toHaveBeenCalled()
+    expect(setBundleEnabled).not.toHaveBeenCalled()
   } finally { store.dispose(); root(); await ctx.fiber.dispose() }
 })
 
@@ -86,7 +101,7 @@ it('reports a disabled workbench and toggles it through the plugin manager', asy
     })
     await store.setEnabled(name, true)
 
-    expect(setBundleEnabled).toHaveBeenCalledWith(name, true)
+    expect(setBundleEnabled).toHaveBeenCalledWith(name, true, workbenchArchive(entry.registry, name, '2.0.0'))
     expect((await store.load())[0]).toMatchObject({ installed: true, enabled: true })
   } finally { store.dispose(); root(); await ctx.fiber.dispose() }
 })

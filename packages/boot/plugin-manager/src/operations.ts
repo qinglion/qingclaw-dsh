@@ -14,6 +14,7 @@ import {
 import { PROFILE_TEMPLATES, DEFAULT_PROFILE_BUNDLES } from '@deepseek-ai/dsh-official-bundles'
 import { scrubbedParentEnv } from '@deepseek-ai/dsh-subprocess'
 import { parseInstallSpec } from './install-spec.ts'
+import { preserveLegacyLocalPlugins } from './legacy-local-plugins.ts'
 import { awaitTreeGone, leadsOwnGroup, treeAlive, type RunTree } from './run-tree.ts'
 import { incompatiblePlugin } from './failure.ts'
 import type { IncompatiblePlugin, PackageResult, Registry } from './types.ts'
@@ -366,7 +367,8 @@ export async function runProfilePnpm(
   const preflight: string[] = []
   const exemptions = readProfileVersionExemptions(dir)
   // The run's own registry flags, so the lookup asks the registry the installation will use.
-  const registryFlags = args.filter(argument => argument.startsWith('--registry='))
+  const scopedRegistryFlags = args.filter(argument => /^--config\.@[^:/=]+:registry=/u.test(argument))
+  const registryFlags = [...args.filter(argument => argument.startsWith('--registry=')), ...scopedRegistryFlags]
   for (const raw of namedSpecs(args)) {
     // A spec whose manifest cannot be read or validated is left to the run itself and to the check
     // after installation, which reports what it could not validate.
@@ -381,6 +383,10 @@ export async function runProfilePnpm(
     } catch (error) { void error; continue }
   }
   if (preflight.length > 0) return await rejected(preflight, 'nothing was installed')
+  await using legacyPlugins = await preserveLegacyLocalPlugins(dir, context.installAnchor)
+  if (options.expected !== undefined && legacyPlugins.names.has(options.expected.name)) {
+    throw new Error(`The profile already loads a local copy of ${options.expected.name}. Keep it or explicitly migrate it from its workspace before installing another copy.`)
+  }
   const cancellation = new AbortController()
   // A service run captures output, so execa terminates the tree it leads when the
   // run is killed: a lifecycle script outlives the pnpm process that started it.
@@ -551,7 +557,8 @@ export async function runProfilePnpm(
         // from its restored manifest without creating one, which removes what this run added.
         await restore()
         const hadLockfile = savedFiles.some(file => file.path.endsWith('pnpm-lock.yaml') && file.text !== undefined)
-        const repair = ['install', hadLockfile ? '--frozen-lockfile' : '--config.lockfile=false']
+        const repairRegistryFlags = scopedRegistryFlags.length === 0 ? [] : registryFlags
+        const repair = ['install', hadLockfile ? '--frozen-lockfile' : '--config.lockfile=false', ...repairRegistryFlags]
         const repairing = execa(options.command ?? 'pnpm', [...options.args ?? [], ...repair], {
           cwd: dir, env: environment, extendEnv: false, reject: false, stdin: 'ignore',
           ...options.idleTimeoutMs === undefined ? {} : { timeout: options.idleTimeoutMs },
@@ -589,6 +596,26 @@ export async function runProfilePnpm(
     ...control.stalled ? { timedOut: true } : {}, ...incompatible.length > 0 ? { incompatible } : {},
     ...unmet === undefined ? {} : { unmet },
   }
+}
+
+/**
+ * Restore missing profile-patch plugins from a previous package operation before starting Desktop.
+ * @param dir External plugin profile directory.
+ * @param installAnchor Application installation manifest used for module resolution.
+ * @returns Diagnostics for copies that could not be recovered.
+ */
+export async function recoverLocalProfilePlugins(dir: string, installAnchor: string): Promise<string[]> {
+  if (!existsSync(join(dir, 'node_modules', '.ignored')) && !existsSync(join(dir, '.plugin-manager', 'legacy-local-plugins'))) return []
+  return withFileLock(join(dir, 'package.json'), async () => {
+    const active = await activeRecordedRun(dir)
+    if (active !== undefined) throw new Error(active)
+    const warnings: string[] = []
+    const plugins = await preserveLegacyLocalPlugins(dir, installAnchor, {
+      missingOnly: true, onWarning: (name, error) => { warnings.push(`${name}: ${String(error)}`) },
+    })
+    await plugins[Symbol.asyncDispose]()
+    return warnings
+  })
 }
 
 /** Initialize and run the dsh plugin command with the same write lock as the service.

@@ -2,6 +2,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { expect, it, vi } from 'vitest'
+import { workbenchArchive } from '../src/market-source.ts'
 import { createWorkbenchPluginStore, needsSignIn } from '../src/client/workbench-plugin-store.ts'
 import type { ProEntitlement, WorkbenchInstallResult } from '../src/types.ts'
 
@@ -238,7 +239,8 @@ async function mountProgress(options: {
     },
     pluginManager: {
       listBundles: options.bundles ?? (async () => ({ ok: true, value: installed
-        ? [{ name: progressEntry.packageName, version: progressEntry.version, installed: true, availability: 'profile' }] : [] })),
+        ? [{ name: progressEntry.packageName, version: progressEntry.version, installed: true, availability: 'profile',
+          source: workbenchArchive(progressEntry.registry, progressEntry.packageName, progressEntry.version) }] : [] })),
       waitForInstall: async () => ({ ok: true, value: await (options.wait?.() ?? Promise.resolve(null)) }),
       readBundleDetail,
       removeBundle,

@@ -57,6 +57,7 @@ None. Catalog and feed reads add no tokens to model requests.
 - Reading a workbench README and installing one require an active professional licence: the plan must be `pro`, its period must not have ended, and the account's wallet must still carry the subscription that granted it, so a licence edited on its own never grants access. The platform withholds the private registry's read credential from a free account, so the market offers the upgrade and opens the plan page instead of retrying.
 - Favorites are saved in this client’s local browser storage.
 - When a change requires a restart, the **Installed** status includes a restart hint.
+- The catalog manages installations whose saved archive URL identifies a release from the configured QingClaw registry. Manage local installations in plugin settings.
 - A plugin without `panelId` opens from the entry registered by its own client component.
 
 <a id="dev-note"></a>
