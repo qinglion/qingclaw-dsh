@@ -25,7 +25,7 @@ async function launch(dir: string, home: string) {
     name: 'test', dir, cwd: home, home, installAnchor, patchPath: join(dir, 'cordis.patch.yml'),
     startedBundles: loadProfileDirectory('test', dir, installAnchor).layers.map(layer => layer.packageName),
     overlayPaths: [], telemetryDisabledEnv: undefined,
-    packageManager: { command: process.execPath, args: ['--expose-internals',
+    packageManager: { command: process.execPath, env: {}, args: ['--expose-internals',
       fileURLToPath(new URL('../../../../apps/desktop/node_modules/pnpm/bin/pnpm.mjs', import.meta.url))] },
   }
   const ctx = await boot('test', join(dir, 'cordis.yml'), readProfilePatches('test', profile), (owner) => {
