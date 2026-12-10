@@ -9,7 +9,7 @@ import type {} from '@qinglion/dsh-client-ui-qingclaw-platform/client'
 import type {} from '@qinglion/dsh-qingclaw-workbench/remote'
 import type {} from '../events.ts'
 import { UpgradeDialog } from './UpgradeDialog.tsx'
-import { en, zh } from './locales.ts'
+import { de, en, es, fr, ja, pt, ru, zh } from './locales.ts'
 import { createUpgradeSource } from './upgrade-source.ts'
 
 /** Services the prompt needs. */
@@ -20,7 +20,7 @@ export const inject = ['slots', 'locale', 'remote']
  * @param ctx - client root context.
  */
 export function apply(ctx: ClientContext): void {
-  ctx.effect(() => ctx.locale.register('qingclaw.entitlement', { zh, en }), 'qingclaw-entitlement: dictionaries')
+  ctx.effect(() => ctx.locale.register('qingclaw.entitlement', { zh, en, ja, es, fr, de, ru, pt }), 'qingclaw-entitlement: dictionaries')
   const source = createUpgradeSource()
 
   const dismiss = (): void => {

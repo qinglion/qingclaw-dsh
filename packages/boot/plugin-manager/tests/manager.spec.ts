@@ -1500,16 +1500,16 @@ it('authorizes a private registry install through the environment, never the com
   const { ctx, manager, dir, bundle } = await fixture()
   const chunks: PluginInstallLogChunk[] = []
   ctx.on('plugin-manager/install-log', (chunk) => { chunks.push(chunk) })
-  const install = vi.spyOn(operations, 'runProfilePnpm').mockImplementation(async (_context, args) => {
-    const name = String(args[1])
+  const archive = 'https://npm.qingclaw.com/@qinglion/desk/-/desk-1.0.0.tgz'
+  const install = vi.spyOn(operations, 'runProfilePnpm').mockImplementation(async () => {
+    const name = '@qinglion/desk'
     bundle(name, [{ id: name, name: './plugin.mjs', config: { service: name } }])
     const manifest = readProfileManifest('test', dir)
-    manifest.dependencies = { ...manifest.dependencies, [name]: '1.0.0' }
+    manifest.dependencies = { ...manifest.dependencies, [name]: archive }
     writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest))
     return { exitCode: 0, output: 'installed', truncated: false, logPath: join(dir, 'pnpm.log') }
   })
   onTestFinished(() => { install.mockRestore() })
-  const archive = 'https://npm.qingclaw.com/@qinglion/desk/-/desk-1.0.0.tgz'
   expect(await manager.installBundle(archive, { registry: 'https://npm.qingclaw.com/', authToken: 'registry-bearer' }))
     .toMatchObject({ application: 'applied', changed: true })
   const [, args, options] = install.mock.calls[0] ?? []

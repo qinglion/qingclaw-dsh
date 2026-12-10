@@ -15,8 +15,9 @@
  * before the action runs, so an action that opens a panel or dialog owns the
  * next focus.
  */
-import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
+import { MenuSurface } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ComposedProps } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { PluginHubInjected } from './contract.ts'
 import { PluginHubIcon } from './icons.tsx'
@@ -79,15 +80,8 @@ export function PluginHubTrigger({ useItems, run, t }: PluginHubTriggerProps): R
     menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
   }, [open])
 
-  if (items.length === 0) return null
-
-  const close = (restoreFocus: boolean): void => {
-    setOpen(false)
-    if (restoreFocus) triggerRef.current?.focus()
-  }
-
   const choose = (itemId: string): void => {
-    close(false)
+    setOpen(false)
     run(itemId)
   }
 
@@ -97,10 +91,11 @@ export function PluginHubTrigger({ useItems, run, t }: PluginHubTriggerProps): R
     setOpen(true)
   }
 
-  const onMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+  const onMenuKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.key === 'Escape') {
       event.preventDefault()
-      close(true)
+      setOpen(false)
+      triggerRef.current?.focus()
       return
     }
     if (event.key === 'Tab') {
@@ -120,7 +115,9 @@ export function PluginHubTrigger({ useItems, run, t }: PluginHubTriggerProps): R
           ? (current + 1) % rows.length
           : (current - 1 + rows.length) % rows.length
     rows[next]?.focus()
-  }
+  }, [])
+
+  if (items.length === 0) return null
 
   return (
     <span className={css.root} style={anchorStyle}>
@@ -140,7 +137,7 @@ export function PluginHubTrigger({ useItems, run, t }: PluginHubTriggerProps): R
         <span className={css.chevron}><Chevron /></span>
       </button>
       {open && items.length > 0 && createPortal(
-        <div ref={menuRef} className={css.menu} role="menu" aria-label={t('menu.title')} style={anchorStyle}
+        <MenuSurface ref={menuRef} className={css.menu} role="menu" aria-label={t('menu.title')} style={anchorStyle}
           onKeyDown={onMenuKeyDown}>
           <div className={css.header} aria-hidden="true">{t('menu.title')}</div>
           {items.map(item => (
@@ -156,7 +153,7 @@ export function PluginHubTrigger({ useItems, run, t }: PluginHubTriggerProps): R
               <span className={css.itemLabel}>{item.label()}</span>
             </button>
           ))}
-        </div>,
+        </MenuSurface>,
         document.body,
       )}
     </span>

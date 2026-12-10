@@ -16,7 +16,7 @@ import { ExperimentalPluginsButton } from './ExperimentalPluginsButton.tsx'
 import { WorkbenchPage, type WorkbenchPageInjected } from './WorkbenchPage.tsx'
 import { WorkbenchNoticeToast, type WorkbenchNoticeInjected } from './WorkbenchNoticeToast.tsx'
 import { WorkbenchCatalogIcon } from './WorkbenchPanelIcon.tsx'
-import { en, NS, zh } from './locales.ts'
+import { de, en, es, fr, ja, NS, pt, ru, zh } from './locales.ts'
 import { createWorkbenchPluginStore } from './workbench-plugin-store.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -34,7 +34,7 @@ export const PANEL_ID = 'qingclaw-workbench' as MainPanelId
  */
 export function registerWorkbenchUi(ctx: Context): void {
   ctx.effect(
-    () => ctx.locale.register(NS, { zh, en, ja: en, es: en, fr: en, de: en, ru: en, pt: en }),
+    () => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }),
     'qingclaw-workbench: dictionaries',
   )
   const t = ctx.locale.bind(NS)

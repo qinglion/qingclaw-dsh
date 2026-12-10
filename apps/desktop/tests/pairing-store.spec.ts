@@ -1,7 +1,7 @@
-import { readFile, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
+import { expectPrivateFile, privateFixtureDirectory } from '../../../scripts/test-private-file.ts'
 import { PairingStore, type PairingCipher, type PairingStoreOptions } from '../src/mobile/pairing-store.ts'
 import type { RemoteRoom } from '../src/mobile/mobile-relay.ts'
 
@@ -25,7 +25,7 @@ const room: RemoteRoom = {
 }
 
 async function fixture(options: Partial<PairingStoreOptions> = {}) {
-  const directory = await mkdtemp(join(tmpdir(), 'qingclaw-pairing-'))
+  const directory = await privateFixtureDirectory('qingclaw-pairing-')
   directories.push(directory)
   const path = join(directory, 'desktop', 'mobile-pairing.json')
   return {
@@ -39,7 +39,7 @@ it('stores the room owner-only and reads it back for the same account', async ()
   await expect(store.load()).resolves.toBeUndefined()
   await store.save(room)
   await expect(store.load()).resolves.toEqual(room)
-  expect((await stat(path)).mode & 0o777).toBe(0o600)
+  await expectPrivateFile(path)
   const document = await readFile(path, 'utf8')
   expect(document).not.toContain(room.desktopToken)
 })

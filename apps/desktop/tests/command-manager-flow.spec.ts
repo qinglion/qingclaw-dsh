@@ -50,11 +50,12 @@ async function fixture(options: {
   if (process.platform === 'win32') await copyFile(process.execPath, node)
   else await symlink(process.execPath, node)
   await writeFile(join(worker, 'package.json'), '{"type":"module"}\n')
+  const destination = join(root, process.platform === 'win32' ? 'qingclaw.cmd' : 'qingclaw')
   const state = {
     fingerprint: 'a'.repeat(64), managed: options.managed ?? false, available: true, kind: options.managed ? 'symlink' : 'file',
-    destination: join(root, process.platform === 'win32' ? 'dsh.cmd' : 'dsh'),
+    destination,
     directory: root, launcher: join(root, 'desktop-dsh'),
-    activeCommand: options.managed && !options.shadowed ? join(root, process.platform === 'win32' ? 'dsh.cmd' : 'dsh') : join(root, 'other-dsh'),
+    activeCommand: options.managed && !options.shadowed ? destination : join(root, 'other-dsh'),
   }
   if (process.platform === 'darwin') {
     const shell = join(root, 'lookup-shell')

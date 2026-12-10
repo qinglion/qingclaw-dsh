@@ -1,8 +1,8 @@
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
+import { expectPrivateFile, privateFixtureDirectory } from '../../../../scripts/test-private-file.ts'
 import QingClawWorkbench, { type Config } from '../src/index.ts'
 import {
   fetchOfficialFeed, parseCacheRecord, parseOfficialFeed, serializeCacheRecord,
@@ -42,7 +42,7 @@ function response(payload: unknown): Response {
 }
 
 async function tempCache(): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), 'qingclaw-workbench-'))
+  const directory = await privateFixtureDirectory('qingclaw-workbench-')
   onTestFinished(() => rm(directory, { recursive: true, force: true }))
   return join(directory, 'feed.json')
 }
@@ -124,7 +124,7 @@ it('shares one network refresh, then serves the fresh owner-private cache', asyn
   expect(await subject.getFeed(false)).toMatchObject({ source: 'cache', stale: false })
   expect(fetchMock).toHaveBeenCalledOnce()
   expect(JSON.parse(await readFile(cacheFile, 'utf8'))).toMatchObject({ version: 1 })
-  expect((await stat(cacheFile)).mode & 0o777).toBe(0o600)
+  await expectPrivateFile(cacheFile)
 })
 
 it('returns a persisted last-good value as stale when a forced refresh fails', async () => {
