@@ -269,6 +269,16 @@
 .detailHeader { flex-wrap: wrap; gap: 14px; }
 .detailIcon { display: flex; flex: none; }
 .detailLogo { width: 42px; height: 42px; border-radius: var(--dsw-radius-sm); object-fit: contain; }
+.toggleControl { display: inline-flex; align-items: center; gap: 8px; }
+.toggleProgress { display: inline-flex; width: 14px; height: 14px; }
+.progressAnnouncement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .danger {
   color: var(--dsw-alias-state-error-primary);
   --dsh-button-outline-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 30%, transparent);

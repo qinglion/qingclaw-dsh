@@ -105,6 +105,8 @@ export interface WorkbenchIncompatibleVersion {
 /** The operation one workbench row is running, and the stage it reached. */
 export interface WorkbenchPendingOperation {
   readonly kind: 'install' | 'update' | 'uninstall' | 'toggle'
+  /** Requested switch position during a toggle, independent of the latest inventory. */
+  readonly targetEnabled?: boolean
   /** Queue wait, preflight, package installation, or activation on the Host. */
   readonly phase: 'queued' | 'preparing' | 'running' | 'applying' | 'cancelling'
 }

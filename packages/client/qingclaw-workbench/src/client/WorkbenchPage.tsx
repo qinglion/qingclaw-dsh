@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import {
   Button, IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconDownloadOutlineRegular,
   IconRightUpOutlineRegular, IconTrashOutlineRegular,
-  Modal, PluginArtworkDefault, Switch, Tag, IconRefreshOutlineRegular, IconSearchOutlineRegular, Input, SegmentedControl,
+  Modal, PluginArtworkDefault, StateDot, Switch, Tag, IconRefreshOutlineRegular, IconSearchOutlineRegular, Input, SegmentedControl,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, TranslateNS, HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -94,10 +94,18 @@ function WorkbenchCompatibility({ item, t }: Pick<ItemActions, 'item' | 't'>): R
   </>
 }
 
+function managementProgress(pending: WorkbenchPendingOperation | undefined) {
+  if (pending?.kind === 'uninstall') return 'uninstalling'
+  if (pending?.kind === 'toggle') return pending.targetEnabled ? 'applying' : 'disabling'
+  return undefined
+}
+
 function WorkbenchActions({
   item, t, installBlocked, profileBusy, onCancel, onInstall, onUpgrade, onUpdate, onClientUpdate, onFavorite,
-}: ItemActions): ReactNode {
+  inDetail = false,
+}: ItemActions & { inDetail?: boolean }): ReactNode {
   const pending = item.pending
+  const managing = managementProgress(pending)
   const favoriteLabel = t(item.favorite ? 'unfavorite' : 'favorite')
   const pendingInstall = pending !== undefined && (pending.kind === 'install' || pending.kind === 'update')
   const installed = item.installed && !item.installable && pending?.kind !== 'install'
@@ -111,6 +119,8 @@ function WorkbenchActions({
         <Button size="sm" variant="ghost" aria-label={t('cancelOperation', { name: item.title })}
           onClick={onCancel}>{t('cancel')}</Button>}
     </div>
+  } else if (managing) {
+    if (!inDetail) action = <span className={css.installed} role="status"><StateDot state="ongoing" />{t(managing)}</span>
   } else if (needsClient) {
     action = onClientUpdate
       ? <Button variant="outline" size="sm" disabled={profileBusy} onClick={onClientUpdate}>{t('clientUpdate')}</Button>
@@ -138,7 +148,7 @@ function WorkbenchActions({
       {t(item.favorite ? 'saved' : 'favorite')}
     </button>
     {action}
-    {installed && !pendingInstall && (item.incompatible
+    {installed && !pending && (item.incompatible
       ? !needsClient && !blocked && <Tag tone="neutral">{t(item.updateAvailable ? 'incompatible' : 'awaitingCompatibleRelease')}</Tag>
       : item.enabled
         ? (!item.updateAvailable || blocked) &&
@@ -218,6 +228,10 @@ function WorkbenchDetail({ item, t, actions, onBack }: {
 }): ReactNode {
   const heading = useRef<HTMLHeadingElement>(null)
   const titleId = useId()
+  const progressId = useId()
+  const removing = item.pending?.kind === 'uninstall'
+  const toggling = item.pending?.kind === 'toggle'
+  const progress = managementProgress(item.pending)
   // Uninstalling removes the workbench from the profile, so it asks for a second click first.
   const [confirming, setConfirming] = useState(false)
   const startUninstall = useCallback(() => setConfirming(true), [])
@@ -242,14 +256,19 @@ function WorkbenchDetail({ item, t, actions, onBack }: {
         <div className={css.titleLine}><h1 id={titleId} ref={heading} tabIndex={-1}>{item.title}</h1><Tag tone="neutral">{item.version}</Tag></div>
         <span className={css.packageName}>{item.packageName}</span>
       </div>
-      <WorkbenchActions {...actions} />
-      {item.marketManaged && <Button variant="outline" size="sm" className={css.danger}
-        icon={<IconTrashOutlineRegular size={13} />} disabled={actions.profileBusy}
+      <WorkbenchActions {...actions} inDetail />
+      <span id={progressId} className={css.progressAnnouncement} role="status">{progress && t(progress)}</span>
+      {(item.marketManaged || removing) && <Button variant="outline" size="sm" className={css.danger}
+        icon={removing ? <StateDot state="ongoing" size={13} /> : <IconTrashOutlineRegular size={13} />}
+        disabled={actions.profileBusy} aria-describedby={removing ? progressId : undefined}
         aria-label={t('uninstallLabel', { name: item.title })} onClick={startUninstall}>
         {t('uninstall')}
       </Button>}
-      {item.toggleable && <Switch checked={item.enabled} label={t('enableToggle', { name: item.title })}
-        disabled={actions.profileBusy} onChange={actions.onSetEnabled} />}
+      {(item.toggleable || removing || toggling) && <span className={css.toggleControl}>
+        <span className={css.toggleProgress}>{toggling && <StateDot state="ongoing" />}</span>
+        <Switch checked={item.enabled} label={t('enableToggle', { name: item.title })}
+          disabled={actions.profileBusy} describedBy={toggling ? progressId : undefined} onChange={actions.onSetEnabled} />
+      </span>}
     </header>
     <WorkbenchCompatibility item={item} t={t} />
     {item.description && <p className={css.summary}>{item.description}</p>}
@@ -371,7 +390,7 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, openClientUpd
   const selectedCategory = categories.includes(category) ? category : ''
   const needle = query.trim().toLocaleLowerCase()
   const visible = all.filter(item =>
-    (tab !== 'favorites' || item.favorite) && (tab !== 'installed' || item.installed)
+    (tab !== 'favorites' || item.favorite) && (tab !== 'installed' || item.installed || item.pending?.kind === 'uninstall')
     && (!selectedCategory || item.category === selectedCategory)
     && (!needle || [item.title, item.author, item.category, item.packageName].some(value => value?.toLocaleLowerCase().includes(needle))),
   )

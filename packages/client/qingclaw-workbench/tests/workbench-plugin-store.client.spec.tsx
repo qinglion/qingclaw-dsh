@@ -508,23 +508,43 @@ it('reports the failed plugin after a reload while another queued job continues'
   } finally { store.dispose(); root(); await ctx.fiber.dispose() }
 })
 
-it('shows uninstall and toggle operations as pending while they run', async () => {
+it('keeps uninstall pending when the inventory removes the plugin before the Host replies', async () => {
   const gate = deferred<{ ok: true; value: { application: string } }>()
-  const { ctx, store, root, removeBundle, setBundleEnabled, setInstalled } = await mountProgress()
+  const { ctx, store, root, removeBundle, setInstalled } = await mountProgress()
   try {
     setInstalled(true)
     await store.load()
     removeBundle.mockImplementation(() => gate.promise)
     const removing = store.uninstall(progressEntry.packageName)
-    await vi.waitFor(() => expect(store.snapshot()[0]?.pending).toMatchObject({ kind: 'uninstall', phase: 'applying' }))
+    expect(store.snapshot()[0]?.pending?.kind).toBe('uninstall')
+    await vi.waitFor(() => { expect(removeBundle).toHaveBeenCalledOnce() })
+    setInstalled(false)
+    await store.load()
+    expect(store.snapshot()[0]).toMatchObject({ installed: false, marketManaged: false, pending: { kind: 'uninstall' } })
     gate.resolve({ ok: true, value: { application: 'applied' } })
     await removing
     expect(store.snapshot()[0]?.pending).toBeUndefined()
-    const toggling = deferred<{ ok: true; value: { application: string } }>()
-    setBundleEnabled.mockImplementation(() => toggling.promise)
-    const switching = store.setEnabled(progressEntry.packageName, false)
-    await vi.waitFor(() => expect(store.snapshot()[0]?.pending).toMatchObject({ kind: 'toggle' }))
-    toggling.resolve({ ok: true, value: { application: 'applied' } })
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
+it.each([true, false])('keeps the requested toggle direction %s through an early inventory change', async (target) => {
+  const gate = deferred<{ ok: true; value: { application: string } }>()
+  let enabled = !target
+  const { packageName, version, registry } = progressEntry
+  const source = workbenchArchive(registry, packageName, version)
+  const { ctx, store, root, setBundleEnabled } = await mountProgress({ bundles: async () => ({ ok: true,
+    value: [{ name: packageName, version, enabled, installed: true, availability: 'profile', source }] }) })
+  try {
+    await store.load()
+    setBundleEnabled.mockImplementation(() => gate.promise)
+    const switching = store.setEnabled(packageName, target)
+    const pending = { kind: 'toggle', phase: 'applying', targetEnabled: target }
+    expect(store.snapshot()[0]).toMatchObject({ enabled: !target, pending })
+    await vi.waitFor(() => { expect(setBundleEnabled).toHaveBeenCalledExactlyOnceWith(packageName, target, source) })
+    enabled = target
+    await store.load()
+    expect(store.snapshot()[0]).toMatchObject({ enabled: target, pending })
+    gate.resolve({ ok: true, value: { application: 'applied' } })
     await switching
     expect(store.snapshot()[0]?.pending).toBeUndefined()
   } finally { store.dispose(); root(); await ctx.fiber.dispose() }
@@ -645,6 +665,7 @@ it('deduplicates and reports uninstall and toggle failures', async () => {
     await store.load(true)
     setBundleEnabled.mockResolvedValue({ ok: false, error: { code: 'x', message: 'toggle refused' } })
     await expect(store.setEnabled(progressEntry.packageName, true)).rejects.toThrow('toggle refused')
+    expect(store.snapshot()[0]?.pending).toBeUndefined()
     setBundleEnabled.mockResolvedValue({ ok: true, value: { application: 'failed', error: { code: 'operation-error' } } })
     await expect(store.setEnabled(progressEntry.packageName, true)).rejects.toThrow('operation-error')
     setBundleEnabled.mockResolvedValue({ ok: true, value: { application: 'restart-required' } })
@@ -654,6 +675,7 @@ it('deduplicates and reports uninstall and toggle failures', async () => {
     await expect(store.uninstall(progressEntry.packageName)).rejects.toThrow('remove refused')
     removeBundle.mockResolvedValue({ ok: true, value: { application: 'failed', error: { diagnostic: 'restore failed' } } })
     await expect(store.uninstall(progressEntry.packageName)).rejects.toThrow('restore failed')
+    expect(store.snapshot()[0]?.pending).toBeUndefined()
     const gate = deferred<{ ok: true; value: { application: string } }>()
     removeBundle.mockImplementation(() => gate.promise)
     const first = store.uninstall(progressEntry.packageName)

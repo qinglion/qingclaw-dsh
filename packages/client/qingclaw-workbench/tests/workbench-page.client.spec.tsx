@@ -28,9 +28,12 @@ const notes: WorkbenchPluginItem = {
 function setup(initial = [media, notes]) {
   let items = initial
   let notify: () => void = () => {}
-  const update = (id: string, changes: Partial<WorkbenchPluginItem>) => {
-    items = items.map(item => item.id === id ? { ...item, ...changes } : item)
+  const publish = (next: WorkbenchPluginItem[]) => {
+    items = next
     notify()
+  }
+  const update = (id: string, changes: Partial<WorkbenchPluginItem>) => {
+    publish(items.map(item => item.id === id ? { ...item, ...changes } : item))
   }
   const store = {
     load: vi.fn(async (_refresh?: boolean) => items),
@@ -57,7 +60,7 @@ function setup(initial = [media, notes]) {
   const openSubscriptionPage = vi.fn<(onReturned?: () => void) => void>()
   const page = () => render(<WorkbenchPage t={t} pluginStore={store} openSubscriptionPage={openSubscriptionPage}
     openClientUpdate={openClientUpdate} renderSlot={() => null} />)
-  return { store, page, update, openSubscriptionPage, openClientUpdate }
+  return { store, page, update, publish, openSubscriptionPage, openClientUpdate }
 }
 
 it('keeps project creation out of the market', async () => {
@@ -517,6 +520,8 @@ it('shows one stage on the product page and protects other profile changes until
   expect(detail.getByRole<HTMLButtonElement>('button', { name: '更新到 2.0.0' }).disabled).toBe(false)
   expect(detail.getByRole<HTMLButtonElement>('button', { name: '卸载研究笔记' }).disabled).toBe(true)
   expect(detail.getByRole<HTMLButtonElement>('switch').disabled).toBe(true)
+  expect(detail.getByRole('status').textContent).toBe('')
+  expect(detail.getByRole('switch').parentElement?.querySelector('[data-state="ongoing"]')).toBeNull()
   update(notes.id, { pending: { kind: 'update', phase: 'queued' } })
   expect(await detail.findByText(zh.queued)).toBeTruthy()
   expect(detail.queryByRole('button', { name: '更新到 2.0.0' })).toBeNull()
@@ -553,4 +558,68 @@ it('cancels a queued installation and a running update from the corresponding ca
   update(notes.id, { pending: { kind: 'update', phase: 'applying' } })
   expect(await detail.findByText(zh.applying)).toBeTruthy()
   expect(detail.queryByRole('button', { name: cancelName })).toBeNull()
+})
+
+it.each([true, false])('keeps the requested switch operation visible through an early inventory update (target %s)', async (enabled) => {
+  const installed = { ...notes, enabled: !enabled, marketManaged: true, toggleable: true }
+  const { store, publish, update, page } = setup([installed])
+  const completion = Promise.withResolvers<undefined>()
+  store.setEnabled.mockImplementationOnce(async (id, targetEnabled) => {
+    update(id, { pending: { kind: 'toggle', phase: 'applying', targetEnabled } })
+    await completion.promise
+    publish([{ ...installed, enabled: targetEnabled }])
+  })
+  page()
+  fireEvent.click(await screen.findByRole('button', { name: t('viewDetails', { name: installed.title }) }))
+  const section = await screen.findByRole('region', { name: installed.title })
+  const detail = within(section)
+  const toggle = detail.getByRole<HTMLButtonElement>('switch')
+  const uninstall = detail.getByRole<HTMLButtonElement>('button', { name: t('uninstallLabel', { name: installed.title }) })
+  fireEvent.click(toggle)
+  const busy = await detail.findByRole('status')
+  const label = enabled ? '启用中…' : '停用中…'
+  expect(busy.textContent || busy.getAttribute('aria-label')).toBe(label)
+  expect(toggle.parentElement?.querySelector('[data-state="ongoing"]')).toBeTruthy()
+  expect(uninstall.querySelector('[data-state="ongoing"]')).toBeNull()
+  expect(toggle.disabled && uninstall.disabled).toBe(true)
+  update(installed.id, { enabled })
+  await waitFor(() => { expect(toggle.getAttribute('aria-checked')).toBe(String(enabled)) })
+  expect(busy.textContent || busy.getAttribute('aria-label')).toBe(label)
+  completion.resolve(undefined)
+  await waitFor(() => { expect(section.querySelector('[data-state="ongoing"]')).toBeNull() })
+  expect(toggle.disabled || uninstall.disabled).toBe(false)
+})
+
+it('keeps a removal spinner on its button until a rejected removal settles, then restores the controls', async () => {
+  const installed = { ...notes, marketManaged: true, toggleable: true }
+  const { store, publish, update, page } = setup([installed])
+  const completion = Promise.withResolvers<undefined>()
+  store.uninstall.mockImplementationOnce(async (id) => {
+    update(id, { pending: { kind: 'uninstall', phase: 'applying' } })
+    try { await completion.promise } finally { publish([installed]) }
+  })
+  page()
+  fireEvent.click(screen.getByRole('tab', { name: zh.installed }))
+  fireEvent.click(await screen.findByRole('button', { name: t('viewDetails', { name: installed.title }) }))
+  const detail = within(await screen.findByRole('region', { name: installed.title }))
+  const buttonName = t('uninstallLabel', { name: installed.title })
+  fireEvent.click(detail.getByRole('button', { name: buttonName }))
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: zh.uninstall }))
+  const busy = await detail.findByRole('status')
+  expect(busy.textContent || busy.getAttribute('aria-label')).toBe('卸载中…')
+  const button = detail.getByRole<HTMLButtonElement>('button', { name: buttonName })
+  expect(button.querySelector('[data-state="ongoing"]')).toBeTruthy()
+  expect(button.disabled).toBe(true)
+  expect(detail.getByRole<HTMLButtonElement>('switch').disabled).toBe(true)
+  update(installed.id, { installed: false, marketManaged: false, toggleable: false })
+  fireEvent.click(detail.getByRole('button', { name: zh.backToWorkbench }))
+  const card = within(await screen.findByRole('article', { name: installed.title }))
+  expect(card.getByRole('status').textContent || card.getByRole('status').getAttribute('aria-label')).toBe('卸载中…')
+  completion.reject(new Error('removal failed'))
+  await waitFor(() => { expect(store.notifyNotice).toHaveBeenCalledWith('uninstallError', undefined, undefined) })
+  fireEvent.click(card.getByRole('button', { name: t('viewDetails', { name: installed.title }) }))
+  const restored = within(await screen.findByRole('region', { name: installed.title }))
+  expect(restored.getByRole('status').textContent).toBe('')
+  expect(restored.getByRole<HTMLButtonElement>('button', { name: buttonName }).disabled).toBe(false)
+  expect(restored.getByRole<HTMLButtonElement>('switch').disabled).toBe(false)
 })

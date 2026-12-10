@@ -194,7 +194,8 @@ function updateId(storage: Storage, key: string, id: string, included: boolean):
 }
 
 /** One running operation, the stage it reached, and the promise that settles it. */
-interface PendingOperation extends WorkbenchPendingOperation {
+interface PendingOperation {
+  readonly view: WorkbenchPendingOperation
   readonly task?: InstallTask
   readonly promise: Promise<void>
 }
@@ -293,7 +294,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   }
 
   function track(id: string, view: WorkbenchPendingOperation, task: InstallTask | undefined, promise: Promise<void>): void {
-    pending.set(id, { ...view, ...task === undefined ? {} : { task }, promise })
+    pending.set(id, { view, ...task === undefined ? {} : { task }, promise })
     notify()
   }
 
@@ -387,7 +388,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
 
   function observeRecord(task: InstallTask, record: WorkbenchActiveInstall): void {
     const current = pending.get(record.name)
-    const changed = current?.phase !== record.phase || current.kind !== record.kind
+    const changed = current?.view.phase !== record.phase || current.view.kind !== record.kind
     task.record = record
     task.observed = true
     task.identified.resolve()
@@ -565,7 +566,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
           && compareVersions(installedVersion, entry.version) < 0,
         ...(installedVersion === undefined ? {} : { installedVersion }),
         restartRequired: has && restartRequired.has(entry.packageName) && !hasMain(entry.panelId),
-        ...operation === undefined ? {} : { pending: { kind: operation.kind, phase: operation.phase } } }
+        ...operation === undefined ? {} : { pending: operation.view } }
     })
   }
 
@@ -660,7 +661,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       await load(true)
       notify()
     })()
-    track(id, { kind: 'toggle', phase: 'applying' }, undefined, promise)
+    track(id, { kind: 'toggle', phase: 'applying', targetEnabled: enabled }, undefined, promise)
     try { await promise } finally { forget(id, promise) }
   }
 
