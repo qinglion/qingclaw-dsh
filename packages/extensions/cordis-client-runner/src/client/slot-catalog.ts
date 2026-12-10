@@ -5911,6 +5911,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     slotInject: '',
     declaredBy: 'an entry in \'shell.overlay\' (client-ui-chat), so it exists while that entry is mounted',
     occupants: [
+      '@qinglion/dsh-client-ui-qingclaw-account AccountQuotaNotice',
       'client-ui-settings-account AccountQuotaNotice',
     ],
     replaceRisk: 'none',

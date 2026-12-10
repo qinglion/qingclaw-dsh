@@ -1,4 +1,5 @@
 /** Credit banner beside the composer, mounted from the conversation input dock. */
+import { useEffect } from 'react'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { formatCredits } from './formatCredits.ts'
 import type { QuotaState } from './quota-store.ts'
@@ -16,6 +17,19 @@ export interface AccountQuotaBannerInjected {
 type AccountQuotaBannerProps = PropsRuntime<'conversation.input.dock'>
   & PropsLocale<'qingclaw.account'>
   & InjectFace<AccountQuotaBannerInjected>
+
+/**
+ * Refresh the banner when a turn fails for lack of account credit.
+ * @param props - dismissal for the matched notice and the account's balance refresh.
+ * @returns no overlay; the conversation displays the turn failure.
+ */
+export function AccountQuotaNotice({ matched: dismiss, refresh }: { matched: () => void; refresh: () => Promise<void> }) {
+  useEffect(() => {
+    void refresh()
+    dismiss()
+  }, [dismiss, refresh])
+  return null
+}
 
 /**
  * Show a credit warning beside the composer when the balance is empty or has

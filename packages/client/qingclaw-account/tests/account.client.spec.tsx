@@ -5,10 +5,11 @@ import { afterEach, expect, vi } from 'vitest'
 import { ClientRoster, createClientTest, webApp } from '@deepseek-ai/dsh-client-test-runtime/src/assembly/index.ts'
 import type { GlobalStandardProps, SessionStandardProps } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { InputZone } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { QuotaNoticeOwnerProps } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { QuotaState } from '../src/client/quota-store.ts'
 import { AccountOnboardingPrompt } from '../src/client/AccountOnboardingPrompt.tsx'
 import { AccountUsageAction } from '../src/client/AccountUsageAction.tsx'
-import { AccountQuotaBanner } from '../src/client/AccountQuotaBanner.tsx'
+import { AccountQuotaBanner, AccountQuotaNotice } from '../src/client/AccountQuotaBanner.tsx'
 import { zh } from '../src/client/locales.ts'
 import { AccountSettingsSection, planTier } from '../src/client/AccountSettingsSection.tsx'
 import { MediaSettingsSection } from '../src/client/MediaSettingsSection.tsx'
@@ -97,6 +98,28 @@ it('keeps the first-run prompt out of a browser host', async ({ start }) => {
   const c = await start()
   await waitFor(() => { expect(c.ctx.slots.entries('sidebar.footer.action').length).toBeGreaterThan(0) })
   expect(c.ctx.slots.entries('settings.onboarding').some(entry => entry.options.id === 'qingclaw-account-sign-in')).toBe(false)
+}, 120_000)
+
+it('dismisses account quota notices without an overlay and leaves other providers to the notice chain', async ({ start }) => {
+  vi.stubGlobal('dshDesktop', {})
+  const c = await start()
+  const [first] = c.ctx.slots.entries('shell.quota-notice')
+  expect(first?.component).toBe(AccountQuotaNotice)
+  expect(first?.inject?.()).toEqual({ refresh: expect.any(Function) })
+  const select = first!.select! as (owner: QuotaNoticeOwnerProps) => (() => void) | null
+  const dismiss = vi.fn()
+  const notice: QuotaNoticeOwnerProps = { code: 'ACCOUNT_QUOTA', message: 'balance', dismiss, keepOpen: vi.fn() }
+  expect(select({ ...notice, code: 'QUOTA' })).toBeNull()
+  const matched = select(notice)
+  expect(matched).toBe(dismiss)
+
+  const refresh = vi.fn(async () => undefined)
+  const view = render(<AccountQuotaNotice matched={matched!} refresh={refresh} />)
+  view.rerender(<AccountQuotaNotice matched={matched!} refresh={refresh} />)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(dismiss).toHaveBeenCalledOnce()
+  expect(refresh).toHaveBeenCalledOnce()
 }, 120_000)
 
 it('opens the usage page from the footer shortcut only while signed in', () => {

@@ -1,6 +1,7 @@
 /** QingClaw account surfaces composed from upstream slots: settings page, plan chip, composer notices and sidebar controls. */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
+import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -9,7 +10,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings-account/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@qinglion/dsh-client-ui-qingclaw-platform/client'
 import { AccountQuotaAction, type AccountQuotaActionInjected } from './AccountQuotaAction.tsx'
-import { AccountQuotaBanner, type AccountQuotaBannerInjected } from './AccountQuotaBanner.tsx'
+import { AccountQuotaBanner, AccountQuotaNotice, type AccountQuotaBannerInjected } from './AccountQuotaBanner.tsx'
 import { AccountOnboardingPrompt, type AccountOnboardingPromptInjected } from './AccountOnboardingPrompt.tsx'
 import { AccountSettingsSection, type AccountSettingsInjected } from './AccountSettingsSection.tsx'
 import { AccountUsageAction, type AccountUsageActionInjected } from './AccountUsageAction.tsx'
@@ -99,6 +100,11 @@ export function apply(ctx: Context): void {
     name: 'conversation.input.dock', id: 'qingclaw-account-quota', locale: NS,
     inject: (): AccountQuotaBannerInjected => ({ hooks, openTopUp }),
   }, AccountQuotaBanner))
+  ctx.slots.inject('shell.quota-notice', () => ctx.slots.register({
+    name: 'shell.quota-notice', priority: -10,
+    select: owner => owner.code === 'ACCOUNT_QUOTA' ? owner.dismiss : null,
+    inject: () => ({ refresh: quota.refresh }),
+  }, AccountQuotaNotice))
   // The credit warning owns the composer bar; this notice yields while it shows.
   ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
     name: 'conversation.input.dock', id: 'qingclaw-account-plan-expiry', order: 30, locale: NS,
