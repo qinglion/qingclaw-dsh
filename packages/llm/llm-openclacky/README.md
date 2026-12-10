@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The OpenClacky route lists its bundled chat models after an API key is configured. The built-in provider card opens the vendor billing dashboard.
+The OpenClacky route lists its bundled chat models after an API key is configured. The built-in provider card links to the provider's API key page.
 
 ## Table of Contents
 
@@ -34,7 +34,7 @@ The split follows OpenClacky's own client: Claude aliases are served only over C
 
 ## Configuration
 
-In Settings → Models, the built-in OpenClacky card lets you edit the API key and select **Top up** to open the provider's [credit dashboard](https://www.openclacky.com/llm_keys) in your browser. You can open it before entering a key.
+In Settings → Models, select **Get API key** on the built-in OpenClacky card to open the provider's [API key page](https://www.openclacky.com/llm_keys) in your browser. Select **Edit** to enter the key.
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -55,7 +55,7 @@ In Settings → Models, the built-in OpenClacky card lets you edit the API key a
 
 ## Dev Note
 
-Provider routing lives in `src/adapter.ts`; the billing button is registered by the Client entry in `src/client/index.ts`.
+Provider routing lives in `src/adapter.ts`. The Client entry in `src/client/index.ts` registers the API key shortcut.
 
 ## Model Experience
 

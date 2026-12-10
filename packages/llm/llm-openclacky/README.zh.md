@@ -36,7 +36,7 @@ kind: "package-reference"
 <a id="configuration"></a>
 ## 配置
 
-在「设置 → 模型」的内置 OpenClacky 卡片中可以编辑 API 密钥。点击「充值」会在浏览器打开供应商的[额度管理页](https://www.openclacky.com/llm_keys)，尚未填写密钥时也可使用。
+在「设置 → 模型」的内置 OpenClacky 卡片中，点击「获取 API Key」可在浏览器打开供应商的[API 密钥页面](https://www.openclacky.com/llm_keys)。点击「编辑」可填写密钥。
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
@@ -59,7 +59,7 @@ kind: "package-reference"
 <a id="dev-note"></a>
 ## 开发备注
 
-提供商路由在 `src/adapter.ts` 中实现，充值按钮由 Client 入口 `src/client/index.ts` 注册。
+提供商路由在 `src/adapter.ts` 中实现。Client 入口 `src/client/index.ts` 注册获取 API 密钥的入口。
 
 <a id="model-experience"></a>
 ## 模型体验

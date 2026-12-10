@@ -7,9 +7,9 @@ import type { ProviderCardExtrasOwnerProps } from '@deepseek-ai/dsh-client-ui-se
 import * as openclacky from '../src/client/index.ts'
 
 it.each([
-  ['zh', '充值'],
-  ['en', 'Top up'],
-] as const)('opens the vendor dashboard only from the built-in provider card (%s)', async (language, label) => {
+  ['zh', '获取 API Key'],
+  ['en', 'Get API key'],
+] as const)('opens the vendor API key page only from the built-in provider card (%s)', async (language, label) => {
   const runtime = await SlotTestRuntime.create()
   onTestFinished(() => runtime.dispose())
   const locale = new LocaleRuntime(runtime.ctx)

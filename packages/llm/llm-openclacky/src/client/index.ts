@@ -15,20 +15,20 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 export const inject = ['slots', 'locale']
 
 /**
- * Add the billing shortcut to the built-in provider's settings card.
+ * Add the API key shortcut to the built-in provider's settings card.
  * @param ctx - client context supplying slots and translations.
  */
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, {
-    en: { topUp: 'Top up' },
-    zh: { topUp: '充值' },
-    ja: { topUp: 'チャージ' },
-    es: { topUp: 'Recargar' },
-    fr: { topUp: 'Recharger' },
-    de: { topUp: 'Aufladen' },
-    ru: { topUp: 'Пополнить' },
-    pt: { topUp: 'Recarregar' },
-  }), 'openclacky: billing shortcut translations')
+    en: { topUp: 'Get API key' },
+    zh: { topUp: '获取 API Key' },
+    ja: { topUp: 'API キーを取得' },
+    es: { topUp: 'Obtener clave de API' },
+    fr: { topUp: 'Obtenir une clé API' },
+    de: { topUp: 'API-Schlüssel erhalten' },
+    ru: { topUp: 'Получить ключ API' },
+    pt: { topUp: 'Obter chave de API' },
+  }), 'openclacky: API key shortcut translations')
   ctx.slots.inject('settings.models.provider-card', () => ctx.slots.register({
     name: 'settings.models.provider-card', key: 'llm-openclacky', locale: NS,
   }, TopUpButton))
