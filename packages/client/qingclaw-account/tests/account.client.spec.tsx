@@ -244,7 +244,7 @@ it('keeps the credit bar to the empty and nearly-empty balances', () => {
     ...signedIn,
     profile: planProfile({ quotaRemaining: 0 }),
   }, { openTopUp })} t={key => key === 'quotaBannerEmpty' || key === 'quotaBannerAction' ? zh[key] : key} />)
-  expect(screen.getByRole('status').textContent).toContain('青狮账号额度已用完，生图等青狮工具需充值')
+  expect(screen.getByRole('status').textContent).toContain('青狮账号额度已用完，第三方模型仍可用，生图、视频和语音默认使用青狮额度，建议充值。')
   fireEvent.click(screen.getByRole('button', { name: '去充值' }))
   expect(openTopUp).toHaveBeenCalledOnce()
   empty.unmount()
