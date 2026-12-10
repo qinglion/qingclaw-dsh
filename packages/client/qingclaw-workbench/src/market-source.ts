@@ -1,5 +1,27 @@
 /** Distribution identity shared by the catalog parser and installed-source checks. */
 export const WORKBENCH_PACKAGE = /^@qinglion\/[a-z0-9][a-z0-9._-]*$/
+
+const RESERVED_WORKBENCH_PACKAGES = new Set([
+  '@qinglion/dsh-image-generator',
+  '@qinglion/dsh-lawyer-comic-studio',
+  '@qinglion/dsh-litigation-workbench',
+  '@qinglion/dsh-online-video-courses',
+  '@qinglion/dsh-poster-assistant',
+  '@qinglion/dsh-smart-review',
+  '@qinglion/dsh-wechat-publishing',
+  '@qinglion/qingclaw-llm-wiki',
+  '@qinglion/qingclaw-skill-manager',
+])
+
+/**
+ * Check a complete package name against the distribution's reserved workbenches.
+ * @param name - the declared package name, without a version or subpath.
+ * @returns whether local and registry copies share the official workbench's licence rules.
+ */
+export function isReservedWorkbenchPackage(name: string): boolean {
+  return RESERVED_WORKBENCH_PACKAGES.has(name)
+}
+
 const numericIdentifier = /(?:0|[1-9]\d*)/.source
 const prereleaseIdentifier = /(?:0|[1-9]\d*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)/.source
 export const WORKBENCH_VERSION = new RegExp(

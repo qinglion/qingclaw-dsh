@@ -8,6 +8,7 @@
   "include": [
     "src/client",
     "src/css-modules.d.ts",
+    "src/catalog-installation.ts",
     "src/market-source.ts",
     "src/types.ts"
   ],

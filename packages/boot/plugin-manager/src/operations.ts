@@ -60,6 +60,8 @@ export interface PackageOperationOptions {
    * dependency, is undone like a compatibility rejection after it.
    */
   expected?: { readonly name: string; readonly version: string }
+  /** Exact package whose previous files the enclosing source replacement already saved. */
+  stagedReplacement?: string
 }
 
 /** Resolve relative package specs against the caller's directory.
@@ -383,7 +385,8 @@ export async function runProfilePnpm(
     } catch (error) { void error; continue }
   }
   if (preflight.length > 0) return await rejected(preflight, 'nothing was installed')
-  await using legacyPlugins = await preserveLegacyLocalPlugins(dir, context.installAnchor)
+  await using legacyPlugins = await preserveLegacyLocalPlugins(dir, context.installAnchor,
+    options.stagedReplacement === undefined ? undefined : { stagedReplacement: options.stagedReplacement })
   if (options.expected !== undefined && legacyPlugins.names.has(options.expected.name)) {
     throw new Error(`The profile already loads a local copy of ${options.expected.name}. Keep it or explicitly migrate it from its workspace before installing another copy.`)
   }
@@ -599,6 +602,15 @@ export async function runProfilePnpm(
 }
 
 /**
+ * Refuse to inspect or preserve package files while an earlier recorded run may be changing them.
+ * @param dir - profile directory examined under its package writer lock.
+ */
+export async function assertProfilePackageIdle(dir: string): Promise<void> {
+  const active = await activeRecordedRun(dir)
+  if (active !== undefined) throw new Error(active)
+}
+
+/**
  * Restore missing profile-patch plugins from a previous package operation before starting Desktop.
  * @param dir External plugin profile directory.
  * @param installAnchor Application installation manifest used for module resolution.
@@ -607,8 +619,7 @@ export async function runProfilePnpm(
 export async function recoverLocalProfilePlugins(dir: string, installAnchor: string): Promise<string[]> {
   if (!existsSync(join(dir, 'node_modules', '.ignored')) && !existsSync(join(dir, '.plugin-manager', 'legacy-local-plugins'))) return []
   return withFileLock(join(dir, 'package.json'), async () => {
-    const active = await activeRecordedRun(dir)
-    if (active !== undefined) throw new Error(active)
+    await assertProfilePackageIdle(dir)
     const warnings: string[] = []
     const plugins = await preserveLegacyLocalPlugins(dir, installAnchor, {
       missingOnly: true, onWarning: (name, error) => { warnings.push(`${name}: ${String(error)}`) },

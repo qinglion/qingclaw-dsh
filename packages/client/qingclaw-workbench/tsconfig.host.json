@@ -8,6 +8,7 @@
   "files": [
     "src/feed.ts",
     "src/catalog.ts",
+    "src/catalog-installation.ts",
     "src/market-source.ts",
     "src/readme.ts",
     "src/registry-auth.ts",

@@ -10,6 +10,7 @@ const entry: WorkbenchCatalogEntry = {
   packageName: '@qinglion/desk', version: '1.0.0', registry: 'https://npm.qingclaw.com/',
   panelId: 'desk', title: 'Desk', author: 'QingClaw', category: '', description: '',
 }
+const reservedEntry: WorkbenchCatalogEntry = { ...entry, packageName: '@qinglion/dsh-smart-review' }
 
 /** The platform's read grant for one signed-in account. */
 const grant = {
@@ -19,7 +20,7 @@ const grant = {
 
 /** A Host with a listed workbench, one installation implementation, and the account grant it exchanges. */
 async function fixture(options: {
-  install?: (spec: string, settings: unknown, prior: { name: string; source: string | null }) => Promise<unknown>
+  install?: (spec: string, settings: unknown, prior: { name: string; source: string | null; replaceLocal?: true }) => Promise<unknown>
   bundles?: readonly Pick<BundleInfo, 'name' | 'installed' | 'enabled' | 'availability' | 'source'>[]
   remove?: (name: string, source: string) => Promise<unknown>
   manager?: boolean
@@ -160,22 +161,92 @@ it.each([
   } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
 })
 
-it.each(['applied', 'failed'])('rechecks the original source and requires it to be cleared before retrying (%s)', async (application) => {
-  const source = 'https://npm.qingclaw.com/@qinglion/desk/-/desk-0.1.0-alpha.1.tgz'
+it.each([
+  'file:/profile/review.tgz',
+  'link:/projects/review',
+  'https://npm.example/dsh-smart-review-1.0.0.tgz',
+  'git+https://git.example/review#659ebc73c586a3a23f4a40c56763da17d439293f',
+])('switches an existing reserved installation to the official archive (%s)', async (source) => {
   const { ctx, installBundle, removeBundle } = await fixture({
-    bundles: [{ name: entry.packageName, installed: true, enabled: true, availability: 'profile', source }],
+    entries: [reservedEntry],
+    bundles: [{ name: reservedEntry.packageName, installed: true, enabled: true, availability: 'profile', source }],
+  })
+  try {
+    expect(await ctx.qingclawWorkbench.installWorkbench(reservedEntry.packageName, reservedEntry.version, requestId))
+      .toEqual({ application: 'applied' })
+    expect(await ctx.qingclawWorkbench.updateWorkbench(reservedEntry.packageName, reservedEntry.version, requestId))
+      .toEqual({ application: 'applied' })
+    expect(installBundle).toHaveBeenCalledTimes(2)
+    expect(installBundle).toHaveBeenCalledWith(
+      'https://npm.qingclaw.com/@qinglion/dsh-smart-review/-/dsh-smart-review-1.0.0.tgz',
+      expect.objectContaining({ requestId }),
+      { name: reservedEntry.packageName, source, replaceLocal: true },
+    )
+    expect(removeBundle).not.toHaveBeenCalled()
+  } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
+})
+
+it.each(['listed', 'unlisted'])('lets the locked installer inspect a %s reserved name for a raw local copy', async (inventory) => {
+  const bundles = inventory === 'listed'
+    ? [{ name: reservedEntry.packageName, installed: false, enabled: true, availability: 'profile' as const }] : []
+  const { ctx, installBundle } = await fixture({ entries: [reservedEntry], bundles })
+  try {
+    expect(await ctx.qingclawWorkbench.installWorkbench(reservedEntry.packageName, reservedEntry.version, requestId))
+      .toEqual({ application: 'applied' })
+    expect(installBundle).toHaveBeenCalledWith(expect.any(String), expect.any(Object),
+      { name: reservedEntry.packageName, source: null, replaceLocal: true })
+  } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
+})
+
+it('requires a professional licence before replacing a reserved local copy', async () => {
+  const { ctx, installBundle } = await fixture({
+    entries: [reservedEntry], plan: 'free',
+    bundles: [{ name: reservedEntry.packageName, installed: true, enabled: true, availability: 'profile', source: 'link:/projects/review' }],
+  })
+  try {
+    await expect(ctx.qingclawWorkbench.installWorkbench(reservedEntry.packageName, reservedEntry.version, requestId))
+      .rejects.toMatchObject({ code: 'qingclaw-workbench/pro-required' })
+    expect(installBundle).not.toHaveBeenCalled()
+  } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
+})
+
+it.each([
+  'https://npm.qingclaw.com/@qinglion/dsh-smart-review/-/dsh-smart-review-0.1.0-alpha.1.tgz',
+  '@qinglion/dsh-smart-review@^0.1.0',
+])('uses the ordinary update path for a managed reserved installation (%s)', async (source) => {
+  const { ctx, installBundle, removeBundle } = await fixture({
+    entries: [reservedEntry],
+    bundles: [{ name: reservedEntry.packageName, installed: true, enabled: true, availability: 'profile', source }],
+  })
+  try {
+    expect(await ctx.qingclawWorkbench.updateWorkbench(reservedEntry.packageName, reservedEntry.version, requestId))
+      .toEqual({ application: 'applied' })
+    expect(installBundle).toHaveBeenCalledExactlyOnceWith(
+      'https://npm.qingclaw.com/@qinglion/dsh-smart-review/-/dsh-smart-review-1.0.0.tgz',
+      expect.any(Object), { name: reservedEntry.packageName, source },
+    )
+    expect(removeBundle).not.toHaveBeenCalled()
+  } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
+})
+
+it.each(['applied', 'failed'])('rechecks the original official source before retrying with HMR (%s)', async (application) => {
+  const source = 'https://npm.qingclaw.com/@qinglion/dsh-smart-review/-/dsh-smart-review-0.1.0-alpha.1.tgz'
+  const { ctx, installBundle, removeBundle } = await fixture({
+    entries: [reservedEntry],
+    bundles: [{ name: reservedEntry.packageName, installed: true, enabled: true, availability: 'profile', source }],
     install: async (_spec, _options, prior) => prior.source === null
       ? { application: 'applied' }
       : { application: 'failed', error: { code: 'already-installed' } },
     remove: async () => ({ application, ...application === 'failed' ? { error: { code: 'operation-error' } } : {} }),
   })
   try {
-    expect(await ctx.qingclawWorkbench.updateWorkbench(entry.packageName, entry.version, requestId))
+    expect(await ctx.qingclawWorkbench.updateWorkbench(reservedEntry.packageName, reservedEntry.version, requestId))
       .toMatchObject({ application })
-    expect(installBundle).toHaveBeenNthCalledWith(1, expect.any(String), expect.any(Object), { name: entry.packageName, source })
-    expect(removeBundle).toHaveBeenCalledWith(entry.packageName, source)
+    expect(installBundle).toHaveBeenNthCalledWith(1, expect.any(String), expect.any(Object), { name: reservedEntry.packageName, source })
+    expect(removeBundle).toHaveBeenCalledWith(reservedEntry.packageName, source)
     if (application === 'applied') {
-      expect(installBundle).toHaveBeenNthCalledWith(2, expect.any(String), expect.any(Object), { name: entry.packageName, source: null })
+      expect(installBundle).toHaveBeenNthCalledWith(2, expect.any(String), expect.any(Object),
+        { name: reservedEntry.packageName, source: null })
     } else expect(installBundle).toHaveBeenCalledTimes(1)
   } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
 })

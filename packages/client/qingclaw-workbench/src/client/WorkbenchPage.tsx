@@ -71,13 +71,16 @@ function UpgradeAction({ t, onUpgrade }: Pick<ItemActions, 't' | 'onUpgrade'>): 
 function WorkbenchActions({ item, t, pending, busy, onInstall, onUpgrade, onUpdate, onFavorite }: ItemActions): ReactNode {
   const favoriteLabel = t(item.favorite ? 'unfavorite' : 'favorite')
   const pendingInstall = pending !== undefined && (pending.kind === 'install' || pending.kind === 'update')
+  const installed = item.installed && !item.installable && pending?.kind !== 'install'
+  let installLabel: WorkbenchLocaleKey = item.installable ? 'install' : 'offlineInstall'
+  if (item.installed && item.installable) installLabel = 'installOfficial'
   return <div className={css.actions}>
     <button type="button" className={css.favorite} aria-label={favoriteLabel}
       aria-pressed={item.favorite} title={favoriteLabel} onClick={onFavorite}>
       <span className={css.star} aria-hidden="true">{item.favorite ? '★' : '☆'}</span>
       {t(item.favorite ? 'saved' : 'favorite')}
     </button>
-    {item.installed
+    {installed
       ? <>
         {item.updateAvailable && (item.upgradeRequired && !pendingInstall
           // The registry refuses an update without the licence too, so its action
@@ -101,7 +104,7 @@ function WorkbenchActions({ item, t, pending, busy, onInstall, onUpgrade, onUpda
         ? <UpgradeAction t={t} onUpgrade={onUpgrade} />
         : <Button variant="primary" size="sm" disabled={busy || !item.installable} onClick={onInstall}
           title={busy && !pendingInstall ? t('anotherInstall') : undefined} icon={<IconDownloadOutlineRegular size={14} />}>
-          {t(pending === undefined ? (item.installable ? 'install' : 'offlineInstall')
+          {t(pending === undefined ? installLabel
             : pending.kind === 'update' ? 'updating'
               : pending.phase === 'applying' ? 'applying' : 'installing')}
         </Button>}
@@ -208,7 +211,7 @@ function WorkbenchDetail({ item, t, actions, onBack }: {
         aria-label={t('uninstallLabel', { name: item.title })} onClick={startUninstall}>
         {t('uninstall')}
       </Button>}
-      {item.marketManaged && <Switch checked={item.enabled} label={t('enableToggle', { name: item.title })}
+      {item.toggleable && <Switch checked={item.enabled} label={t('enableToggle', { name: item.title })}
         disabled={actions.busy} onChange={actions.onSetEnabled} />}
     </header>
     {actions.pending && (actions.pending.kind === 'install' || actions.pending.kind === 'update') &&

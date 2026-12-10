@@ -8,8 +8,10 @@ import { compareVersions, createWorkbenchPluginStore } from '../src/client/workb
 const name = '@qinglion/dsh-desk'
 const entry = { packageName: name, version: '2.0.0', panelId: 'desk', title: '工作台',
   description: '制作图文内容', author: '作者', category: '工具', registry: 'https://npm.qingclaw.com/' }
+const reserved = { ...entry, packageName: '@qinglion/dsh-smart-review' }
 
-async function mount(installedVersion: () => string | undefined, enabled = () => true, sourceOverride?: string) {
+async function mount(installedVersion: () => string | undefined, enabled = () => true,
+  sourceOverride?: string | (() => string), catalog = entry) {
   const ctx = new Context()
   await ctx.plugin(SlotRegistry)
   const updateWorkbench = vi.fn(async () => ({ ok: true, value: { application: 'applied' } }))
@@ -19,7 +21,7 @@ async function mount(installedVersion: () => string | undefined, enabled = () =>
   ctx.provide('remote', {
     $on: () => () => {},
     qingclawWorkbench: {
-      getWorkbenchCatalog: async () => ({ ok: true, value: { entries: [entry], stale: false } }),
+      getWorkbenchCatalog: async () => ({ ok: true, value: { entries: [catalog], stale: false } }),
       getActiveInstalls: async () => ({ ok: true, value: [] }),
       installWorkbench,
       updateWorkbench,
@@ -28,8 +30,9 @@ async function mount(installedVersion: () => string | undefined, enabled = () =>
       listBundles: async () => {
         const version = installedVersion()
         return { ok: true, value: version === undefined ? []
-          : [{ name, version, installed: true, enabled: enabled(), availability: 'profile',
-            source: sourceOverride ?? workbenchArchive(entry.registry, name, version) }] }
+          : [{ name: catalog.packageName, version, installed: true, enabled: enabled(), availability: 'profile',
+            source: (typeof sourceOverride === 'function' ? sourceOverride() : sourceOverride)
+              ?? workbenchArchive(catalog.registry, catalog.packageName, version) }] }
       },
       removeBundle,
       setBundleEnabled,
@@ -86,6 +89,57 @@ it('does not offer a market update for a same-name local installation', async ()
     await store.setEnabled(name, false)
     expect(removeBundle).not.toHaveBeenCalled()
     expect(setBundleEnabled).not.toHaveBeenCalled()
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
+it('offers the official version and a guarded switch for a same-version reserved local installation', async () => {
+  const source = 'link:/projects/review'
+  const { ctx, store, root, installWorkbench, removeBundle, setBundleEnabled } = await mount(() => '2.0.0', undefined, source, reserved)
+  try {
+    expect((await store.load())[0]).toMatchObject({
+      installed: true, updateAvailable: false, installable: true, marketManaged: false, toggleable: true,
+    })
+    await store.setEnabled(reserved.packageName, false)
+    expect(setBundleEnabled).toHaveBeenCalledWith(reserved.packageName, false, source)
+    await store.uninstall(reserved.packageName)
+    expect(removeBundle).not.toHaveBeenCalled()
+    await store.install(reserved.packageName)
+    expect(installWorkbench).toHaveBeenCalledWith(reserved.packageName, '2.0.0', expect.any(String))
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
+it('leaves an enable action alone when another installation took over the reserved name before the refresh', async () => {
+  let source = 'link:/projects/review'
+  const { ctx, store, root, setBundleEnabled } = await mount(() => '1.9.0', undefined, () => source, reserved)
+  try {
+    await store.load()
+    source = 'link:/projects/different-review'
+    await store.setEnabled(reserved.packageName, false)
+    expect(setBundleEnabled).not.toHaveBeenCalled()
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
+it('offers an official update for a historical reserved dependency recorded as a version range', async () => {
+  const source = reserved.packageName + '@^1.9.0'
+  const { ctx, store, root, updateWorkbench } = await mount(() => '1.9.0', undefined, source, reserved)
+  try {
+    expect((await store.load())[0]).toMatchObject({
+      installed: true, updateAvailable: true, installable: false, marketManaged: true, toggleable: true,
+    })
+    await store.update(reserved.packageName)
+    expect(updateWorkbench).toHaveBeenCalledWith(reserved.packageName, '2.0.0', expect.any(String))
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
+it('shows a historical reserved registry dependency at the catalog version as installed', async () => {
+  const source = reserved.packageName + '@2.0.0'
+  const { ctx, store, root, setBundleEnabled } = await mount(() => '2.0.0', undefined, source, reserved)
+  try {
+    expect((await store.load())[0]).toMatchObject({
+      installed: true, updateAvailable: false, installable: false, marketManaged: true, toggleable: true,
+    })
+    await store.setEnabled(reserved.packageName, false)
+    expect(setBundleEnabled).toHaveBeenCalledWith(reserved.packageName, false, source)
   } finally { store.dispose(); root(); await ctx.fiber.dispose() }
 })
 

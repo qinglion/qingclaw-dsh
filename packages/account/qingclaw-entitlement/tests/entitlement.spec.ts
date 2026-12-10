@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { expect, it, vi } from 'vitest'
-import type { PluginOperationId } from '@deepseek-ai/dsh-plugin-manager/types'
+import type { PluginEntryId, PluginOperationId } from '@deepseek-ai/dsh-plugin-manager/types'
 import type {} from '@deepseek-ai/dsh-plugin-manager/types'
 import { marketSource, workbenchArchive } from '@qinglion/dsh-qingclaw-workbench/src/market-source.ts'
 import * as gate from '../src/index.ts'
@@ -18,10 +18,21 @@ interface Row {
   source?: string
 }
 
+interface RawPlugin {
+  entryId?: PluginEntryId
+  moduleName: string
+  patchId: string
+  enabled: boolean
+}
+
 interface FixtureOptions {
   readonly plan?: 'pro' | 'free'
   readonly subscriptionActive?: boolean
   readonly rows?: readonly Row[]
+  readonly plugins?: readonly RawPlugin[]
+  readonly anonymous?: readonly Pick<RawPlugin, 'moduleName' | 'enabled'>[]
+  readonly refuseAnonymousSuspension?: boolean
+  readonly reserved?: readonly string[]
   readonly accountFails?: boolean
   readonly signedOut?: boolean
   readonly catalog?: readonly { readonly packageName: string; readonly title: string }[]
@@ -39,6 +50,8 @@ async function fixture(options: FixtureOptions = {}) {
   const lockedFile = join(dir, 'locked.json')
   const licenceFile = join(dir, 'licence.json')
   const rows = (options.rows ?? [row('@qinglion/desk-a', true)]).map(item => ({ ...item }))
+  const plugins = (options.plugins ?? []).map(item => ({ ...item }))
+  const anonymous = (options.anonymous ?? []).map(item => ({ ...item }))
   let plan = options.plan ?? 'pro'
   let subscriptionActive = options.subscriptionActive ?? plan === 'pro'
   const setBundleEnabled = vi.fn(async (name: string, enabled: boolean, source: string) => {
@@ -48,10 +61,34 @@ async function fixture(options: FixtureOptions = {}) {
     bundle.enabled = enabled
     return { application: 'applied' }
   })
+  const setPluginEnabledWithModule = vi.fn(async (
+    entryId: PluginEntryId | undefined, enabled: boolean, moduleName: string, patchId?: string,
+  ) => {
+    const plugin = plugins.find(item => item.moduleName === moduleName
+      && (entryId === undefined ? item.patchId === patchId : item.entryId === entryId))
+    if (plugin === undefined) return { application: 'failed', error: { code: 'unknown-plugin' } }
+    plugin.enabled = enabled
+    return { application: 'applied' }
+  })
+  const suspendAnonymousProfilePlugins = vi.fn(async (
+    match: (moduleName: string) => boolean, beforeSuspend: (rows: readonly Pick<RawPlugin, 'patchId' | 'moduleName'>[]) => Promise<void>,
+  ) => {
+    const selected = anonymous.filter(plugin => plugin.enabled && match(plugin.moduleName))
+    if (selected.length === 0) return { application: 'applied', changed: false }
+    const rows = selected.map((plugin, index) => ({ patchId: `persisted-${index}`, moduleName: plugin.moduleName }))
+    await beforeSuspend(rows)
+    if (options.refuseAnonymousSuspension === true) return { application: 'failed', changed: false }
+    for (const plugin of selected) plugin.enabled = false
+    plugins.push(...rows.map(row => ({ ...row, enabled: false })))
+    return { application: 'restart-required', changed: true }
+  })
   const ctx = new Context()
   ctx.provide('pluginManager', {
     listBundles: async () => rows.map(item => ({ ...item })),
+    listDirectProfilePlugins: async () => plugins.map(item => ({ ...item, fiberPhase: null })),
     setBundleEnabled,
+    setPluginEnabledWithModule,
+    suspendAnonymousProfilePlugins,
   })
   ctx.provide('deepseekAccount', {
     getPlatformSession: async () => options.signedOut === true ? null : { token: 'platform-token' },
@@ -63,6 +100,7 @@ async function fixture(options: FixtureOptions = {}) {
   const getWorkbenchCatalog = vi.fn(async () => ({ entries: options.catalog ?? [] }))
   ctx.provide('qingclawWorkbench', {
     getWorkbenchCatalog,
+    isReservedPackage: (name: string) => options.reserved?.includes(name) === true,
     marketBundleSource: (bundle: Row) => marketSource(registry, bundle.name, bundle.source),
   })
   if (options.locked !== undefined) {
@@ -71,7 +109,8 @@ async function fixture(options: FixtureOptions = {}) {
   if (options.cached !== undefined) await writeFile(licenceFile, JSON.stringify(options.cached))
   await ctx.plugin(gate, { pollMs: 0, lockedFile, licenceFile, fallbackPrefix: '@qinglion/' })
   return {
-    ctx, rows, setBundleEnabled, getWorkbenchCatalog, lockedFile, licenceFile,
+    ctx, rows, plugins, anonymous, setBundleEnabled, setPluginEnabledWithModule, suspendAnonymousProfilePlugins,
+    getWorkbenchCatalog, lockedFile, licenceFile,
     lapsed(): void { plan = 'free'; subscriptionActive = false; ctx.emit('plugin-manager/changed', { reason: 'plugin' }) },
     renewed(): void { plan = 'pro'; subscriptionActive = true; ctx.emit('plugin-manager/changed', { reason: 'plugin' }) },
     async dispose(): Promise<void> { await ctx.fiber.dispose(); await rm(dir, { recursive: true, force: true }) },
@@ -284,5 +323,167 @@ it('uses the prompt source for a paid enable and leaves a later same-name local 
     f.renewed()
     await vi.waitFor(() => { expect(f.setBundleEnabled).toHaveBeenCalledWith(market.name, true, market.source) })
     expect(f.rows[0].enabled).toBe(false)
+  } finally { await f.dispose() }
+})
+
+it('suspends and restores a reserved-name local bundle while its renamed counterpart remains selected', async () => {
+  const name = '@qinglion/desk-reserved'
+  const source = 'file:/profile/local-desk.tgz'
+  const f = await fixture({
+    reserved: [name],
+    rows: [
+      { ...row(name, true), source },
+      { ...row('@qinglion/desk-reserved-renamed', true), source: 'file:/profile/renamed-desk.tgz' },
+    ],
+  })
+  try {
+    await vi.waitFor(async () => {
+      expect(JSON.parse(await readFile(f.licenceFile, 'utf8'))).toMatchObject({ active: true })
+    })
+    f.lapsed()
+    await vi.waitFor(() => { expect(f.rows.map(bundle => bundle.enabled)).toEqual([false, true]) })
+    expect(f.rows[0]?.source).toBe(source)
+    expect(JSON.parse(await readFile(f.lockedFile, 'utf8'))).toMatchObject({ bundles: [name] })
+    f.renewed()
+    await vi.waitFor(() => { expect(f.rows.map(bundle => bundle.enabled)).toEqual([true, true]) })
+    expect(f.setBundleEnabled.mock.calls).toEqual([[name, false, source], [name, true, source]])
+  } finally { await f.dispose() }
+})
+
+it('suspends only reserved direct profile rows and restores the exact row after renewal', async () => {
+  const name = '@qinglion/desk-reserved'
+  const moduleName = name + '/desktop'
+  const patchId = 'direct-desk'
+  const entryId = 'initial-desk' as PluginEntryId
+  const f = await fixture({
+    plan: 'free',
+    reserved: [name],
+    rows: [],
+    plugins: [
+      { entryId, patchId, moduleName, enabled: true },
+      { entryId: 'other' as PluginEntryId, patchId: 'other', moduleName: name + '-personal/desktop', enabled: true },
+      { entryId: 'already-off' as PluginEntryId, patchId: 'already-off', moduleName: name, enabled: false },
+    ],
+  })
+  try {
+    await vi.waitFor(() => { expect(f.plugins.map(plugin => plugin.enabled)).toEqual([false, true, false]) })
+    expect(JSON.parse(await readFile(f.lockedFile, 'utf8'))).toMatchObject({
+      bundles: [], plugins: [{ patchId, moduleName }],
+    })
+    const replacementId = 'reloaded-desk' as PluginEntryId
+    if (f.plugins[0] === undefined) throw new Error('missing direct plugin')
+    f.plugins[0].entryId = replacementId
+    f.renewed()
+    await vi.waitFor(() => { expect(f.plugins.map(plugin => plugin.enabled)).toEqual([true, true, false]) })
+    expect(f.setPluginEnabledWithModule.mock.calls).toEqual([[entryId, false, moduleName], [replacementId, true, moduleName]])
+    expect(f.setBundleEnabled).not.toHaveBeenCalled()
+  } finally { await f.dispose() }
+})
+
+it('uses bundle selection for a reserved row contributed by a registered local bundle', async () => {
+  const name = '@qinglion/desk-reserved'
+  const source = 'link:/work/desk'
+  const f = await fixture({
+    plan: 'free',
+    reserved: [name],
+    rows: [{ ...row(name, true), source }],
+  })
+  try {
+    await vi.waitFor(() => { expect(f.setBundleEnabled).toHaveBeenCalledExactlyOnceWith(name, false, source) })
+    expect(f.setPluginEnabledWithModule).not.toHaveBeenCalled()
+    const record: unknown = JSON.parse(await readFile(f.lockedFile, 'utf8'))
+    expect(record).toMatchObject({ version: 1, bundles: [name] })
+    expect(record).not.toHaveProperty('plugins')
+  } finally { await f.dispose() }
+})
+
+it('suspends and restores a reserved bundle and a separate direct row loading the same module', async () => {
+  const name = '@qinglion/desk-reserved'
+  const entryId = 'same-desk-row' as PluginEntryId
+  const f = await fixture({
+    plan: 'free',
+    reserved: [name],
+    rows: [{ ...row(name, true), source: 'link:/work/desk' }],
+    plugins: [{ entryId, patchId: 'desk', moduleName: name, enabled: true }],
+  })
+  try {
+    await vi.waitFor(() => {
+      expect(f.rows[0]?.enabled).toBe(false)
+      expect(f.plugins[0]?.enabled).toBe(false)
+    })
+    expect(JSON.parse(await readFile(f.lockedFile, 'utf8'))).toMatchObject({
+      bundles: [name], plugins: [{ patchId: 'desk', moduleName: name }],
+    })
+    f.renewed()
+    await vi.waitFor(() => {
+      expect(f.rows[0]?.enabled).toBe(true)
+      expect(f.plugins[0]?.enabled).toBe(true)
+    })
+  } finally { await f.dispose() }
+})
+
+it('re-applies the licence policy after a lapsed user manually enables a reserved direct row', async () => {
+  const name = '@qinglion/desk-reserved'
+  const entryId = 'local-desk' as PluginEntryId
+  const f = await fixture({
+    plan: 'free', reserved: [name], rows: [],
+    plugins: [{ entryId, patchId: 'local-desk', moduleName: name, enabled: false }],
+  })
+  const seen: unknown[] = []
+  f.ctx.on('qingclaw-entitlement/upgrade-required', (request) => { seen.push(request) })
+  try {
+    f.ctx.emit('plugin-manager/operation', {
+      id: 'operation' as PluginOperationId,
+      time: new Date().toISOString(),
+      reason: 'plugin',
+      target: entryId,
+      stage: 'enable',
+      enabled: true,
+      phase: 'started',
+    })
+    await vi.waitFor(() => { expect(seen).toEqual([{ packageName: name, title: name }]) })
+    if (f.plugins[0] === undefined) throw new Error('missing direct plugin')
+    f.plugins[0].enabled = true
+    f.ctx.emit('plugin-manager/changed', { reason: 'plugin' })
+    await vi.waitFor(() => { expect(f.setPluginEnabledWithModule).toHaveBeenCalledWith(entryId, false, name) })
+    expect(f.plugins[0].enabled).toBe(false)
+  } finally { await f.dispose() }
+})
+
+it('records only enabled anonymous reserved rows and restores them by saved ID before restart', async () => {
+  const name = '@qinglion/desk-reserved'
+  const moduleName = name + '/desktop'
+  const f = await fixture({
+    plan: 'free', reserved: [name], rows: [],
+    anonymous: [
+      { moduleName, enabled: true },
+      { moduleName: name, enabled: false },
+      { moduleName: name + '-personal', enabled: true },
+    ],
+  })
+  try {
+    await vi.waitFor(() => { expect(f.anonymous.map(row => row.enabled)).toEqual([false, false, true]) })
+    expect(JSON.parse(await readFile(f.lockedFile, 'utf8'))).toMatchObject({
+      bundles: [], plugins: [{ patchId: 'persisted-0', moduleName }],
+    })
+    f.renewed()
+    await vi.waitFor(() => { expect(f.plugins[0]?.enabled).toBe(true) })
+    expect(f.setPluginEnabledWithModule).toHaveBeenCalledExactlyOnceWith(undefined, true, moduleName, 'persisted-0')
+  } finally { await f.dispose() }
+})
+
+it('removes the provisional licence record when anonymous suspension fails before writing', async () => {
+  const name = '@qinglion/desk-reserved'
+  const f = await fixture({
+    plan: 'free', reserved: [name], rows: [],
+    anonymous: [{ moduleName: name, enabled: true }], refuseAnonymousSuspension: true,
+  })
+  try {
+    await vi.waitFor(() => { expect(f.suspendAnonymousProfilePlugins).toHaveBeenCalled() })
+    await f.suspendAnonymousProfilePlugins.mock.results[0]?.value
+    await vi.waitFor(async () => {
+      await expect(readFile(f.lockedFile, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    })
+    expect(f.anonymous[0]?.enabled).toBe(true)
   } finally { await f.dispose() }
 })

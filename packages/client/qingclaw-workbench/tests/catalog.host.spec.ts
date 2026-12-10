@@ -3,11 +3,21 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { parseWorkbenchCatalog, WorkbenchDirectory } from '../src/catalog.ts'
+import { isReservedWorkbenchPackage } from '../src/market-source.ts'
 
 const url = new URL('https://beta.qingclaw.com/workbenches/index.json')
 const entry = { packageName: '@qinglion/dsh-media-desk', version: '2.7.2', panelId: 'media-desk',
   title: '自媒体工作台', description: '创作', category: '工具', author: 'QingClaw', registry: 'https://npm.qingclaw.com/' }
 const parse = (row: object) => parseWorkbenchCatalog({ schemaVersion: 1, workbenches: [row] }, url)
+
+it('reserves the official package name and leaves renamed personal workbenches independent', () => {
+  expect(isReservedWorkbenchPackage('@qinglion/dsh-smart-review')).toBe(true)
+  expect(isReservedWorkbenchPackage('@qinglion/qingclaw-llm-wiki')).toBe(true)
+  expect(isReservedWorkbenchPackage('@qinglion/dsh-online-video-courses')).toBe(true)
+  expect(isReservedWorkbenchPackage('@qinglion/dsh-smart-review-personal')).toBe(false)
+  expect(isReservedWorkbenchPackage('@local/dsh-smart-review')).toBe(false)
+  expect(isReservedWorkbenchPackage('@local/dsh-lawyer-workbench')).toBe(false)
+})
 
 it('accepts scoped, pinned workbench packages and resolves only same-origin previews', () => {
   expect(parse({ ...entry, previewUrl: '/workbenches/desk.webp' })[0]?.previewUrl).toBe('https://beta.qingclaw.com/workbenches/desk.webp')

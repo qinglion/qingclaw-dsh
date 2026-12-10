@@ -13,20 +13,31 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { dshPath } from '@deepseek-ai/dsh-home-paths'
-import type { BundleInfo as ManagerBundleInfo } from '@deepseek-ai/dsh-plugin-manager/types'
+import type { BundleInfo as ManagerBundleInfo, PluginEntryId, PluginInfo } from '@deepseek-ai/dsh-plugin-manager/types'
 import type {} from '@deepseek-ai/dsh-deepseek-account'
 import type {} from './events.ts'
 
 /** One profile bundle as the plugin manager reports it. */
 type BundleInfo = Pick<ManagerBundleInfo, 'name' | 'installed' | 'enabled' | 'availability' | 'source'>
 
+interface SelectionResult {
+  readonly application: string
+  readonly error?: { readonly code?: string }
+}
+
+type DirectPlugin = Pick<PluginInfo, 'moduleName' | 'enabled'> & { readonly entryId?: PluginEntryId; readonly patchId: string }
+
 /** The plugin-manager slice this gate drives. */
 interface BundleManager {
   listBundles(): Promise<readonly BundleInfo[]>
-  setBundleEnabled(name: string, enabled: boolean, source: string): Promise<{
-    readonly application: string
-    readonly error?: { readonly code?: string }
-  }>
+  listDirectProfilePlugins(): Promise<readonly DirectPlugin[]>
+  setBundleEnabled(name: string, enabled: boolean, source: string): Promise<SelectionResult>
+  setPluginEnabledWithModule(
+    id: PluginEntryId | undefined, enabled: boolean, expectedModule: string, patchId?: string,
+  ): Promise<SelectionResult>
+  suspendAnonymousProfilePlugins(
+    match: (moduleName: string) => boolean, beforeSuspend: (rows: readonly PluginRowIdentity[]) => Promise<void>,
+  ): Promise<SelectionResult & { readonly changed: boolean }>
 }
 
 /** The professional licence the account holds right now. */
@@ -43,6 +54,7 @@ interface Licence {
 /** The market identifies its own installed releases and supplies display titles. */
 interface WorkbenchReader {
   marketBundleSource(bundle: BundleInfo): string | undefined
+  isReservedPackage(name: string): boolean
   getWorkbenchCatalog(refresh: boolean): Promise<{
     readonly entries: readonly { readonly packageName: string; readonly title: string }[]
   }>
@@ -69,11 +81,24 @@ interface AccountReader {
   >
 }
 
+/** Address of a direct profile row across Host restarts. */
+interface PluginRowIdentity {
+  readonly patchId: string
+  readonly moduleName: string
+}
+
+type EntitlementTarget = { readonly name: string; readonly enabled: boolean } & (
+  | { readonly kind: 'bundle'; readonly source: string }
+  | { readonly kind: 'plugin'; readonly row: PluginRowIdentity; readonly entryId?: PluginEntryId }
+)
+
 /** Workbenches enabled when the licence lapsed, restored when it returns. */
 interface LockRecord {
   readonly version: 1
   readonly lockedAt: number
   readonly bundles: readonly string[]
+  /** Directly configured workbenches have no bundle dependency. */
+  readonly plugins?: readonly PluginRowIdentity[]
 }
 
 /** Settings for the licence poll and its durable records. */
@@ -84,7 +109,7 @@ export interface Config {
   readonly lockedFile?: string
   /** Absolute file caching the last observed licence for offline starts. */
   readonly licenceFile?: string
-  /** Kept for compatibility with older profiles. Ownership comes from the profile's installation source. */
+  /** Kept for compatibility with older profiles. Authorization uses reserved package names and market provenance. */
   readonly fallbackPrefix: string
 }
 
@@ -97,6 +122,26 @@ export const Config = z.object({
 })
 
 const SELF = '@qinglion/dsh-qingclaw-entitlement'
+
+/** Read a bare module's complete package name, excluding an optional module subpath. */
+function packageOfModule(module: string): string {
+  return module.split('/').slice(0, module.startsWith('@') ? 2 : 1).join('/')
+}
+
+function isReservedModule(market: WorkbenchReader, module: string): boolean {
+  const name = packageOfModule(module)
+  return name !== SELF && market.isReservedPackage(name)
+}
+
+function targetKey(target: EntitlementTarget): string {
+  return target.kind === 'bundle' ? target.name : JSON.stringify([target.row.patchId, target.row.moduleName])
+}
+
+function selections(targets: readonly EntitlementTarget[]): Pick<LockRecord, 'bundles' | 'plugins'> {
+  const bundles = targets.flatMap(target => target.kind === 'bundle' ? [target.name] : [])
+  const plugins = targets.flatMap(target => target.kind === 'plugin' ? [target.row] : [])
+  return { bundles, ...plugins.length === 0 ? {} : { plugins } }
+}
 
 /** Loader row name this plugin registers under. */
 export const name = 'qingclaw-entitlement'
@@ -116,7 +161,7 @@ export function apply(ctx: Context, config: Config): void {
   let latestCatalog: ReadonlyMap<string, string> | undefined
   let upgradeWatch: ReturnType<typeof setInterval> | undefined
   let selfOperation = false
-  const pendingEnables = new Map<string, string>()
+  const pendingEnables = new Map<string, EntitlementTarget>()
 
   const warn = (message: string, error?: unknown): void => {
     if (error === undefined) ctx.logger.warn(message)
@@ -194,17 +239,31 @@ export function apply(ctx: Context, config: Config): void {
     }
   }
 
-  const ownedSource = (market: WorkbenchReader, bundle: BundleInfo): string | undefined =>
-    bundle.name !== SELF && bundle.availability === 'profile' ? market.marketBundleSource(bundle) : undefined
+  /** Inventory both selected bundles and reserved workbenches referenced directly in the profile patch. */
+  const eligibleTargets = async (manager: BundleManager, market: WorkbenchReader): Promise<EntitlementTarget[]> => {
+    const targets: EntitlementTarget[] = []
+    for (const bundle of await manager.listBundles()) {
+      if (bundle.name === SELF || !bundle.installed || bundle.availability !== 'profile') continue
+      const source = market.isReservedPackage(bundle.name) ? bundle.source : market.marketBundleSource(bundle)
+      if (source === undefined) continue
+      targets.push({ kind: 'bundle', name: bundle.name, enabled: bundle.enabled, source })
+    }
+    for (const plugin of await manager.listDirectProfilePlugins()) {
+      if (!isReservedModule(market, plugin.moduleName)) continue
+      targets.push({ kind: 'plugin', name: packageOfModule(plugin.moduleName), enabled: plugin.enabled,
+        ...plugin.entryId === undefined ? {} : { entryId: plugin.entryId },
+        row: { patchId: plugin.patchId, moduleName: plugin.moduleName } })
+    }
+    return targets
+  }
 
   /** Run one manager toggle without letting the gate react to its own operation. */
-  const setEnabled = async (bundles: BundleManager, name: string, enabled: boolean, source: string): Promise<{
-    readonly application: string
-    readonly error?: { readonly code?: string }
-  }> => {
+  const setEnabled = async (bundles: BundleManager, target: EntitlementTarget, enabled: boolean): Promise<SelectionResult> => {
     selfOperation = true
     try {
-      return await bundles.setBundleEnabled(name, enabled, source)
+      if (target.kind === 'bundle') return await bundles.setBundleEnabled(target.name, enabled, target.source)
+      if (target.entryId !== undefined) return await bundles.setPluginEnabledWithModule(target.entryId, enabled, target.row.moduleName)
+      return await bundles.setPluginEnabledWithModule(undefined, enabled, target.row.moduleName, target.row.patchId)
     } finally {
       selfOperation = false
     }
@@ -215,27 +274,46 @@ export function apply(ctx: Context, config: Config): void {
     const bundles = manager()
     const market = workbench()
     if (bundles === undefined || market === undefined) return
-    const enabled = (await bundles.listBundles()).flatMap((bundle) => {
-      const source = bundle.enabled ? ownedSource(market, bundle) : undefined
-      return source === undefined ? [] : [{ name: bundle.name, source }]
-    })
+    const enabled = (await eligibleTargets(bundles, market)).filter(target => target.enabled)
+    const existing = await readJson<LockRecord>(lockedFile)
+    let recorded = existing !== undefined
+    const record = async (anonymous: readonly PluginRowIdentity[] = []): Promise<void> => {
+      if (recorded) return
+      const selection = selections(enabled)
+      const plugins = [...selection.plugins ?? [], ...anonymous]
+      await writeJson(lockedFile, { version: 1, lockedAt: Date.now(), bundles: selection.bundles,
+        ...plugins.length === 0 ? {} : { plugins } })
+      recorded = true
+    }
+    try {
+      const result = await bundles.suspendAnonymousProfilePlugins(module => isReservedModule(market, module), record)
+      if (result.application !== 'applied' && result.application !== 'restart-required') {
+        warn(`qingclaw-entitlement: could not suspend anonymous workbenches (${result.error?.code ?? result.application})`)
+        if (existing === undefined && recorded && !result.changed) {
+          await rm(lockedFile, { force: true })
+          recorded = false
+        }
+      }
+    } catch (error) {
+      warn('qingclaw-entitlement: could not suspend anonymous workbenches', error)
+    }
     if (enabled.length === 0) return
-    if (await readJson<LockRecord>(lockedFile) === undefined) {
+    if (!recorded) {
       try {
-        await writeJson(lockedFile, { version: 1, lockedAt: Date.now(), bundles: enabled.map(bundle => bundle.name) })
+        await record()
       } catch (error) {
         warn('qingclaw-entitlement: could not record the enabled workbenches; leaving them running', error)
         return
       }
     }
-    for (const { name, source } of enabled) {
+    for (const target of enabled) {
       try {
-        const result = await setEnabled(bundles, name, false, source)
+        const result = await setEnabled(bundles, target, false)
         if (result.application !== 'applied' && result.application !== 'restart-required') {
-          warn(`qingclaw-entitlement: could not disable ${name} (${result.error?.code ?? result.application})`)
+          warn(`qingclaw-entitlement: could not disable ${target.name} (${result.error?.code ?? result.application})`)
         }
       } catch (error) {
-        warn(`qingclaw-entitlement: could not disable ${name}`, error)
+        warn(`qingclaw-entitlement: could not disable ${target.name}`, error)
       }
     }
   }
@@ -247,20 +325,24 @@ export function apply(ctx: Context, config: Config): void {
     if (bundles === undefined || market === undefined) return
     const record = await readJson<LockRecord>(lockedFile)
     if (record === undefined) return
-    const installed = new Map((await bundles.listBundles()).map(bundle => [bundle.name, bundle]))
-    const pending: string[] = []
-    for (const name of record.bundles) {
-      const bundle = installed.get(name)
-      const source = bundle === undefined || bundle.enabled ? undefined : ownedSource(market, bundle)
-      if (source === undefined) continue
+    const recordedBundles = new Set(record.bundles)
+    const recordedPlugins = record.plugins ?? []
+    const pending: EntitlementTarget[] = []
+    const targets = await eligibleTargets(bundles, market)
+    // A direct row sharing a bundle's row ID is editable before the bundle is selected again.
+    const restoreOrder = [...targets.filter(target => target.kind === 'plugin'), ...targets.filter(target => target.kind === 'bundle')]
+    for (const target of restoreOrder) {
+      const recorded = target.kind === 'bundle' ? recordedBundles.has(target.name)
+        : recordedPlugins.some(row => row.patchId === target.row.patchId && row.moduleName === target.row.moduleName)
+      if (!recorded || target.enabled) continue
       try {
-        const result = await setEnabled(bundles, name, true, source)
+        const result = await setEnabled(bundles, target, true)
         const code = result.error?.code
         const applied = result.application === 'applied' || result.application === 'restart-required'
-        if (!applied && code !== 'not-bundle' && code !== 'unknown-bundle') pending.push(name)
+        if (!applied && code !== 'not-bundle' && code !== 'unknown-bundle' && code !== 'unknown-plugin') pending.push(target)
       } catch (error) {
-        warn(`qingclaw-entitlement: could not restore ${name}`, error)
-        pending.push(name)
+        warn(`qingclaw-entitlement: could not restore ${target.name}`, error)
+        pending.push(target)
       }
     }
     if (pending.length === 0) {
@@ -268,7 +350,7 @@ export function apply(ctx: Context, config: Config): void {
       return
     }
     try {
-      await writeJson(lockedFile, { ...record, bundles: pending })
+      await writeJson(lockedFile, { version: record.version, lockedAt: record.lockedAt, ...selections(pending) })
     } catch (error) {
       warn('qingclaw-entitlement: could not keep the remaining restores', error)
     }
@@ -299,24 +381,24 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   /** Ask the browser for the upgrade prompt when a signed-in free user enables a workbench. */
-  const noticeEnable = async (target: string, source: string, observed: Licence): Promise<void> => {
+  const noticeEnable = async (target: EntitlementTarget, observed: Licence): Promise<void> => {
     const licence = effective(observed)
     if (licence.active || licence.signedIn !== true) return
-    pendingEnables.set(target, source)
+    pendingEnables.set(targetKey(target), target)
     watchForUpgrade()
     const catalog = latestCatalog ?? await catalogEntries()
-    const title = catalog?.get(target)
-    ctx.emit('qingclaw-entitlement/upgrade-required', { packageName: target, title: title ?? target })
+    const title = catalog?.get(target.name)
+    ctx.emit('qingclaw-entitlement/upgrade-required', { packageName: target.name, title: title ?? target.name })
   }
 
-  /** Retry the requested enable after payment while the original market source still owns that name. */
+  /** Retry the requested enable after payment while the original bundle source or direct row still matches. */
   const restoreAfterUpgrade = async (): Promise<void> => {
-    const requested = [...pendingEnables]
+    const requested = [...pendingEnables.values()]
     stopUpgradeWatch()
     await restore()
     const bundles = manager()
     if (bundles !== undefined) {
-      for (const [name, source] of requested) await setEnabled(bundles, name, true, source)
+      for (const target of requested) await setEnabled(bundles, target, true)
     }
   }
 
@@ -344,12 +426,13 @@ export function apply(ctx: Context, config: Config): void {
       const bundles = manager()
       const market = workbench()
       if (bundles === undefined || market === undefined) return
-      const bundle = (await bundles.listBundles()).find(item => item.name === target)
-      const source = bundle === undefined ? undefined : ownedSource(market, bundle)
-      if (source === undefined) return
+      const selection = (await eligibleTargets(bundles, market)).find(item =>
+        item.kind === 'bundle' ? operation.reason === 'bundle' && item.name === target
+          : operation.reason === 'plugin' && item.entryId === target)
+      if (selection === undefined) return
       const licence = await currentLicence()
       if (licence?.active === true) await restoreAfterUpgrade()
-      else if (licence !== undefined) await noticeEnable(target, source, licence)
+      else if (licence !== undefined) await noticeEnable(selection, licence)
     })().catch((error: unknown) => { warn('qingclaw-entitlement: could not check the plugin enable', error) })
   })
   ctx.on('plugin-manager/changed', () => { void reconcile() })

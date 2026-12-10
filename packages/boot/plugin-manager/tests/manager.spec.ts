@@ -764,6 +764,33 @@ it('turns a plugin off and on without leaving a patch override the bundle alread
   expect(readFileSync(join(dir, 'cordis.patch.yml'), 'utf8')).not.toContain('id: managed')
 })
 
+it('checks the observed module before accepting a Host-only entry toggle', async () => {
+  const { manager } = await fixture()
+  const row = (await manager.listPlugins()).find(item => item.patchId === 'managed')!
+  expect(await manager.setPluginEnabledWithModule(row.entryId, false, 'stale-source')).toMatchObject({
+    changed: false, application: 'failed', error: { code: 'unknown-plugin' },
+  })
+  expect((await manager.listPlugins()).find(item => item.entryId === row.entryId)?.enabled).toBe(true)
+  expect(await manager.setPluginEnabledWithModule(row.entryId, false, row.moduleName)).toMatchObject({
+    changed: true, application: 'applied',
+  })
+})
+
+it('does not broadcast an anonymous suspension when the profile has no matching rows', async () => {
+  const { ctx, manager } = await fixture()
+  const operation = vi.fn()
+  const changed = vi.fn()
+  const persist = vi.fn<() => Promise<void>>()
+  ctx.on('plugin-manager/operation', operation)
+  ctx.on('plugin-manager/changed', changed)
+  expect(await manager.suspendAnonymousProfilePlugins(() => true, persist)).toMatchObject({
+    changed: false, application: 'applied',
+  })
+  expect(operation).not.toHaveBeenCalled()
+  expect(changed).not.toHaveBeenCalled()
+  expect(persist).not.toHaveBeenCalled()
+})
+
 it('retains installed dependencies when toggling a bundle and appends it when re-enabled', async () => {
   const { manager, dir, bundle } = await fixture()
   bundle('third', [])

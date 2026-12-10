@@ -3,9 +3,10 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { expect, it, onTestFinished } from 'vitest'
+import { parse } from 'yaml'
 import { applyEntryPatches } from '@deepseek-ai/cordis-plugin-include'
 import { initProfile, loadOptionalPatches, type ProfileContext } from '@deepseek-ai/dsh-app-boot'
-import { writePluginEnabled } from '../src/patch.ts'
+import { detachLocalProfileRows, writeAnonymousProfilePluginSuspension, writePluginEnabled, type AnonymousProfilePluginRow } from '../src/patch.ts'
 
 const TOOL = { id: 'tool', name: 'package' }
 
@@ -25,6 +26,93 @@ async function fixture(text?: string, rows: object[] = []): Promise<ProfileConte
   await (text === undefined ? rm(patchPath) : writeFile(patchPath, text))
   return { name: 'test', dir, patchPath, installAnchor, cwd: home, home, startedBundles: ['bundle'], overlayPaths: [], telemetryDisabledEnv: undefined }
 }
+
+it.each([undefined, 'local-row'])('detaches only matching raw inserts with id %s before replacing their package', async (id) => {
+  const name = '@scope/local'
+  const other = { id: 'retained', name: '@scope/local-other' }
+  const matching = { name: `${name}/host`, ...id === undefined ? {} : { id } }
+  const patches = [{ insert: [matching, other] }, { id: other.id, disabled: false }]
+  if (id !== undefined) patches.push({ id, disabled: true })
+  const previous = JSON.stringify(patches)
+  const profile = await fixture(previous)
+  expect(applyEntryPatches([], loadOptionalPatches('test', profile.patchPath), () => {}).data)
+    .toMatchObject([matching, other])
+  const detached = await detachLocalProfileRows(profile.patchPath, name)
+  expect(detached?.previous).toBe(previous)
+  expect(parse(detached?.next ?? '')).toEqual([{ insert: [other] }, { id: other.id, disabled: false }])
+  expect(await readFile(profile.patchPath, 'utf8')).toBe(previous)
+})
+
+it('records stable ids before suspending only matching anonymous profile rows', async () => {
+  const name = '@scope/reserved'
+  const previous = '- insert:\n'
+    + `    - name: '${name}'\n`
+    + `    - name: '${name}/host'\n      disabled: !!js false\n`
+    + `    - name: '${name}-personal'\n`
+    + `    - name: '${name}/off'\n      disabled: true\n`
+    + `    - id: managed-row\n      name: '${name}/named'\n`
+  const profile = await fixture(previous)
+  const saved: AnonymousProfilePluginRow[] = []
+  const matches = (moduleName: string): boolean => moduleName === name || moduleName.startsWith(`${name}/`)
+  const record = async (rows: readonly AnonymousProfilePluginRow[]) => {
+    expect(await readFile(profile.patchPath, 'utf8')).toBe(previous)
+    saved.push(...rows)
+  }
+  expect(await writeAnonymousProfilePluginSuspension(profile.patchPath, matches, record)).toBe(true)
+  expect(saved.map(row => row.moduleName)).toEqual([name, `${name}/host`])
+  const [first, second] = saved
+  expect(first?.patchId).not.toBe(second?.patchId)
+  const patches = loadOptionalPatches('test', profile.patchPath)
+  expect(patches).toEqual([
+    { insert: [
+      { id: first?.patchId, name },
+      { id: second?.patchId, name: `${name}/host`, disabled: { __jsExpr: 'false' } },
+      { name: `${name}-personal` },
+      { name: `${name}/off`, disabled: true },
+      { id: 'managed-row', name: `${name}/named` },
+    ] },
+    { id: first?.patchId, name, disabled: true }, { id: second?.patchId, name: `${name}/host`, disabled: true },
+  ])
+  expect(await writeAnonymousProfilePluginSuspension(profile.patchPath, matches, record)).toBe(false)
+  expect(await writePluginEnabled(profile, first?.patchId ?? '', name, true)).toBe(true)
+  const restored = loadOptionalPatches('test', profile.patchPath)
+  expect(restored?.[0]).toEqual(patches?.[0])
+  expect(restored?.[1]).toEqual({ id: second?.patchId, name: `${name}/host`, disabled: true })
+  expect(await writePluginEnabled(profile, second?.patchId ?? '', `${name}/host`, true)).toBe(true)
+  expect(loadOptionalPatches('test', profile.patchPath)).toEqual([patches?.[0]])
+})
+
+it('leaves the profile patch untouched if recording an anonymous suspension fails', async () => {
+  const previous = '- insert:\n    - name: package\n'
+  const profile = await fixture(previous)
+  await expect(writeAnonymousProfilePluginSuspension(profile.patchPath, () => true, () =>
+    Promise.reject(new Error('cannot record')))).rejects.toThrow('cannot record')
+  expect(await readFile(profile.patchPath, 'utf8')).toBe(previous)
+})
+
+it('assigns IDs to empty or null IDs and skips statically disabled anonymous rows and groups', async () => {
+  const previous = `- insert:
+    - { id: null, name: package }
+    - { id: '', name: package/empty }
+    - { name: package/static, disabled: &off !!js true }
+    - group: true
+      disabled: *off
+      config:
+        - { name: package/inherited }
+    - group: true
+      disabled: true
+      config:
+        - { name: package/inherited-literal }
+`
+  const profile = await fixture(previous)
+  const saved: AnonymousProfilePluginRow[] = []
+  expect(await writeAnonymousProfilePluginSuspension(profile.patchPath, () => true, (rows) => {
+    saved.push(...rows)
+    return Promise.resolve()
+  })).toBe(true)
+  expect(saved.map(row => row.moduleName)).toEqual(['package', 'package/empty'])
+  expect((await readFile(profile.patchPath, 'utf8')).match(/name: package\/inherited/gu)).toHaveLength(2)
+})
 
 it('preserves comments, expressions, unrelated configuration and the last override', async () => {
   const profile = await fixture('# personal configuration\n- id: tool\n  config:\n    value: !!js process.platform\n- id: tool\n  disabled: false # availability\n')

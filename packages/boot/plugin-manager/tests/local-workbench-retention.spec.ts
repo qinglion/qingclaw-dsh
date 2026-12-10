@@ -39,6 +39,44 @@ async function launch(dir: string, home: string) {
   return ctx
 }
 
+it('preserves both anonymous local insertions when pnpm adds another package', async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'workbench-anonymous-retention-')))
+  const dir = join(home, 'profiles', 'test')
+  const first = '@local/first-view'
+  const second = '@local/second-view'
+  const incoming = '@qinglion/official-package'
+  const patch = JSON.stringify([{ insert: [{ name: first }, { name: second }] }])
+  writeFileSync(join(home, 'package.json'), JSON.stringify({ name: 'desktop', dependencies: { core: '1.0.0' } }))
+  writeBundle(join(home, 'node_modules', 'core'), 'core', '1.0.0', '[{"insert":[{"id":"manager","name":"cordis:manager"}]}]')
+  initProfile(dir, ['core'])
+  writeFileSync(join(dir, 'cordis.yml'), '[]\n')
+  writeFileSync(join(dir, 'cordis.patch.yml'), patch)
+  writeFileSync(join(dir, '.npmrc'), 'offline=true\nstore-dir=' + join(home, 'store').replaceAll('\\', '/') + '\n')
+  for (const name of [first, second]) {
+    const installed = join(dir, 'node_modules', name)
+    writeBundle(installed, name, '1.0.0', '[]')
+    writeFileSync(join(installed, 'user-edits.txt'), name)
+  }
+  const incomingDir = join(home, 'catalog', 'new')
+  writeBundle(incomingDir, incoming, '1.0.0', '[]')
+  let ctx = await launch(dir, home)
+  onTestFinished(async () => { await ctx.fiber.dispose(); rmSync(home, { recursive: true, force: true }) })
+  const active = () => [...ctx.loader.entries()].filter(row => row.fiber?.state === FiberState.ACTIVE).map(row => row.options.name)
+  expect(active()).toEqual(expect.arrayContaining([first, second]))
+
+  const result = await ctx.pluginManager.installBundle(incomingDir, { expected: { name: incoming, version: '1.0.0' } })
+  expect(result, JSON.stringify(result)).toMatchObject({ application: 'applied' })
+  expect(active()).toEqual(expect.arrayContaining([first, second]))
+  for (const name of [first, second]) {
+    expect(readFileSync(join(dir, 'node_modules', name, 'user-edits.txt'), 'utf8')).toBe(name)
+  }
+  expect(readFileSync(join(dir, 'cordis.patch.yml'), 'utf8')).toBe(patch)
+
+  await ctx.fiber.dispose()
+  ctx = await launch(dir, home)
+  expect(active()).toEqual(expect.arrayContaining([first, second]))
+}, 90_000)
+
 it.each(['copied', 'registered'])('keeps a %s workbench active across another bundle’s installation, replacement and restart', async (mode) => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'workbench-retention-')))
   const dir = join(home, 'profiles', 'test')
@@ -83,6 +121,14 @@ it.each(['copied', 'registered'])('keeps a %s workbench active across another bu
     expect(result).toMatchObject({ application: 'failed', changed: false })
     expect(result.packageResult).toBeUndefined()
     expect(JSON.parse(readFileSync(join(bareDir, 'package.json'), 'utf8'))).toMatchObject({ version: '0.1.0' })
+    writeFileSync(join(bareDir, 'local-only.txt'), 'unregistered project bytes')
+    const replaced = await ctx.pluginManager.installBundleWithSource(collision, { expected: { ...expected, name: bare } },
+      { name: bare, source: null, replaceLocal: true })
+    expect(replaced, JSON.stringify(replaced)).toMatchObject({ application: 'applied' })
+    const archive = join(dir, '.plugin-manager', 'replaced-local-plugins', bare)
+    const copy = readFileSync(join(archive, 'current'), 'utf8').trim()
+    expect(readFileSync(join(archive, copy, 'package', 'local-only.txt'), 'utf8')).toBe('unregistered project bytes')
+    expect(readFileSync(join(dir, 'cordis.patch.yml'), 'utf8')).toBe(patch)
   }
   const other = '@qinglion/test-market-workbench'
   for (const version of ['1.0.0', '2.0.0']) {
@@ -102,4 +148,59 @@ it.each(['copied', 'registered'])('keeps a %s workbench active across another bu
   expect(readFileSync(join(installed, 'user-edits.txt'), 'utf8')).toBe('local edits')
   expect(readFileSync(join(installed, 'plugin.mjs'))).toEqual(readFileSync(join(project, 'plugin.mjs')))
   if (mode === 'copied') expect(readFileSync(join(dir, 'cordis.patch.yml'), 'utf8')).toBe(patch)
+}, 90_000)
+
+it.each(['copied', 'registered'])('preserves the %s same-name source on a failed takeover and replaces only its raw row on success', async (mode) => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'workbench-takeover-')))
+  const dir = join(home, 'profiles', 'test')
+  const name = '@qinglion/reserved-workbench'
+  const old = join(home, 'projects', 'local-workbench')
+  const incoming = join(home, 'catalog', 'official-workbench')
+  const installed = join(dir, 'node_modules', name)
+  const patchFile = join(dir, 'cordis.patch.yml')
+  const oldRow = { id: 'local-workbench', name }
+  const otherRow = { id: 'unrelated-row', name: './unrelated.mjs' }
+  const initialPatch = JSON.stringify([{ insert: [oldRow, otherRow] }, { id: oldRow.id, disabled: false }])
+  writeFileSync(join(home, 'package.json'), JSON.stringify({ name: 'desktop', dependencies: { core: '1.0.0' } }))
+  writeBundle(join(home, 'node_modules', 'core'), 'core', '1.0.0', '[{"insert":[{"id":"manager","name":"cordis:manager"}]}]')
+  initProfile(dir, ['core'])
+  writeFileSync(join(dir, 'cordis.yml'), '[]\n')
+  writeFileSync(join(dir, 'unrelated.mjs'), 'export function apply() {}\n')
+  writeFileSync(join(dir, '.npmrc'), 'offline=true\nstore-dir=' + join(home, 'store').replaceAll('\\', '/') + '\n')
+  writeBundle(old, name, '1.0.0', JSON.stringify([{ insert: [oldRow] }]))
+  writeFileSync(join(old, 'work.txt'), 'user-authored source')
+  writeBundle(incoming, name, '2.0.0', JSON.stringify([{ insert: [{ id: 'official-workbench', name }] }]))
+  if (mode === 'copied') cpSync(old, installed, { recursive: true })
+  let ctx = await launch(dir, home)
+  onTestFinished(async () => { await ctx.fiber.dispose(); rmSync(home, { recursive: true, force: true }) })
+  if (mode === 'registered') expect((await ctx.pluginManager.installBundle(old)).application).toBe('applied')
+  writeFileSync(join(installed, 'profile-edits.txt'), 'an edit kept only in the profile')
+  writeFileSync(patchFile, initialPatch)
+  const source = (await ctx.pluginManager.listBundles()).find(bundle => bundle.name === name)?.source ?? null
+  const prior = { name, source, replaceLocal: true as const }
+
+  const failed = await ctx.pluginManager.installBundleWithSource(incoming, { expected: { name, version: '3.0.0' } }, prior)
+  expect(failed).toMatchObject({ application: 'failed', error: { code: 'unexpected-package' } })
+  expect(readFileSync(patchFile, 'utf8')).toBe(initialPatch)
+  expect(readFileSync(join(installed, 'profile-edits.txt'), 'utf8')).toBe('an edit kept only in the profile')
+  expect(readFileSync(join(old, 'work.txt'), 'utf8')).toBe('user-authored source')
+  if (mode === 'copied') {
+    const archive = join(dir, '.plugin-manager', 'legacy-local-plugins', name)
+    const copy = readFileSync(join(archive, 'current'), 'utf8').trim()
+    expect(readFileSync(join(archive, copy, 'package', 'profile-edits.txt'), 'utf8')).toBe('an edit kept only in the profile')
+  } else {
+    expect(readFileSync(join(old, 'profile-edits.txt'), 'utf8')).toBe('an edit kept only in the profile')
+  }
+
+  const result = await ctx.pluginManager.installBundleWithSource(incoming, { expected: { name, version: '2.0.0' } }, prior)
+  expect(['applied', 'restart-required'], JSON.stringify(result)).toContain(result.application)
+  expect(readFileSync(join(old, 'work.txt'), 'utf8')).toBe('user-authored source')
+  const retainedPatch = readFileSync(patchFile, 'utf8')
+  expect(retainedPatch).toContain('unrelated-row')
+  expect(retainedPatch).not.toContain('local-workbench')
+  await ctx.fiber.dispose()
+  ctx = await launch(dir, home)
+  const active = [...ctx.loader.entries()].filter(row => row.fiber?.state === FiberState.ACTIVE)
+  expect(active.some(row => row.options.id === 'official-workbench')).toBe(true)
+  expect(active.some(row => row.options.id === 'local-workbench')).toBe(false)
 }, 90_000)

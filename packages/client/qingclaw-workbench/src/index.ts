@@ -15,7 +15,8 @@ import type {
 } from './types.ts'
 import { readRegistryReadme } from './readme.ts'
 import { OFFICIAL_REGISTRY, WorkbenchDirectory } from './catalog.ts'
-import { marketSource, workbenchArchive } from './market-source.ts'
+import { catalogManagedSource, isReplaceableWorkbench } from './catalog-installation.ts'
+import { isReservedWorkbenchPackage, workbenchArchive } from './market-source.ts'
 import { WorkbenchRegistryAccess, type RegistryAuthorization } from './registry-auth.ts'
 
 export type * from './types.ts'
@@ -32,7 +33,7 @@ interface BundleInstaller {
     expected: { readonly name: string; readonly version: string }
     authToken: string
     requestId: PluginInstallRequestId
-  }, prior: { readonly name: string; readonly source: string | null }): Promise<{
+  }, prior: { readonly name: string; readonly source: string | null; readonly replaceLocal?: true }): Promise<{
     application: WorkbenchInstallResult['application']
     error?: { code?: string; diagnostic?: string }
   }>
@@ -182,8 +183,10 @@ export default class QingClawWorkbench extends TypertRemoteService {
     if (manager === undefined) throw new Error(`当前运行环境不支持${verb}工作台。`)
     const installed = (await manager.listBundles()).find(bundle => bundle.name === entry.packageName)
     const source = installed === undefined ? undefined : this.marketBundleSource(installed)
+    const replaceLocal = source === undefined && (installed === undefined
+      ? isReservedWorkbenchPackage(entry.packageName) : isReplaceableWorkbench(installed))
     if (source === undefined && installed !== undefined
-      && (installed.installed || installed.enabled || installed.availability !== 'missing')) {
+      && (installed.installed || installed.enabled || installed.availability !== 'missing') && !replaceLocal) {
       return { application: 'failed', diagnostic: '当前配置已有同名插件，插件目录无法覆盖。' }
     }
     // Sign-in is checked first so a signed-out visitor is asked to sign in
@@ -199,9 +202,12 @@ export default class QingClawWorkbench extends TypertRemoteService {
       expected: { name: entry.packageName, version: entry.version }, authToken: token, requestId }
     this.activeInstalls.set(entry.packageName, { name: entry.packageName, version: entry.version, kind, requestId })
     try {
-      let result = await manager.installBundleWithSource(archive, options, { name: entry.packageName, source: source ?? null })
+      const prior = replaceLocal
+        ? { name: entry.packageName, source: installed?.source ?? null, replaceLocal: true as const }
+        : { name: entry.packageName, source: source ?? null }
+      let result = await manager.installBundleWithSource(archive, options, prior)
       // With HMR the manager refuses to install over a running copy; stop it and install again.
-      if (result.error?.code === 'already-installed' && source !== undefined) {
+      if (!replaceLocal && result.error?.code === 'already-installed' && source !== undefined) {
         result = await manager.removeBundle(entry.packageName, source)
         if (result.application === 'applied' && result.error === undefined) {
           result = await manager.installBundleWithSource(archive, options, { name: entry.packageName, source: null })
@@ -213,14 +219,21 @@ export default class QingClawWorkbench extends TypertRemoteService {
   }
 
   /**
-   * Identify a bundle acquired from the market by its recorded QingClaw archive.
+   * Identify an installed bundle managed by the catalog.
    * @param bundle - the installed bundle's profile inventory record.
-   * @returns the saved market source when it proves where the bundle was acquired.
+   * @returns the saved market archive or standard registry dependency for a reserved name.
    */
   marketBundleSource(bundle: Pick<BundleInfo, 'name' | 'installed' | 'availability' | 'source'>): string | undefined {
-    return bundle.installed && bundle.availability !== 'installation'
-      ? marketSource(this.registryAddress, bundle.name, bundle.source)
-      : undefined
+    return catalogManagedSource(this.registryAddress, bundle)
+  }
+
+  /**
+   * Check whether QingClaw reserves a complete package name for an official workbench.
+   * @param name - the package name as recorded by the Host.
+   * @returns whether the official licence applies regardless of its installation source.
+   */
+  isReservedPackage(name: string): boolean {
+    return isReservedWorkbenchPackage(name)
   }
 
   /**

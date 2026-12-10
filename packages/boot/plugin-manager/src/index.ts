@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { Context } from '@deepseek-ai/cordis'
@@ -18,7 +18,7 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import { readBundleDocument, readBundleImage, type BundleDetailOptions } from './bundle-detail.ts'
 import { pluginEntryId, readPluginInventory } from '@deepseek-ai/dsh-host-plugin-inventory'
 import {
-  readPluginMeta, readProfileManifest, resolveBundleDir, loadOverlayPatches, composeEntries,
+  readPluginMeta, readProfileManifest, resolveBundleDir, loadOptionalPatches, loadOverlayPatches, composeEntries,
   readProfilePatches, bundlePatchPaths,
   evaluatePluginCompatibility, readProfileCompatibility, readProfileVersionExemptions,
   setProfileVersionExemption, validatePluginVersionExemption, PROFILE_COMPATIBILITY_FILENAME,
@@ -29,12 +29,13 @@ import { OPTIONAL_BUNDLES, OFFICIAL_ON_DEMAND_CATALOG, PROTECTED_PLUGINS } from 
 import type {} from '@deepseek-ai/dsh-hmr'
 import type { ProfileContext, ProfileManifest, RuntimeResolution } from '@deepseek-ai/dsh-app-boot'
 import type { PluginLocalizedMeta } from '@deepseek-ai/dsh-package-manifest'
-import { bundleManifest, directDependencies, readProfileRegistry, registryArguments, runProfilePnpm, saveManifest, viewProfilePackage } from './operations.ts'
+import { assertProfilePackageIdle, bundleManifest, directDependencies, readProfileRegistry, registryArguments, runProfilePnpm, saveManifest, viewProfilePackage } from './operations.ts'
 import { classifyInstallFailure } from './install-failure.ts'
 import { officialBundleInstallTarget } from './official-install-target.ts'
 import { dependencySpec, InvalidInstallSpecError, parseInstallSpec, pinnedGitOrigin, type ParsedInstallSpec } from './install-spec.ts'
 import { attributeFailure, normalizeRegistry, NPMMIRROR_REGISTRY, OFFICIAL_NPM_REGISTRY, registryAuthEnvironment, registryPlan } from './registry.ts'
-import { flatten, writePluginEnabled } from './patch.ts'
+import { detachLocalProfileRows, flatten, hasAnonymousProfilePluginCandidates, writeAnonymousProfilePluginSuspension, writePluginEnabled, type AnonymousProfilePluginRow } from './patch.ts'
+import { stageLocalReplacement } from './legacy-local-plugins.ts'
 import { incompatiblePlugin, ManagementFailure } from './failure.ts'
 import { PluginManagerError, readProfileState } from './error.ts'
 import { installPluginReference } from './plugin-reference.ts'
@@ -534,6 +535,45 @@ export class PluginManager extends TypertRemoteService {
     })
   }
 
+  /**
+   * Find entries explicitly inserted by the profile's own patch, including IDs shared with selected bundle rows.
+   * @returns Direct profile rows and their saved enablement.
+   */
+  async listDirectProfilePlugins(): Promise<(Pick<PluginInfo, 'moduleName' | 'enabled'> & { entryId?: PluginEntryId; patchId: string })[]> {
+    const rows = readProfileState(() => {
+      const patches = loadOptionalPatches('dsh', this.profile.patchPath) ?? []
+      return new Map(flatten(patches.flatMap(patch => patch.insert ?? [])).map(row => [row.id, row.name]))
+    })
+    if (rows.size === 0) return []
+    const ids = new Map([...this.ctx.loader.entries()].map(entry => [entry.id, entry.options.id]))
+    const configured = new Map<string, Pick<PluginInfo, 'moduleName' | 'enabled'>>()
+    if (this.ownerContext.get('hmr') === undefined) {
+      const entries = readProfileState(() => composeEntries([readProfilePatches('dsh', this.profile)]))
+      function visit(entries: EntryOptions[], parentEnabled: boolean): void {
+        for (const entry of entries) {
+          const enabled = parentEnabled && entry.disabled !== true
+          if (typeof entry.id === 'string' && typeof entry.name === 'string') {
+            configured.set(entry.id, { moduleName: entry.name, enabled })
+          }
+          if (entry.group && Array.isArray(entry.config)) visit(entry.config as EntryOptions[], enabled)
+        }
+      }
+      visit(entries, true)
+    }
+    const live = (await this.listPlugins()).flatMap((plugin) => {
+      const patchId = plugin.patchId ?? ids.get(plugin.entryId)
+      if (patchId === undefined || plugin.readOnlyReason === 'management-required' || rows.get(patchId) !== plugin.moduleName) return []
+      return [{
+        entryId: plugin.entryId, patchId, moduleName: plugin.moduleName,
+        enabled: configured.get(patchId)?.enabled ?? plugin.enabled,
+      }]
+    })
+    const liveIds = new Set(live.map(row => row.patchId))
+    const saved = [...configured].flatMap(([patchId, row]) =>
+      !liveIds.has(patchId) && rows.get(patchId) === row.moduleName && !PROTECTED_PLUGINS.has(row.moduleName) ? [{ ...row, patchId }] : [])
+    return [...live, ...saved]
+  }
+
   /** Read installed, installation-provided, and offline Official catalog bundles, plus selected non-bundle names.
    * A dependency without a bundle patch is listed, as a `not-bundle` problem, only while it is selected.
    * @returns Package versions, manifest descriptions, the installable spec of profile dependencies, rows, optional
@@ -1025,15 +1065,56 @@ export class PluginManager extends TypertRemoteService {
    */
   @Remote
   setPluginEnabled(id: PluginEntryId, enabled: boolean): Promise<ChangeResult> {
+    return this.setPluginEnabledWithModule(id, enabled)
+  }
+
+  /**
+   * Assign stable ids and disable matching anonymous profile rows in one Host configuration operation.
+   * @param match - selects module names to suspend from raw profile insertions.
+   * @param beforeSuspend - durably records the rows before writing the profile patch.
+   * @returns the saved and runtime outcome of the profile patch change.
+   */
+  async suspendAnonymousProfilePlugins(
+    match: (moduleName: string) => boolean,
+    beforeSuspend: (rows: readonly AnonymousProfilePluginRow[]) => Promise<void>,
+  ): Promise<ChangeResult> {
+    const request = { stage: 'enable', target: 'profile', enabled: false } as const
+    if (!await hasAnonymousProfilePluginCandidates(this.profile.patchPath, match)) {
+      return { ...request, changed: false, application: 'applied' }
+    }
     return this.change(result => this.configure(async () => {
-      const row = (await this.listPlugins()).find(item => item.entryId === id)
-      if (row === undefined) throw new ManagementFailure('unknown-plugin')
-      if (row.readOnlyReason !== undefined) throw new ManagementFailure(row.readOnlyReason)
+      if (await writeAnonymousProfilePluginSuspension(this.profile.patchPath, match, beforeSuspend)) {
+        Object.assign(result, await this.reload())
+      }
+    }), request, 'plugin')
+  }
+
+  /**
+   * Change a Loader entry only while its module still matches the Host caller's observation.
+   * @param id - Loader entry identity. A saved patch ID can identify a row awaiting restart.
+   * @param enabled - whether the plugin should run.
+   * @param expectedModule - exact module name required under the profile writer lock, when supplied.
+   * @param expectedPatchId - saved ID used by a Host caller when the current Loader has no entry for that row.
+   * @returns saved and runtime outcomes, including higher-priority overrides.
+   */
+  setPluginEnabledWithModule(id: PluginEntryId | undefined, enabled: boolean, expectedModule?: string,
+    expectedPatchId?: string): Promise<ChangeResult> {
+    return this.change(result => this.configure(async () => {
+      const live = id === undefined ? undefined : (await this.listPlugins()).find(item => item.entryId === id)
+      if (live?.readOnlyReason !== undefined) throw new ManagementFailure(live.readOnlyReason)
+      const saved = id === undefined && expectedPatchId !== undefined && expectedModule !== undefined && this.ownerContext.get('hmr') === undefined
+        ? (await this.listDirectProfilePlugins()).find(item => item.patchId === expectedPatchId && item.moduleName === expectedModule)
+        : undefined
+      const row = live ?? saved
+      if (row?.patchId === undefined) throw new ManagementFailure('unknown-plugin')
+      if (expectedModule !== undefined && row.moduleName !== expectedModule) {
+        throw new ManagementFailure('unknown-plugin')
+      }
       await writePluginEnabled(this.profile, row.patchId, row.moduleName, enabled)
       Object.assign(result, await this.reload(enabled ? [row.patchId] : []))
-      const current = (await this.listPlugins()).find(item => item.entryId === id)
+      const current = id === undefined ? undefined : (await this.listPlugins()).find(item => item.entryId === id)
       return current?.enabled !== enabled && this.ownerContext.get('hmr') !== undefined ? 'overridden' : undefined
-    }), { stage: 'enable', target: id, enabled }, 'plugin')
+    }), { stage: 'enable', target: id ?? expectedPatchId ?? '', enabled }, 'plugin')
   }
 
   /** Select or remove a bundle layer while retaining installed dependencies.
@@ -1075,11 +1156,12 @@ export class PluginManager extends TypertRemoteService {
    * Install a bundle while an optional source assertion still holds under the profile writer lock.
    * @param spec Package spec passed to pnpm.
    * @param options Installation settings.
-   * @param prior Expected package and current source. Null requires no existing installation of that package.
+   * @param prior Expected package and current source. Null requires no managed installation. An explicit replacement
+   * allows a validated legacy copy or the exact managed source to be replaced after preserving its installed files.
    * @returns Package-manager diagnostics and activation outcome.
    */
   installBundleWithSource(spec: string, options?: InstallBundleOptions,
-    prior?: { readonly name: string; readonly source: string | null }): Promise<ChangeResult> {
+    prior?: { readonly name: string; readonly source: string | null; readonly replaceLocal?: true }): Promise<ChangeResult> {
     const requestId = options?.requestId
     const control: InstallControl = { abort: new AbortController(), phase: 'installing', result: Promise.resolve(null) }
     const stopped = (): boolean => control.abort.signal.aborted || this.abort.signal.aborted
@@ -1090,11 +1172,14 @@ export class PluginManager extends TypertRemoteService {
     const result = this.change(async (result) => {
       if (spec.trim() === '' || spec.startsWith('-')) throw new ManagementFailure('invalid-spec')
       if (stopped()) throw new InstallCancelledError()
-      if (prior !== undefined) this.assertInstallSource(prior.name, prior.source)
+      const replacement = prior?.replaceLocal === true ? prior : undefined
+      if (replacement !== undefined && options?.expected?.name !== replacement.name) throw new ManagementFailure('invalid-spec')
+      if (replacement !== undefined) await assertProfilePackageIdle(this.profile.dir)
+      if (prior !== undefined && (replacement === undefined || prior.source !== null)) this.assertInstallSource(prior.name, prior.source)
       const before = readProfileManifest('dsh', this.profile.dir).dependencies ?? {}
       // With HMR, an installed package is removed before another version is installed, so its plugins stop first.
       const known = specPackageName(spec, before, this.profile.dir)
-      if (this.ownerContext.get('hmr') !== undefined && known !== undefined && Object.hasOwn(before, known)) {
+      if (replacement === undefined && this.ownerContext.get('hmr') !== undefined && known !== undefined && Object.hasOwn(before, known)) {
         throw new ManagementFailure('already-installed')
       }
       if (options?.approvedBuilds !== undefined) {
@@ -1104,6 +1189,23 @@ export class PluginManager extends TypertRemoteService {
       const files = await this.readRestoredFiles()
       let name: string
       let version: string | undefined
+      let rollbackPackage: (() => Promise<void>) | undefined
+      let oldPatch: Awaited<ReturnType<typeof detachLocalProfileRows>>
+      let attemptedPackageChange = false
+      let replacementNeedsRestart = false
+      const previousRegistry = replacement === undefined ? undefined : this.installedFrom.get(replacement.name)
+      const restoreReplacement = async (error: unknown): Promise<void> => {
+        try {
+          await this.restoreFiles(files)
+          if (attemptedPackageChange && rollbackPackage !== undefined && replacement !== undefined) {
+            await rollbackPackage()
+            if (previousRegistry === undefined) this.installedFrom.delete(replacement.name)
+            else this.installedFrom.set(replacement.name, previousRegistry)
+          }
+        } catch (failure) {
+          throw new Error(`${messageOf(error)}; restoring the previous installation failed: ${messageOf(failure)}`, { cause: error })
+        }
+      }
       try {
         result.registries = []
         const parsed = parsedForRegistry(spec)
@@ -1151,6 +1253,27 @@ export class PluginManager extends TypertRemoteService {
         const asked = scoped !== undefined && requested === scoped.registry ? undefined : requested
         const plan = [...new Set(registryPlan(asked, registries).map(registry =>
           scoped !== undefined && (registry ?? resolved) === scoped.registry ? OFFICIAL_NPM_REGISTRY : registry))]
+        if (replacement !== undefined) {
+          const current = this.readBundles(new Set([replacement.name]))[0]
+          if (current?.availability === 'installation' || current?.readOnlyReason !== undefined) {
+            throw new ManagementFailure('not-removable')
+          }
+          if (replacement.source === null && (current?.installed
+            || Object.hasOwn(directDependencies(readProfileManifest('dsh', this.profile.dir)), replacement.name))) {
+            throw new Error('The installed plugin source changed.')
+          }
+          const source = replacement.source === null ? undefined : parsedForRegistry(replacement.source)
+          const sourcePath = source?.kind === 'path' || source?.kind === 'tarball' ? source.path : undefined
+          const saved = replacement.source === null ? undefined : sourcePath === undefined ? {} : { sourcePath }
+          rollbackPackage = await stageLocalReplacement(this.profile.dir, this.profile.installAnchor, replacement.name, saved)
+          if (rollbackPackage !== undefined) {
+            replacementNeedsRestart = [...this.ctx.loader.entries()].some(entry => entry.fiber?.uid != null && (
+              entry.options.name === replacement.name || entry.options.name.startsWith(`${replacement.name}/`)
+              || current?.rows.some(row => row.rowId === entry.options.id && row.moduleName === entry.options.name) === true
+            ))
+            oldPatch = await detachLocalProfileRows(this.profile.patchPath, replacement.name)
+          } else this.assertInstallSource(replacement.name, null)
+        }
         // The last run is the result's; the registries asked stay listed whatever the outcome.
         let run: PackageResult | undefined
         let used: Registry = null
@@ -1167,7 +1290,9 @@ export class PluginManager extends TypertRemoteService {
           }
           const args = ['add', installSpec, ...options?.saveExact === true ? ['--save-exact'] : [], ...registryArguments(registry)]
           if (scoped !== undefined) args.push(scoped.flag)
-          run = await this.runPnpm(args, control.abort.signal, requestId, options?.expected, environment)
+          attemptedPackageChange = true
+          run = await this.runPnpm(args, control.abort.signal, requestId, options?.expected, environment,
+            rollbackPackage === undefined ? undefined : replacement?.name)
           result.packageResult = run
           if (stopped()) throw new InstallCancelledError()
           // A compatibility refusal is the package's own answer, so no other registry is asked.
@@ -1216,10 +1341,18 @@ export class PluginManager extends TypertRemoteService {
         if (compatibility !== undefined && !compatibility.exempted) throw new ManagementFailure('incompatible-version', [incompatiblePlugin(compatibility)])
         for (const file of bundlePatchPaths(dir, manifest.dsh.bundle)) loadOverlayPatches('dsh', file)
         version = manifest.version
+        if (oldPatch !== undefined) {
+          if (await readFile(this.profile.patchPath, 'utf8') !== oldPatch.previous) {
+            throw new Error('The profile patch changed while replacing the plugin.')
+          }
+          await writeFileAtomic(join(dirname(run.logPath), 'profile-patch-before-replacement.yml'), oldPatch.previous, { mode: 0o600 })
+          files.set(this.profile.patchPath, oldPatch.previous)
+          await writeFileAtomic(this.profile.patchPath, oldPatch.next, { mode: 0o600 })
+        }
         this.installedFrom.set(name, used)
       } catch (error) {
         // pnpm has exited by now, so the files it rewrote go back as they were.
-        await this.restoreFiles(files)
+        await restoreReplacement(error)
         throw error
       }
       control.phase = 'applying'
@@ -1228,14 +1361,28 @@ export class PluginManager extends TypertRemoteService {
       if (version !== undefined) result.version = version
       result.target = name
       result.stage = 'enable'
-      return this.configure(async () => {
-        if (options?.enabled !== false) await this.selectBundle(name, true)
-        // Without HMR the replaced package's plugins keep running until the restart the result already reports.
-        if (Object.hasOwn(before, name) && this.ownerContext.get('hmr') === undefined) return
-        // A selected bundle's own rows must start.
-        const selected = bundleSelection(readProfileManifest('dsh', this.profile.dir)).includes(name)
-        Object.assign(result, await this.publishAndReload(selected ? this.bundleRows(name).map(row => row.id) : []))
-      })
+      try {
+        await this.configure(async () => {
+          if (options?.enabled !== false) await this.selectBundle(name, true)
+          if (replacementNeedsRestart) {
+            result.restartReason = 'package-moved'
+            return
+          }
+          // Without HMR the replaced package's plugins keep running until the restart the result already reports.
+          if (Object.hasOwn(before, name) && this.ownerContext.get('hmr') === undefined) return
+          // A selected bundle's own rows must start.
+          const selected = bundleSelection(readProfileManifest('dsh', this.profile.dir)).includes(name)
+          Object.assign(result, await this.publishAndReload(selected ? this.bundleRows(name).map(row => row.id) : []))
+        })
+      } catch (error) {
+        if (rollbackPackage === undefined) throw error
+        await restoreReplacement(error)
+        try { await this.configure(() => this.publishAndReload()) }
+        catch (failure) {
+          throw new Error(`${messageOf(error)}; reloading the restored profile failed: ${messageOf(failure)}`, { cause: error })
+        }
+        throw error
+      }
     }, { stage: 'install', target: spec, enabled: options?.enabled !== false }, 'install')
     control.result = result
     return result.finally(() => { if (requestId !== undefined) this.installs.delete(requestId) })
@@ -1384,7 +1531,7 @@ export class PluginManager extends TypertRemoteService {
   /** Run one pnpm command in the profile, streaming its output as install-log chunks; `expected` is the package an `add` must install. */
   private async runPnpm(
     args: readonly string[], signal?: AbortSignal, requestId?: PluginInstallRequestId, expected?: InstallBundleOptions['expected'],
-    authEnvironment: Readonly<Record<string, string>> = {},
+    authEnvironment: Readonly<Record<string, string>> = {}, stagedReplacement?: string,
   ): Promise<PackageResult> {
     const jobId = randomUUID()
     const argv = ['pnpm', ...args]
@@ -1396,6 +1543,7 @@ export class PluginManager extends TypertRemoteService {
       signal: signal === undefined ? this.abort.signal : AbortSignal.any([this.abort.signal, signal]),
       outputBytes: this.outputBytes, activateNewBundles: false, idleTimeoutMs: this.idleTimeoutMs,
       lookupTimeoutMs: this.inspectTimeoutMs, ...expected === undefined ? {} : { expected },
+      ...stagedReplacement === undefined ? {} : { stagedReplacement },
       onOutput: (text, stream) => {
         this.ownerContext.emit('plugin-manager/install-log', { ...identity, jobId, argv, cwd, stream, text })
       },

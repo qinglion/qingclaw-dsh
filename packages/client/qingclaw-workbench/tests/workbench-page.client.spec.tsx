@@ -16,7 +16,7 @@ const media: WorkbenchPluginItem = {
   id: 'media', title: '自媒体工作台', description: '制作图文内容', author: '内容团队',
   category: '创作', version: '1.0.0', packageName: '@example/media',
   panelId: 'media', registry: 'https://npm.qingclaw.com/',
-  installed: false, marketManaged: false, installable: true, favorite: false, updateAvailable: false, enabled: true,
+  installed: false, marketManaged: false, toggleable: false, installable: true, favorite: false, updateAvailable: false, enabled: true,
   upgradeRequired: false, previewUrl: 'https://example.com/media-preview.png',
 }
 const notes: WorkbenchPluginItem = {
@@ -36,7 +36,7 @@ function setup(initial = [media, notes]) {
     snapshot: vi.fn(() => items),
     subscribe: vi.fn((listener: () => void) => { notify = listener; return () => { notify = () => {} } }),
     setFavorite: vi.fn((id: string, favorite: boolean) => update(id, { favorite })),
-    install: vi.fn(async (id: string) => update(id, { installed: true })),
+    install: vi.fn(async (id: string) => update(id, { installed: true, installable: false })),
     update: vi.fn(async (id: string) => update(id, { installedVersion: '1.0.0', updateAvailable: false })),
     uninstall: vi.fn(async (id: string) => update(id, { installed: false })),
     setEnabled: vi.fn(async (id: string, enabled: boolean) => update(id, { enabled })),
@@ -290,7 +290,7 @@ it('uninstalls an installed workbench from its detail page after a confirmation'
 })
 
 it('marks a disabled workbench and toggles it from its page', async () => {
-  const { store, page } = setup([{ ...media, installed: true, marketManaged: true, installable: false, enabled: false }])
+  const { store, page } = setup([{ ...media, installed: true, marketManaged: true, toggleable: true, installable: false, enabled: false }])
   page()
   const card = within(await screen.findByRole('article', { name: media.title }))
   expect(card.getByText(zh.disabled)).toBeTruthy()
@@ -317,7 +317,7 @@ it('keeps the installed label when the plugin takes effect after restart', async
   const clip: WorkbenchPluginItem = {
     id: 'clip', title: '底栏工具', description: '只在底栏出现', author: '青狮', category: '工具',
     version: '1.0.0', packageName: '@example/clip', registry: 'https://npm.qingclaw.com/',
-    installed: true, marketManaged: true, installable: false, favorite: false, updateAvailable: false,
+    installed: true, marketManaged: true, toggleable: true, installable: false, favorite: false, updateAvailable: false,
     enabled: true, upgradeRequired: false, restartRequired: true,
   }
   const { page } = setup([clip])
@@ -346,6 +346,19 @@ it('shows installed status without market management controls for a same-name lo
   expect(detail.getByText(zh.installed)).toBeTruthy()
   expect(detail.queryByRole('button', { name: '卸载自媒体工作台' })).toBeNull()
   expect(detail.queryByRole('switch', { name: '启用自媒体工作台' })).toBeNull()
+})
+
+it('offers the official version and a switch for an identified reserved local copy', async () => {
+  const { store, page } = setup([{ ...media, installed: true, installable: true, toggleable: true }])
+  page()
+  const card = within(await screen.findByRole('article', { name: media.title }))
+  expect(card.getByRole('button', { name: zh.installOfficial })).toBeTruthy()
+  fireEvent.click(card.getByRole('button', { name: '查看自媒体工作台详情' }))
+  const detail = within(await screen.findByRole('region', { name: media.title }))
+  expect(detail.getByRole('switch', { name: '启用自媒体工作台' })).toBeTruthy()
+  expect(detail.queryByRole('button', { name: '卸载自媒体工作台' })).toBeNull()
+  fireEvent.click(detail.getByRole('button', { name: zh.installOfficial }))
+  await waitFor(() => expect(store.install).toHaveBeenCalledWith(media.id))
 })
 
 it('preserves the tab, search, and category when returning from a workbench detail', async () => {

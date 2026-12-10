@@ -1,7 +1,7 @@
 /** Preserve configured profile plugins that were copied into node_modules outside pnpm. */
 import { createHash } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
-import { cp, lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, symlink } from 'node:fs/promises'
+import { cp, lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rename, rm, symlink } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { composeEntries, loadOptionalPatches, readProfileManifest, type ProfileManifest } from '@deepseek-ai/dsh-app-boot'
@@ -68,10 +68,10 @@ function referencedPackages(profile: string): ReadonlySet<string> {
   const entries = composeEntries([patches]).flatMap(function visit(entry): typeof entry[] {
     return entry.group && Array.isArray(entry.config) ? entry.config.flatMap(visit) : [entry]
   })
-  const byId = new Map(entries.map(entry => [entry.id, entry]))
+  const rowsByIdentity = new Map(entries.map(entry => [entry.id || entry, entry]))
   const names = new Set<string>()
-  for (const entry of byId.values()) {
-    const name = typeof entry.id === 'string' && typeof entry.name === 'string' ? packageName(entry.name) : undefined
+  for (const entry of rowsByIdentity.values()) {
+    const name = typeof entry.name === 'string' ? packageName(entry.name) : undefined
     if (name !== undefined) names.add(name)
   }
   for (const selected of readProfileManifest('dsh', profile).dsh?.profile?.bundles ?? []) {
@@ -255,7 +255,11 @@ export interface LegacyLocalPluginProtection extends AsyncDisposable {
  */
 export async function preserveLegacyLocalPlugins(
   dir: string, installAnchor: string,
-  options?: { readonly missingOnly?: boolean; readonly onWarning?: (name: string, error: unknown) => void },
+  options?: {
+    readonly missingOnly?: boolean
+    readonly onWarning?: (name: string, error: unknown) => void
+    readonly stagedReplacement?: string
+  },
 ): Promise<LegacyLocalPluginProtection> {
   const profile = await realpath(dir)
   const referenced = referencedPackages(profile)
@@ -268,7 +272,7 @@ export async function preserveLegacyLocalPlugins(
     const managed = await managedPackages(profile)
     for (const name of referenced) {
       try {
-        if (managed(name) || installedInApplication(installAnchor, name)) continue
+        if (name === options?.stagedReplacement || managed(name) || installedInApplication(installAnchor, name)) continue
         const source = await preservePackage(profile, name, options?.missingOnly === true)
         if (source !== undefined) saved.set(name, source)
       } catch (error) { warnOnStartup(name, error) }
@@ -285,4 +289,74 @@ export async function preserveLegacyLocalPlugins(
     }
   }
   return { names: new Set(saved.keys()), [Symbol.asyncDispose]: restore }
+}
+
+/**
+ * Keep one exact profile package recoverable during an explicit replacement from another source.
+ * @param dir - profile whose package writer lock the caller holds.
+ * @param installAnchor - installation ownership anchor.
+ * @param name - exact package name the caller checked against the current dependency.
+ * @param prior - previous managed dependency and optional local repository or tarball path.
+ * @returns rollback for a saved installation, or undefined when no previous copy exists.
+ */
+export async function stageLocalReplacement(
+  dir: string, installAnchor: string, name: string, prior?: { readonly sourcePath?: string },
+): Promise<(() => Promise<void>) | undefined> {
+  if (packageName(name) !== name || installedInApplication(installAnchor, name)) {
+    throw new Error(`dsh: ${name} cannot replace a local profile package`)
+  }
+  const profile = await realpath(dir)
+  const parts = name.split('/')
+  const modules = join(profile, 'node_modules')
+  const parentParts = ['node_modules', ...parts.slice(0, -1)]
+  const leaf = basename(name)
+  const parent = await directory(profile, parentParts)
+  const target = parent === undefined ? undefined : join(parent, leaf)
+  const state = target === undefined ? undefined : await statIfPresent(target)
+  const localSource = prior?.sourcePath
+  let resolvedSource: string | undefined
+  if (localSource !== undefined) {
+    resolvedSource = await realpath(localSource).catch((error: unknown) => {
+      if (isCode(error, 'ENOENT')) return undefined
+      throw error
+    })
+    const within = relative(modules, resolvedSource ?? localSource)
+    if (within === '' || (within !== '..' && !within.startsWith(`..${sep}`) && !isAbsolute(within))) {
+      throw new Error(`dsh: the source of ${name} is inside node_modules; save the source outside the profile package tree before replacing it`)
+    }
+  }
+  let original: string | undefined
+  if (prior === undefined) {
+    if ((await managedPackages(profile))(name)) throw new Error(`dsh: ${name} belongs to the profile dependency tree`)
+    if (referencedPackages(profile).has(name)) original = await preservePackage(profile, name, false)
+    if (original === undefined && state === undefined) return undefined
+    if (original === undefined && state?.isDirectory() !== true) {
+      throw new Error(`dsh: cannot identify the existing local copy of ${name} at ${target}; inspect it before replacing the package`)
+    }
+  }
+  const archive = await directory(profile, ['.plugin-manager', 'replaced-local-plugins', ...parts], true)
+  if (archive === undefined) throw new Error(`dsh: cannot preserve local plugin ${name} before replacing it`)
+  if (target !== undefined && state !== undefined && original === undefined) {
+    const resolved = await realpath(target)
+    if (!await validPackage(resolved, name)) throw new Error(`dsh: the installed local copy of ${name} changed`)
+    original = state.isSymbolicLink() && resolved === resolvedSource
+      ? resolved : await saveSnapshot(archive, resolved, name, await readSnapshot(archive, name))
+  }
+  return async () => {
+    const parent = await directory(profile, parentParts, true)
+    if (parent === undefined) throw new Error(`dsh: cannot restore the previous copy of ${name}`)
+    const target = join(parent, leaf)
+    if (await statIfPresent(target) !== undefined) {
+      const current = await realpath(target).catch((error: unknown) => {
+        if (isCode(error, 'ENOENT')) return undefined
+        throw error
+      })
+      if (original !== undefined && current !== undefined) {
+        if (current === original || await fingerprint(current).catch(() => undefined) === await fingerprint(original)) return
+      }
+      const rejected = await mkdtemp(join(archive, 'rejected-'))
+      await rename(target, join(rejected, 'package'))
+    }
+    if (original !== undefined) await restorePackage(profile, name, original)
+  }
 }
