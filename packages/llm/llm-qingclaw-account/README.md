@@ -119,7 +119,7 @@ Provider tests exercise platform credential exchange, model discovery and stream
 
 #### What the model sees
 
-`POST /v1/chat/completions` carries the conversation, attachments and tool definitions. The provider adds no model-visible authentication text.
+`POST /v1/chat/completions` carries the conversation, attachments and tool definitions. The provider adds no model-visible authentication text. For QingClaw account models, the media instructions list only the generation tools available to the current agent.
 
 #### Token effect
 

@@ -222,7 +222,7 @@ export function apply(ctx: Context, config: Config): void {
     register(definition: Record<string, unknown>): () => void
   } | undefined
   if (toolRegistry !== undefined) {
-    ctx.inject(['systemPrompt'], (child) => {
+    ctx.inject(['systemPrompt', 'tools'], (child) => {
       child.systemPrompt.section({
         name: 'qingclaw:media-model-selection',
         order: child.systemPrompt.getSectionOrder('TOOLS_SDK'),

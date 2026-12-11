@@ -60,16 +60,19 @@ async function mount(options: { root?: string; readOnly?: boolean; imageModel?: 
   await ctx.plugin(LlmRuntime)
   ctx.provide('deepseekAccount', account as DeepSeekAccount)
   const allowedByAgent = new WeakMap<object, Set<string>>()
-  ctx.provide('tools', {
-    registered: (name: string, scope: object) => allowedByAgent.get(scope)?.has(name) ? definitions.get(name) : undefined,
-    register: (definition: RegisteredTool & ToolDefinition) => {
-      definitions.set(definition.name, definition)
-      const execute = definition.execute.bind(definition)
-      registered.push({ ...definition, execute: (args, exec) => execute(args, {
-        signal: new AbortController().signal, agent: { session: { id: 'same-session' } }, ...exec,
-      }) } as RegisteredTool)
-      return () => {}
-    },
+  // A sibling plugin owns tools in Desktop. Providing it at the root would grant every plugin access.
+  await ctx.plugin((provider) => {
+    provider.provide('tools', {
+      registered: (name: string, scope: object) => allowedByAgent.get(scope)?.has(name) ? definitions.get(name) : undefined,
+      register: (definition: RegisteredTool & ToolDefinition) => {
+        definitions.set(definition.name, definition)
+        const execute = definition.execute.bind(definition)
+        registered.push({ ...definition, execute: (args, exec) => execute(args, {
+          signal: new AbortController().signal, agent: { session: { id: 'same-session' } }, ...exec,
+        }) } as RegisteredTool)
+        return () => {}
+      },
+    })
   })
   await ctx.plugin(LocalFileSystem, { cwd: root })
   ctx.provide('workingDirectory', { ensure: async () => root })

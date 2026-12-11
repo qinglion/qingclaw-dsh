@@ -117,7 +117,7 @@ kind: "package-reference"
 
 #### What the model sees
 
-`POST /v1/chat/completions` 传输会话、附件和工具定义。鉴权信息只随请求头发送。
+`POST /v1/chat/completions` 传输会话、附件和工具定义。鉴权信息只随请求头发送。 使用青狮账号模型时，媒体生成提示只列出当前会话的智能体可用的生成工具。
 
 #### Token effect
 
