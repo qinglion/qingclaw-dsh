@@ -44,9 +44,10 @@ beforeEach(() => { renderUserContent = createUserContentFixture() })
 const RETRY_ID = 'retry-fixture' as Extract<ConversationNode, { kind: 'model-retry' }>['retryId']
 
 // Recency scans the whole transcript; a detached fixture is its own latest row.
+const detachedChat = chatSnapshotFixture({})
 const useDetachedChat: ChatNodeViewProps['useChat'] = bindSnapshotSelector({
   subscribe: () => () => {},
-  getSnapshot: () => ({ order: [], nodes: new Map() }),
+  getSnapshot: () => detachedChat,
 } as never)
 
 interface MessageItemProps {
@@ -952,15 +953,15 @@ describe('MessageItem arms', () => {
     expect(summary.getAttribute('aria-expanded')).toBe('false')
     expect(row.dataset.active).toBe('true')
     expect(row.dataset.failed).toBeUndefined()
-    expect(view.getByRole('status').textContent).toBe('正在重试模型请求（1/2） · 3s')
-    expect(within(summary).getAllByText('正在重试模型请求（1/2）').length).toBeGreaterThan(0)
+    expect(view.getByRole('status').textContent).toBe('等待重试（1/2） · 3s')
+    expect(within(summary).getAllByText('等待重试（1/2）').length).toBeGreaterThan(0)
     expect(within(summary).getAllByText('3s').length).toBeGreaterThan(0)
     expect(view.queryByText('重试延迟：')).toBeNull()
 
     act(() => { vi.advanceTimersByTime(1_100) })
-    expect(view.getByRole('status').textContent).toBe('正在重试模型请求（1/2） · 2s')
+    expect(view.getByRole('status').textContent).toBe('等待重试（1/2） · 2s')
     act(() => { vi.advanceTimersByTime(1_000) })
-    expect(view.getByRole('status').textContent).toBe('正在重试模型请求（1/2） · 1s')
+    expect(view.getByRole('status').textContent).toBe('等待重试（1/2） · 1s')
 
     view.rerender(
       <MessageItem
@@ -983,7 +984,11 @@ describe('MessageItem arms', () => {
         }}
       />,
     )
-    expect(view.getByRole('status').textContent).toBe('正在重试模型请求（2/2） · 4s')
+    expect(view.getByRole('status').textContent).toBe('等待重试（2/2） · 4s')
+
+    act(() => { vi.advanceTimersByTime(4_000) })
+    expect(view.getByRole('status').textContent).toBe('等待重试（2/2）')
+    expect(within(summary).queryByText(/^\d+s$/)).toBeNull()
 
     fireEvent.click(summary)
     expect(summary.getAttribute('aria-expanded')).toBe('true')
@@ -1011,7 +1016,7 @@ describe('MessageItem arms', () => {
       />,
     )
     expect(row.dataset.active).toBeUndefined()
-    expect(view.getByRole('status').textContent).toBe('已重试模型请求（2/2） · 4s')
+    expect(view.getByRole('status').textContent).toBe('已重试模型请求（2/2）')
 
     view.rerender(
       <MessageItem t={t} node={{
@@ -1031,7 +1036,7 @@ describe('MessageItem arms', () => {
       }}
       />,
     )
-    expect(view.getByRole('status').textContent).toBe('已重试模型请求（3/∞） · 4s')
+    expect(view.getByRole('status').textContent).toBe('已重试模型请求（3/∞）')
 
     view.rerender(
       <MessageItem t={t} node={{
@@ -1052,10 +1057,11 @@ describe('MessageItem arms', () => {
       }}
       />,
     )
-    expect(view.getByRole('status').textContent).toBe('模型请求重试已取消（1/2） · 4s')
+    expect(view.getByRole('status').textContent).toBe('模型请求重试已取消（1/2）')
   })
 
-  it('keeps the retrying label while the retried request is in flight', () => {
+  it('waits for a response without replaying the retry delay', () => {
+    vi.useFakeTimers()
     const node = {
       kind: 'model-retry', retryId: RETRY_ID, seq: 9, time: 20_000, retryState: 'started', turn: 1, step: 1,
       provider: 'mock', mode: 'normal', policyKey: 'mock-normal', retry: 1, maxRetries: 2, delayMs: 1_000,
@@ -1064,10 +1070,12 @@ describe('MessageItem arms', () => {
     const view = render(<MessageItem t={t} node={node} retryInFlight />)
     const row = view.container.querySelector('[data-retry-row]') as HTMLElement
     expect(row.dataset.active).toBe('true')
-    expect(view.getByRole('status').textContent).toBe('正在重试模型请求（1/2） · 1s')
+    act(() => { vi.advanceTimersByTime(96_000) })
+    expect(view.getByRole('status').textContent).toBe('已重发，等待响应（1/2）')
+    expect(within(row).queryByText('1s')).toBeNull()
     view.rerender(<MessageItem t={t} node={node} />)
     expect(row.dataset.active).toBeUndefined()
-    expect(view.getByRole('status').textContent).toBe('已重试模型请求（1/2） · 1s')
+    expect(view.getByRole('status').textContent).toBe('已重试模型请求（1/2）')
   })
 
   it('marks an empty model answer with the warning glyph', () => {

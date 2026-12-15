@@ -16,7 +16,7 @@ import { AssistantStreamAccumulator } from '@deepseek-ai/dsh-llm/assistant-strea
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { LlmAttemptId, ToolCallId } from '@deepseek-ai/dsh-llm/types'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
-import { hasAssistantReplyContent } from '../src/client/contract/assistant-content.ts'
+import { hasAssistantReplyContent, hasRetryResponse } from '../src/client/contract/assistant-content.ts'
 import { assistantDefinition } from '../src/client/conversation-nodes/assistant.ts'
 import { chatViewDefinition } from '../src/client/conversation-nodes/chat-snapshot-builder.ts'
 import { commandDefinition } from '../src/client/conversation-nodes/command.ts'
@@ -3134,18 +3134,26 @@ describe('built-in conversation node Definitions', () => {
     })
   })
 
-  it('reports a started retry as in flight until its Step closes', () => {
+  it.each(['reasoning', 'tool-call', 'text'] as const)('detects the first %s block before the retried Step closes', (blockType) => {
     const value = assembler([
       at(1, 'turn/start', { turn: 1 }),
       at(2, 'step/start', { turn: 1, step: 1 }),
-      at(3, 'llm/retry', {
-        retryId: 'retry-flight', turn: 1, step: 1, provider: 'fake', mode: 'normal', policyKey: 'fake-normal',
-        retry: 1, maxRetries: 2, delayMs: 10, failure: { code: 'SERVER', message: 'unavailable' },
-      }),
-      at(4, 'llm/retry-started', { retryId: 'retry-flight', turn: 1, step: 1, retry: 1 }),
     ], true)
-    expect((node(snapshot(value), 'model-retry')?.data as RetryChatData).inFlight).toBe(true)
-    value.append(at(5, 'step/end', { turn: 1, step: 1 }))
+    // A partial response from the previous attempt must not hide the waiting state.
+    appendAssistantChunk(value, 3, { type: 'block-start', index: 0, blockType: 'text' })
+    appendAssistantChunk(value, 4, { type: 'text-delta', index: 0, text: 'partial' })
+    value.append(at(5, 'llm/retry', {
+      retryId: 'retry-flight', turn: 1, step: 1, provider: 'fake', mode: 'normal', policyKey: 'fake-normal',
+      retry: 1, maxRetries: 2, delayMs: 10, failure: { code: 'SERVER', message: 'unavailable' },
+    }))
+    value.append(at(6, 'llm/retry-started', { retryId: 'retry-flight', turn: 1, step: 1, retry: 1 }))
+    value.flush()
+    const started = node(snapshot(value), 'model-retry')?.data as RetryChatData
+    expect(started.inFlight).toBe(true)
+    expect(hasRetryResponse(snapshot(value).timeline, started.current)).toBe(false)
+    appendAssistantChunk(value, 7, { type: 'block-start', index: 0, blockType })
+    expect(hasRetryResponse(snapshot(value).timeline, started.current)).toBe(true)
+    value.append(at(8, 'step/end', { turn: 1, step: 1 }))
     value.flush()
     expect((node(snapshot(value), 'model-retry')?.data as RetryChatData).inFlight).toBe(false)
   })
@@ -3206,8 +3214,10 @@ describe('built-in conversation node Definitions', () => {
       at(7, 'turn/start', { turn: 2 }),
       at(8, 'step/start', { turn: 2, step: 1 }),
       retry(9, 2, 2),
-      at(10, 'llm/retry-started', { retryId: 'retry-span', turn: 2, step: 1, retry: 2 }),
     ], true)
+    expect((node(snapshot(value), 'model-retry')?.data as RetryChatData).current.retryState).toBe('scheduled')
+    value.append(at(10, 'llm/retry-started', { retryId: 'retry-span', turn: 2, step: 1, retry: 2 }))
+    value.flush()
     expect((node(snapshot(value), 'model-retry')?.data as RetryChatData).failed).toBe(false)
 
     value.append(at(11, 'step/end', { turn: 2, step: 1 }))
