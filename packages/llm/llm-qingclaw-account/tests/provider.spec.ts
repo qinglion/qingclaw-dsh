@@ -3,6 +3,7 @@ import { Buffer } from 'node:buffer'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import sharp from 'sharp'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
@@ -100,7 +101,7 @@ async function recordedFinish(ctx: Context, options: Partial<GenerateOptions> = 
   return lastAssistantStreamChunk(stream.snapshot(), 'finish')
 }
 
-async function mount(request: typeof fetch) {
+async function mount(request: typeof fetch, baseURL = 'https://gateway.qingclaw.test/test/v1') {
   const refreshUsage = vi.fn(async (_token: string): Promise<void> => {})
   const rejectToken = vi.fn(async (): Promise<void> => {})
   const session: PlatformSession = {
@@ -123,11 +124,11 @@ async function mount(request: typeof fetch) {
     }),
   }
   ctx.provide('deepseekAccount', account as DeepSeekAccount)
-  await ctx.plugin(QingClawAccount, { baseURL: 'https://gateway.qingclaw.test/test/v1' })
+  await ctx.plugin(QingClawAccount, { baseURL })
   return { ctx, rejectToken, refreshUsage }
 }
 
-async function savedImage(ctx: Context, provider: string, model: string) {
+async function savedImage(ctx: Context, provider: string, model: string, data?: Buffer) {
   const home = await mkdtemp(join(tmpdir(), 'qingclaw-vision-'))
   vi.stubEnv('DSH_HOME', home)
   onTestFinished(async () => {
@@ -136,7 +137,7 @@ async function savedImage(ctx: Context, provider: string, model: string) {
   })
   await ctx.plugin(LocalAttachments, { dshHome: home })
   const attachment = await ctx.attachments.saveImage({
-    data: await readFile(new URL('../../llm-deepseek/tests/fixtures/red.png', import.meta.url)), mediaType: 'image/png',
+    data: data ?? await readFile(new URL('../../llm-deepseek/tests/fixtures/red.png', import.meta.url)), mediaType: 'image/png',
   })
   const image = await ctx.attachments.readImageRequest(attachment, ctx.llm.imageRequestTarget(provider, model, attachment))
   return { attachment, dataURL: `data:${image.mediaType};base64,${Buffer.from(image.data).toString('base64')}` }
@@ -252,6 +253,50 @@ describe('QingClaw account provider', () => {
     expect(exchanges).toBe(1)
     expect(keyExchanges).toBe(1)
     expect(rejectToken).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { model: 'deepseek-flash', endpoint: 'https://api.qingclaw.com/v1', optimized: true },
+    { model: 'deepseek-flash', endpoint: 'https://gateway.qingclaw.test/v1', optimized: false },
+    { model: 'qwen4-max', endpoint: 'https://api.qingclaw.com/v1', optimized: false },
+  ])('sends lossless WebP only to QingClaw Flash ($model, $endpoint)', async ({ model, endpoint, optimized }) => {
+    const sent: string[] = []
+    const { ctx } = await mount(async (input, init) => {
+      const request = new Request(input, init)
+      switch (new URL(request.url).pathname) {
+        case '/auth-api/v0/dsh/model_token': return grant(jwt(1))
+        case '/auth-api/v0/dsh/model_key': return keyGrant(1)
+        case '/auth-api/v0/dsh/models':
+          return Response.json({ data: [{ id: model, name: 'Vision', input_modalities: ['text', 'image'] }] })
+        case '/v1/chat/completions': {
+          const body = await request.json() as ChatCompletionRequest
+          const parts = body.messages[0]!.content
+          if (typeof parts === 'string') throw new Error('no image in request')
+          sent.push(parts.find(part => part.type === 'image_url')!.image_url!.url)
+          return completionStream(undefined, 'stop', model)
+        }
+        default: throw new Error('unexpected request ' + request.url)
+      }
+    }, endpoint)
+    const data = await sharp({ create: { width: 256, height: 128, channels: 3, background: '#ff8000' } })
+      .png({ compressionLevel: 0 }).toBuffer()
+    const provider = 'deepseek-account'
+    const { attachment, dataURL } = await savedImage(ctx, provider, model, data)
+    const messages = [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'image', attachment }] })]
+    for (let n = 0; n < 2; n++) {
+      const finish = await recordedFinish(ctx, { provider, model, messages })
+      expect(finish?.reason.kind).toBe('stop')
+      if (optimized) {
+        expect(sent[n]).toMatch(/^data:image\/webp;base64,/)
+        expect(finish?.requestTiming).toMatchObject({ imageCount: 1, pngConverted: 1, pngBytesSaved: dataURL.length - sent[n]!.length })
+      } else {
+        expect(sent[n] === dataURL).toBe(true)
+        expect(finish?.requestTiming).not.toHaveProperty('pngConverted')
+      }
+    }
+    expect(sent[0] === sent[1]).toBe(true)
+    const file = await ctx.attachments.readImageRequest(attachment, ctx.llm.imageRequestTarget(provider, model, attachment))
+    expect(Buffer.from(file.data).equals(data)).toBe(true)
   })
 
   it.each(['deepseek-v4.1-flash', 'qwen4-max'])('sends retained image bytes on a %s follow-up from a saved Messages conversation', async (model) => {

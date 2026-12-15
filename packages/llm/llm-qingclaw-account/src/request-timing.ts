@@ -30,19 +30,24 @@ export class AccountRequestTiming {
 
   /**
    * Count image parts before serialization without reading their URLs.
-   * @param body - final chat payload passed to the SDK callback.
+   * @param body - outgoing chat payload after optional lossless image encoding.
+   * @param images - count and UTF-8 bytes saved on the final data URLs, when any changed.
    */
-  payload(body: unknown): void {
+  payload(body: unknown, images?: { pngConverted: number; pngBytesSaved: number }): void {
     this.mark('payloadReadyMs')
+    if (images) {
+      this.fields.pngConverted = images.pngConverted
+      this.fields.pngBytesSaved = images.pngBytesSaved
+    }
     if (!isObject(body) || !Array.isArray(body.messages)) return
-    let images = 0
+    let imageCount = 0
     for (const message of body.messages) {
       if (!isObject(message) || !Array.isArray(message.content)) continue
       for (const part of message.content) {
-        if (isObject(part) && part.type === 'image_url') images++
+        if (isObject(part) && part.type === 'image_url') imageCount++
       }
     }
-    this.fields.imageCount = images
+    this.fields.imageCount = imageCount
   }
 
   /**

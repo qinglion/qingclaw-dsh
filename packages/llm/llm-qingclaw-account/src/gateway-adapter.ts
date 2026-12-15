@@ -11,10 +11,17 @@ import { providerError } from '@deepseek-ai/dsh-llm-deepseek'
 import type { ResolvedDeepSeekOptions } from '@deepseek-ai/dsh-llm-deepseek'
 import { createPiAiAdapterForProfile, type PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import type { PiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
+import { DEFAULT_BASE_URL } from './config.ts'
+import { AccountImageTransport } from './png-transport.ts'
 import type { ModelKeyCache } from './model-key.ts'
 import { projectWordPreviews } from './preview-history.ts'
 import { AccountRequestTiming } from './request-timing.ts'
 import { installSearchRecall, projectSearchHistory } from './search-history.ts'
+
+interface AccountTransport {
+  keys: ModelKeyCache
+  images?: WeakMap<object, AccountImageTransport>
+}
 
 interface AccountDirectory<C extends ResolvedDeepSeekOptions> {
   providerName: string
@@ -37,6 +44,11 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
 ): void {
   ctx.inject(['settings'], (child) => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
   installSearchRecall(ctx, provider)
+  const images = new WeakMap<object, AccountImageTransport>()
+  const transport = (connection: C, model: string): AccountTransport => {
+    if (model === 'deepseek-flash' && connection.baseURL === DEFAULT_BASE_URL) return { keys, images }
+    return { keys }
+  }
   let last: { profile: PiAiProviderProfile; adapter: PiAiAdapter } | undefined
   let userId: ReturnType<typeof getOrCreateAnonymousUserId> | undefined
   const forModel = (connection: C, model: string): PiAiAdapter => {
@@ -102,13 +114,14 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
       directory.admit(connection, model)
       const adapter = forModel(connection, model)
       const info = await adapter.resolveModel(route, model, signal)
-      return { model: info, stream: options => accountStream(adapter, keys, options, info.defaultMaxTokens) }
+      const target = transport(connection, model)
+      return { model: info, stream: options => accountStream(adapter, target, options, info.defaultMaxTokens) }
     }
     override stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
       const connection = directory.options()
       directory.admit(connection, options.model)
       const cap = connection.models.find(item => item.id === options.model)?.maxTokens ?? connection.maxTokens
-      return accountStream(forModel(connection, options.model), keys, options, cap)
+      return accountStream(forModel(connection, options.model), transport(connection, options.model), options, cap)
     }
   }()
   const registration = ctx.llm.registerAdapter([provider], account)
@@ -130,10 +143,10 @@ function accountHistory(request: GenerateOptions<string>) {
 
 /** Retain gateway status, Retry-After and request ids that the SDK otherwise flattens into a string. */
 async function * accountStream(
-  adapter: PiAiAdapter, keys: ModelKeyCache, options: GenerateOptions, defaultMaxTokens: number | undefined,
+  adapter: PiAiAdapter, route: AccountTransport, options: GenerateOptions, defaultMaxTokens: number | undefined,
 ): AsyncGenerator<StreamChunk> {
   const timing = new AccountRequestTiming()
-  const chunks = accountChunks(adapter, keys, options, defaultMaxTokens, timing)
+  const chunks = accountChunks(adapter, route, options, defaultMaxTokens, timing)
   try {
     while (true) {
       let item
@@ -157,10 +170,11 @@ async function * accountStream(
 }
 
 async function * accountChunks(
-  adapter: PiAiAdapter, keys: ModelKeyCache, options: GenerateOptions, defaultMaxTokens: number | undefined,
+  adapter: PiAiAdapter, route: AccountTransport, options: GenerateOptions, defaultMaxTokens: number | undefined,
   timing: AccountRequestTiming,
 ): AsyncGenerator<StreamChunk> {
   options.signal?.throwIfAborted()
+  const { keys, images } = route
   const binding = await keys.resolveBound()
   if (!binding) throw new LlmError('Sign in to QingClaw to use the account provider.', 'ACCOUNT_SIGN_IN_REQUIRED')
   timing.mark('credentialReadyMs')
@@ -173,9 +187,16 @@ async function * accountChunks(
     ...(request.maxTokens === undefined && defaultMaxTokens !== undefined ? { maxTokens: defaultMaxTokens } : {}),
   }, {
     apiKey: binding.key,
-    onPayload: (body: unknown) => {
-      timing.payload(body)
-      return stop === undefined ? body : { ...(body as object), stop }
+    onPayload: async (body: unknown) => {
+      let cache = images?.get(binding)
+      if (images && !cache) {
+        cache = new AccountImageTransport()
+        images.set(binding, cache)
+      }
+      const projection = await cache?.project(body, request.signal)
+      const payload = projection?.body ?? body
+      timing.payload(payload, projection)
+      return stop === undefined ? payload : { ...(payload as object), stop }
     },
     fetch: async (input, init) => {
       const response = await timing.fetch(input, { ...init, redirect: 'error' })
