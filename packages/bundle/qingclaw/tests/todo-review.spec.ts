@@ -64,6 +64,50 @@ function reviewMessages(log: readonly SessionEvent[]) {
     .filter(message => message.source.kind === 'qingclaw-todo-review')
 }
 
+describe('QingClaw mid-turn user input', () => {
+  it('addresses batched steering once and leaves queued input in the next turn', async () => {
+    const input = (text: string) => createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })
+    const first = input('What is ready?')
+    const second = input('Include the page count.')
+    const queued = input('Summarize the report separately.')
+    const adapter = new MockAdapter([
+      () => {
+        agent.steer(first)
+        agent.steer(second)
+        agent.followup(queued)
+        return toolCallResponse('call-1', 'count_pages', {})
+      },
+      toolCallResponse('call-2', 'count_pages', {}, 'Eight pages are ready.'),
+      textResponse('Done.'),
+      textResponse('The summary.'),
+    ])
+    const agent = await createAgent(adapter)
+    agent.ctx.tools.register({
+      name: 'count_pages',
+      description: 'Count pages.',
+      parameters: { type: 'object', properties: {} },
+      output: { schema: { type: 'integer' }, render: () => [{ type: 'text', text: '8' }] },
+      execute: () => Promise.resolve(8),
+    })
+
+    const log = await runTurn(agent, 'Check the report twice.')
+    const inputs = log.filter(e => e.type === 'user/message').map(e => e.data)
+    const hints = inputs.filter(message => message.source.kind === 'qingclaw-followup')
+    expect(hints).toHaveLength(1)
+    const hint = hints[0]!
+    expect(hint.source).toEqual({ kind: 'qingclaw-followup', form: 'instructions' })
+    expect(hint.content.find(block => block.type === 'text')?.text).toContain('Address the latest user input first')
+    const at = inputs.indexOf(hint)
+    expect(inputs.slice(at - 2, at)).toEqual([first, second])
+    expect(log.filter(e => e.type === 'turn/start')).toHaveLength(2)
+    expect(adapter.requests).toHaveLength(4)
+    expect(adapter.requests[0]?.messages).not.toContainEqual(expect.objectContaining({ content: hint.content }))
+    expect(adapter.requests[1]?.messages).toContainEqual(expect.objectContaining({ content: hint.content }))
+    expect(adapter.requests[2]?.messages).not.toContainEqual(expect.objectContaining({ content: queued.content }))
+    expect(adapter.requests[3]?.messages).toContainEqual(expect.objectContaining({ content: queued.content }))
+  })
+})
+
 describe('QingClaw end-of-turn todo review', () => {
   it('allows an unfinished plan to stand after one review and reviews a new plan in the next turn', async () => {
     const adapter = new MockAdapter([
@@ -85,6 +129,7 @@ describe('QingClaw end-of-turn todo review', () => {
 
     const log = await runTurn(agent, 'plan a two-step task')
     expect(reviewMessages(log)).toHaveLength(1)
+    expect(log.some(e => e.type === 'user/message' && e.data.source.kind === 'qingclaw-followup')).toBe(false)
     expect(log.filter(event => event.type === 'todo/write')).toHaveLength(1)
     expect(adapter.requests).toHaveLength(3)
     expect(log.find(event => event.type === 'todo/write')?.data.todos).toEqual([
@@ -159,6 +204,7 @@ describe('QingClaw end-of-turn todo review', () => {
     const log = await runTurn(agent, 'read the file')
     const reminders = reviewMessages(log)
     expect(reminders).toHaveLength(1)
+    expect(log.filter(e => e.type === 'user/message' && e.data.source.kind === 'qingclaw-followup')).toHaveLength(1)
     expect(adapter.requests[2]?.messages).toContainEqual(expect.objectContaining({ content: steer.content }))
     expect(adapter.requests[2]?.messages).toContainEqual(expect.objectContaining({ content: reminders[0]?.content }))
     expect(log.findLast(event => event.type === 'tool/call')?.data.name).toBe('count_pages')

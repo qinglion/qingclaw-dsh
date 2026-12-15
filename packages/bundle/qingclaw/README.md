@@ -60,13 +60,15 @@ The standard, PTC, and Cordis presets offer anonymous `web_fetch` and add `web_s
 
 When the title service is available, ordinary conversations offer `rename_current_session` directly or through `run_code` in PTC mode. For an explicit request or a user naming rule, the model supplies only the title. The service normalizes and pins it as in the sidebar and returns the saved text. A manual rename blocks further renames in that turn until another user message arrives. Subagents and side conversations do not receive the tool.
 
+When the user steers a running task, the next step asks the model to address that input first and share any available result before calling more tools. The reminder cannot interrupt a running tool or guarantee a reply by a deadline. Queued requests still wait for the next turn.
+
 #### Token effect
 
-A checklist review adds one instruction containing the current list to the conversation and needs a model request. Each model's catalog entry carries the gateway card's `max_output_tokens` and `context_window`, and the route's own cap stays at the plugin default, so one request's output is bounded by whichever of the two is smaller. Inference usage still depends on the selected model and request. At most six notices join existing requests per turn. Each lists up to three files and three gaps per file. Notices contain no document text and trigger no separate model call. Renaming uses one title argument and a tool result containing the accepted title.
+A checklist review adds one instruction containing the current list to the conversation and needs a model request. Each model's catalog entry carries the gateway card's `max_output_tokens` and `context_window`, and the route's own cap stays at the plugin default, so one request's output is bounded by whichever of the two is smaller. Inference usage still depends on the selected model and request. At most six notices join existing requests per turn. Each lists up to three files and three gaps per file. Notices contain no document text and trigger no separate model call. Renaming uses one title argument and a tool result containing the accepted title. A batch of mid-turn user messages adds one short instruction to the same request.
 
 #### KV Cache effect
 
-The QingClaw request prefix includes `web_search` whenever the retrieval provider is registered, so a missing provider or a different preset changes the tool catalog and its request prefix. Tool renames leave stored history intact. Reading notices append to the conversation and leave earlier messages intact. The tool prefix in ordinary conversations changes with title service availability.
+The QingClaw request prefix includes `web_search` whenever the retrieval provider is registered, so a missing provider or a different preset changes the tool catalog and its request prefix. Tool renames leave stored history intact. Reading notices append to the conversation and leave earlier messages intact. The tool prefix in ordinary conversations changes with title service availability. Steering reminders follow the new input and preserve the earlier prefix.
 
 ## Known Limitations and Deferred Work
 
