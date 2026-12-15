@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
+import { agentEvents } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -124,6 +125,30 @@ describe('Office text previews', () => {
     expect(readOffice(zip({ [path]: '<document><p><t>ok</t></p></document>', 'word/media/image1.png': large }), '.docx', {})).toContain('ok')
   })
 
+  it.each([
+    'office_convert', 'office_render', 'office_recalculate', 'document_convert', 'document_render', 'document_recalculate',
+    'run_code', 'office_export',
+  ])(
+    'restores the reader alongside the document tools for a session declaring only %s', async (name) => {
+      const ctx = new Context()
+      onTestFinished(() => ctx.fiber.dispose())
+      await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+      await ctx.plugin(AgentLoop, { agents: [] })
+      await ctx.plugin(ToolDocument)
+      await ctx.plugin(Qingclaw)
+      const config = { provider: 'mock', model: 'mock' }
+      ctx.llm.registerAdapter(['mock'], new MockAdapter([]))
+      const agent = await ctx.agentLoop.create(brandString<SessionId>('office-resume'), config)
+      agent.session.append('request/header', { reason: 'initial', header: {
+        config, tools: [{ name, description: 'Prior tool', parameters: { type: 'object' } }],
+      } })
+      await agentEvents(ctx, agent).serial('agent/created', { source: 'resume' })
+      const restored = name !== 'run_code' && name !== 'office_export'
+      expect(Boolean(ctx.tools.registered('document_render', agent))).toBe(restored)
+      expect(Boolean(ctx.tools.registered('office_read', agent))).toBe(restored)
+    },
+  )
+
   it.each(['native', 'ptc'] as const)('shows office_read after skill load and withdraws it on disposal (%s)', async (mode) => {
     const directory = await mkdtemp(join(tmpdir(), 'qingclaw-office-'))
     const input = join(directory, 'sample.docx')
@@ -141,12 +166,14 @@ describe('Office text previews', () => {
     await ctx.plugin(ToolSkill)
     await ctx.plugin(ToolDocument)
     const bundle = await ctx.plugin(Qingclaw)
+    ctx.tools.guard(exec => exec.name === 'document_render' ? 'Rendering denied' : undefined)
     const adapter = new MockAdapter(mode === 'ptc' ? [
       toolCallResponse('office', 'run_code', { code: 'load', description: 'Load Office' }),
       toolCallResponse('read', 'run_code', { code: input, description: 'Read the header' }),
       textResponse('Done'),
     ] : [
       toolCallResponse('office', 'skill', { name: 'office' }),
+      toolCallResponse('legacy', 'office_render', { input }),
       toolCallResponse('read', 'office_read', { input, start: 3, end: 3 }),
       textResponse('Done'),
     ])
@@ -155,7 +182,12 @@ describe('Office text previews', () => {
     expect(ctx.tools.registered('office_read', agent)).toBeUndefined()
     agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Read the header.' }], source: { kind: 'user' } }))
     await agent.whenIdle()
-    const result = agent.session.snapshotEvents().findLast(e => e.type === 'tool/result')?.data.message
+    const events = agent.session.snapshotEvents()
+    if (mode === 'native') {
+      expect(events.filter(e => e.type === 'tool/call').map(e => e.data.name)).toEqual(['skill', 'document_render', 'office_read'])
+      expect(events.filter(e => e.type === 'tool/result')[1]?.data.message.content).toEqual([{ type: 'text', text: 'Error: Rendering denied' }])
+    }
+    const result = events.findLast(e => e.type === 'tool/result')?.data.message
     expect(result?.isError).toBe(false)
     expect(JSON.stringify(result?.content)).toContain('3 header1 Heading')
     expect(JSON.stringify(result?.content)).not.toContain('Signature')

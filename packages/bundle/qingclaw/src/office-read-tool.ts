@@ -8,6 +8,7 @@ import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepsee
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { readOffice } from './office-reader.ts'
+import { isOfficeTool } from './office-tool-compat.ts'
 
 const parameters = {
   input: { type: 'string', required: true, description: 'Path to a DOCX, PPTX or XLSX file. Convert older formats first.' },
@@ -71,7 +72,7 @@ export function installOfficeReader(ctx: Context): void {
   const restore = (agent: Agent): void => {
     const names: unknown = agent.session.requestHeader()?.tools
     if (Array.isArray(names) && names.some((tool: unknown) => typeof tool === 'object' && tool !== null
-      && 'name' in tool && (tool.name === 'office_read' || tool.name === 'document_render'))) activate(agent)
+      && 'name' in tool && isOfficeTool(tool.name))) activate(agent)
   }
   ctx.on('agent/created', ({ agent }) => { restore(agent) })
   for (const agent of ctx.agents.list()) restore(agent)

@@ -113,6 +113,10 @@ Configure consumer authentication and the desktop consumer group on the gatewayâ
 
 A gateway HTTP 401 invalidates the rejected consumer key. The client obtains another key from the platform on the next request.
 
+In the session log, the terminal `finish.requestTiming` in each `assistant/attempt` or `assistant/message` describes one QingClaw account call. `startedAt` is Unix time in milliseconds at adapter entry. Milestones are millisecond offsets from that start for credential resolution, history projection, payload preparation, fetch dispatch, header send, local body send completion, response headers, first body chunk, first content block, first nonempty text and completion. Subtract adjacent offsets to measure an interval. Reasoning or a tool call can precede text. Unsupported transport milestones and unreached phases are absent. A caller that stops early can leave no terminal chunk.
+
+Request size counts UTF-8 bytes. Other optional facts include the image count, HTTP status, UUID request identifiers and independent header durations `gatewayCostMs` and `upstreamServiceMs`. Local send completion cannot establish when the gateway received the body. Timing records exclude message content, credentials and raw headers.
+
 <a id="dev-note"></a>
 ## Dev Note
 
@@ -125,15 +129,29 @@ Provider tests exercise platform credential exchange, model discovery and stream
 
 #### What the model sees
 
-`POST /v1/chat/completions` carries the conversation, attachments and tool definitions. The provider adds no model-visible authentication text. For QingClaw account models, the media instructions list only the generation tools available to the current agent. PDF and Office renders send their preview images through retries. After the next assistant reply, subsequent requests use read-only image references wherever a local attachment can be mapped. Re-rendering sends fresh images. The session retains the original attachments. User images and `read_image` results keep the normal DSH limits.
+`POST /v1/chat/completions` carries the conversation, attachments and tool definitions. The provider adds no model-visible authentication text. For QingClaw account models, the media instructions list only the generation tools available to the current agent. PDF and Office renders send their preview images through retries. After the next assistant reply, subsequent requests use read-only image references wherever a local attachment can be mapped. Re-rendering sends fresh images. The session retains the original attachments. User images and `read_image` results keep the normal DSH limits. In direct account conversations, earlier successful single-text results from `grep`, `glob` and `web_search` qualify for previews when each exceeds 6,000 UTF-16 units and their combined length reaches 16,000. The current and preceding user turns stay intact. Each preview requires both the source tool and `qingclaw_recall_search` in the request. The model can retrieve one page or up to four excerpts matching a literal term within that result in the active session. The preview can include up to three passages matching literal fragments of the latest question. More scattered matches retain the entire result. It also keeps the result when a recognized reference to an earlier answer has no literal match.
 
 #### Token effect
 
-Authentication and catalog retrieval add no input tokens. The resolved catalog still determines context windows and default output limits. A reference costs text tokens and avoids repeated vision input. Creating the preview requires no model call.
+Authentication and catalog retrieval add no input tokens. The resolved catalog still determines context windows and default output limits. A reference costs text tokens and avoids repeated vision input. Creating the preview requires no model call. Recalling a search page adds a tool result and another inference request.
 
 #### KV Cache effect
 
-Neither the device session nor the model JWT enters model input, so exchanging or refreshing credentials does not change the prompt prefix. Replacing a preview changes the request prefix from that result onward.
+Neither the device session nor the model JWT enters model input, so exchanging or refreshing credentials does not change the prompt prefix. Replacing a preview changes the request prefix from that result onward. Adding or removing the recall tool also changes the tool catalog prefix.
+
+### Lossless image transport
+
+#### What the model sees
+
+For `deepseek-flash` on the default QingClaw gateway, the client tries lossless WebP for plain 8-bit RGB or RGBA PNGs from 64 KiB to 2 MiB with at most 2,097,152 pixels. It replaces the outgoing image only when the file shrinks by at least 10% and decoding yields identical dimensions and RGBA values at every pixel. Animations, colour profiles, orientation tags, unavailable or busy encoders and conversion failures leave the PNG intact. The original attachment stays unchanged. For changed requests, `requestTiming` reports the number of replacements in `pngConverted` and the bytes saved across inline data URLs in `pngBytesSaved`.
+
+#### Token effect
+
+Lossless encoding reduces transmitted bytes while preserving image and pixel counts.
+
+#### KV Cache effect
+
+A bounded content cache reuses image encodings within one credential generation. A change of encoding may affect prefix reuse.
 
 ## Known Limitations and Deferred Work
 

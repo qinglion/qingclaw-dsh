@@ -3,10 +3,12 @@ import { Buffer } from 'node:buffer'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import sharp from 'sharp'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import type { AccountRequestCredential, DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
+import { AssistantStreamAccumulator, lastAssistantStreamChunk } from '@deepseek-ai/dsh-llm'
 import { BlockAssembler, createAssistantMessage, createToolResultMessage, createUserMessage, type GenerateOptions, type ToolCallId, LlmRuntime } from '@deepseek-ai/dsh-llm'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import FsLocal from '../../../fs/fs-local/src/index.ts'
@@ -88,7 +90,18 @@ async function finishOf(ctx: Context, options: Partial<GenerateOptions> = {}) {
   return (await run(ctx, options)).finish
 }
 
-async function mount(request: typeof fetch) {
+async function recordedFinish(ctx: Context, options: Partial<GenerateOptions> = {}) {
+  const stream = new AssistantStreamAccumulator()
+  for await (const chunk of ctx.llm.stream({
+    provider: 'deepseek-account', model: 'qwen-plus', messages: [], ...options,
+  })) {
+    if (chunk.type !== 'finish') expect(chunk).not.toHaveProperty('requestTiming')
+    stream.push({ time: Date.now(), chunk })
+  }
+  return lastAssistantStreamChunk(stream.snapshot(), 'finish')
+}
+
+async function mount(request: typeof fetch, baseURL = 'https://gateway.qingclaw.test/test/v1') {
   const refreshUsage = vi.fn(async (_token: string): Promise<void> => {})
   const rejectToken = vi.fn(async (): Promise<void> => {})
   const session: PlatformSession = {
@@ -111,11 +124,11 @@ async function mount(request: typeof fetch) {
     }),
   }
   ctx.provide('deepseekAccount', account as DeepSeekAccount)
-  await ctx.plugin(QingClawAccount, { baseURL: 'https://gateway.qingclaw.test/test/v1' })
+  await ctx.plugin(QingClawAccount, { baseURL })
   return { ctx, rejectToken, refreshUsage }
 }
 
-async function savedImage(ctx: Context, provider: string, model: string) {
+async function savedImage(ctx: Context, provider: string, model: string, data?: Buffer) {
   const home = await mkdtemp(join(tmpdir(), 'qingclaw-vision-'))
   vi.stubEnv('DSH_HOME', home)
   onTestFinished(async () => {
@@ -124,13 +137,73 @@ async function savedImage(ctx: Context, provider: string, model: string) {
   })
   await ctx.plugin(LocalAttachments, { dshHome: home })
   const attachment = await ctx.attachments.saveImage({
-    data: await readFile(new URL('../../llm-deepseek/tests/fixtures/red.png', import.meta.url)), mediaType: 'image/png',
+    data: data ?? await readFile(new URL('../../llm-deepseek/tests/fixtures/red.png', import.meta.url)), mediaType: 'image/png',
   })
   const image = await ctx.attachments.readImageRequest(attachment, ctx.llm.imageRequestTarget(provider, model, attachment))
   return { attachment, dataURL: `data:${image.mediaType};base64,${Buffer.from(image.data).toString('base64')}` }
 }
 
 describe('QingClaw account provider', () => {
+  it('keeps per-attempt milestones in the recorded finish and out of the payload and replay state', async () => {
+    const id = '76b30c3d-7ad1-423d-ae41-47949fdfaf86'
+    let bytes = 0
+    const { ctx } = await mount(async (input, init) => {
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/auth-api/v0/dsh/model_key') return keyGrant(1)
+      if (path === '/auth-api/v0/dsh/model_token') return grant(jwt(1))
+      if (path === '/auth-api/v0/dsh/models') return new Response(null, { status: 404 })
+      const body = await request.text()
+      bytes = Buffer.byteLength(body)
+      expect(body).not.toContain('requestTiming')
+      expect(JSON.parse(body)).toMatchObject({ stop: ['END'] })
+      const response = completionStream([{ reasoning_content: 'private reasoning' }, { content: 'answer' }])
+      response.headers.set('x-request-id', id)
+      response.headers.set('x-acs-request-id', 'private header')
+      response.headers.set('req-cost-time', '45')
+      response.headers.set('x-envoy-upstream-service-time', '123junk')
+      return response
+    })
+    const finish = await recordedFinish(ctx, {
+      messages: [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '私有文本' }] })],
+      stop: ['END'],
+    })
+    expect(finish?.reason.kind).toBe('stop')
+    const timing = finish?.requestTiming
+    const phases = ['credentialReadyMs', 'historyReadyMs', 'payloadReadyMs', 'fetchStartMs', 'responseHeadersMs',
+      'firstBlockMs', 'firstTextMs', 'totalMs']
+    expect(timing).toMatchObject({
+      firstBlockType: 'reasoning', requestId: id, requestBytes: bytes, httpStatus: 200, imageCount: 0, gatewayCostMs: 45,
+    })
+    expect(Object.keys(timing ?? {}).sort()).toEqual([
+      ...phases, 'startedAt', 'firstBlockType', 'requestId', 'requestBytes', 'httpStatus', 'imageCount', 'gatewayCostMs',
+    ].sort())
+    expect(timing?.startedAt).toBeGreaterThan(0)
+    const offsets = phases.map(key => timing?.[key])
+    for (const offset of offsets) expect(offset).toBeGreaterThanOrEqual(0)
+    expect(offsets).toEqual([...offsets].sort((a, b) => Number(a) - Number(b)))
+    expect(JSON.stringify(finish?.replayState ?? {})).not.toContain('requestTiming')
+  })
+
+  it.each([503, 0])('records a failed attempt without inventing missing response phases (status %s)', async (status) => {
+    const { ctx } = await mount(async (input, init) => {
+      const path = new URL(new Request(input, init).url).pathname
+      if (path === '/auth-api/v0/dsh/model_key') return keyGrant(1)
+      if (path === '/auth-api/v0/dsh/model_token') return grant(jwt(1))
+      if (path === '/auth-api/v0/dsh/models') return new Response(null, { status: 404 })
+      if (!status) throw new TypeError('fetch failed', { cause: Object.assign(new Error('closed'), { code: 'EPIPE' }) })
+      return new Response('unavailable', { status })
+    })
+    const finish = await recordedFinish(ctx)
+    expect(finish?.reason).toMatchObject({ kind: 'error', failure: { code: status ? 'SERVER' : 'TRANSPORT' } })
+    expect(finish?.requestTiming?.fetchStartMs).toBeGreaterThanOrEqual(0)
+    expect(finish?.requestTiming?.totalMs).toBeGreaterThanOrEqual(Number(finish?.requestTiming?.fetchStartMs))
+    expect(finish?.requestTiming?.httpStatus).toBe(status || undefined)
+    expect(finish?.requestTiming).not.toHaveProperty('firstBlockMs')
+    expect(finish?.requestTiming).not.toHaveProperty('firstTextMs')
+    if (!status) expect(finish?.requestTiming).not.toHaveProperty('responseHeadersMs')
+  })
+
   it('offers no models until the website catalog answers and authenticates Chat Completions with the exchanged gateway key', async () => {
     const observed: Request[] = []
     const issued: string[] = []
@@ -182,6 +255,50 @@ describe('QingClaw account provider', () => {
     expect(rejectToken).not.toHaveBeenCalled()
   })
 
+  it.each([
+    { model: 'deepseek-flash', endpoint: 'https://api.qingclaw.com/v1', optimized: true },
+    { model: 'deepseek-flash', endpoint: 'https://gateway.qingclaw.test/v1', optimized: false },
+    { model: 'qwen4-max', endpoint: 'https://api.qingclaw.com/v1', optimized: false },
+  ])('sends lossless WebP only to QingClaw Flash ($model, $endpoint)', async ({ model, endpoint, optimized }) => {
+    const sent: string[] = []
+    const { ctx } = await mount(async (input, init) => {
+      const request = new Request(input, init)
+      switch (new URL(request.url).pathname) {
+        case '/auth-api/v0/dsh/model_token': return grant(jwt(1))
+        case '/auth-api/v0/dsh/model_key': return keyGrant(1)
+        case '/auth-api/v0/dsh/models':
+          return Response.json({ data: [{ id: model, name: 'Vision', input_modalities: ['text', 'image'] }] })
+        case '/v1/chat/completions': {
+          const body = await request.json() as ChatCompletionRequest
+          const parts = body.messages[0]!.content
+          if (typeof parts === 'string') throw new Error('no image in request')
+          sent.push(parts.find(part => part.type === 'image_url')!.image_url!.url)
+          return completionStream(undefined, 'stop', model)
+        }
+        default: throw new Error('unexpected request ' + request.url)
+      }
+    }, endpoint)
+    const data = await sharp({ create: { width: 256, height: 128, channels: 3, background: '#ff8000' } })
+      .png({ compressionLevel: 0 }).toBuffer()
+    const provider = 'deepseek-account'
+    const { attachment, dataURL } = await savedImage(ctx, provider, model, data)
+    const messages = [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'image', attachment }] })]
+    for (let n = 0; n < 2; n++) {
+      const finish = await recordedFinish(ctx, { provider, model, messages })
+      expect(finish?.reason.kind).toBe('stop')
+      if (optimized) {
+        expect(sent[n]).toMatch(/^data:image\/webp;base64,/)
+        expect(finish?.requestTiming).toMatchObject({ imageCount: 1, pngConverted: 1, pngBytesSaved: dataURL.length - sent[n]!.length })
+      } else {
+        expect(sent[n] === dataURL).toBe(true)
+        expect(finish?.requestTiming).not.toHaveProperty('pngConverted')
+      }
+    }
+    expect(sent[0] === sent[1]).toBe(true)
+    const file = await ctx.attachments.readImageRequest(attachment, ctx.llm.imageRequestTarget(provider, model, attachment))
+    expect(Buffer.from(file.data).equals(data)).toBe(true)
+  })
+
   it.each(['deepseek-v4.1-flash', 'qwen4-max'])('sends retained image bytes on a %s follow-up from a saved Messages conversation', async (model) => {
     const messagesRequests: Request[] = []
     const { ctx } = await mount(async (input, init) => {
@@ -208,7 +325,9 @@ describe('QingClaw account provider', () => {
       } }, content: [{ type: 'text', text: 'I see it.' }] }),
       createUserMessage({ source: { kind: 'user' }, content: [followUp] }),
     ]
-    await expect(finishOf(ctx, { model, messages })).resolves.toMatchObject({ kind: 'stop' })
+    await expect(recordedFinish(ctx, { model, messages })).resolves.toMatchObject({
+      reason: { kind: 'stop' }, requestTiming: { imageCount: 1 },
+    })
     expect(messagesRequests).toHaveLength(1)
     const requestBody = await messagesRequests[0]!.json() as ChatCompletionRequest
     expect(requestBody).toMatchObject({ model })
@@ -315,6 +434,62 @@ describe('QingClaw account provider', () => {
     } as never)
     await ctx.llm.listModels('deepseek-account')
     expect(saveSelection).toHaveBeenCalledWith({ provider: 'deepseek-account', model: 'new-upstream-model' })
+  })
+
+  it('times the final Flash payload after search and PDF history reduction and current-page encoding', async () => {
+    const provider = 'deepseek-account'
+    const model = 'deepseek-flash'
+    const source = { provider, model }
+    let wire = ''
+    const { ctx } = await mount(async (input, init) => {
+      const request = new Request(input, init)
+      switch (new URL(request.url).pathname) {
+        case '/auth-api/v0/dsh/model_token': return grant(jwt(1))
+        case '/auth-api/v0/dsh/model_key': return keyGrant(1)
+        case '/auth-api/v0/dsh/models': return Response.json({ data: [{ id: model, input_modalities: ['text', 'image'] }] })
+        case '/v1/chat/completions':
+          wire = await request.text()
+          return completionStream(undefined, 'stop', model)
+        default: throw new Error('unexpected request ' + request.url)
+      }
+    }, 'https://api.qingclaw.com/v1')
+    await ctx.plugin(FsLocal)
+    const data = await sharp({ create: { width: 256, height: 128, channels: 3, background: '#ffa500' } })
+      .png({ compressionLevel: 0 }).toBuffer()
+    const { attachment } = await savedImage(ctx, provider, model, data)
+    const user = (text: string) => createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })
+    const render = (input: string) => {
+      const id = brandString<ToolCallId>(input)
+      return [
+        createAssistantMessage({ source, content: [{ type: 'tool-call', id, name: 'document_render', arguments: JSON.stringify({ input }) }] }),
+        createToolResultMessage({ callId: id, isError: false, content: [{ type: 'text', text: input }, { type: 'image', attachment }] }),
+      ]
+    }
+    const search = brandString<ToolCallId>('query')
+    const text = 'a'.repeat(8_100) + 'hidden-middle' + 'b'.repeat(8_100)
+    const messages = [
+      user('Search the archive.'),
+      createAssistantMessage({ source, content: [{ type: 'tool-call', id: search, name: 'grep', arguments: '{}' }] }),
+      createToolResultMessage({ callId: search, isError: false, content: [{ type: 'text', text }] }),
+      createAssistantMessage({ source, content: [{ type: 'text', text: 'Found a file.' }] }),
+      user('Inspect the PDF.'),
+      ...render('old.pdf'),
+      createAssistantMessage({ source, content: [{ type: 'text', text: 'Read it.' }] }),
+      user('核对表格'),
+      ...render('current.xlsx'),
+    ]
+    const original = JSON.stringify(messages)
+    const tools = ['grep', 'qingclaw_recall_search', 'document_render'].map(name => ({ name, description: name, parameters: { type: 'object' } }))
+    const finish = await recordedFinish(ctx, { provider, model, messages, tools })
+    expect(finish?.reason.kind).toBe('stop')
+    expect(finish?.requestTiming).toMatchObject({ imageCount: 1, pngConverted: 1, requestBytes: Buffer.byteLength(wire) })
+    expect(wire).toContain('Earlier grep result shortened')
+    expect(wire).not.toContain('hidden-middle')
+    const sent = JSON.parse(wire) as ChatCompletionRequest
+    const oldPage = sent.messages.find(m => m.role === 'tool' && typeof m.content === 'string' && m.content.includes('old.pdf'))
+    expect(oldPage?.content).toContain('image omitted')
+    expect(wire.match(/data:image\/webp;base64,/gu)).toHaveLength(1)
+    expect(JSON.stringify(messages)).toBe(original)
   })
 
   it('sends current Office and PDF previews once and keeps read-only handles on the gateway wire', async () => {
@@ -439,7 +614,11 @@ describe('QingClaw account provider', () => {
       }
       throw new Error('unexpected path ' + path)
     })
-    await expect(finishOf(ctx)).resolves.toMatchObject({
+    const finish = await recordedFinish(ctx)
+    expect(finish?.requestTiming?.httpStatus).toBe(429)
+    expect(finish?.requestTiming?.totalMs).toBeGreaterThanOrEqual(0)
+    expect(finish?.requestTiming).not.toHaveProperty('requestId')
+    expect(finish?.reason).toMatchObject({
       kind: 'error', failure: { code: expected, status: 429, requestId: 'gateway-test',
         ...(expected === 'ACCOUNT_QUOTA' && { message: '网关返回额度不足，请刷新用量。' }),
         ...(delay && { providerRetryAfterMs: 3000 }),

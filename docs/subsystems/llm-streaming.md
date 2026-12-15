@@ -214,6 +214,8 @@ type StreamChunk =
     reason: FinishReason
     /** Replay metadata for a successful response; see {@link ReplayEnvelope}. */
     replayState?: ReplayEnvelope
+    /** Optional per-attempt diagnostics. Kept in the stream only, outside model messages and replay state. */
+    requestTiming?: Readonly<Record<string, number | string>>
   }
 ```
 

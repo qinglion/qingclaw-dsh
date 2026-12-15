@@ -7,11 +7,16 @@ import type {} from '@deepseek-ai/dsh-web'
 import type {} from '@deepseek-ai/dsh-tool-todo'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
-import { installOfficeReader } from './office-read-tool.ts'
 import { RUN_CODE_NAME } from '@deepseek-ai/dsh-tools'
+import { installOfficeReader } from './office-read-tool.ts'
+import { installOfficeToolCompat } from './office-tool-compat.ts'
+import { installSessionRename } from './session-rename.ts'
+import { installReadCoverage } from './read-coverage.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
+    'qingclaw-followup': { kind: 'qingclaw-followup'; form: 'instructions' }
+    'qingclaw-read-coverage': { kind: 'qingclaw-read-coverage'; form: 'notice'; summary: string }
     'qingclaw-todo-review': { kind: 'qingclaw-todo-review'; form: 'instructions' }
   }
 }
@@ -73,6 +78,9 @@ export function applyQingclawWebPolicy(ctx: Context, agentContext: Context, _sco
  * @param ctx - QingClaw bundle plugin context.
  */
 export function apply(ctx: Context): void {
+  installOfficeToolCompat(ctx)
+  installReadCoverage(ctx)
+  installSessionRename(ctx)
   // The stopping hook also runs for terminal tools and output limits. Only a
   // normal model answer can request a checklist review.
   const answeredTurn = new WeakMap<Session, number>()
@@ -105,9 +113,25 @@ export function apply(ctx: Context): void {
         + JSON.stringify(todos) }],
     }))
   })
-  ctx.on('agent/pre-step', async ({ agent, messages }, next): Promise<PreStepDecision> => {
+  ctx.on('agent/pre-step', async ({ agent, messages, step, signal }, next): Promise<PreStepDecision> => {
     const decision = await next()
-    if (decision.kind === 'reject' || messages.length !== 1 || messages[0]?.source.kind !== 'qingclaw-todo-review') return decision
+    if (decision.kind === 'reject' || signal.aborted) return decision
+    // Only admitted mid-turn user input needs a reminder. Queued input wakes a new turn.
+    if (step > 1 && !decision.concludeAfterTools && agent.session.header.origin === undefined) {
+      const lastUser = decision.messages.findLastIndex(message => message.source.kind === 'user')
+      if (lastUser >= 0) {
+        const admitted = [...decision.messages]
+        admitted.splice(lastUser + 1, 0, createUserMessage({
+          source: { kind: 'qingclaw-followup', form: 'instructions' },
+          content: [{ type: 'text', text:
+            'Address the latest user input first. Respect requests to stop or change direction. '
+            + 'Before further tool calls, give any answer or deliverable already available and a brief factual update '
+            + 'unless the user requested otherwise. Continue the remaining work as directed.' }],
+        }))
+        return { ...decision, messages: admitted }
+      }
+    }
+    if (messages.length !== 1 || messages[0]?.source.kind !== 'qingclaw-todo-review') return decision
     if (!decision.messages.includes(messages[0])) return decision
     checklistSteps.add(agent.session)
     return { ...decision, concludeAfterTools: true }

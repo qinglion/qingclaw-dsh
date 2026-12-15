@@ -11,6 +11,7 @@ import type {
   ChatNodeOwnerProps, ChatNodeViewProps, ChatViewSlotProps, UserContentAttachment, UserContentData, UserContentInput,
 } from '../contract/slots.ts'
 import type { ModelRetryNode, TurnErrorNode, UserMessageNode } from '../contract/snapshot.ts'
+import { hasRetryResponse } from '../contract/assistant-content.ts'
 import { CommandStatusRow } from './CommandStatusRow.tsx'
 import { CompactionItem, type CompactionRowInjected } from './CompactionItem.tsx'
 import { ContextInjectionRow } from './ContextInjectionRow.tsx'
@@ -45,7 +46,7 @@ function contentParts(content: readonly unknown[]): {
 }
 
 function retrySeconds(milliseconds: number): number {
-  return Math.max(1, Math.ceil(milliseconds / 1_000))
+  return Math.max(0, Math.ceil(milliseconds / 1_000))
 }
 
 interface RetryCountdown {
@@ -83,12 +84,10 @@ function retryIcon(node: ModelRetryNode, failed: boolean): ReactNode {
   return failed ? <IconWifiOffOutlineRegular /> : <IconWifiOutlineRegular />
 }
 
-function ModelRetryItem({ node, active, inFlight, failed, grouped, inspect, t }: {
+function ModelRetryItem({ node, waiting, failed, grouped, inspect, t }: {
   node: ModelRetryNode
-  /** The retry is waiting out its delay; the countdown runs. */
-  active: boolean
-  /** The retried request is in flight; the row still reads as retrying, without a countdown. */
-  inFlight: boolean
+  /** The retry has started and its first response block is still pending. */
+  waiting: boolean
   failed: boolean
   /** Whether the row sits beside step-group headers and uses their type size. */
   grouped: boolean
@@ -100,7 +99,7 @@ function ModelRetryItem({ node, active, inFlight, failed, grouped, inspect, t }:
   // Anchor the host-scheduled delay to this browser's first render of the
   // retry node. Host event time and Date.now() may belong to different clocks.
   const deadline = useMemo(() => Date.now() + node.delayMs, [node.delayMs, node.seq])
-  const scheduledSeconds = retrySeconds(node.delayMs)
+  const scheduled = node.retryState === 'scheduled'
   const maximum = node.mode === 'normal' ? node.maxRetries : '∞'
   const [countdown, setCountdown] = useState<RetryCountdown>(() => ({
     deadline,
@@ -111,7 +110,7 @@ function ModelRetryItem({ node, active, inFlight, failed, grouped, inspect, t }:
     : retrySeconds(deadline - Date.now())
 
   useEffect(() => {
-    if (!active) return
+    if (!scheduled) return
     const updateCountdown = (): number => {
       const next = retrySeconds(deadline - Date.now())
       setCountdown(current => (
@@ -121,28 +120,27 @@ function ModelRetryItem({ node, active, inFlight, failed, grouped, inspect, t }:
       ))
       return next
     }
-    if (updateCountdown() === 1) return
+    if (updateCountdown() === 0) return
     const timer = window.setInterval(() => {
-      if (updateCountdown() === 1) window.clearInterval(timer)
+      if (updateCountdown() === 0) window.clearInterval(timer)
     }, 250)
     return () => { window.clearInterval(timer) }
-  }, [active, deadline])
+  }, [scheduled, deadline])
 
-  // The row keeps one retrying state from the delay through the in-flight request, so the label and
-  // shimmer do not flip to the settled text for the frames between two attempts.
-  const retrying = active || inFlight
-  const label = retrying
-    ? t('message.retry.active')
+  // Only the host can confirm a resend. Expiry of the local timer just hides the countdown.
+  const retrying = scheduled || waiting
+  const label = waiting
+    ? t('message.retry.waiting')
     : node.retryState === 'cancelled'
       ? t('message.retry.cancelled')
-      : node.retryState === 'started'
-        ? t('message.retry.started')
-        : t('message.retry.scheduled')
-  const seconds = active ? remainingSeconds : scheduledSeconds
-
-  const status = t('message.retry.status', { label, retry: node.retry, maximum, seconds })
+      : scheduled
+        ? t('message.retry.scheduled')
+        : t('message.retry.started')
+  const counting = scheduled && remainingSeconds > 0
   const title = t('message.retry.title', { label, retry: node.retry, maximum })
-  const remaining = t('message.retry.countdown', { seconds })
+  const status = counting
+    ? t('message.retry.status', { label, retry: node.retry, maximum, seconds: remainingSeconds })
+    : title
   return (
     <div className={grouped ? css.retryBesideGroups : undefined} data-retry-row data-inspect-scope
       data-active={retrying || undefined} data-failed={failed || undefined}>
@@ -150,9 +148,9 @@ function ModelRetryItem({ node, active, inFlight, failed, grouped, inspect, t }:
       <DisclosureRow icon={retryIcon(node, failed)} title={title}
         rowClassName={css.retryRow} leadingClassName={css.retryLeading} titleClassName={css.retryTitle}
         running={retrying} open={open} expandable expandOnRowClick keepContentWhenOpen onToggle={toggle}
-        collapsedContent={<>
+        collapsedContent={counting && <>
           <span className={css.retrySeparator} data-shimmer-decoration aria-hidden />
-          <span className={css.retryProgress}>{remaining}</span>
+          <span className={css.retryProgress}>{t('message.retry.countdown', { seconds: remainingSeconds })}</span>
         </>}>
         <div className={css.retryDetails}>
           <div>
@@ -463,12 +461,13 @@ export const InheritedHistoryNodeView = memo(function InheritedHistoryNodeView({
 })
 
 /** Correlated retry-chain keyed Chat renderer. */
-export const RetryNodeView = memo(function RetryNodeView({ node, inspectRequest, stepRunsGrouped, t }: ChatNodeViewProps<'model-retry'>) {
+export const RetryNodeView = memo(function RetryNodeView({ node, inspectRequest, stepRunsGrouped, useChat, t }: ChatNodeViewProps<'model-retry'>) {
   const { current, failed, inFlight } = node.data
+  const waiting = useChat(snapshot => inFlight && !hasRetryResponse(snapshot.timeline, current))
   const inspect = useMemo(() => inspectRequest === undefined
     ? undefined
     : () => { inspectRequest(current.turn, current.step) }, [inspectRequest, current.turn, current.step])
-  return <ModelRetryItem node={current} active={current.retryState === 'scheduled'} inFlight={inFlight} failed={failed} grouped={stepRunsGrouped === true} inspect={inspect} t={t} />
+  return <ModelRetryItem node={current} waiting={waiting} failed={failed} grouped={stepRunsGrouped === true} inspect={inspect} t={t} />
 })
 
 /** Terminal turn-error keyed Chat renderer. */

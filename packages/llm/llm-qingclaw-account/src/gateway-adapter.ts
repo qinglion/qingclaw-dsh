@@ -11,7 +11,17 @@ import { providerError } from '@deepseek-ai/dsh-llm-deepseek'
 import type { ResolvedDeepSeekOptions } from '@deepseek-ai/dsh-llm-deepseek'
 import { createPiAiAdapterForProfile, PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import type { PiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
+import { DEFAULT_BASE_URL } from './config.ts'
+import { AccountImageTransport } from './png-transport.ts'
 import type { ModelKeyCache } from './model-key.ts'
+import { AccountRequestTiming } from './request-timing.ts'
+import { installSearchRecall, projectSearchHistory } from './search-history.ts'
+
+interface AccountTransport {
+  ctx: Context
+  keys: ModelKeyCache
+  images?: WeakMap<object, AccountImageTransport>
+}
 
 interface AccountDirectory<C extends ResolvedDeepSeekOptions> {
   providerName: string
@@ -33,6 +43,12 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
   ctx: Context, provider: string, keys: ModelKeyCache, directory: AccountDirectory<C>,
 ): void {
   ctx.inject(['settings'], (child) => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
+  installSearchRecall(ctx, provider)
+  const images = new WeakMap<object, AccountImageTransport>()
+  const transport = (connection: C, model: string): AccountTransport => {
+    if (model === 'deepseek-flash' && connection.baseURL === DEFAULT_BASE_URL) return { ctx, keys, images }
+    return { ctx, keys }
+  }
   let last: { profile: PiAiProviderProfile; adapter: PiAiAdapter } | undefined
   let userId: ReturnType<typeof getOrCreateAnonymousUserId> | undefined
   const forModel = (connection: C, model: string): PiAiAdapter => {
@@ -98,13 +114,14 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
       directory.admit(connection, model)
       const adapter = forModel(connection, model)
       const info = await adapter.resolveModel(route, model, signal)
-      return { model: info, stream: options => accountStream(ctx, adapter, keys, options, info.defaultMaxTokens) }
+      const target = transport(connection, model)
+      return { model: info, stream: options => accountStream(adapter, target, options, info.defaultMaxTokens) }
     }
     override stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
       const connection = directory.options()
       directory.admit(connection, options.model)
       const cap = connection.models.find(item => item.id === options.model)?.maxTokens ?? connection.maxTokens
-      return accountStream(ctx, forModel(connection, options.model), keys, options, cap)
+      return accountStream(forModel(connection, options.model), transport(connection, options.model), options, cap)
     }
   }()
   const registration = ctx.llm.registerAdapter([provider], account)
@@ -118,23 +135,71 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
   })
 }
 
+// Auxiliary purpose keys are contributed by other plugins in the host build.
+function accountHistory(ctx: Context, request: GenerateOptions<string>) {
+  return PiAiAdapter.projectDocumentPreviews(ctx, request.purpose === undefined
+    ? projectSearchHistory(request.messages, request.tools) : request.messages)
+}
+
 /** Retain gateway status, Retry-After and request ids that the SDK otherwise flattens into a string. */
 async function * accountStream(
-  ctx: Context, adapter: PiAiAdapter, keys: ModelKeyCache, options: GenerateOptions, defaultMaxTokens: number | undefined,
+  adapter: PiAiAdapter, route: AccountTransport, options: GenerateOptions, defaultMaxTokens: number | undefined,
+): AsyncGenerator<StreamChunk> {
+  const timing = new AccountRequestTiming()
+  const chunks = accountChunks(adapter, route, options, defaultMaxTokens, timing)
+  try {
+    while (true) {
+      let item
+      try {
+        item = await chunks.next()
+      } catch (error) {
+        // Preserve typed quota, HTTP and idle timeout facts even when the adapter throws.
+        if (!(error instanceof LlmError)) throw error
+        const failure = error.failure
+        const kind = options.signal?.aborted || failure.code === 'ABORTED' ? 'aborted' : 'error'
+        yield timing.observe({ type: 'finish', reason: { kind, failure } })
+        return
+      }
+      if (item.done) return
+      yield timing.observe(item.value)
+    }
+  } finally {
+    timing.close()
+    await chunks.return(undefined)
+  }
+}
+
+async function * accountChunks(
+  adapter: PiAiAdapter, route: AccountTransport, options: GenerateOptions, defaultMaxTokens: number | undefined,
+  timing: AccountRequestTiming,
 ): AsyncGenerator<StreamChunk> {
   options.signal?.throwIfAborted()
+  const { keys, images } = route
   const binding = await keys.resolveBound()
   if (!binding) throw new LlmError('Sign in to QingClaw to use the account provider.', 'ACCOUNT_SIGN_IN_REQUIRED')
+  timing.mark('credentialReadyMs')
   const { stop, ...request } = options
+  const messages = accountHistory(route.ctx, request)
+  timing.mark('historyReadyMs')
   let failure: LlmError | undefined
   const chunks = adapter.stream({
-    ...request, messages: PiAiAdapter.projectDocumentPreviews(ctx, request.messages),
+    ...request, messages,
     ...(request.maxTokens === undefined && defaultMaxTokens !== undefined ? { maxTokens: defaultMaxTokens } : {}),
   }, {
     apiKey: binding.key,
-    ...(stop === undefined ? {} : { onPayload: (body: unknown) => ({ ...(body as object), stop }) }),
+    onPayload: async (body: unknown) => {
+      let cache = images?.get(binding)
+      if (images && !cache) {
+        cache = new AccountImageTransport()
+        images.set(binding, cache)
+      }
+      const projection = await cache?.project(body, request.signal)
+      const payload = projection?.body ?? body
+      timing.payload(payload, projection)
+      return stop === undefined ? payload : { ...(payload as object), stop }
+    },
     fetch: async (input, init) => {
-      const response = await fetch(input, { ...init, redirect: 'error' })
+      const response = await timing.fetch(input, { ...init, redirect: 'error' })
       if (!response.ok) {
         const text = await response.clone().text()
         let body: unknown

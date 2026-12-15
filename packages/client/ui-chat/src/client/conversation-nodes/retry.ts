@@ -84,18 +84,16 @@ export const retryDefinition: ConversationNodeDefinition<RetryState> = {
     }
   },
   buildViewNode: (context) => {
-    if (context.state === undefined || context.state.attempts.length === 0) return null
+    if (context.state === undefined) return null
     const location = context.start?.location ?? context.matches[0]?.location ?? { kind: 'unresolved' as const }
     const stateAttempts = context.state.attempts
-    const attempts = stateAttempts.map((attempt, index) =>
-      index === stateAttempts.length - 1
-        && attempt.retryState === 'scheduled'
-        && isClosed(location)
-        ? { ...attempt, retryState: 'cancelled' as const }
-        : attempt)
-    const current = attempts.at(-1)
-    if (current === undefined) return null
-    const currentLocation = context.matches.findLast(match => match.event.seq === current.seq)?.location ?? location
+    const latest = stateAttempts.at(-1)
+    if (latest === undefined) return null
+    const currentLocation = context.matches.findLast(match => match.event.seq === latest.seq)?.location ?? location
+    const current = latest.retryState === 'scheduled' && isClosed(currentLocation)
+      ? { ...latest, retryState: 'cancelled' as const }
+      : latest
+    const attempts = current === latest ? stateAttempts : [...stateAttempts.slice(0, -1), current]
     const data: RetryChatData = {
       attempts,
       current,

@@ -56,15 +56,29 @@ The QingClaw account plugin registers the `qingclaw-tools` search and fetch prov
 
 #### What the model sees
 
-The standard, PTC, and Cordis presets offer anonymous `web_fetch` and add `web_search` and its guidance when the QingClaw retrieval provider is registered. PTC exposes these tools through `run_code`. The minimal preset has neither Web tool. Models on the QingClaw account use the website catalog. When an answer ends with open checklist items and the agent can call `todo_write`, QingClaw sends the list once for review. The model can update it with the work actually completed, leave unfinished items open, and finish the review without a second answer.
+The standard, PTC, and Cordis presets offer anonymous `web_fetch` and add `web_search` and its guidance when the QingClaw retrieval provider is registered. PTC exposes these tools through `run_code`. The minimal preset has neither Web tool. Models on the QingClaw account use the website catalog. When an answer ends with open checklist items and the agent can call `todo_write`, QingClaw sends the list once for review. The model can update it with the work actually completed, leave unfinished items open, and finish the review without a second answer. When the user explicitly requests a full read, QingClaw reports gaps in the line ranges returned by direct `read` calls on Markdown and text files during this turn. The notice accompanies the next step. It cannot detect unopened files, truncated lines, same-length revisions or reads inside scripts, PTC and OCR. Line coverage alone cannot establish comprehension. For new direct calls, QingClaw maps `office_render`, `office_convert` and `office_recalculate` to `document_render`, `document_convert` and `document_recalculate` respectively. Each mapping requires the current tool to be declared and the old name to be absent. Existing approval checks still apply.
 
 #### Token effect
 
-A checklist review adds one instruction containing the current list to the conversation and needs a model request. Each model's catalog entry carries the gateway card's `max_output_tokens` and `context_window`, and the route's own cap stays at the plugin default, so one request's output is bounded by whichever of the two is smaller. Inference usage still depends on the selected model and request.
+A checklist review adds one instruction containing the current list to the conversation and needs a model request. Each model's catalog entry carries the gateway card's `max_output_tokens` and `context_window`, and the route's own cap stays at the plugin default, so one request's output is bounded by whichever of the two is smaller. Inference usage still depends on the selected model and request. At most six notices join existing requests per turn. Each lists up to three files and three gaps per file. Notices contain no document text and trigger no separate model call.
 
 #### KV Cache effect
 
-The QingClaw request prefix includes `web_search` whenever the retrieval provider is registered, so a missing provider or a different preset changes the tool catalog and its request prefix. The layer does not rewrite conversation messages.
+The QingClaw request prefix includes `web_search` whenever the retrieval provider is registered, so a missing provider or a different preset changes the tool catalog and its request prefix. Tool renames leave stored history intact. Reading notices append to the conversation and leave earlier messages intact.
+
+### Conversation titles and mid-turn input
+
+#### What the model sees
+
+When the title service is available, ordinary conversations offer `rename_current_session` directly or through `run_code` in PTC mode. For an explicit request or a user naming rule, the model supplies only the title. The service normalizes and pins it as in the sidebar and returns the saved text. A manual rename blocks further renames in that turn until another user message arrives. Subagents and side conversations do not receive the tool. When the user steers a running task, the next step asks the model to address that input first and share any available result before calling more tools. The reminder cannot interrupt a running tool or guarantee a reply by a deadline. Queued requests still wait for the next turn.
+
+#### Token effect
+
+Renaming uses one title argument and a tool result containing the accepted title. A batch of mid-turn user messages adds one short instruction to the same request.
+
+#### KV Cache effect
+
+The tool prefix in ordinary conversations changes with title service availability. Steering reminders follow the new input and preserve the earlier prefix.
 
 ### Office text previews
 
@@ -78,7 +92,7 @@ Each preview returns at most 7,500 UTF-16 code units of text, including visual m
 
 #### KV Cache effect
 
-Loading the skill adds a native tool declaration or a PTC binding on the next step, which can change the request prefix. Resumed PTC sessions must load the skill again. Reading a range appends a result without changing earlier messages.
+Loading the skill adds a native tool declaration or a PTC binding on the next step, which can change the request prefix. Resuming a native session restores the reader if its saved tools include the current or legacy name for rendering, conversion or recalculation. Resumed PTC sessions must load the skill again. Reading a range appends a result without changing earlier messages.
 
 ## Known Limitations and Deferred Work
 
