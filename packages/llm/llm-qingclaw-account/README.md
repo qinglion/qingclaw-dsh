@@ -119,15 +119,15 @@ Provider tests exercise platform credential exchange, model discovery and stream
 
 #### What the model sees
 
-`POST /v1/chat/completions` carries the conversation, attachments and tool definitions. The provider adds no model-visible authentication text. For QingClaw account models, the media instructions list only the generation tools available to the current agent. The first request after a DOCX render includes the preview images. Later requests use DSH image references and page labels once an assistant message follows the render. This covers direct Word renders and PDF renders whose exact input path matches the temporary output in a successful DOCX-to-PDF conversion receipt. Both `document_*` and legacy `office_*` calls qualify. Each new render sends images again. The session keeps all attachments. Original PDFs, unconfirmed conversions, user images and `read_image` results follow the normal DSH limits.
+`POST /v1/chat/completions` carries the conversation, attachments and tool definitions. The provider adds no model-visible authentication text. For QingClaw account models, the media instructions list only the generation tools available to the current agent. The first request after a DOCX render includes the preview images. Later requests use DSH image references and page labels once an assistant message follows the render. This covers direct Word renders and PDF renders whose exact input path matches the temporary output in a successful DOCX-to-PDF conversion receipt. Both `document_*` and legacy `office_*` calls qualify. Each new render sends images again. The session keeps all attachments. Original PDFs, unconfirmed conversions, user images and `read_image` results follow the normal DSH limits. In direct account conversations, earlier successful single-text results from `grep`, `glob` and `web_search` qualify for previews when each exceeds 6,000 UTF-16 units and their combined length reaches 16,000. The current and preceding user turns stay intact. Each preview requires both the source tool and `qingclaw_recall_search` in the request. The model can retrieve one page or up to four excerpts matching a literal term within that result in the active session. The preview can include up to three passages matching literal fragments of the latest question. More scattered matches retain the entire result. It also keeps the result when a recognized reference to an earlier answer has no literal match.
 
 #### Token effect
 
-Authentication and catalog retrieval add no input tokens. The resolved catalog still determines context windows and default output limits. A reference costs text tokens and avoids repeated vision input. Creating the preview requires no model call.
+Authentication and catalog retrieval add no input tokens. The resolved catalog still determines context windows and default output limits. A reference costs text tokens and avoids repeated vision input. Creating the preview requires no model call. Recalling a search page adds a tool result and another inference request.
 
 #### KV Cache effect
 
-Neither the device session nor the model JWT enters model input, so exchanging or refreshing credentials does not change the prompt prefix. Replacing a preview changes the request prefix from that result onward.
+Neither the device session nor the model JWT enters model input, so exchanging or refreshing credentials does not change the prompt prefix. Replacing a preview changes the request prefix from that result onward. Adding or removing the recall tool also changes the tool catalog prefix.
 
 ## Known Limitations and Deferred Work
 

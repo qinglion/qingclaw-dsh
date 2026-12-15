@@ -13,6 +13,7 @@ import { createPiAiAdapterForProfile, type PiAiAdapter } from '@deepseek-ai/dsh-
 import type { PiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
 import type { ModelKeyCache } from './model-key.ts'
 import { projectWordPreviews } from './preview-history.ts'
+import { installSearchRecall, projectSearchHistory } from './search-history.ts'
 
 interface AccountDirectory<C extends ResolvedDeepSeekOptions> {
   providerName: string
@@ -34,6 +35,7 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
   ctx: Context, provider: string, keys: ModelKeyCache, directory: AccountDirectory<C>,
 ): void {
   ctx.inject(['settings'], (child) => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
+  installSearchRecall(ctx, provider)
   let last: { profile: PiAiProviderProfile; adapter: PiAiAdapter } | undefined
   let userId: ReturnType<typeof getOrCreateAnonymousUserId> | undefined
   const forModel = (connection: C, model: string): PiAiAdapter => {
@@ -119,6 +121,12 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
   })
 }
 
+// Auxiliary purpose keys are contributed by other plugins in the host build.
+function accountHistory(request: GenerateOptions<string>) {
+  return projectWordPreviews(request.purpose === undefined
+    ? projectSearchHistory(request.messages, request.tools) : request.messages)
+}
+
 /** Retain gateway status, Retry-After and request ids that the SDK otherwise flattens into a string. */
 async function * accountStream(
   adapter: PiAiAdapter, keys: ModelKeyCache, options: GenerateOptions, defaultMaxTokens: number | undefined,
@@ -129,7 +137,7 @@ async function * accountStream(
   const { stop, ...request } = options
   let failure: LlmError | undefined
   const chunks = adapter.stream({
-    ...request, messages: projectWordPreviews(request.messages),
+    ...request, messages: accountHistory(request),
     ...(request.maxTokens === undefined && defaultMaxTokens !== undefined ? { maxTokens: defaultMaxTokens } : {}),
   }, {
     apiKey: binding.key,
