@@ -56,7 +56,7 @@ patch 定位已有的账号、模型、网页、通知、官方品牌与 Agent p
 
 #### 模型看到什么
 
-standard、PTC 与 Cordis 预设提供匿名 `web_fetch`，青狮检索提供方注册后才加入 `web_search` 及其使用说明。PTC 通过 `run_code` 调用这些工具。minimal 预设不含这两个网页工具。青狮账号模型使用官网目录。模型答复结束时，如果本轮清单仍有未完成项且 Agent 可以调用 `todo_write`，青狮会把清单发给模型复核一次。模型可以按实际进度更新清单，保留未完成项，然后结束复核，无需再次答复。
+standard、PTC 与 Cordis 预设提供匿名 `web_fetch`，青狮检索提供方注册后才加入 `web_search` 及其使用说明。PTC 通过 `run_code` 调用这些工具。minimal 预设不含这两个网页工具。青狮账号模型使用官网目录。模型答复结束时，如果本轮清单仍有未完成项且 Agent 可以调用 `todo_write`，青狮会把清单发给模型复核一次。模型可以按实际进度更新清单，保留未完成项，然后结束复核，无需再次答复。对新发起的直接调用，青狮将 `office_render`、`office_convert` 和 `office_recalculate` 分别映射为 `document_render`、`document_convert` 和 `document_recalculate`。只有当前步骤提供新工具且未提供同名旧工具时才会映射，原有审批规则保持生效。
 
 #### Token 影响
 
@@ -64,7 +64,7 @@ standard、PTC 与 Cordis 预设提供匿名 `web_fetch`，青狮检索提供方
 
 #### KV Cache 影响
 
-检索提供方已注册时，青狮请求前缀会包含 `web_search`，因此提供方缺失或切换 preset 都会改变工具目录及其请求前缀。本层不会改写对话消息。
+检索提供方已注册时，青狮请求前缀会包含 `web_search`，因此提供方缺失或切换 preset 都会改变工具目录及其请求前缀。工具名映射保留已存储的历史消息。
 
 ## 已知限制与延期工作
 

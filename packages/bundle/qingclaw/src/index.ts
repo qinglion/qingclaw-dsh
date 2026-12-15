@@ -8,6 +8,7 @@ import type {} from '@deepseek-ai/dsh-tool-todo'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { RUN_CODE_NAME } from '@deepseek-ai/dsh-tools'
+import { installOfficeToolCompat } from './office-tool-compat.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -72,6 +73,7 @@ export function applyQingclawWebPolicy(ctx: Context, agentContext: Context, _sco
  * @param ctx - QingClaw bundle plugin context.
  */
 export function apply(ctx: Context): void {
+  installOfficeToolCompat(ctx)
   // The stopping hook also runs for terminal tools and output limits. Only a
   // normal model answer can request a checklist review.
   const answeredTurn = new WeakMap<Session, number>()

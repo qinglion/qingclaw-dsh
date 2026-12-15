@@ -56,7 +56,7 @@ The QingClaw account plugin registers the `qingclaw-tools` search and fetch prov
 
 #### What the model sees
 
-The standard, PTC, and Cordis presets offer anonymous `web_fetch` and add `web_search` and its guidance when the QingClaw retrieval provider is registered. PTC exposes these tools through `run_code`. The minimal preset has neither Web tool. Models on the QingClaw account use the website catalog. When an answer ends with open checklist items and the agent can call `todo_write`, QingClaw sends the list once for review. The model can update it with the work actually completed, leave unfinished items open, and finish the review without a second answer.
+The standard, PTC, and Cordis presets offer anonymous `web_fetch` and add `web_search` and its guidance when the QingClaw retrieval provider is registered. PTC exposes these tools through `run_code`. The minimal preset has neither Web tool. Models on the QingClaw account use the website catalog. When an answer ends with open checklist items and the agent can call `todo_write`, QingClaw sends the list once for review. The model can update it with the work actually completed, leave unfinished items open, and finish the review without a second answer. For new direct calls, QingClaw maps `office_render`, `office_convert` and `office_recalculate` to `document_render`, `document_convert` and `document_recalculate` respectively. Each mapping requires the current tool to be declared and the old name to be absent. Existing approval checks still apply.
 
 #### Token effect
 
@@ -64,7 +64,7 @@ A checklist review adds one instruction containing the current list to the conve
 
 #### KV Cache effect
 
-The QingClaw request prefix includes `web_search` whenever the retrieval provider is registered, so a missing provider or a different preset changes the tool catalog and its request prefix. The layer does not rewrite conversation messages.
+The QingClaw request prefix includes `web_search` whenever the retrieval provider is registered, so a missing provider or a different preset changes the tool catalog and its request prefix. Tool renames leave stored history intact.
 
 ## Known Limitations and Deferred Work
 
