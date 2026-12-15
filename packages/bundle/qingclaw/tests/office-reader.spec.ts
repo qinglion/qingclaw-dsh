@@ -1,0 +1,167 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
+import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { PtcInspectableValue, PtcRuntime, type PtcRunRequest, type PtcRunResult, type PtcRunSpec } from '@deepseek-ai/dsh-ptc-runtime'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import SkillRegistry from '@deepseek-ai/dsh-skill'
+import * as SkillOffice from '@deepseek-ai/dsh-skill-office'
+import * as ToolDocument from '@deepseek-ai/dsh-tool-document'
+import * as ToolSkill from '@deepseek-ai/dsh-tool-skill'
+import { strToU8, zipSync } from 'fflate'
+import { describe, expect, it, onTestFinished } from 'vitest'
+import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
+import * as Qingclaw from '../src/index.ts'
+import { readOffice } from '../src/office-reader.ts'
+
+function zip(parts: Record<string, string>) {
+  return zipSync(Object.fromEntries(Object.entries(parts).map(([name, xml]) => [name, strToU8(xml)])))
+}
+
+const letter = zip({
+  'word/document.xml': '<w:document><w:body><w:p><a:blip r:embed="rId1"/></w:p><w:p><w:t>正文</w:t></w:p></w:body></w:document>',
+  'word/_rels/document.xml.rels': '<Relationships><Relationship Id="r2" Target="header1.xml"/><Relationship Id="r3" Target="footer2.xml"/></Relationships>',
+  'word/header1.xml': '<w:hdr><w:p><w:t>Heading</w:t></w:p></w:hdr>',
+  'word/footer2.xml': '<w:ftr><w:p><w:t>Signature</w:t></w:p></w:ftr>',
+})
+
+class OfficeRuntime extends PtcRuntime {
+  readonly language = 'typescript'
+  readonly isolation = 'fixture'
+  resolve(request: PtcRunRequest): PtcRunSpec {
+    return { ...request, cwd: request.cwd ?? process.cwd(), timeoutMs: request.timeoutMs ?? 5000 }
+  }
+  async run(request: PtcRunRequest): Promise<PtcRunResult> {
+    const tools = request.bindings[0]!.functions
+    const result = request.program === 'load'
+      ? await tools.skill!({ name: 'office' })
+      : await tools.office_read!({ input: request.program, start: 3, end: 3 })
+    const value = result instanceof PtcInspectableValue ? result.value : result
+    return { output: [{ type: 'text', text: JSON.stringify(value) }] }
+  }
+}
+
+describe('Office text previews', () => {
+  it('preserves a picture-only paragraph and header and footer positions', () => {
+    expect(readOffice(letter, '.docx', {})).toBe([
+      '{"unit":"paragraph"}', '1 document [image]', '2 document 正文', '3 header1 Heading', '4 footer2 Signature',
+      '{"truncated":false,"emptyRange":false}',
+    ].join('\n'))
+  })
+
+  it('uses presentation order and keeps the right speaker notes with a selected slide', () => {
+    const file = zip({
+      'ppt/presentation.xml': '<p:presentation><p:sldId r:id="b"/><p:sldId r:id="a"/></p:presentation>',
+      'ppt/_rels/presentation.xml.rels': '<Relationships><Relationship Id="a" Target="slides/slide1.xml"/><Relationship Id="b" Target="slides/slide2.xml"/></Relationships>',
+      'ppt/slides/slide1.xml': '<p:sld><a:p><a:t>First file</a:t></a:p></p:sld>',
+      'ppt/slides/slide2.xml': '<p:sld><a:p><a:t>Second file</a:t></a:p><a:blip r:embed="rId1"/></p:sld>',
+      'ppt/slides/_rels/slide2.xml.rels': '<Relationships><Relationship Id="r3" Target="../notesSlides/notesSlide2.xml"/></Relationships>',
+      'ppt/notesSlides/notesSlide2.xml': '<p:notes><a:p><a:t>Note B</a:t></a:p></p:notes>',
+    })
+    const text = readOffice(file, '.pptx', { start: 1, end: 1 })
+    expect(text).toContain('1 Second file\n[image rId1]\nNotes: Note B')
+    expect(text).not.toContain('First file')
+  })
+
+  it('retains cell addresses, formula cache state and drawing anchors and requires a name for a hidden sheet', () => {
+    const file = zip({
+      'xl/workbook.xml': '<workbook><sheet name="private" state="hidden" r:id="a"/><sheet name="public" r:id="b"/></workbook>',
+      'xl/_rels/workbook.xml.rels': '<Relationships><Relationship Id="a" Target="worksheets/sheet1.xml"/><Relationship Id="b" Target="/xl/worksheets/sheet2.xml"/></Relationships>',
+      'xl/worksheets/sheet1.xml': '<worksheet><row r="1"><c r="A1" t="inlineStr"><is><t>SECRET</t></is></c></row></worksheet>',
+      'xl/worksheets/sheet2.xml': '<worksheet><row r="1"><c r="B1" t="s"><v>0</v></c></row><row r="5"><c r="A5"><f>B1</f></c><c r="C5"><f>1+1</f><v>2</v></c></row></worksheet>',
+      'xl/sharedStrings.xml': '<sst><si><t>total</t></si></sst>',
+      'xl/worksheets/_rels/sheet2.xml.rels': '<Relationships><Relationship Id="a" Target="../drawings/drawing1.xml"/></Relationships>',
+      'xl/drawings/drawing1.xml': '<wsDr><oneCellAnchor><from><col>4</col><row>1</row></from></oneCellAnchor></wsDr>',
+    })
+    const text = readOffice(file, '.xlsx', {})
+    expect(text).toContain('"name":"private","state":"hidden"')
+    expect(text).not.toContain('SECRET')
+    expect(text).toContain('1 B1 total')
+    expect(text).toContain('2 [drawing column 5]')
+    expect(text).toContain('5 A5 =B1 [cached missing]\tC5 =1+1 [cached 2]')
+    expect(readOffice(file, '.xlsx', { sheet: 'private' })).toContain('SECRET')
+    expect(readOffice(file, '.xlsx', { start: 5 })).not.toContain('B1 total')
+    expect(() => readOffice(file, '.xlsx', { sheet: 'unknown' })).toThrow('existing sheet')
+  })
+
+  it('continues a single long paragraph without dropping text', () => {
+    const body = 'A🧩'.repeat(3500)
+    const file = zip({ 'word/document.xml': '<document><p><t>' + body + '</t></p></document>' })
+    const first = readOffice(file, '.docx', {})
+    expect(first.length).toBeLessThanOrEqual(7500)
+    const cursor = JSON.parse(first.split('\n').at(-1)!) as { truncated: boolean; next: { start: number; offset: number } }
+    expect(cursor.truncated).toBe(true)
+    const second = readOffice(file, '.docx', cursor.next)
+    expect(first.split('\n')[1]!.slice(2) + second.split('\n')[1]!.slice(2)).toBe('document ' + body)
+    expect(second).toContain('"truncated":false')
+  })
+
+  it('reports an empty range, skips external references and continues from the next complete entry', () => {
+    const file = zip({
+      'word/document.xml': '<document><p><t>' + 'a'.repeat(5000) + '</t></p><p><t>' + 'b'.repeat(4000) + '</t></p></document>',
+      'word/_rels/document.xml.rels': '<Relationships><Relationship Id="ext" TargetMode="External" Target="header1.xml"/></Relationships>',
+      'word/header1.xml': '<hdr><p><t>external</t></p></hdr>',
+    })
+    expect(readOffice(file, '.docx', {})).toContain('"next":{"start":2,"offset":0}')
+    expect(readOffice(file, '.docx', { start: 2 })).toContain('2 document bbbb')
+    expect(readOffice(file, '.docx', { start: 3 })).toContain('"emptyRange":true')
+    expect(() => readOffice(file, '.docx', { start: 3, offset: 1 })).toThrow('offset')
+  })
+
+  it('rejects unsupported archive structures, entity declarations and oversized XML, and ignores image bodies', () => {
+    const path = 'word/document.xml'
+    expect(() => readOffice(new Uint8Array(22), '.docx', {})).toThrow()
+    expect(() => readOffice(zip({ [path]: '<bogus/>' }), '.docx', {})).toThrow('structure')
+    expect(() => readOffice(zip({ [path]: '<!DOCTYPE r><r/>' }), '.docx', {})).toThrow('document type')
+    expect(() => readOffice(zip({ '../broken.xml': '<a/>' }), '.docx', {})).toThrow('archive entries')
+    expect(() => readOffice(zip({ [path]: '<w:body>'.repeat(70) }), '.docx', {})).toThrow('complex')
+    const large = 'a'.repeat(8 * 1024 * 1024 + 1)
+    expect(() => readOffice(zip({ [path]: large }), '.docx', {})).toThrow('8 MiB')
+    expect(readOffice(zip({ [path]: '<document><p><t>ok</t></p></document>', 'word/media/image1.png': large }), '.docx', {})).toContain('ok')
+  })
+
+  it.each(['native', 'ptc'] as const)('shows office_read after skill load and withdraws it on disposal (%s)', async (mode) => {
+    const directory = await mkdtemp(join(tmpdir(), 'qingclaw-office-'))
+    const input = join(directory, 'sample.docx')
+    const ctx = new Context()
+    onTestFinished(async () => {
+      await ctx.fiber.dispose()
+      await rm(directory, { recursive: true, force: true })
+    })
+    await writeFile(input, letter)
+    await mountAgentLoopTestDependencies(ctx, { workingDirectory: true, tools: { mode } })
+    if (mode === 'ptc') await ctx.plugin(OfficeRuntime)
+    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(SkillRegistry)
+    await ctx.plugin(SkillOffice)
+    await ctx.plugin(ToolSkill)
+    await ctx.plugin(ToolDocument)
+    const bundle = await ctx.plugin(Qingclaw)
+    const adapter = new MockAdapter(mode === 'ptc' ? [
+      toolCallResponse('office', 'run_code', { code: 'load', description: 'Load Office' }),
+      toolCallResponse('read', 'run_code', { code: input, description: 'Read the header' }),
+      textResponse('Done'),
+    ] : [
+      toolCallResponse('office', 'skill', { name: 'office' }),
+      toolCallResponse('read', 'office_read', { input, start: 3, end: 3 }),
+      textResponse('Done'),
+    ])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const agent = await ctx.agentLoop.create(brandString<SessionId>('office-preview'), { provider: 'mock', model: 'mock' })
+    expect(ctx.tools.registered('office_read', agent)).toBeUndefined()
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Read the header.' }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    const result = agent.session.snapshotEvents().findLast(e => e.type === 'tool/result')?.data.message
+    expect(result?.isError).toBe(false)
+    expect(JSON.stringify(result?.content)).toContain('3 header1 Heading')
+    expect(JSON.stringify(result?.content)).not.toContain('Signature')
+    expect(await readFile(input)).toEqual(Buffer.from(letter))
+    expect(ctx.tools.registered('office_read', agent)).toBeDefined()
+    await bundle.dispose()
+    expect(ctx.tools.registered('office_read', agent)).toBeUndefined()
+  })
+})

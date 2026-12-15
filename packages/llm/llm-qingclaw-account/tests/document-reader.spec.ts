@@ -1,0 +1,121 @@
+/** Session, cancellation and coverage contracts for document recognition. */
+import { describe, expect, it, vi } from 'vitest'
+import { DocumentReader } from '../src/document-reader.ts'
+import { formatOcrPreview, processingTotals, type OcrPage } from '../src/ocr-output.ts'
+
+const bytes = new Uint8Array([1, 2, 3])
+const args = { path: 'reports/input.png', source: 'cloud' } as const
+const receipt = { page_count: 1, pages: [{ index: 0, text: 'recognized', finish_reason: 'stop' }] }
+
+describe('DocumentReader', () => {
+  it('shares one upload and lets a cancelled caller leave the other reader running', async () => {
+    const reader = new DocumentReader()
+    const owner = {}
+    const first = new AbortController()
+    const pending = Promise.withResolvers<typeof receipt>()
+    const upload = vi.fn((_payload: Uint8Array, _signal?: AbortSignal) => pending.promise)
+    const a = reader.read(owner, bytes, args, upload, first.signal)
+    const b = reader.read(owner, bytes, { ...args, output_path: 'second.json' }, upload)
+    first.abort(new Error('user stopped'))
+    await expect(a).rejects.toThrow('user stopped')
+    expect(upload.mock.calls[0]![1]?.aborted).toBe(false)
+    pending.resolve(receipt)
+    await expect(b).resolves.toMatchObject(receipt)
+    expect(upload).toHaveBeenCalledOnce()
+    await reader.dispose()
+  })
+
+  it('aborts work on last cancellation or account disposal and does not cache abandoned results', async () => {
+    const reader = new DocumentReader()
+    const owner = {}
+    const first = new AbortController()
+    const upload = vi.fn((_payload: Uint8Array, signal?: AbortSignal) => new Promise<typeof receipt>((_, reject) => {
+      signal?.addEventListener('abort', () => { reject(new DOMException('Aborted', 'AbortError')) }, { once: true })
+    }))
+    const a = reader.read(owner, bytes, args, upload, first.signal)
+    first.abort(new Error('no readers'))
+    await expect(a).rejects.toThrow('no readers')
+    expect(upload.mock.calls[0]![1]?.aborted).toBe(true)
+    const b = reader.read(owner, bytes, args, upload)
+    const aborted = expect(b).rejects.toMatchObject({ name: 'AbortError' })
+    await reader.dispose()
+    await aborted
+    expect(upload).toHaveBeenCalledTimes(2)
+    const retry = vi.fn(async () => receipt)
+    await expect(reader.read(owner, bytes, args, retry)).resolves.toMatchObject(receipt)
+    expect(retry).toHaveBeenCalledOnce()
+  })
+
+  it('isolates session, source bytes, format, purpose and inspection policy and excludes unscoped reads', async () => {
+    const reader = new DocumentReader()
+    const owner = {}
+    const upload = vi.fn(async () => receipt)
+    await reader.read(owner, bytes, args, upload)
+    const second = await reader.read(owner, bytes.slice(), { ...args, path: 'copy.png' }, upload)
+    expect(second.processing).toMatchObject({ cached_pages: [1], cloud_ocr_pages: 0 })
+    expect(upload).toHaveBeenCalledOnce()
+    await reader.read({}, bytes, args, upload)
+    await reader.read(owner, new Uint8Array([2, 3]), args, upload)
+    await reader.read(owner, bytes, { ...args, path: 'different.jpeg' }, upload)
+    await reader.read(owner, bytes, { ...args, purpose: 'rich_layout_recognition' }, upload)
+    await reader.read(owner, bytes, { ...args, inspect_images: true }, upload)
+    await reader.read(undefined, bytes, args, upload)
+    await reader.read(undefined, bytes, args, upload)
+    expect(upload).toHaveBeenCalledTimes(8)
+  })
+
+  it('evicts old files and never reuses a partial non-PDF as a selection of PDF pages', async () => {
+    const reader = new DocumentReader()
+    const owner = {}
+    const upload = vi.fn(async () => receipt)
+    for (let n = 0; n < 33; n++) await reader.read(owner, new Uint8Array([n]), args, upload)
+    await reader.read(owner, new Uint8Array([0]), args, upload)
+    expect(upload).toHaveBeenCalledTimes(34)
+    const two = vi.fn(async () => ({
+      page_count: 2, pages: [...receipt.pages, { index: 1, text: '合同额'.repeat(1_400_000), finish_reason: 'stop' }],
+    }))
+    await reader.read(owner, bytes, { ...args, path: 'file.docx' }, two)
+    const again = await reader.read(owner, bytes, { ...args, path: 'file.docx' }, two)
+    expect(again.processing.cloud_ocr_pages).toBe(2)
+    expect(two).toHaveBeenCalledTimes(2)
+  })
+})
+
+it('keeps questionable numbers visible beside the reason and measured confidence', () => {
+  const pages: OcrPage[] = [{
+    text: '7359.40', index: 4, source: 'local_ocr', finish_reason: 'review',
+    quality: 'review', confidence: 0.3, quality_reason: 'low_confidence',
+  }]
+  const preview = formatOcrPreview({ pages, page_count: 1, source_page_count: 13, processing: processingTotals(pages, 0) })
+  expect(preview).toContain('Page 5 [review: low_confidence, confidence 0.30]\n7359.40')
+  expect(preview).toContain('"review_pages":[5]')
+})
+
+it('reconstructs a 120-page document from preview cursors without dropping text or changing page numbers', () => {
+  const pages = Array.from({ length: 120 }, (_, index): OcrPage => ({
+    index, text: String(index) + '金额🦁'.repeat(500), finish_reason: 'stop', source: 'text_layer',
+  }))
+  const seen = Array.from(pages, () => '')
+  let offset = 0
+  let start = 0
+  for (let step = 0; step < 120; step++) {
+    const batch = pages.slice(start)
+    const preview = formatOcrPreview({
+      source_page_count: 120, page_count: batch.length, pages: batch, processing: processingTotals(batch, 0),
+    }, offset)
+    const [head, ...displayed] = preview.split('\n\nPage ')
+    expect(preview.length).toBeLessThanOrEqual(7_500)
+    const info = JSON.parse(head!) as { truncated: boolean; next_page: number; next_offset: number }
+    expect(info).toMatchObject({ processed_pages: batch.length, displayed_pages: displayed.length, source_page_count: 120 })
+    for (const item of displayed) {
+      const [label, text] = item.split('\n')
+      expect(text!.isWellFormed()).toBe(true)
+      const index = Number(label) - 1
+      seen[index] = seen[index]! + text!
+    }
+    if (!info.truncated) break
+    start = info.next_page - 1
+    offset = info.next_offset
+  }
+  expect(seen).toEqual(pages.map(p => p.text))
+})

@@ -6,6 +6,14 @@ import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
 export interface LocalPdfPage {
   readonly text: string
   readonly needsOcr: boolean
+  readonly uncheckedImages?: true
+}
+
+/** Page selection is zero-based. Omit it to read every page. */
+export interface LocalReadOptions {
+  readonly indexes?: readonly number[]
+  /** Also inspect small graphics and images behind substantial text layers. */
+  readonly inspectImages?: boolean
 }
 
 type PdfJs = typeof import('pdfjs-dist/legacy/build/pdf.mjs')
@@ -51,12 +59,25 @@ async function withPdfDocument<T>(
 }
 
 /**
+ * Read the source PDF's page count without parsing page content.
+ * @param bytes - PDF bytes authorized by the caller.
+ * @param signal - cancels loading when supplied.
+ * @returns the number of original pages.
+ */
+export async function pdfPageCount(bytes: Uint8Array, signal?: AbortSignal): Promise<number> {
+  return withPdfDocument(bytes, signal, pdf => Promise.resolve(pdf.numPages))
+}
+
+/**
  * Read embedded text in page order, preserving blank pages and flagging graphics that may need OCR.
  * @param bytes - PDF bytes owned by the caller, including subarrays and Node Buffers.
  * @param signal - cancels loading or page extraction.
- * @returns one result per source page, including pages with no embedded text.
+ * @param options - optional selection of source pages and embedded images to inspect.
+ * @returns one result per requested page, including pages with no embedded text.
  */
-export async function readPdfText(bytes: Uint8Array, signal?: AbortSignal): Promise<LocalPdfPage[]> {
+export async function readPdfText(
+  bytes: Uint8Array, signal?: AbortSignal, options: LocalReadOptions = {},
+): Promise<LocalPdfPage[]> {
   return withPdfDocument(bytes, signal, async (pdf, { OPS }) => {
     // PDF.js combines painted paths into constructPath and can batch repeated image operations.
     const images = new Set([OPS.paintImageXObject, OPS.paintInlineImageXObject, OPS.paintImageMaskXObject,
@@ -66,9 +87,7 @@ export async function readPdfText(bytes: Uint8Array, signal?: AbortSignal): Prom
       const content = await page.getTextContent()
       const text = content.items.map(item => 'str' in item ? item.str + (item.hasEOL ? '\n' : '') : '').join('').trim()
       const letters = text.replace(/[^\p{L}\p{N}]/gu, '').length
-      if (letters > 40) return { text, needsOcr: false }
       signal?.throwIfAborted()
-      // A few text glyphs over a page image can be the running header of a scan.
       // In PDF graphics space the image spans a unit square. Track its painted area
       // so a small logo beside a title does not force that page through recognition.
       const viewport = page.getViewport({ scale: 1 })
@@ -77,6 +96,7 @@ export async function readPdfText(bytes: Uint8Array, signal?: AbortSignal): Prom
       const areaStack: number[] = []
       let area = 1
       let imageArea = 0
+      let hasImage = false
       // In particular, a high-resolution scan may exceed the image decoder's pixel limit.
       // Retain the text we already extracted and let the local OCR stage inspect this page.
       const operators = await page.getOperatorList().catch(() => {
@@ -92,19 +112,42 @@ export async function readPdfText(bytes: Uint8Array, signal?: AbortSignal): Prom
         const matrix = (op === OPS.transform ? args : op === OPS.paintFormXObjectBegin ? args?.[0] : null) as Transform | null
         if (matrix) area *= Math.abs(matrix[0] * matrix[3] - matrix[1] * matrix[2])
         if (images.has(op)) {
+          hasImage = true
+          if (letters === 0 || options.inspectImages) return { text, needsOcr: true }
           // Grouped images have several independent transforms packed into a single operation.
-          if (letters === 0 || op === OPS.paintImageXObjectRepeat || op === OPS.paintImageMaskXObjectRepeat
-            || op === OPS.paintInlineImageXObjectGroup || op === OPS.paintImageMaskXObjectGroup) return { text, needsOcr: true }
+          if (op === OPS.paintImageXObjectRepeat || op === OPS.paintImageMaskXObjectRepeat
+            || op === OPS.paintInlineImageXObjectGroup || op === OPS.paintImageMaskXObjectGroup) {
+            imageArea = pageArea
+          }
           imageArea += area
-          if (imageArea >= pageArea / 4) return { text, needsOcr: true }
+          if (imageArea >= pageArea / 4) break
         }
         if (letters === 0 && (op === OPS.shadingFill || op === OPS.rawFillPath
           || (op === OPS.constructPath && args?.[0] !== OPS.endPath))) return { text, needsOcr: true }
       }
-      return { text, needsOcr: false }
+      if (!hasImage) return { text, needsOcr: false }
+      if (imageArea >= pageArea / 4) {
+        // Running headers and footers can be long. Only defer a large background image
+        // when the text layer also spans at least three of the four interior page bands.
+        const bands = new Set<number>()
+        for (const item of content.items) {
+          if (!('str' in item) || !/[\p{L}\p{N}]/u.test(item.str)) continue
+          // The baseline origin is in slots 4 and 5 of the PDF text transform.
+          const [, y] = viewport.convertToViewportPoint(Number(item.transform[4]), Number(item.transform[5])) as [number, number]
+          const band = Math.floor(y * 6 / viewport.height)
+          if (band > 0 && band < 5) bands.add(band)
+        }
+        if (letters <= 40 || bands.size < 3) return { text, needsOcr: true }
+      }
+      return { text, needsOcr: false, uncheckedImages: true }
     }
     const pages: LocalPdfPage[] = []
-    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+    const count = options.indexes?.length ?? pdf.numPages
+    for (let slot = 0; slot < count; slot++) {
+      const pageNumber = (options.indexes?.[slot] ?? slot) + 1
+      if (!Number.isSafeInteger(pageNumber) || pageNumber < 1 || pageNumber > pdf.numPages) {
+        throw new Error('Selected PDF page is outside the document.')
+      }
       signal?.throwIfAborted()
       let page: PDFPageProxy | undefined
       try {

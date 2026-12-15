@@ -173,7 +173,7 @@ export function apply(ctx: Context, config: Config): void {
     } catch (_missing) {
       return false
     }
-  })
+  }, ctx)
 
   // A hand-added provider may already hold this route id — a user who added
   // OpenClacky as a custom provider before this package shipped. Registering

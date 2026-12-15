@@ -5,6 +5,8 @@
  *
  * @module @qinglion/dsh-llm-openclacky/adapter
  */
+import type { Context } from '@deepseek-ai/cordis'
+import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import type {
   GenerateOptions, LlmModelInfo, LlmProviderInfo, LlmResolvedModelInfo, StreamChunk,
@@ -61,11 +63,13 @@ export class OpenclackyAdapter extends LlmAdapter {
    * @param catalog - models this provider serves.
    * @param canAuthenticate - whether a credential is currently resolvable; the
    *   selector offers no models without one, matching every other route.
+   * @param ctx - optional host for resolving read-only document previews.
    */
   constructor(
     private readonly routes: TransportRoutes,
     private readonly catalog: readonly OpenclackyModel[],
     private readonly canAuthenticate: () => Promise<boolean>,
+    private readonly ctx?: Context,
   ) {
     super()
   }
@@ -120,7 +124,9 @@ export class OpenclackyAdapter extends LlmAdapter {
    */
   override stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     const { route, adapter } = this.transportOf(options.model)
-    return completeCacheUsage(adapter.stream({ ...options, provider: route }))
+    const vision = this.catalog.find(entry => entry.id === options.model)?.input.includes('image')
+    const messages = this.ctx && vision ? PiAiAdapter.projectDocumentPreviews(this.ctx, options.messages) : options.messages
+    return completeCacheUsage(adapter.stream({ ...options, provider: route, messages }))
   }
 
   /**

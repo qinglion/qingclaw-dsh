@@ -66,6 +66,20 @@ A checklist review adds one instruction containing the current list to the conve
 
 The QingClaw request prefix includes `web_search` whenever the retrieval provider is registered, so a missing provider or a different preset changes the tool catalog and its request prefix. The layer does not rewrite conversation messages.
 
+### Office text previews
+
+#### What the model sees
+
+After loading the `office` skill, the model can call `office_read` with an authorized DOCX, PPTX or XLSX path. One-based `start` and `end` select Word paragraphs including headers and footers, slides in presentation order with speaker notes, or worksheet rows with cell addresses, formulas and saved values. Excel defaults to the first visible worksheet and lists sheet names and visibility. Reading a hidden sheet requires its exact `sheet` name. Use `document_render` to inspect images and layout, and `document_recalculate` when saved values are missing or stale.
+
+#### Token effect
+
+Each preview returns at most 7,500 UTF-16 code units of text, including visual markers. A truncated range ends with `next`. Keep the input, sheet and end unchanged and use the returned start and offset to continue. The reader limits files to 20 MiB and selected XML to 8 MiB. Use the Office skill's Python environment for larger files.
+
+#### KV Cache effect
+
+Loading the skill adds a native tool declaration or a PTC binding on the next step, which can change the request prefix. Resumed PTC sessions must load the skill again. Reading a range appends a result without changing earlier messages.
+
 ## Known Limitations and Deferred Work
 
 <a id="known-limitations-and-deferred-work"></a>

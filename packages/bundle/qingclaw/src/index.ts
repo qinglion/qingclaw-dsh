@@ -7,6 +7,7 @@ import type {} from '@deepseek-ai/dsh-web'
 import type {} from '@deepseek-ai/dsh-tool-todo'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
+import { installOfficeReader } from './office-read-tool.ts'
 import { RUN_CODE_NAME } from '@deepseek-ai/dsh-tools'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -134,5 +135,6 @@ export function apply(ctx: Context): void {
   ctx.on('agent/disposed', ({ agent }) => { searchRestrictions.delete(agent) })
   ctx.on('web/providers-changed', refreshAll)
   refreshAll()
+  installOfficeReader(ctx)
   ctx.effect(() => () => { for (const lift of searchRestrictions.values()) lift() }, 'qingclaw.search-restrictions')
 }

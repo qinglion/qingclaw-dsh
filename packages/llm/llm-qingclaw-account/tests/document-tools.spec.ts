@@ -84,7 +84,7 @@ async function mount({
   }))
   ctx.provide('fs', { resolve, readBytes, stat, writeText, sandboxMode: readOnly ? 'read-only' : undefined })
   if (readOnly) ctx.provide('sandboxPolicy', { resolve: () => ({ mode: 'read-only' }) })
-  return { registered, resolve, ensure, stat, writeText }
+  return { registered, resolve, ensure, stat, writeText, readBytes, ctx }
 }
 
 function tool(registered: RegisteredTool[], name: string): RegisteredTool {
@@ -131,6 +131,182 @@ function mixedLocalResult() {
 }
 
 describe('parse_document', () => {
+  it('reads a noncontiguous PDF range in source order and saves original indexes with a selected-page receipt', async () => {
+    const sourceText = textPdf(['one', 'two', 'three', 'four'])
+    const { registered, writeText } = await mount({ sourceText })
+    const read = tool(registered, 'parse_document')
+    const args = { path: 'test.pdf', source: 'local', pages: [4, 2] }
+    const exec = { agent: {} }
+    const preview = String(await read.execute(args, exec))
+    expect(preview).toContain('Page 2\ntwo\n\nPage 4\nfour')
+    expect(preview).not.toContain('Page 1')
+    const receipt = await read.execute({ ...args, output_path: 'part.json' }, exec)
+    expect(JSON.parse(String(receipt))).toMatchObject({
+      page_count: 2, source_page_count: 4, processing: { selected_pages: [2, 4], cached_pages: [2, 4] },
+    })
+    expect(JSON.parse(writeText.mock.calls[0]![1])).toMatchObject({ pages: [{ index: 1, text: 'two' }, { index: 3, text: 'four' }] })
+  })
+
+  it('sends only requested pages and reuses overlapping pages after checking the source file again', async () => {
+    const payloads: File[] = []
+    vi.stubGlobal('fetch', serve((_url, body) => {
+      payloads.push(body.get('file') as File)
+      const count = payloads.length === 1 ? 2 : 1
+      return { page_count: count, pages: Array.from({ length: count }, (_, index) => ({
+        index, text: 'cloud ' + String(payloads.length) + '-' + String(index), finish_reason: 'stop',
+      })) }
+    }))
+    const { registered, readBytes, ctx } = await mount({ sourceText: textPdf(['first', 'second', 'third']) })
+    const parse = tool(registered, 'parse_document')
+    const exec = { agent: {} }
+    const args = { source: 'cloud', path: 'input.pdf' }
+    await parse.execute({ ...args, pages: [3, 1] }, exec)
+    const preview = String(await parse.execute({ ...args, pages: [2, 3] }, exec))
+    expect(preview).toContain('Page 2\ncloud 2-0\n\nPage 3\ncloud 1-1')
+    expect(JSON.parse(preview.split('\n')[0]!)).toMatchObject({ cloud_ocr_pages: 1, cached_pages: [3] })
+    expect(String(await parse.execute(args, exec))).toContain('"cached_pages":[1,2,3]')
+    expect(readBytes).toHaveBeenCalledTimes(3)
+    expect(payloads).toHaveLength(2)
+    const markers = async (file: File) => (await readPdfText(new Uint8Array(await file.arrayBuffer()))).map(p => p.text)
+    expect(await markers(payloads[0]!)).toEqual(['first', 'third'])
+    expect(await markers(payloads[1]!)).toEqual(['second'])
+    readBytes.mockRejectedValueOnce(new Error('permission revoked'))
+    await expect(parse.execute(args, exec)).rejects.toThrow('permission revoked')
+    ctx.emit('deepseek-account/signed-out')
+    await parse.execute({ ...args, pages: [1] }, exec)
+    expect(payloads).toHaveLength(3)
+  }, 30_000)
+
+  it('isolates automatic OCR to the original page selected even when that entire selection is unreadable locally', async () => {
+    const request = vi.fn(() => ({ page_count: 1, pages: [{ index: 0, text: 'recovered', finish_reason: 'stop' }] }))
+    let sent: File | undefined
+    vi.stubGlobal('fetch', serve((_url, body) => { sent = body.get('file') as File; return request() }))
+    const { registered } = await mount({ sourceText: textPdf(['a', 'b', 'c']) })
+    vi.spyOn(localDocument, 'readLocalDocument').mockResolvedValue({
+      page_count: 1, pages: [{ index: 2, source: 'unresolved', text: 'header', finish_reason: 'unresolved' }],
+      processing: { text_layer_pages: 0, local_ocr_pages: 0, cloud_ocr_pages: 0, unresolved_pages: [3] },
+    })
+    const preview = await tool(registered, 'parse_document').execute({ path: 'doc.pdf', pages: [3] })
+    expect(preview).toContain('Page 3\nheader\nrecovered')
+    expect((await readPdfText(new Uint8Array(await sent!.arrayBuffer()))).map(p => p.text)).toEqual(['c'])
+  })
+
+  it('does not count a repeated text-layer header as a recovered scan', async () => {
+    vi.stubGlobal('fetch', serve(() => ({ page_count: 1, pages: [{ index: 0, text: ' A B ', finish_reason: 'stop' }] })))
+    const { registered, writeText } = await mount({ sourceText: textPdf(['AB']) })
+    vi.spyOn(localDocument, 'readLocalDocument').mockResolvedValue({
+      page_count: 1, pages: [{ index: 0, source: 'unresolved', text: 'AB', finish_reason: 'unresolved' }],
+      processing: { text_layer_pages: 0, local_ocr_pages: 0, cloud_ocr_pages: 0, unresolved_pages: [1] },
+    })
+    const parse = tool(registered, 'parse_document')
+    const preview = String(await parse.execute({ path: 'doc.pdf' }))
+    expect(JSON.parse(preview.split('\n')[0]!)).toMatchObject({ unresolved_pages: [1], review_pages: [1] })
+    expect(preview).toContain('Page 1 [review: only_text_layer]\nAB')
+    await expect(parse.execute({ path: 'doc.pdf', output_path: 'corrupt.json' })).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+    expect(writeText).not.toHaveBeenCalled()
+  })
+
+  it('recovers the entire local document when a cloud PDF response silently omits the last page', async () => {
+    vi.stubGlobal('fetch', serve(() => ({ page_count: 1, pages: [{ index: 0, text: 'one', finish_reason: 'stop' }] })))
+    const { registered } = await mount({ sourceText: textPdf(['one', 'two']) })
+    const preview = String(await tool(registered, 'parse_document').execute({ path: 'doc.pdf', source: 'cloud' }))
+    expect(JSON.parse(preview.split('\n')[0]!)).toMatchObject({ source_page_count: 2, processed_pages: 2, displayed_pages: 2 })
+    expect(preview).toContain('Page 2\ntwo')
+    expect(preview).toContain('Cloud page count differs')
+  })
+
+  it('coalesces intersecting reads while preserving their individual page order and result scope', async () => {
+    const cloud = vi.fn(() => {
+      const count = cloud.mock.calls.length === 1 ? 2 : 1
+      return { page_count: count, pages: Array.from({ length: count }, (_, index) => ({
+        index, text: 'OCR ' + String(cloud.mock.calls.length === 1 ? index + 1 : 3), finish_reason: 'stop',
+      })) }
+    })
+    vi.stubGlobal('fetch', serve(cloud))
+    const { registered } = await mount({ sourceText: textPdf(['a', 'b', 'c']) })
+    const parse = tool(registered, 'parse_document')
+    const exec = { agent: {} }
+    const args = { path: 'doc.pdf', source: 'cloud' }
+    const [left, right] = await Promise.all([
+      parse.execute({ ...args, pages: [1, 2] }, exec),
+      parse.execute({ ...args, pages: [2, 3] }, exec),
+    ])
+    expect(left).toContain('Page 1\nOCR 1\n\nPage 2\nOCR 2')
+    expect(right).toContain('Page 2\nOCR 2\n\nPage 3\nOCR 3')
+    expect(JSON.parse(String(right).split('\n')[0]!)).toMatchObject({ cloud_ocr_pages: 1, cached_pages: [2] })
+    expect(cloud).toHaveBeenCalledTimes(2)
+  })
+
+  it('continues from a cursor on a later page without sending earlier pages to OCR on a cache miss', async () => {
+    let sent: File | undefined
+    vi.stubGlobal('fetch', serve((_url, body) => {
+      sent = body.get('file') as File
+      return { page_count: 2, pages: [
+        { index: 0, text: 'already read and the rest', finish_reason: 'stop' }, { index: 1, text: 'end', finish_reason: 'stop' },
+      ] }
+    }))
+    const { registered } = await mount({ sourceText: textPdf(['private', 'second', 'third']) })
+    const preview = String(await tool(registered, 'parse_document').execute({
+      path: 'doc.pdf', source: 'cloud', start_page: 2, start_offset: 13,
+    }))
+    expect(preview).toContain('Page 2\nand the rest\n\nPage 3\nend')
+    expect((await readPdfText(new Uint8Array(await sent!.arrayBuffer()))).map(p => p.text)).toEqual(['second', 'third'])
+  })
+
+  it('refuses invalid page selections and preview options without paying for a fallback', async () => {
+    const request = vi.fn()
+    vi.stubGlobal('fetch', request)
+    const { registered, readBytes } = await mount({ sourceText: textPdf(['only']) })
+    const parse = tool(registered, 'parse_document')
+    for (const bad of [{ pages: [] }, { pages: '1' }, { pages: [0] }, { pages: [1, 1] }, { pages: [1.1] }, { pages: [2] },
+      { path: 'img.png', pages: [1] }, { start_offset: -1 }, { start_offset: 1, output_path: 'out.json' },
+      { start_page: 0 }, { start_page: 2 }, { pages: [1], start_page: 2 }, { start_page: 1, output_path: 'out.json' },
+      { inspect_images: 1 }, { purpose: 'wrong' }]) {
+      await expect(parse.execute({ path: 'doc.pdf', source: 'cloud', ...bad })).rejects.toMatchObject({ code: 'MEDIA_ARGUMENT_INVALID' })
+    }
+    readBytes.mockResolvedValueOnce(Buffer.from('broken PDF'))
+    await expect(parse.execute({ path: 'bad.pdf', pages: [1] })).rejects.toThrow('No file was uploaded')
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it('returns a cursor at the last visible character and resumes on the same source page without another OCR request', async () => {
+    const text = '🦁材料'.repeat(2_000)
+    const cloud = vi.fn(() => ({ page_count: 1, pages: [{ index: 0, text, finish_reason: 'stop' }] }))
+    vi.stubGlobal('fetch', serve(cloud))
+    const { registered } = await mount({ sourceText: textPdf(['first', 'second']) })
+    const args = { path: 'test.pdf', source: 'cloud', pages: [2] }
+    const parse = tool(registered, 'parse_document')
+    const exec = { agent: {} }
+    const chunk = String(await parse.execute(args, exec))
+    const cursor = JSON.parse(chunk.split('\n')[0]!) as { next_offset: number }
+    const first = chunk.split('Page 2\n')[1]!
+    expect(cursor).toMatchObject({ truncated: true, next_page: 2, next_offset: first.length })
+    expect(first.isWellFormed()).toBe(true)
+    const rest = String(await parse.execute({ ...args, start_offset: cursor.next_offset }, exec))
+    expect(rest).not.toContain('"truncated"')
+    expect(first + rest.split('Page 2\n')[1]!).toBe(text)
+    await expect(parse.execute({ ...args, start_offset: 1 }, exec)).rejects.toThrow('splits a character')
+    expect(cloud).toHaveBeenCalledOnce()
+  })
+
+  it.each(['', '地 '.repeat(200), 'Col1 '.repeat(25)])('does not save or cache unusable cloud OCR', async (text) => {
+    const response = vi.fn(() => ({ page_count: 1, pages: [{ index: 0, text, finish_reason: 'stop' }] }))
+    vi.stubGlobal('fetch', serve(response))
+    const { registered, writeText } = await mount()
+    const parse = tool(registered, 'parse_document')
+    const exec = { agent: {} }
+    const args = { path: 'test.pdf', source: 'cloud' }
+    const preview = String(await parse.execute(args, exec))
+    expect(JSON.parse(preview.split('\n')[0]!)).toMatchObject({ review_pages: [1], unresolved_pages: [1] })
+    if (text) {
+      expect(preview).not.toContain(text)
+      expect(preview).toContain('OCR omitted for review')
+    }
+    await expect(parse.execute({ ...args, output_path: 'no.json' }, exec)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+    expect(response).toHaveBeenCalledTimes(2)
+    expect(writeText).not.toHaveBeenCalled()
+  })
+
   it('reads a PDF text layer locally by default and writes the processing breakdown', async () => {
     const request = vi.fn()
     vi.stubGlobal('fetch', request)
@@ -355,12 +531,12 @@ describe('parse_document', () => {
   })
 
   it('stores every recognized page and returns a short receipt while inline output remains bounded', async () => {
-    const text = '甲'.repeat(200_001)
+    const text = '甲乙丙'.repeat(66_667)
     const result = {
       page_count: 3,
       pages: [
         { index: 0, text, finish_reason: 'stop' },
-        { index: 1, text: '', finish_reason: 'stop' },
+        { index: 1, text: '第二页', finish_reason: 'stop' },
         { index: 2, text: '书末', finish_reason: 'stop' },
       ],
       usage: { output_tokens: 84_200 },
@@ -370,9 +546,10 @@ describe('parse_document', () => {
     const parse = tool(registered, 'parse_document')
     const exec = { agent: { id: 'agent-a' }, signal: new AbortController().signal }
     const preview = String(await parse.execute({ source: 'cloud', path: 'book.pdf' }, exec))
-    expect(preview).toHaveLength(200_000)
+    expect(preview.length).toBeLessThanOrEqual(7_500)
     expect(preview).toContain('"cloud_ocr_pages":3')
-    expect(preview).toMatch(/甲+$/u)
+    const cursor: unknown = JSON.parse(preview.split('\n')[0]!)
+    expect(cursor).toMatchObject({ truncated: true, next_page: 1, next_offset: preview.split('\n').at(-1)!.length })
     expect(writeText).not.toHaveBeenCalled()
 
     const receipt = await parse.execute({ source: 'cloud', path: 'book.pdf', output_path: 'book.json' }, exec)
@@ -380,7 +557,9 @@ describe('parse_document', () => {
     const [target, saved, intent] = writeText.mock.calls[0]!
     expect(target.displayPath).toBe('/session/book/book.json')
     expect(intent).toEqual({ kind: 'createIfAbsent' })
-    expect(JSON.parse(saved)).toMatchObject({ ...result, processing: { cloud_ocr_pages: 3 } })
+    expect(JSON.parse(saved)).toMatchObject({
+      ...result, processing: { cloud_ocr_pages: 0, cached_pages: [1, 2, 3] },
+    })
     expect(typeof receipt).toBe('string')
     expect(JSON.parse(String(receipt))).toMatchObject({ page_count: 3, output_path: '/session/book/book.json' })
     expect(String(receipt).length).toBeLessThan(300)

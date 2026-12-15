@@ -317,7 +317,7 @@ describe('QingClaw account provider', () => {
     expect(saveSelection).toHaveBeenCalledWith({ provider: 'deepseek-account', model: 'new-upstream-model' })
   })
 
-  it('keeps the PDF original while replacing an earlier Word preview on the gateway wire', async () => {
+  it('sends current Office and PDF previews once and keeps read-only handles on the gateway wire', async () => {
     const provider = 'deepseek-account'
     const model = 'deepseek-v4.1-flash'
     const requests: ChatCompletionRequest[] = []
@@ -336,7 +336,7 @@ describe('QingClaw account provider', () => {
     await ctx.plugin(FsLocal)
     const { attachment } = await savedImage(ctx, provider, model)
     const source = { provider, model }
-    const calls = ['draft.docx', 'source.pdf'].map((input, index) => ({
+    const calls = ['draft.docx', 'source.pdf', 'data.xlsx', 'deck.pptx'].map((input, index) => ({
       type: 'tool-call' as const,
       id: brandString<ToolCallId>('render' + String(index)),
       name: 'document_render',
@@ -355,7 +355,7 @@ describe('QingClaw account provider', () => {
       createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Check the PDF.' }] }),
     ] })
     expect(requests.map(body => body.messages.flatMap(m => Array.isArray(m.content) ? m.content : [])
-      .filter(item => item.type === 'image_url').length)).toEqual([2, 1])
+      .filter(item => item.type === 'image_url').length)).toEqual([4, 0])
     const replies = requests[1]?.messages.filter(m => m.role === 'tool')
     expect(replies?.[0]?.content).toContain('image omitted')
     const original = ctx.attachments.imageHostPath(attachment)
@@ -363,7 +363,10 @@ describe('QingClaw account provider', () => {
     expect(replies?.[0]?.content).toContain(original)
     expect((await readFile(original)).length).toBeGreaterThan(0)
     expect(replies?.[0]?.content).toContain('draft.docx')
-    expect(replies?.[1]?.content).not.toContain('image omitted')
+    expect(replies?.[1]?.content).toContain('source.pdf')
+    expect(replies?.[2]?.content).toContain('data.xlsx')
+    expect(replies?.[3]?.content).toContain('deck.pptx')
+    for (const reply of replies ?? []) expect(reply.content).toContain(original)
   })
 
   it('assembles streamed function arguments and delivers the image returned by the tool in the next request', async () => {

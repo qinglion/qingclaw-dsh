@@ -1,8 +1,18 @@
 /** macOS Vision OCR on authorized document bytes, with PDFKit rendering selected pages. @module */
 import { execFile } from 'node:child_process'
+import { statfs } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 
 const BATCH_SIZE = 8
 const OUTPUT_LIMIT = 16 * 1024 * 1024
+
+/** Vision returns a transcript and the lowest line confidence, or a page with no recognized text. */
+interface MacOcrPage {
+  readonly text: string
+  readonly confidence?: number
+  readonly revision?: number
+  readonly blank?: boolean
+}
 
 // The executable and script are fixed. Binary data arrives on stdin and page indexes are numeric argv.
 const visionScript = String.raw`
@@ -12,21 +22,54 @@ ObjC.import('CoreGraphics')
 ObjC.import('PDFKit')
 ObjC.import('Vision')
 
+function isWhite(image) {
+  // Use all RGB channels. A faint gray figure on white must remain eligible for review.
+  const extent = $.CIVector.vectorWithCGRect(image.extent)
+  const min = image.imageByApplyingFilterWithInputParameters('CIAreaMinimum', $({ inputExtent: extent }))
+  const context = $.CIContext.contextWithOptions($({}))
+  const pixel = $.NSMutableData.dataWithLength(4)
+  context.renderToBitmapRowBytesBoundsFormatColorSpace(min, pixel.mutableBytes, 4, $.CGRectMake(0, 0, 1, 1),
+    $.kCIFormatRGBA8, $.CGColorSpaceCreateDeviceRGB())
+  return ObjC.unwrap(pixel.base64EncodedStringWithOptions(0)) === '/////w==' // RGBA [255, 255, 255, 255]
+}
+
+// A batch runs sequentially in its own process. Initialize Vision only for nonblank pages.
+let request
+let preferRevision2 = false
+function makeRequest() {
+  const next = $.VNRecognizeTextRequest.alloc.init
+  if (preferRevision2 && $.VNRecognizeTextRequest.supportedRevisions.containsIndex(2)) next.revision = 2
+  next.usesCPUOnly = true
+  next.recognitionLevel = 0 // VNRequestTextRecognitionLevelAccurate
+  next.recognitionLanguages = $(['zh-Hans', 'zh-Hant', 'en-US'])
+  next.usesLanguageCorrection = true
+  return next
+}
+
 function recognizePixels(image) {
+  if (!request) request = makeRequest()
   const handler = $.VNImageRequestHandler.alloc.initWithCIImageOptions(image, $({}))
-  const request = $.VNRecognizeTextRequest.alloc.init
-  request.usesCPUOnly = true // Also works in a headless session without GPU access.
-  request.recognitionLevel = 0 // VNRequestTextRecognitionLevelAccurate
-  request.recognitionLanguages = $(['zh-Hans', 'zh-Hant', 'en-US'])
-  request.usesLanguageCorrection = true
-  if (!handler.performRequestsError($([request]), null)) throw Error('Vision could not recognize the page.')
+  if (!handler.performRequestsError($([request]), null)) {
+    // Some Vision models can fail to compile even with usesCPUOnly. Retry once
+    // on the older Chinese/English model and keep it for subsequent pages.
+    if (Number(request.revision) <= 2 || !$.VNRecognizeTextRequest.supportedRevisions.containsIndex(2)) {
+      throw Error('Vision could not recognize the page.')
+    }
+    preferRevision2 = true
+    request = makeRequest()
+    if (!handler.performRequestsError($([request]), null)) throw Error('Vision could not recognize the page.')
+  }
   const lines = []
+  let confidence = 1
   const observations = request.results
   for (let i = 0; i < observations.count; ++i) {
     const candidates = observations.objectAtIndex(i).topCandidates(1)
-    if (candidates.count) lines.push(ObjC.unwrap(candidates.firstObject.string))
+    if (!candidates.count) continue
+    const candidate = candidates.firstObject
+    lines.push(ObjC.unwrap(candidate.string))
+    confidence = Math.min(confidence, candidate.confidence)
   }
-  return lines.join('\n')
+  return lines.length ? { text: lines.join('\n'), confidence, revision: Number(request.revision) } : { text: '' }
 }
 
 function recognize(image) {
@@ -35,20 +78,26 @@ function recognize(image) {
   const edge = Math.max(size.width, size.height)
   if (!Number.isFinite(edge) || Math.min(size.width, size.height) <= 0) throw Error('Invalid image dimensions.')
   const scale = Math.min(1, 3200 / edge)
+  // Require fully opaque white pixels before any resampling. In particular,
+  // don't mistake white lettering on a transparent background for an empty page.
+  if (scale === 1 && isWhite(image)) return { text: '', blank: true }
   const scaled = image.imageByApplyingTransform($.CGAffineTransformMakeScale(scale, scale))
-  if (scaled.isOpaque) return recognizePixels(scaled)
   // A solid background gives Vision the same pixels a reader sees when viewing transparent artwork.
   function flatten(shade) {
     const color = $.CIColor.colorWithRedGreenBlueAlpha(shade, shade, shade, 1)
     const background = $.CIImage.imageWithColor(color).imageByCroppingToRect(scaled.extent)
     return scaled.imageByCompositingOverImage(background)
   }
-  return recognizePixels(flatten(1)) || recognizePixels(flatten(0))
+  const light = scaled.isOpaque ? scaled : flatten(1)
+  const first = recognizePixels(light)
+  if (first.text) return first
+  return scaled.isOpaque ? first : recognizePixels(flatten(0))
 }
 
 function run(args) {
   const data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile
   const indexes = JSON.parse(args[1])
+  preferRevision2 = args[2] === '2'
   if (args[0] === 'image') {
     const options = $.NSMutableDictionary.alloc.init
     options.setObjectForKey($(true), $.kCIImageApplyOrientationProperty)
@@ -84,15 +133,26 @@ class OcrOutputLimitError extends Error {
   constructor() { super('Local OCR exceeded its output limit.') }
 }
 
+// On a nearly full volume Vision's default model can exhaust temporary space
+// while compiling. This is a preference only: failure to probe must not block OCR.
+async function preferredRevision(): Promise<'2' | 'default'> {
+  try {
+    const volume = await statfs(tmpdir())
+    if (volume.bavail * volume.bsize < 4 * 1024 ** 3) return '2'
+  } catch { /* Let Vision choose the default. */ }
+  return 'default'
+}
+
 function runBatch(
   bytes: Uint8Array,
   indexes: readonly number[],
   kind: 'pdf' | 'image',
   outputLimit: number,
+  revision: '2' | 'default',
   signal?: AbortSignal,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', visionScript, kind, JSON.stringify(indexes)], {
+    const child = execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', visionScript, kind, JSON.stringify(indexes), revision], {
       encoding: 'utf8',
       timeout: 60_000 + indexes.length * 30_000,
       killSignal: 'SIGKILL',
@@ -118,43 +178,55 @@ function runBatch(
   })
 }
 
+function isPage(value: unknown): value is MacOcrPage {
+  if (typeof value !== 'object' || value === null || !('text' in value) || typeof value.text !== 'string') return false
+  if ('revision' in value && (typeof value.revision !== 'number' || !Number.isSafeInteger(value.revision) || value.revision < 1)) return false
+  if (value.text === '') return !('confidence' in value) && (!('blank' in value) || value.blank === true)
+  return !('blank' in value) && 'confidence' in value && typeof value.confidence === 'number'
+    && value.confidence >= 0 && value.confidence <= 1
+}
+
 /**
  * Recognize selected pages locally on macOS without storing the document on disk.
  * @param bytes - File contents already read under the session's filesystem policy.
  * @param pageIndexes - Zero-based pages in the desired output order. Images have a single page.
  * @param kind - The container type of the supplied data.
  * @param signal - Cancels recognition and terminates the running system process.
- * @returns One transcript per selected page. Empty strings mark pages with no recognized text,
- * including failed pages in a partial result. Throws when every selected page failed.
+ * @returns One observation per selected page. Failed pages are null in a partial result.
+ * Throws when every selected page failed.
  */
 export async function recognizeMacPages(
   bytes: Uint8Array,
   pageIndexes: readonly number[],
   kind: 'pdf' | 'image',
   signal?: AbortSignal,
-): Promise<string[]> {
+): Promise<(MacOcrPage | null)[]> {
   signal?.throwIfAborted()
   if (process.platform !== 'darwin') throw new Error('Apple Vision OCR requires macOS.')
   if (pageIndexes.some(index => !Number.isSafeInteger(index) || index < 0 || (kind === 'image' && index !== 0))) {
     throw new Error('Invalid local OCR page index.')
   }
 
-  const pages: (string | null)[] = []
+  const pages: (MacOcrPage | null)[] = []
   let lastFailure: Error | undefined
   let remainingOutput = OUTPUT_LIMIT
+  let revision = await preferredRevision()
   // Releasing the native process between batches also releases Vision and PDFKit's image caches.
   for (let start = 0; start < pageIndexes.length; start += BATCH_SIZE) {
     signal?.throwIfAborted()
     if (remainingOutput <= 0) throw new OcrOutputLimitError()
     const indexes = pageIndexes.slice(start, start + BATCH_SIZE)
     try {
-      const stdout = await runBatch(bytes, indexes, kind, remainingOutput, signal)
+      const stdout = await runBatch(bytes, indexes, kind, remainingOutput, revision, signal)
       remainingOutput -= Buffer.byteLength(stdout)
       const result: unknown = JSON.parse(stdout)
       if (!Array.isArray(result) || result.length !== indexes.length
-        || !result.every((text: unknown) => text === null || typeof text === 'string')) {
+        || !result.every((page: unknown) => page === null || isPage(page))) {
         throw new Error('macOS local OCR returned incomplete page results.')
       }
+      // Keep a successful fallback for this document only. Each later batch
+      // starts a new process and would otherwise retry the failed compiler.
+      if (result.some((page: MacOcrPage | null) => page?.revision === 2)) revision = '2'
       pages.push(...result)
     } catch (error) {
       signal?.throwIfAborted()
@@ -164,8 +236,8 @@ export async function recognizeMacPages(
     }
   }
   signal?.throwIfAborted()
-  if (pages.length && pages.every(text => text === null)) {
+  if (pages.length && pages.every(page => page === null)) {
     throw lastFailure ?? new Error('Vision could not recognize the selected PDF pages.')
   }
-  return pages.map(text => text ?? '')
+  return pages
 }

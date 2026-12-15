@@ -64,6 +64,7 @@ import { requestImageTarget, toPiContext } from './context.ts'
 import { resolveImageRequestBudget } from './image-policy.ts'
 import { conversationUpdates, createModels, getSupportedThinkingLevels } from './models.ts'
 import { toStreamChunks } from './stream.ts'
+import { documentRenderResults, projectDocumentPreviews } from './preview-history.ts'
 import { bindThinkingToPrefix } from './prefix-binding.ts'
 import type { PrefixDigests } from './prefix-binding.ts'
 import type { PiAiRequestHeaderContext } from './types.ts'
@@ -308,6 +309,12 @@ function requestHeaders(
  * restart; model descriptors come from the collection those profiles built.
  */
 export class PiAiAdapter extends LlmAdapter {
+  /** Identify paired document images for transports that opt in to preview handling. */
+  static readonly documentRenderResults = documentRenderResults
+
+  /** Replace reviewed document previews only when the route can supply read-only attachment paths. */
+  static readonly projectDocumentPreviews = projectDocumentPreviews
+
   private snapshot: PiAiSnapshot | undefined
 
   constructor(private readonly config: PiAiAdapterOptions) {

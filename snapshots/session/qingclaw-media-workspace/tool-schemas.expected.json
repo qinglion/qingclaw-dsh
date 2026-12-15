@@ -348,13 +348,37 @@
     },
     {
       "name": "parse_document",
-      "description": "Extract document text. Read visible images directly when sufficient and use the office skill for local Office reading. By default the tool reads locally, then automatically sends unread pages to paid cloud OCR. Report counts for embedded text, local OCR, cloud OCR, and any unread pages.",
+      "description": "Extract text from PDF or image. Load the office skill for local office_read. Select relevant pages first. Default auto sends unread pages to paid cloud OCR. Report unread, review and unchecked image pages. For full reads follow next_page and next_offset until complete.",
       "parameters": {
         "type": "object",
         "properties": {
           "path": {
             "type": "string",
             "description": "Local path to the document or image."
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "minItems": 1,
+            "uniqueItems": true,
+            "description": "Distinct one-based PDF pages, returned in document order. Omit for all. Only selected pages may be uploaded."
+          },
+          "inspect_images": {
+            "type": "boolean",
+            "description": "Also check small images and scans behind text. Use for seals, signatures or full visual review."
+          },
+          "start_page": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Continue a preview at next_page. Keep the same pages selection. Earlier PDF pages are excluded from OCR."
+          },
+          "start_offset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Resume at next_offset on start_page. Use one preview per tool result to avoid clipping."
           },
           "source": {
             "type": "string",
@@ -363,11 +387,11 @@
               "local",
               "cloud"
             ],
-            "description": "Omit or use auto for local-first with automatic per-page billed cloud fallback. Use local when the user requires offline processing. Choose cloud only when the user requests cloud-first OCR for the whole file."
+            "description": "Omit or use auto for local-first with automatic per-page billed cloud fallback. Use local when the user requires offline processing. Choose cloud only when the user requests cloud-first OCR."
           },
           "output_path": {
             "type": "string",
-            "description": "New JSON file for the full OCR response, including all indexed pages. Returns its path and page count. Omit for a text preview of up to 200,000 characters."
+            "description": "New JSON file for complete results of the requested pages with original zero-based indexes. Omit for a bounded preview."
           },
           "purpose": {
             "type": "string",

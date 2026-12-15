@@ -9,13 +9,17 @@ describe.runIf(process.platform === 'darwin')('macOS document OCR', () => {
     'recognizes text on opaque and transparent backgrounds (%s)',
     async (file) => {
       const data = await readFile(new URL('./fixtures/' + file, import.meta.url))
-      expect(await recognizeMacPages(data, [0], 'image')).toEqual(['QINGCLAW OCR 7316'])
+      const [page] = await recognizeMacPages(data, [0], 'image')
+      expect(page?.text).toBe('QINGCLAW OCR 7316')
+      expect(page?.confidence).toBeGreaterThanOrEqual(0)
+      expect(page?.confidence).toBeLessThanOrEqual(1)
     }, 100_000,
   )
 
   it('retains neighboring PDF pages when PDFKit cannot render a zero-sized page', async () => {
     const pdf = await readFile(new URL('./fixtures/local-ocr-invalid-middle-page.pdf', import.meta.url))
-    expect(await recognizeMacPages(pdf, [0, 1, 2], 'pdf')).toEqual(['ALPHA', '', 'OMEGA'])
+    const pages = await recognizeMacPages(pdf, [0, 1, 2], 'pdf')
+    expect(pages.map(page => page?.text)).toEqual(['ALPHA', undefined, 'OMEGA'])
   }, 160_000)
 
   it('rejects unavailable pages and malformed data', async () => {

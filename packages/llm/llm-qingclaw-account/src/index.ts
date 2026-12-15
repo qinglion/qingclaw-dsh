@@ -29,7 +29,7 @@ import { checkMediaDestination, mediaOutputProperties, mediaReceipt, type MediaO
 import { DEFAULT_MEDIA_OUTPUT_DIRECTORY } from './media-output-path.ts'
 import { ModelKeyCache } from './model-key.ts'
 import { ModelTokenCache } from './model-token.ts'
-import { readDocument } from './document-routing.ts'
+import { DocumentReader, type DocumentArgs } from './document-reader.ts'
 import { formatOcrPreview, prepareOcrOutput } from './ocr-output.ts'
 import { installTurnUsageRefresh } from './turn-usage.ts'
 import { installUsageReport } from './usage-report.ts'
@@ -141,8 +141,9 @@ export function apply(ctx: Context, config: Config): void {
     timeoutMs: () => settings().modelTokenTimeoutMs,
   })
   const keys = new ModelKeyCache({ account: ctx.deepseekAccount, timeoutMs: () => settings().modelTokenTimeoutMs })
-  ctx.effect(() => () => Promise.all([tokens.dispose(), keys.dispose()]), 'llm-qingclaw-account: credential caches')
-  ctx.on('deepseek-account/signed-out', () => { tokens.clear(); keys.clear() })
+  const documents = new DocumentReader()
+  ctx.effect(() => () => Promise.all([tokens.dispose(), keys.dispose(), documents.dispose()]), 'llm-qingclaw-account: credential caches')
+  ctx.on('deepseek-account/signed-out', () => { tokens.clear(); keys.clear(); documents.clear() })
 
   // Web retrieval rides the same short model JWT as inference: the website
   // bills one successful call to this account and never sees the device grant.
@@ -272,7 +273,7 @@ export function apply(ctx: Context, config: Config): void {
       if (!response.ok) {
         let message = `QingClaw tool request failed: ${response.status}`
         let parsed: { error?: { message?: unknown } } | null | undefined
-        try { parsed = JSON.parse(text) } catch (_invalidToolErrorBody) {
+        try { parsed = JSON.parse(text) as typeof parsed } catch (_invalidToolErrorBody) {
           // Keep the status message when the body is not our error envelope.
         }
         const detail = parsed?.error?.message
@@ -362,7 +363,7 @@ export function apply(ctx: Context, config: Config): void {
       const media = await collectMedia(call, exec)
       const model = await website.model('video', exec?.signal)
       const seconds = call.seconds === SMART_DURATION ? DEFAULT_VIDEO_SECONDS : call.seconds
-      const explicitSize = typeof args === 'object' && args !== null && Reflect.get(args, 'size')
+      const explicitSize = 'size' in args && args.size
       const resolution = explicitSize ? call.resolution : model.resolutions?.[0] ?? call.resolution
       if (model.resolutions?.length && !model.resolutions.includes(resolution)) {
         throw new MediaArgumentError('该模型支持的分辨率为 ' + model.resolutions.join('、'))
@@ -399,7 +400,7 @@ export function apply(ctx: Context, config: Config): void {
               try {
                 const receipt = await generate('image', model.id, { prompt: args.prompt, size: args.size, n: 1 }, args, exec, index)
                 if (count === 1) return receipt
-                results.push(JSON.parse(receipt))
+                results.push(JSON.parse(receipt) as Record<string, unknown>)
               } catch (error) {
                 if (!results.length) throw error
                 return JSON.stringify({ status: 'partial', results, error: error instanceof Error ? error.message : String(error) })
@@ -488,19 +489,35 @@ export function apply(ctx: Context, config: Config): void {
         }),
         toolRegistry.register({
           name: 'parse_document',
-          description: 'Extract document text. Read visible images directly when sufficient and use the office skill for local Office reading. By default the tool reads locally, then automatically sends unread pages to paid cloud OCR. Report counts for embedded text, local OCR, cloud OCR, and any unread pages.',
+          description: 'Extract text from PDF or image. Load the office skill for local office_read. Select relevant pages first. Default auto sends unread pages to paid cloud OCR. Report unread, review and unchecked image pages. For full reads follow next_page and next_offset until complete.',
           parameters: {
             type: 'object',
             properties: {
               path: { type: 'string', description: 'Local path to the document or image.' },
+              pages: {
+                type: 'array', items: { type: 'integer', minimum: 1 }, minItems: 1, uniqueItems: true,
+                description: 'Distinct one-based PDF pages, returned in document order. Omit for all. Only selected pages may be uploaded.',
+              },
+              inspect_images: {
+                type: 'boolean',
+                description: 'Also check small images and scans behind text. Use for seals, signatures or full visual review.',
+              },
+              start_page: {
+                type: 'integer', minimum: 1,
+                description: 'Continue a preview at next_page. Keep the same pages selection. Earlier PDF pages are excluded from OCR.',
+              },
+              start_offset: {
+                type: 'integer', minimum: 0,
+                description: 'Resume at next_offset on start_page. Use one preview per tool result to avoid clipping.',
+              },
               source: {
                 type: 'string',
                 enum: ['auto', 'local', 'cloud'],
-                description: 'Omit or use auto for local-first with automatic per-page billed cloud fallback. Use local when the user requires offline processing. Choose cloud only when the user requests cloud-first OCR for the whole file.',
+                description: 'Omit or use auto for local-first with automatic per-page billed cloud fallback. Use local when the user requires offline processing. Choose cloud only when the user requests cloud-first OCR.',
               },
               output_path: {
                 type: 'string',
-                description: 'New JSON file for the full OCR response, including all indexed pages. Returns its path and page count. Omit for a text preview of up to 200,000 characters.',
+                description: 'New JSON file for complete results of the requested pages with original zero-based indexes. Omit for a bounded preview.',
               },
               purpose: {
                 type: 'string',
@@ -513,20 +530,21 @@ export function apply(ctx: Context, config: Config): void {
           },
           output: textOutput,
           timeoutMs: 240_000,
-          execute: async (args: { path: string; source?: 'auto' | 'local' | 'cloud'; purpose?: string; output_path?: string }, exec?: FileToolExecution) => {
+          execute: async (args: DocumentArgs, exec?: FileToolExecution) => {
             const purpose = args.purpose === 'rich_layout_recognition' ? 'rich_layout_recognition' : 'text_recognition'
             const { files, options } = await sessionFiles(exec)
             const input = await files.resolve(args.path, options)
             const save = args.output_path === undefined ? undefined
               : await prepareOcrOutput(files, input, args.output_path, options, ctx.get('sandboxPolicy'), exec?.agent?.session)
             const bytes = await files.readBytes(input, exec?.signal, 20 * 1024 * 1024)
-            const document = await readDocument(bytes, args.path, args.source, async (payload) => {
+            const document = await documents.read(exec?.agent?.session ?? exec?.agent, bytes, args, async (payload, signal) => {
               const form = new FormData()
               form.append('file', new Blob([new Uint8Array(payload)]), fileNameOf(args.path))
               form.append('purpose', purpose)
-              return toolRequest('ocr', form, exec?.signal)
+              return toolRequest('ocr', form, signal)
             }, exec?.signal)
-            return save === undefined ? formatOcrPreview(document) : save(document)
+            options.signal?.throwIfAborted()
+            return save === undefined ? formatOcrPreview(document, args.start_offset, args.start_page) : save(document)
           },
         }),
         toolRegistry.register({
@@ -569,7 +587,7 @@ export function apply(ctx: Context, config: Config): void {
                 await pause(Math.min(4_000, until - Date.now()), undefined, { signal: exec?.signal })
                 result = await website.request(path, undefined, exec?.signal)
               }
-              const billingKind = typeof result.billing === 'object' && result.billing !== null ? Reflect.get(result.billing, 'kind') : undefined
+              const billingKind: unknown = typeof result.billing === 'object' && result.billing !== null ? Reflect.get(result.billing, 'kind') : undefined
               const kind = billingKind === 'image' || billingKind === 'audio' ? billingKind : 'video'
               return mediaReceipt(work, result, kind, args, DEFAULT_MEDIA_OUTPUT_DIRECTORY)
             }
@@ -586,7 +604,7 @@ export function apply(ctx: Context, config: Config): void {
             const status = videoStatusOf(text)
             if (status === 'failed' || status === 'canceled') await refundVideoTask(args.id)
             if (status === 'succeeded' || status === 'completed') {
-              const output = JSON.parse(text).output as { video_url?: string }
+              const { output } = JSON.parse(text) as { output: { video_url?: string } }
               return mediaReceipt(work, { id: args.id, status: 'completed', data: [{ url: output.video_url }] }, 'video', args, DEFAULT_MEDIA_OUTPUT_DIRECTORY)
             }
             return text

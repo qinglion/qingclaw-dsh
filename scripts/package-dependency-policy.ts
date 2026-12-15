@@ -133,8 +133,8 @@ const PEER_REQUIRED_HOST_EXPORTS = {
   // OpenClacky's adapters subclass the installed Host adapter and classify its errors by identity.
   // Their request headers and branded IDs travel through that same LLM peer.
   '@deepseek-ai/dsh-llm': ['LlmAdapter', 'LlmError', 'attributionHeaders', 'ReasoningEffortId', 'ToolCallId'],
-  // The factory creates an adapter over the installed Host's provider runtime and attachment services.
-  '@deepseek-ai/dsh-llm-pi-ai': ['createPiAiAdapterForProfile'],
+  // The factory and preview helpers use the installed Host's adapter runtime and attachment services.
+  '@deepseek-ai/dsh-llm-pi-ai': ['PiAiAdapter', 'createPiAiAdapterForProfile'],
   // `instanceof` checks need the translator's own class instance.
   '@deepseek-ai/dsh-experimental-translator': ['TranslationError'],
   // Stateless; a safe classification would turn the forge panel's forge and worktree peers into dependencies.

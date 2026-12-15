@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import { readPdfText, selectPdfPages } from '../src/local-pdf.ts'
+import { readLocalDocument } from '../src/local-document.ts'
+import { pdfPageCount, readPdfText, selectPdfPages } from '../src/local-pdf.ts'
+import * as macOcr from '../src/mac-document-ocr.ts'
 
 /** Small valid PDF with an explicit xref, CJK font mapping and an image XObject. */
 function twoPagePdf(first: string, second: string, attachment = false): Uint8Array {
@@ -49,8 +51,70 @@ describe('readPdfText', () => {
 
   it('keeps a short title when the image is a small logo', async () => {
     const bytes = twoPagePdf('q 20 0 0 20 4 4 cm /Im Do Q BT /F1 16 Tf 30 100 Td <4E2D6587> Tj ET', '')
-    expect((await readPdfText(bytes))[0]).toEqual({ text: '中文', needsOcr: false })
+    const normal = await readLocalDocument(bytes, 'title.pdf')
+    expect(normal.pages[0]).toMatchObject({ text: '中文', quality: 'unchecked', finish_reason: 'stop' })
+    expect(normal.processing).toMatchObject({ unchecked_image_pages: [1], blank_pages: [2] })
+    expect((await readPdfText(bytes, undefined, { inspectImages: true }))[0]).toEqual({ text: '中文', needsOcr: true })
   })
+
+  it('checks full-page scans under long headers but defers images behind body text until requested', async () => {
+    const scan = 'q 400 0 0 500 0 0 cm /Im Do Q '
+    const heading = 'BT /F1 8 Tf 10 450 Td <' + '4E2D'.repeat(41) + '> Tj ET'
+    const body = [380, 300, 200].map(y => 'BT /F1 8 Tf 10 ' + String(y) + ' Td <' + '6587'.repeat(18) + '> Tj ET').join(' ')
+    const bytes = twoPagePdf(scan + heading, scan + body)
+    expect(await pdfPageCount(bytes)).toBe(2)
+    const pages = await readPdfText(bytes)
+    expect(pages[0]).toEqual({ text: '中'.repeat(41), needsOcr: true })
+    expect(pages[1]).toMatchObject({ needsOcr: false, uncheckedImages: true })
+    expect(await readPdfText(bytes, undefined, { indexes: [1], inspectImages: true })).toEqual([
+      { text: pages[1]!.text, needsOcr: true },
+    ])
+    await expect(readPdfText(bytes, undefined, { indexes: [2] })).rejects.toThrow('outside')
+  })
+
+  it('retains native text and original page indexes when selected scans need review', async () => {
+    const bytes = twoPagePdf('', 'q 400 0 0 500 0 0 cm /Im Do Q BT /F1 10 Tf 200 12 Td <4E2D6587> Tj ET')
+    const vision = vi.spyOn(macOcr, 'recognizeMacPages').mockResolvedValueOnce([{ text: 'blurred', confidence: 0.3 }])
+    const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
+    try {
+      const doc = await readLocalDocument(bytes, 'brief.pdf', undefined, { indexes: [1] })
+      expect(vision).toHaveBeenCalledWith(bytes, [1], 'pdf', undefined)
+      expect(doc).toMatchObject({
+        page_count: 1, processing: { review_pages: [2], unresolved_pages: [2] },
+        pages: [{ index: 1, text: 'blurred', text_layer: '中文', confidence: 0.3, quality: 'review', quality_reason: 'low_confidence' }],
+      })
+    } finally {
+      platform.mockRestore()
+      vision.mockRestore()
+    }
+  })
+
+  it('separates a confirmed blank page from an unreadable image and a header-only result', async () => {
+    const image = 'q 400 0 0 500 0 0 cm /Im Do Q '
+    const bytes = twoPagePdf(image, image + 'BT /F1 10 Tf 200 12 Td <4E2D6587> Tj ET')
+    const vision = vi.spyOn(macOcr, 'recognizeMacPages')
+      .mockResolvedValueOnce([{ text: '', blank: true }, { text: '中 文', confidence: 1 }])
+      .mockResolvedValueOnce([{ text: '' }, null])
+    const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
+    try {
+      const checked = await readLocalDocument(bytes, 'receipt.pdf')
+      expect(checked.processing).toMatchObject({ blank_pages: [1], review_pages: [2], unresolved_pages: [2] })
+      expect(checked.pages[1]).toMatchObject({ quality_reason: 'only_text_layer', text_layer: '中文' })
+      const empty = await readLocalDocument(bytes, 'receipt.pdf')
+      expect(empty.processing).toMatchObject({ review_pages: [1], unresolved_pages: [1, 2] })
+      expect(empty.pages[0]).toMatchObject({ quality_reason: 'empty_text' })
+      expect(empty.pages[1]).toMatchObject({ text: '中文', source: 'unresolved' })
+    } finally {
+      platform.mockRestore()
+      vision.mockRestore()
+    }
+  })
+
+  it.runIf(process.platform === 'darwin')('checks for solid white pixels before marking a rendered page blank', async () => {
+    const pdf = twoPagePdf('1 1 1 rg 0 0 400 500 re f', '')
+    const doc = await readLocalDocument(pdf, 'white.pdf', undefined, { indexes: [0] })
+    expect(doc.pages).toMatchObject([{ index: 0, quality: 'blank', finish_reason: 'stop' }])
+  }, 100_000)
 
   it('releases the loading task when cancelled during parsing', async () => {
     const controller = new AbortController()

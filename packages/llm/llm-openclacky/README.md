@@ -63,15 +63,15 @@ Provider routing lives in `src/adapter.ts`. The Client entry in `src/client/inde
 
 #### What the model sees
 
-The provider adds one selector group, `OpenClacky`, whose models are named as the gateway names them. Requests carry the harness attribution headers. A route with no stored key advertises no models, so the selector never lists a model every request would refuse.
+The provider adds one selector group, `OpenClacky`, whose models are named as the gateway names them. Requests carry the harness attribution headers. A route with no stored key advertises no models, so the selector never lists a model every request would refuse. Across all three protocols, vision models receive the current batch of successful Word, spreadsheet, presentation and PDF render images, including on retries. After a subsequent assistant reply, later requests use read-only local attachment paths for these pages where available. This leaves uploads, other tool results and saved history unchanged.
 
 #### Token effect
 
-Selecting the provider adds no prompt text or tool schema. Input and output limits come from the chosen catalog entry.
+Selecting the provider adds no prompt text or tool schema. Input and output limits come from the chosen catalog entry. Reusing a page path avoids paying for the same image on later requests.
 
 #### KV Cache effect
 
-The adapter adds no provider-specific instruction to the shared prompt prefix.
+The adapter adds no provider-specific instruction to the shared prompt prefix. The first replacement can invalidate cache entries starting at the replaced page.
 
 ## Known Limitations and Deferred Work
 

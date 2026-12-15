@@ -1,99 +1,96 @@
-import { describe, expect, it } from 'vitest'
-import { brandString } from '@deepseek-ai/dsh-brand'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
-  createAssistantMessage, createToolResultMessage, createUserMessage,
-  type ContentBlock, type RequestMessage, type ToolCallId,
+  createAssistantMessage, createToolResultMessage, createUserMessage, offloadedImageText, ToolCallId,
+  type ContentBlock, type ImageBlock, type RequestMessage,
 } from '@deepseek-ai/dsh-llm'
-import { projectWordPreviews } from '../src/preview-history.ts'
+import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
+import FsLocal from '../../../fs/fs-local/src/index.ts'
+import LocalAttachments from '../../../attachment/attachment-local/src/index.ts'
 
 const source = { provider: 'deepseek-account', model: 'deepseek-flash' }
-const page: ContentBlock = {
-  type: 'image',
-  attachment: {
-    attachmentId: brandString<Extract<ContentBlock, { type: 'image' }>['attachment']['attachmentId']>(`sha256:${'1'.repeat(64)}`),
-    mediaType: 'image/png', bytes: 15, width: 12, height: 10,
-  },
-}
-const label: ContentBlock = { type: 'text', text: 'Page 1' }
+const label = { type: 'text' as const, text: 'Page 1' }
 const end = createAssistantMessage({ source, content: [label] })
-const ask = createUserMessage({ source: { kind: 'user' }, content: [page] })
 
 function render(id: string, name = 'document_render', args = '{"input":"brief.docx"}') {
-  return { type: 'tool-call' as const, id: brandString<ToolCallId>(id), name, arguments: args }
+  return { type: 'tool-call' as const, id: ToolCallId(id), name, arguments: args }
 }
 
-function result(id: string, content: ContentBlock[] = [label, page], isError = false) {
-  return createToolResultMessage({ callId: brandString<ToolCallId>(id), content, isError })
+function result(id: string, content: ContentBlock[], isError = false) {
+  return createToolResultMessage({ callId: ToolCallId(id), content, isError })
 }
 
-describe('QingClaw layout previews in the model request', () => {
-  it.each(['office', 'document'])('recognizes only the exact temporary PDF returned by %s conversion', (prefix) => {
-    const input = 'C:\\work\\文 书.docx'
-    const pdf = 'C:\\cache\\temp 1\\文 书.pdf'
-    const convert = render('c', prefix + '_convert', JSON.stringify({ input, format: 'pdf' }))
-    const receipt = { type: 'text' as const, text: 'Converted ' + input + ' to pdf (1200 bytes, 2 pages): ' + pdf
-      + '\nCopy this temporary file to its destination with the shell now.' }
-    const preview = render('r', prefix + '_render', JSON.stringify({ input: pdf }))
-    const original = render('o', prefix + '_render', JSON.stringify({ input: 'C:\\work\\文 书.pdf' }))
-    const history = [
-      createAssistantMessage({ source, content: [convert] }), result('c', [receipt]),
-      createAssistantMessage({ source, content: [preview, original] }), result('r'), result('o'),
+async function setup() {
+  const ctx = new Context()
+  const home = await mkdtemp(join(tmpdir(), 'qingclaw-history-'))
+  onTestFinished(async () => {
+    vi.restoreAllMocks()
+    await ctx.fiber.dispose()
+    await rm(home, { recursive: true, force: true })
+  })
+  await ctx.plugin(LocalAttachments, { dshHome: home })
+  const attachment = await ctx.attachments.saveImage({
+    data: await readFile(new URL('../../llm-deepseek/tests/fixtures/red.png', import.meta.url)), mediaType: 'image/png',
+  })
+  const page: ImageBlock = { type: 'image', attachment }
+  const ask = createUserMessage({ source: { kind: 'user' }, content: [page] })
+  return { ctx, page, ask }
+}
+
+describe('document previews in model requests', () => {
+  it('keeps the whole active batch through retries and only replaces reviewed renders with accessible handles', async () => {
+    const { ctx, page, ask } = await setup()
+    await ctx.plugin(FsLocal)
+    const files = ['a.doc', 'b.DOCX', 'c.odt', 'd.xls', 'e.xlsx', 'f.ods', 'g.ppt', 'h.pptx', 'i.odp', '卷 宗.pdf']
+    const calls = files.map((input, i) => render(String(i), i % 2 === 0 ? 'document_render' : 'office_render', JSON.stringify({ input })))
+    const messages: RequestMessage[] = [
+      ask, createAssistantMessage({ source, content: calls }), ...calls.map(call => result(call.id, [label, page, page])),
     ]
-    expect(projectWordPreviews(history)).toBe(history)
-    const done = [...history, end, ask]
-    const projected = projectWordPreviews(done)
-    expect(projected[3]?.content).toEqual([label, { ...page, offloaded: true }])
-    expect(projected[4]).toBe(done[4])
-    expect(projected[6]).toBe(ask)
-    expect(projectWordPreviews(projected)).toBe(projected)
-    for (const response of [
-      result('c', [receipt], true), result('c', [page]), result('c', [label]),
-      result('c', [{ ...receipt, text: receipt.text.split('\n')[0] ?? '' }]),
-      result('c', [{ ...receipt, text: receipt.text.replace(input, 'other.docx') }]),
-    ]) {
-      const uncertain = done.with(1, response)
-      expect(projectWordPreviews(uncertain)).toBe(uncertain)
+    for (const pending of [messages, [...messages, ask], [...messages, createAssistantMessage({ source, content: [] })]]) {
+      expect(PiAiAdapter.projectDocumentPreviews(ctx, pending)).toBe(pending)
     }
-  })
-
-  it('does not infer conversion from a matching folder, an unrelated format or a failed call', () => {
-    for (const args of [{ input: 'a.docx' }, { input: 'a.docx', format: 'txt' }, { input: 'a.xlsx', format: 'pdf' }]) {
-      const call = render('c', 'document_convert', JSON.stringify(args))
-      const messages = [
-        createAssistantMessage({ source, content: [call] }),
-        result('c', [{ type: 'text', text: 'Converted ' + args.input + ' to pdf (8 bytes): /office-kit/outputs/a.pdf\nCopy this temporary file now.' }]),
-        createAssistantMessage({ source, content: [render('r', 'office_render', '{"input":"/office-kit/outputs/a.pdf"}')] }),
-        result('r'), end,
-      ]
-      expect(projectWordPreviews(messages)).toBe(messages)
+    const next = createAssistantMessage({ source, content: [render('0')] })
+    const history = [...messages, next, result('0', [label, page])]
+    const projected = PiAiAdapter.projectDocumentPreviews(ctx, history)
+    const path = ctx.attachments.imageHostPath(page.attachment)
+    if (!path) throw new Error('Fixture attachment missing')
+    for (let i = 2; i < messages.length; ++i) {
+      const handle = { type: 'text', text: offloadedImageText(page.attachment, { readonlyPath: path }) }
+      expect(projected[i]).toEqual({ ...messages[i], content: [label, handle, handle] })
+      expect(messages[i]?.content).toEqual([label, page, page])
     }
+    for (const i of [0, 1, messages.length, messages.length + 1]) expect(projected[i]).toBe(history[i])
+    expect(PiAiAdapter.projectDocumentPreviews(ctx, projected)).toBe(projected)
   })
 
-  it('keeps the current batch through retries, then projects only the completed Word previews', () => {
-    const call = createAssistantMessage({ source, content: [
-      render('a'), render('b', 'office_render', '{"input":"说明.DOCX"}'), render('c', 'document_render', '{"input":"original.pdf"}'),
-    ] })
-    const messages: RequestMessage[] = [ask, call, result('a', [label, page, page]), result('b'), result('c')]
-    expect(projectWordPreviews(messages)).toBe(messages)
-    const next = createAssistantMessage({ source, content: [render('a')] })
-    const history = [...messages, next, result('a')]
-    const projected = projectWordPreviews(history)
-    const handle = { ...page, offloaded: true }
-    expect(projected[2]?.content).toEqual([label, handle, handle])
-    expect(projected[3]?.content).toEqual([label, handle])
-    for (const i of [0, 1, 4, 5, 6]) expect(projected[i]).toBe(history[i])
-    expect(messages[2]?.content).toEqual([label, page, page])
-    expect(projectWordPreviews(projected)).toBe(projected)
+  it('keeps pixels when the host cannot provide a readable execution-world path', async () => {
+    const { ctx, page } = await setup()
+    const history = [createAssistantMessage({ source, content: [render('a')] }), result('a', [page]), end]
+    expect(PiAiAdapter.projectDocumentPreviews(ctx, history)).toBe(history)
+    await ctx.plugin(FsLocal)
+    vi.spyOn(ctx.fs, 'processPathFromHostPath').mockReturnValueOnce(undefined)
+    expect(PiAiAdapter.projectDocumentPreviews(ctx, history)).toBe(history)
+    vi.spyOn(ctx.attachments, 'imageHostPath').mockReturnValueOnce(undefined)
+    expect(PiAiAdapter.projectDocumentPreviews(ctx, history)).toBe(history)
   })
 
-  it('leaves unknown, mismatched, failed, already projected and non-image calls alone', () => {
+  it('leaves user uploads, re-reads, unknown, mismatched, failed and already offloaded results alone', async () => {
+    const { ctx, page, ask } = await setup()
+    await ctx.plugin(FsLocal)
     const call = createAssistantMessage({ source, content: [
       render('a', 'read_image'), render('b', 'document_render', '{'), render('c'), render('d'), render('e'),
       render('f', 'office_render', 'null'), render('g', 'document_render', '{"input":false}'), render('h'),
+      render('i', 'document_render', '{"input":"invoice.png"}'), render('j', 'document_convert'),
+      render('k'), render('k', 'screenshot'), render('l'),
     ] })
-    const history = [ask, call, result('a'), result('b'), result('c', [page], true), result('d', [label]),
-      result('e', [{ ...page, offloaded: true }]), result('f'), result('g'), result('missing'), end, result('h'), end]
-    expect(projectWordPreviews(history)).toBe(history)
-    expect(projectWordPreviews([])).toEqual([])
+    const history = [ask, call, result('a', [page]), result('b', [page]), result('c', [page], true), result('d', [label]),
+      result('e', [{ ...page, offloaded: true }]), result('f', [page]), result('g', [page]), result('missing', [page]),
+      result('i', [page]), result('j', [page]), result('k', [page]),
+      { ...result('unrelated', [page]), toolCallId: ToolCallId('l') }, end, result('h', [page]), end]
+    expect(PiAiAdapter.projectDocumentPreviews(ctx, history)).toBe(history)
+    expect(PiAiAdapter.projectDocumentPreviews(ctx, [])).toEqual([])
   })
 })

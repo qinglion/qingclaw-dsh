@@ -38,6 +38,18 @@
 /deepseek-ai-dsh-qingclaw-bundle/model-experience/qingclaw-distribution-layer/kv-cache-effect:
   en: f900caf5b4257ee7
   zh: f25158d9a6c03b4e
+/deepseek-ai-dsh-qingclaw-bundle/model-experience/office-text-previews:
+  en: c7eff14654a659a4
+  zh: a12be8f99fd81b61
+/deepseek-ai-dsh-qingclaw-bundle/model-experience/office-text-previews/what-the-model-sees:
+  en: 09b08b39a77f5189
+  zh: 7fd95b78685ad166
+/deepseek-ai-dsh-qingclaw-bundle/model-experience/office-text-previews/token-effect:
+  en: 7a65ac46a47e352a
+  zh: 28814033de3a87d8
+/deepseek-ai-dsh-qingclaw-bundle/model-experience/office-text-previews/kv-cache-effect:
+  en: dd622c3f2dac0f4d
+  zh: 85cad2295b2d3ef8
 /deepseek-ai-dsh-qingclaw-bundle/known-limitations-and-deferred-work:
   en: 5a46e544ce8a37d9
   zh: 8a5565075573f4b6

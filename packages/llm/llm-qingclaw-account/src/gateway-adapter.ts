@@ -9,10 +9,9 @@ import {
 import type { GenerateOptions, LlmModelInfo, PreparedAdapterCall, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { providerError } from '@deepseek-ai/dsh-llm-deepseek'
 import type { ResolvedDeepSeekOptions } from '@deepseek-ai/dsh-llm-deepseek'
-import { createPiAiAdapterForProfile, type PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
+import { createPiAiAdapterForProfile, PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import type { PiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
 import type { ModelKeyCache } from './model-key.ts'
-import { projectWordPreviews } from './preview-history.ts'
 
 interface AccountDirectory<C extends ResolvedDeepSeekOptions> {
   providerName: string
@@ -99,13 +98,13 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
       directory.admit(connection, model)
       const adapter = forModel(connection, model)
       const info = await adapter.resolveModel(route, model, signal)
-      return { model: info, stream: options => accountStream(adapter, keys, options, info.defaultMaxTokens) }
+      return { model: info, stream: options => accountStream(ctx, adapter, keys, options, info.defaultMaxTokens) }
     }
     override stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
       const connection = directory.options()
       directory.admit(connection, options.model)
       const cap = connection.models.find(item => item.id === options.model)?.maxTokens ?? connection.maxTokens
-      return accountStream(forModel(connection, options.model), keys, options, cap)
+      return accountStream(ctx, forModel(connection, options.model), keys, options, cap)
     }
   }()
   const registration = ctx.llm.registerAdapter([provider], account)
@@ -121,7 +120,7 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
 
 /** Retain gateway status, Retry-After and request ids that the SDK otherwise flattens into a string. */
 async function * accountStream(
-  adapter: PiAiAdapter, keys: ModelKeyCache, options: GenerateOptions, defaultMaxTokens: number | undefined,
+  ctx: Context, adapter: PiAiAdapter, keys: ModelKeyCache, options: GenerateOptions, defaultMaxTokens: number | undefined,
 ): AsyncGenerator<StreamChunk> {
   options.signal?.throwIfAborted()
   const binding = await keys.resolveBound()
@@ -129,7 +128,7 @@ async function * accountStream(
   const { stop, ...request } = options
   let failure: LlmError | undefined
   const chunks = adapter.stream({
-    ...request, messages: projectWordPreviews(request.messages),
+    ...request, messages: PiAiAdapter.projectDocumentPreviews(ctx, request.messages),
     ...(request.maxTokens === undefined && defaultMaxTokens !== undefined ? { maxTokens: defaultMaxTokens } : {}),
   }, {
     apiKey: binding.key,

@@ -63,15 +63,21 @@ With `ctx.web` mounted, the plugin also registers the `qingclaw-tools` search an
 <a id="document-and-audio-tools"></a>
 ## Document and audio tools
 
-Both tools resolve paths relative to the current session directory. For a PDF or image of up to 20 MiB, call `parse_document` with its `path`. Omitting `source` selects `auto`. It first extracts each PDF page’s text layer. On macOS, Apple Vision can read images and scanned pages locally. For Word, PowerPoint, and Excel, use the [Office skill](../../skill/skill-office/README.md) to read the original document locally.
+Use `parse_document` for a PDF or image up to 20 MiB. Paths are relative to the session directory. For Word, Excel and PowerPoint, load the [Office skill](../../skill/skill-office/README.md) and use `office_read` in the QingClaw bundle.
 
 | `source` | Processing and OCR charges |
 |---|---|
-| `auto` (default) | Keeps readable local pages and automatically sends the remaining PDF pages to QingClaw cloud OCR. If the local reader cannot open a supported file, the tool sends the entire file. Only pages processed by the cloud service can incur OCR charges. |
-| `local` | Use when the user requests local-only processing. Reports any unread pages and makes no cloud OCR request. |
-| `cloud` | Use when the user requests cloud recognition. Sends the entire file to QingClaw for per-page OCR first. If recognition fails or a page is incomplete, the tool uses available local text to recover it. |
+| `auto` (default) | Read the text layer and use Apple Vision on macOS for scans. Send unread pages to paid cloud OCR. A file the local reader cannot open may be sent in full if no pages were selected. |
+| `local` | Identify unread pages without uploading the document. |
+| `cloud` | Request paid cloud OCR first. Use local text to recover incomplete pages when possible. |
 
-Report the page counts from embedded text, local OCR, and cloud OCR, and identify any unread pages. A cloud count of `null` means the service did not confirm the number of pages processed. For a book import, provide a new JSON file path as `output_path`. The tool verifies page count, indexes, and recognition status before saving a complete result, including blank pages. Omitting `output_path` returns a text preview limited to 200,000 UTF-16 code units.
+Use `pages` for distinct one-based PDF page numbers. The tool returns them in original order and never uploads other pages when splitting fails. Set `inspect_images` for seals or signatures. Check `unchecked_image_pages` before claiming coverage of embedded images. A short text layer or a long header over a scan may leave its body unread.
+
+`processed_pages` counts recognized and attempted pages. `displayed_pages` counts pages with content in the current preview. Report unread, blank and review pages separately. A low confidence score or a suspicious transcription calls for review. The preview omits repetitive OCR noise and preserves the original page location. A cloud count of `null` means the service did not confirm how many pages it processed.
+
+Each preview fits within 7,500 UTF-16 code units. If `truncated` is true, copy `next_page` to `start_page` and `next_offset` to `start_offset`, keeping the same selection and settings. Return one preview per tool result. For an import, supply a new JSON `output_path` without a cursor. It preserves original zero-based indexes and requires all requested pages to finish.
+
+Within a session the tool rechecks file access, hashes the bytes, and reuses successful pages with matching settings. `cached_pages` lists these pages. A fully cached read reports zero new cloud pages. The in-memory cache holds up to 32 files and 8 MiB per session and clears on sign-out.
 
 `transcribe_audio` uploads audio files of up to 8 MiB to the QingClaw website using a short-lived model token.
 
@@ -119,7 +125,7 @@ Provider tests exercise platform credential exchange, model discovery and stream
 
 #### What the model sees
 
-`POST /v1/chat/completions` carries the conversation, attachments and tool definitions. The provider adds no model-visible authentication text. For QingClaw account models, the media instructions list only the generation tools available to the current agent. The first request after a DOCX render includes the preview images. Later requests use DSH image references and page labels once an assistant message follows the render. This covers direct Word renders and PDF renders whose exact input path matches the temporary output in a successful DOCX-to-PDF conversion receipt. Both `document_*` and legacy `office_*` calls qualify. Each new render sends images again. The session keeps all attachments. Original PDFs, unconfirmed conversions, user images and `read_image` results follow the normal DSH limits.
+`POST /v1/chat/completions` carries the conversation, attachments and tool definitions. The provider adds no model-visible authentication text. For QingClaw account models, the media instructions list only the generation tools available to the current agent. PDF and Office renders send their preview images through retries. After the next assistant reply, subsequent requests use read-only image references wherever a local attachment can be mapped. Re-rendering sends fresh images. The session retains the original attachments. User images and `read_image` results keep the normal DSH limits.
 
 #### Token effect
 

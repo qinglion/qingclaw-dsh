@@ -4,6 +4,7 @@ import { LlmError } from '@deepseek-ai/dsh-llm'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { MediaArgumentError } from './media.ts'
+import { ocrIssue } from './ocr-quality.ts'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -14,18 +15,28 @@ export interface OcrPage {
   index: number
   text: string
   finish_reason: string
+  quality?: 'blank' | 'review' | 'unchecked'
+  quality_reason?: string
+  confidence?: number
+  text_layer?: string
   source: 'text_layer' | 'local_ocr' | 'cloud_ocr' | 'unresolved'
 }
 
 /** The cloud count is unknown when the request failed before a valid receipt arrived. */
 export interface OcrDocument {
   page_count: number
+  source_page_count?: number
   pages: OcrPage[]
   processing: {
     text_layer_pages: number
     local_ocr_pages: number
     cloud_ocr_pages: number | null
     unresolved_pages: number[]
+    review_pages?: number[]
+    unchecked_image_pages?: number[]
+    blank_pages?: number[]
+    cached_pages?: number[]
+    selected_pages?: number[]
   }
   note?: string
   usage?: unknown
@@ -38,11 +49,18 @@ export interface OcrDocument {
  * @returns totals plus one-based page numbers requiring further work.
  */
 export function processingTotals(pages: OcrPage[], cloudCount: number | null): OcrDocument['processing'] {
+  const byQuality = (quality: OcrPage['quality']) => pages.filter(page => page.quality === quality).map(page => page.index + 1)
+  const review = byQuality('review')
+  const unchecked = byQuality('unchecked')
+  const blank = byQuality('blank')
   return {
     text_layer_pages: pages.filter(page => page.source === 'text_layer').length,
     local_ocr_pages: pages.filter(page => page.source === 'local_ocr').length,
     cloud_ocr_pages: cloudCount,
     unresolved_pages: pages.filter(page => page.finish_reason !== 'stop').map(page => page.index + 1),
+    ...(review.length ? { review_pages: review } : {}),
+    ...(unchecked.length ? { unchecked_image_pages: unchecked } : {}),
+    ...(blank.length ? { blank_pages: blank } : {}),
   }
 }
 
@@ -60,28 +78,78 @@ export function cloudOcrDocument(result: Record<string, unknown>): OcrDocument {
     if (!isRecord(page) || page.index !== index || typeof page.text !== 'string') {
       throw new LlmError(`OCR page ${index + 1} has an invalid index or text.`, 'INVALID_RESPONSE')
     }
-    return { ...page, index, text: page.text, finish_reason: typeof page.finish_reason === 'string' ? page.finish_reason : 'unknown', source: 'cloud_ocr' }
+    const reason = typeof page.finish_reason === 'string' ? page.finish_reason : 'unknown'
+    const issue = ocrIssue(page.text)
+    const parsed: OcrPage = { ...page, index, text: page.text, finish_reason: reason, source: 'cloud_ocr' }
+    if (issue) {
+      parsed.quality = 'review'
+      parsed.quality_reason = issue
+      if (reason === 'stop') parsed.finish_reason = 'review'
+    }
+    return parsed
   })
   return { ...result, page_count: count, pages, processing: processingTotals(pages, count) }
 }
 
-/**
- * Keep processing totals and diagnostics ahead of the bounded plain-text preview.
- * @param result - indexed document with each page's extraction method.
- * @returns model-readable summary and available page text.
- */
-export function formatOcrPreview(result: OcrDocument): string {
-  const header = [JSON.stringify(result.processing), result.note].filter(Boolean).join('\n')
-  const chunks = [header]
-  let remaining = 200_000 - header.length
-  for (const page of result.pages) {
-    if (remaining <= 0) break
-    if (!page.text) continue
-    const chunk = (`\n\nPage ${page.index + 1}\n` + page.text).slice(0, remaining)
-    chunks.push(chunk)
-    remaining -= chunk.length
+// Leave headroom below the DSH tool pruner (8192 code points), including the PTC envelope.
+const PREVIEW_LIMIT = 7_500
+const NOISY_OCR = new Set(['column_placeholders', 'repeated_text', 'replacement_characters'])
+
+function previewText(page: OcrPage): string {
+  if (page.quality === 'review' && page.quality_reason && NOISY_OCR.has(page.quality_reason)) {
+    // Do not spend the preview budget on a failed table or a runaway transcription.
+    return [page.text_layer, '[OCR omitted for review: ' + page.quality_reason + ']'].filter(Boolean).join('\n')
   }
-  return chunks.join('').slice(0, 200_000)
+  return page.text_layer && !page.text.includes(page.text_layer)
+    ? page.text_layer + '\n' + page.text : page.text
+}
+
+/**
+ * Return explicit coverage before any potentially truncated text.
+ * @param result - indexed document with each page's extraction method.
+ * @param offset - UTF-16 offset into the first selected page, as returned by a previous preview.
+ * @param startPage - original one-based page to resume, including in multi-page cloud results.
+ * @returns page text with a one-based continuation page and exact offset on overflow.
+ */
+export function formatOcrPreview(result: OcrDocument, offset = 0, startPage?: number): string {
+  const first = startPage === undefined ? 0 : result.pages.findIndex(page => page.index + 1 === startPage)
+  if (first < 0) throw new MediaArgumentError('start_page is outside the recognized pages.')
+  const info = {
+    source_page_count: result.source_page_count ?? result.page_count,
+    processed_pages: result.page_count,
+    ...result.processing,
+  }
+  const header = [JSON.stringify(info), result.note].filter(Boolean).join('\n')
+  if (header.length > PREVIEW_LIMIT - 512) {
+    throw new MediaArgumentError('Too many page diagnostics for one preview. Select fewer pages.')
+  }
+  const chunks: string[] = []
+  let shown = 0
+  // Reserve space for a cursor in the first line, which survives downstream tool-result clipping.
+  let remaining = PREVIEW_LIMIT - header.length - 128
+  for (const [slot, page] of result.pages.slice(first).entries()) {
+    const start = slot === 0 ? offset : 0
+    const text = previewText(page)
+    if (start > text.length || (start > 0 && /[\uDC00-\uDFFF]/u.test(text.charAt(start)))) {
+      throw new MediaArgumentError('start_offset is outside the page or splits a character. Use the previous next_offset.')
+    }
+    if (!text) continue
+    const warning = page.quality === 'review' && page.quality_reason && !NOISY_OCR.has(page.quality_reason)
+      ? ' [review: ' + page.quality_reason + (page.confidence === undefined ? '' : ', confidence ' + page.confidence.toFixed(2)) + ']' : ''
+    const label = '\n\nPage ' + String(page.index + 1) + warning + '\n'
+    let end = Math.min(text.length, start + Math.max(0, remaining - label.length))
+    if (end < text.length && end > start && /[\uD800-\uDBFF]/u.test(text.charAt(end - 1))) end--
+    if (end > start) {
+      shown++
+      chunks.push(label, text.slice(start, end))
+      remaining -= label.length + end - start
+    }
+    if (end < text.length) {
+      const cursor = { displayed_pages: shown, truncated: true, next_page: page.index + 1, next_offset: end }
+      return [JSON.stringify({ ...cursor, ...info }), result.note].filter(Boolean).join('\n') + chunks.join('')
+    }
+  }
+  return [JSON.stringify({ displayed_pages: shown, ...info }), result.note].filter(Boolean).join('\n') + chunks.join('')
 }
 
 /**
@@ -120,6 +188,9 @@ export async function prepareOcrOutput(
       throw new LlmError(`The complete output file was not written. ${JSON.stringify(result.processing)} ${result.note ?? 'Some pages have incomplete OCR results.'}`, 'INVALID_RESPONSE')
     }
     await files.writeText(output, JSON.stringify(result), { kind: 'createIfAbsent' }, options.signal, policy)
-    return JSON.stringify({ output_path: output.displayPath, page_count: result.page_count, processing: result.processing })
+    return JSON.stringify({
+      output_path: output.displayPath, page_count: result.page_count,
+      source_page_count: result.source_page_count, processing: result.processing,
+    })
   }
 }

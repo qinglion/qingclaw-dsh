@@ -16,6 +16,7 @@ import type {
   TokenUsage, ToolCallBlock, ToolResultMessage, ToolSchema,
 } from '@deepseek-ai/dsh-llm'
 
+import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import { MODELS } from './catalog.ts'
 import type { ConverseImage, ConverseModel, ConverseRouteConfig } from './types.ts'
 
@@ -75,12 +76,16 @@ interface CatalogEntry {
   readonly input: readonly ModelModality[]
 }
 
-/** One Converse content block a request carries. */
-type ConverseBlock =
+/** A text or image block in a user message or tool result. */
+type ConverseContent =
   | { text: string }
   | { image: { format: string; source: { bytes: string } } }
+
+/** One Converse content block a request carries. */
+type ConverseBlock =
+  | ConverseContent
   | { toolUse: { toolUseId: string; name: string; input: Record<string, unknown> } }
-  | { toolResult: { toolUseId: string; content: { text: string }[]; status?: 'error' } }
+  | { toolResult: { toolUseId: string; content: ConverseContent[]; status?: 'error' } }
   | { cachePoint: { type: 'default' } }
 
 /** One request turn; Converse requires alternation starting with `user`. */
@@ -242,8 +247,8 @@ function textOf(content: readonly ContentBlock[]): string {
  * @param images - optional resolver returning base64 bytes and format.
  * @returns one Converse content block.
  */
-function imageBlock(block: ImageBlock, images: ImagesHook | undefined): ConverseBlock {
-  if (images === undefined) return { text: '[image omitted]' }
+function imageBlock(block: ImageBlock, images: ImagesHook | undefined): ConverseContent {
+  if (images === undefined || block.offloaded) return { text: '[image omitted]' }
   let resolved: unknown
   try {
     resolved = images(block)
@@ -263,8 +268,8 @@ function imageBlock(block: ImageBlock, images: ImagesHook | undefined): Converse
  * @param images - optional image byte resolver.
  * @returns Converse content blocks.
  */
-function userBlocks(content: readonly ContentBlock[], images: ImagesHook | undefined): ConverseBlock[] {
-  const blocks: ConverseBlock[] = []
+function userBlocks(content: readonly ContentBlock[], images: ImagesHook | undefined): ConverseContent[] {
+  const blocks: ConverseContent[] = []
   for (const block of content) {
     switch (block.type) {
       case 'text':
@@ -303,13 +308,14 @@ function assistantBlocks(content: readonly ContentBlock[]): ConverseBlock[] {
 
 /** Build one Converse tool result for a tool-role message.
  * @param message - the tool-role message.
+ * @param images - supplied only for successful document renders on vision models.
  * @returns a toolResult content block.
  */
-function toolResultBlock(message: ToolResultMessage): ConverseBlock {
-  const text = textOf(message.content)
-  const result: { toolUseId: string; content: { text: string }[]; status?: 'error' } = {
+function toolResultBlock(message: ToolResultMessage, images?: ImagesHook): ConverseBlock {
+  const content = images ? userBlocks(message.content, images) : [{ text: textOf(message.content) || '(no output)' }]
+  const result: { toolUseId: string; content: ConverseContent[]; status?: 'error' } = {
     toolUseId: message.source.callId,
-    content: [{ text: text.length > 0 ? text : '(no output)' }],
+    content: content.length > 0 ? content : [{ text: '(no output)' }],
   }
   if (message.isError === true) result.status = 'error'
   return { toolResult: result }
@@ -318,10 +324,12 @@ function toolResultBlock(message: ToolResultMessage): ConverseBlock {
 /** Turn harness messages into alternating Converse turns.
  * @param messages - request messages.
  * @param images - optional image byte resolver.
+ * @param allowRenders - whether the selected catalog entry explicitly accepts images.
  * @returns turns starting with user, with consecutive same-role turns merged.
  */
-function converseMessages(messages: readonly RequestMessage[], images: ImagesHook | undefined): ConverseTurn[] {
+function converseMessages(messages: readonly RequestMessage[], images: ImagesHook | undefined, allowRenders: boolean): ConverseTurn[] {
   const turns: ConverseTurn[] = []
+  const renders = allowRenders && images ? PiAiAdapter.documentRenderResults(messages) : undefined
   const push = (role: ConverseTurn['role'], blocks: ConverseBlock[]): void => {
     if (blocks.length === 0) return
     const last = turns[turns.length - 1]
@@ -340,9 +348,7 @@ function converseMessages(messages: readonly RequestMessage[], images: ImagesHoo
         push('assistant', assistantBlocks(message.content))
         continue
       case 'tool': {
-        const last = turns[turns.length - 1]
-        if (last !== undefined && last.role === 'user') last.content.push(toolResultBlock(message))
-        else turns.push({ role: 'user', content: [toolResultBlock(message)] })
+        push('user', [toolResultBlock(message, renders?.has(message) ? images : undefined)])
         continue
       }
       default:
@@ -408,10 +414,10 @@ function withCachePoints(turns: readonly ConverseTurn[]): ConverseTurn[] {
     : { ...turn, content: [...turn.content, { cachePoint: { type: 'default' } }] })
 }
 
-function requestBody(options: GenerateOptions, entry: CatalogEntry, images: ImagesHook | undefined): ConverseRequest {
-  const messages = withCachePoints(converseMessages(options.messages, images))
+function requestBody(options: GenerateOptions, entry: CatalogEntry | undefined, images: ImagesHook | undefined): ConverseRequest {
+  const messages = withCachePoints(converseMessages(options.messages, images, entry?.input.includes('image') === true))
   if (messages.length === 0) throw new LlmError('OpenClacky Converse request has no messages', 'INVALID_REQUEST')
-  const inferenceConfig: ConverseRequest['inferenceConfig'] = { maxTokens: positiveInteger(options.maxTokens, entry.maxTokens) }
+  const inferenceConfig: ConverseRequest['inferenceConfig'] = { maxTokens: positiveInteger(options.maxTokens, entry?.maxTokens ?? DEFAULT_MAX_TOKENS) }
   if (typeof options.temperature === 'number') inferenceConfig.temperature = options.temperature
   if (options.stop !== undefined && options.stop.length > 0) inferenceConfig.stopSequences = [...options.stop]
   const body: ConverseRequest = { messages, inferenceConfig }
@@ -780,7 +786,7 @@ export class ConverseAdapter extends LlmAdapter {
     if (config.baseURL.length === 0) {
       throw new LlmError('OpenClacky Converse route has no base URL', 'INVALID_CONFIG')
     }
-    const entry = this.catalog().find(candidate => candidate.id === options.model) ?? entryForId(options.model)
+    const entry = this.catalog().find(candidate => candidate.id === options.model)
     const timeoutMs = positiveInteger(config.timeoutMs, DEFAULT_TIMEOUT_MS)
     const controller = new AbortController()
     const deadline = { expired: false }
