@@ -4,10 +4,12 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import type { AccountRequestCredential, DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
-import { BlockAssembler, createAssistantMessage, createToolResultMessage, createUserMessage, type GenerateOptions, LlmRuntime } from '@deepseek-ai/dsh-llm'
+import { BlockAssembler, createAssistantMessage, createToolResultMessage, createUserMessage, type GenerateOptions, type ToolCallId, LlmRuntime } from '@deepseek-ai/dsh-llm'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import FsLocal from '../../../fs/fs-local/src/index.ts'
 import LocalAttachments from '../../../attachment/attachment-local/src/index.ts'
 import * as QingClawAccount from '../src/index.ts'
 
@@ -313,6 +315,55 @@ describe('QingClaw account provider', () => {
     } as never)
     await ctx.llm.listModels('deepseek-account')
     expect(saveSelection).toHaveBeenCalledWith({ provider: 'deepseek-account', model: 'new-upstream-model' })
+  })
+
+  it('keeps the PDF original while replacing an earlier Word preview on the gateway wire', async () => {
+    const provider = 'deepseek-account'
+    const model = 'deepseek-v4.1-flash'
+    const requests: ChatCompletionRequest[] = []
+    const { ctx } = await mount(async (input, init) => {
+      const request = new Request(input, init)
+      switch (new URL(request.url).pathname) {
+        case '/auth-api/v0/dsh/model_token': return grant(jwt(1))
+        case '/auth-api/v0/dsh/model_key': return keyGrant(1)
+        case '/auth-api/v0/dsh/models': return Response.json({ data: [{ id: model, input_modalities: ['text', 'image'] }] })
+        case '/test/v1/chat/completions':
+          requests.push(await request.json() as ChatCompletionRequest)
+          return completionStream(undefined, 'stop', model)
+        default: throw new Error('unexpected request ' + request.url)
+      }
+    })
+    await ctx.plugin(FsLocal)
+    const { attachment } = await savedImage(ctx, provider, model)
+    const source = { provider, model }
+    const calls = ['draft.docx', 'source.pdf'].map((input, index) => ({
+      type: 'tool-call' as const,
+      id: brandString<ToolCallId>('render' + String(index)),
+      name: 'document_render',
+      arguments: JSON.stringify({ input }),
+    }))
+    const messages = [
+      createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Compare these pages.' }] }),
+      createAssistantMessage({ source, content: calls }),
+      ...calls.map(call => createToolResultMessage({
+        callId: call.id, isError: false, content: [{ type: 'text', text: call.arguments }, { type: 'image', attachment }],
+      })),
+    ]
+    const first = await run(ctx, { model, messages })
+    await run(ctx, { model, messages: [
+      ...messages, first.message(source),
+      createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Check the PDF.' }] }),
+    ] })
+    expect(requests.map(body => body.messages.flatMap(m => Array.isArray(m.content) ? m.content : [])
+      .filter(item => item.type === 'image_url').length)).toEqual([2, 1])
+    const replies = requests[1]?.messages.filter(m => m.role === 'tool')
+    expect(replies?.[0]?.content).toContain('image omitted')
+    const original = ctx.attachments.imageHostPath(attachment)
+    if (!original) throw new Error('missing local image path')
+    expect(replies?.[0]?.content).toContain(original)
+    expect((await readFile(original)).length).toBeGreaterThan(0)
+    expect(replies?.[0]?.content).toContain('draft.docx')
+    expect(replies?.[1]?.content).not.toContain('image omitted')
   })
 
   it('assembles streamed function arguments and delivers the image returned by the tool in the next request', async () => {

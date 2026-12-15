@@ -12,6 +12,7 @@ import type { ResolvedDeepSeekOptions } from '@deepseek-ai/dsh-llm-deepseek'
 import { createPiAiAdapterForProfile, type PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import type { PiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
 import type { ModelKeyCache } from './model-key.ts'
+import { projectWordPreviews } from './preview-history.ts'
 
 interface AccountDirectory<C extends ResolvedDeepSeekOptions> {
   providerName: string
@@ -128,7 +129,8 @@ async function * accountStream(
   const { stop, ...request } = options
   let failure: LlmError | undefined
   const chunks = adapter.stream({
-    ...request, ...(request.maxTokens === undefined && defaultMaxTokens !== undefined ? { maxTokens: defaultMaxTokens } : {}),
+    ...request, messages: projectWordPreviews(request.messages),
+    ...(request.maxTokens === undefined && defaultMaxTokens !== undefined ? { maxTokens: defaultMaxTokens } : {}),
   }, {
     apiKey: binding.key,
     ...(stop === undefined ? {} : { onPayload: (body: unknown) => ({ ...(body as object), stop }) }),

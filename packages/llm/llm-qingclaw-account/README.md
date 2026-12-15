@@ -119,15 +119,15 @@ Provider tests exercise platform credential exchange, model discovery and stream
 
 #### What the model sees
 
-`POST /v1/chat/completions` carries the conversation, attachments and tool definitions. The provider adds no model-visible authentication text. For QingClaw account models, the media instructions list only the generation tools available to the current agent.
+`POST /v1/chat/completions` carries the conversation, attachments and tool definitions. The provider adds no model-visible authentication text. For QingClaw account models, the media instructions list only the generation tools available to the current agent. The first request after a DOCX render includes the preview images. Later requests use DSH image references and page labels once an assistant message follows the render. This covers direct Word renders and PDF renders whose exact input path matches the temporary output in a successful DOCX-to-PDF conversion receipt. Both `document_*` and legacy `office_*` calls qualify. Each new render sends images again. The session keeps all attachments. Original PDFs, unconfirmed conversions, user images and `read_image` results follow the normal DSH limits.
 
 #### Token effect
 
-Authentication and catalog retrieval add no input tokens. The resolved catalog still determines context windows and default output limits.
+Authentication and catalog retrieval add no input tokens. The resolved catalog still determines context windows and default output limits. A reference costs text tokens and avoids repeated vision input. Creating the preview requires no model call.
 
 #### KV Cache effect
 
-Neither the device session nor the model JWT enters model input, so exchanging or refreshing credentials does not change the prompt prefix.
+Neither the device session nor the model JWT enters model input, so exchanging or refreshing credentials does not change the prompt prefix. Replacing a preview changes the request prefix from that result onward.
 
 ## Known Limitations and Deferred Work
 
