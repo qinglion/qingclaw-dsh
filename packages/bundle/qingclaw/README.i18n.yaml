@@ -30,14 +30,26 @@
   en: 3463c9547143a490
   zh: 3f96b488d756f120
 /deepseek-ai-dsh-qingclaw-bundle/model-experience/qingclaw-distribution-layer/what-the-model-sees:
-  en: b86d6eb012e23a33
-  zh: a3e5acec60c23add
+  en: cbc99c721c3ca8ef
+  zh: 49ef3f69054b3dbd
 /deepseek-ai-dsh-qingclaw-bundle/model-experience/qingclaw-distribution-layer/token-effect:
-  en: 4167788a6aa0e8b3
-  zh: e8ea61d78f631fbe
+  en: 259fad624ebb992c
+  zh: 3d5f783640f89f0a
 /deepseek-ai-dsh-qingclaw-bundle/model-experience/qingclaw-distribution-layer/kv-cache-effect:
-  en: 7234072a3b0082ba
-  zh: 101fe8adca0032f5
+  en: 6d519c253af1ee65
+  zh: 78cd3c8b2e3ec1c5
+/deepseek-ai-dsh-qingclaw-bundle/model-experience/conversation-titles-and-mid-turn-input:
+  en: d8ca5fe6e3ee6641
+  zh: c4afa3093f1cf09d
+/deepseek-ai-dsh-qingclaw-bundle/model-experience/conversation-titles-and-mid-turn-input/what-the-model-sees:
+  en: 29ff0d16f82966f9
+  zh: f95cbde22160f360
+/deepseek-ai-dsh-qingclaw-bundle/model-experience/conversation-titles-and-mid-turn-input/token-effect:
+  en: 6ede62ed1f11afeb
+  zh: 5e7f9a98348e8668
+/deepseek-ai-dsh-qingclaw-bundle/model-experience/conversation-titles-and-mid-turn-input/kv-cache-effect:
+  en: 805b070aeed7d9c9
+  zh: 1db285f0b44a6d75
 /deepseek-ai-dsh-qingclaw-bundle/known-limitations-and-deferred-work:
   en: 5a46e544ce8a37d9
   zh: 8a5565075573f4b6
