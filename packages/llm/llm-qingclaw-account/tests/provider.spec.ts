@@ -7,6 +7,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import type { AccountRequestCredential, DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
+import { AssistantStreamAccumulator, lastAssistantStreamChunk } from '@deepseek-ai/dsh-llm'
 import { BlockAssembler, createAssistantMessage, createToolResultMessage, createUserMessage, type GenerateOptions, type ToolCallId, LlmRuntime } from '@deepseek-ai/dsh-llm'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import FsLocal from '../../../fs/fs-local/src/index.ts'
@@ -88,6 +89,17 @@ async function finishOf(ctx: Context, options: Partial<GenerateOptions> = {}) {
   return (await run(ctx, options)).finish
 }
 
+async function recordedFinish(ctx: Context, options: Partial<GenerateOptions> = {}) {
+  const stream = new AssistantStreamAccumulator()
+  for await (const chunk of ctx.llm.stream({
+    provider: 'deepseek-account', model: 'qwen-plus', messages: [], ...options,
+  })) {
+    if (chunk.type !== 'finish') expect(chunk).not.toHaveProperty('requestTiming')
+    stream.push({ time: Date.now(), chunk })
+  }
+  return lastAssistantStreamChunk(stream.snapshot(), 'finish')
+}
+
 async function mount(request: typeof fetch) {
   const refreshUsage = vi.fn(async (_token: string): Promise<void> => {})
   const rejectToken = vi.fn(async (): Promise<void> => {})
@@ -131,6 +143,66 @@ async function savedImage(ctx: Context, provider: string, model: string) {
 }
 
 describe('QingClaw account provider', () => {
+  it('keeps per-attempt milestones in the recorded finish and out of the payload and replay state', async () => {
+    const id = '76b30c3d-7ad1-423d-ae41-47949fdfaf86'
+    let bytes = 0
+    const { ctx } = await mount(async (input, init) => {
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/auth-api/v0/dsh/model_key') return keyGrant(1)
+      if (path === '/auth-api/v0/dsh/model_token') return grant(jwt(1))
+      if (path === '/auth-api/v0/dsh/models') return new Response(null, { status: 404 })
+      const body = await request.text()
+      bytes = Buffer.byteLength(body)
+      expect(body).not.toContain('requestTiming')
+      expect(JSON.parse(body)).toMatchObject({ stop: ['END'] })
+      const response = completionStream([{ reasoning_content: 'private reasoning' }, { content: 'answer' }])
+      response.headers.set('x-request-id', id)
+      response.headers.set('x-acs-request-id', 'private header')
+      response.headers.set('req-cost-time', '45')
+      response.headers.set('x-envoy-upstream-service-time', '123junk')
+      return response
+    })
+    const finish = await recordedFinish(ctx, {
+      messages: [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '私有文本' }] })],
+      stop: ['END'],
+    })
+    expect(finish?.reason.kind).toBe('stop')
+    const timing = finish?.requestTiming
+    const phases = ['credentialReadyMs', 'historyReadyMs', 'payloadReadyMs', 'fetchStartMs', 'responseHeadersMs',
+      'firstBlockMs', 'firstTextMs', 'totalMs']
+    expect(timing).toMatchObject({
+      firstBlockType: 'reasoning', requestId: id, requestBytes: bytes, httpStatus: 200, imageCount: 0, gatewayCostMs: 45,
+    })
+    expect(Object.keys(timing ?? {}).sort()).toEqual([
+      ...phases, 'startedAt', 'firstBlockType', 'requestId', 'requestBytes', 'httpStatus', 'imageCount', 'gatewayCostMs',
+    ].sort())
+    expect(timing?.startedAt).toBeGreaterThan(0)
+    const offsets = phases.map(key => timing?.[key])
+    for (const offset of offsets) expect(offset).toBeGreaterThanOrEqual(0)
+    expect(offsets).toEqual([...offsets].sort((a, b) => Number(a) - Number(b)))
+    expect(JSON.stringify(finish?.replayState ?? {})).not.toContain('requestTiming')
+  })
+
+  it.each([503, 0])('records a failed attempt without inventing missing response phases (status %s)', async (status) => {
+    const { ctx } = await mount(async (input, init) => {
+      const path = new URL(new Request(input, init).url).pathname
+      if (path === '/auth-api/v0/dsh/model_key') return keyGrant(1)
+      if (path === '/auth-api/v0/dsh/model_token') return grant(jwt(1))
+      if (path === '/auth-api/v0/dsh/models') return new Response(null, { status: 404 })
+      if (!status) throw new TypeError('fetch failed', { cause: Object.assign(new Error('closed'), { code: 'EPIPE' }) })
+      return new Response('unavailable', { status })
+    })
+    const finish = await recordedFinish(ctx)
+    expect(finish?.reason).toMatchObject({ kind: 'error', failure: { code: status ? 'SERVER' : 'TRANSPORT' } })
+    expect(finish?.requestTiming?.fetchStartMs).toBeGreaterThanOrEqual(0)
+    expect(finish?.requestTiming?.totalMs).toBeGreaterThanOrEqual(Number(finish?.requestTiming?.fetchStartMs))
+    expect(finish?.requestTiming?.httpStatus).toBe(status || undefined)
+    expect(finish?.requestTiming).not.toHaveProperty('firstBlockMs')
+    expect(finish?.requestTiming).not.toHaveProperty('firstTextMs')
+    if (!status) expect(finish?.requestTiming).not.toHaveProperty('responseHeadersMs')
+  })
+
   it('offers no models until the website catalog answers and authenticates Chat Completions with the exchanged gateway key', async () => {
     const observed: Request[] = []
     const issued: string[] = []
@@ -208,7 +280,9 @@ describe('QingClaw account provider', () => {
       } }, content: [{ type: 'text', text: 'I see it.' }] }),
       createUserMessage({ source: { kind: 'user' }, content: [followUp] }),
     ]
-    await expect(finishOf(ctx, { model, messages })).resolves.toMatchObject({ kind: 'stop' })
+    await expect(recordedFinish(ctx, { model, messages })).resolves.toMatchObject({
+      reason: { kind: 'stop' }, requestTiming: { imageCount: 1 },
+    })
     expect(messagesRequests).toHaveLength(1)
     const requestBody = await messagesRequests[0]!.json() as ChatCompletionRequest
     expect(requestBody).toMatchObject({ model })
@@ -436,7 +510,11 @@ describe('QingClaw account provider', () => {
       }
       throw new Error('unexpected path ' + path)
     })
-    await expect(finishOf(ctx)).resolves.toMatchObject({
+    const finish = await recordedFinish(ctx)
+    expect(finish?.requestTiming?.httpStatus).toBe(429)
+    expect(finish?.requestTiming?.totalMs).toBeGreaterThanOrEqual(0)
+    expect(finish?.requestTiming).not.toHaveProperty('requestId')
+    expect(finish?.reason).toMatchObject({
       kind: 'error', failure: { code: expected, status: 429, requestId: 'gateway-test',
         ...(expected === 'ACCOUNT_QUOTA' && { message: '网关返回额度不足，请刷新用量。' }),
         ...(delay && { providerRetryAfterMs: 3000 }),

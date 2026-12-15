@@ -1051,6 +1051,23 @@ describe('session.export download endpoint', () => {
     expect(Object.keys(files).sort()).toEqual(['media/tool-image.webp', exportLogName].sort())
   })
 
+  it('exports the separate terminal diagnostics of failed and successful attempts', async () => {
+    const events = ['assistant/attempt', 'assistant/message'].map((type, i) => ({
+      type, seq: SessionSeq(i + 2), time: 2000 + i,
+      data: { stream: [{ type: 'chunk', time: 2000 + i, chunk: {
+        type: 'finish', reason: i ? { kind: 'stop' } : { kind: 'error', failure: { code: 'SERVER', message: 'unavailable' } },
+        requestTiming: { httpStatus: i ? 200 : 503, totalMs: 50 + i },
+      } }] },
+    })) as unknown as SessionEvent[]
+    const stored = log('session-root', undefined, events)
+    const api = await buildApi({ 'session-root': stored })
+    const response = await toFetchHandler(api).fetch(new Request('http://host/api/session.export?sessionId=session-root'))
+    const files = unzipSync(await responseBytes(response))
+    const exported = strFromU8(files[exportLogName] as Uint8Array)
+    expect(exported).toBe(logText(stored))
+    expect(exported.match(/"requestTiming"/g)).toHaveLength(2)
+  })
+
   it('scans wrapped, inserted, and embedded-stream carriers plus non-object content items', async () => {
     const block = (id: string, mediaType: string): unknown =>
       ({ type: 'image', attachment: { attachmentId: id, mediaType, bytes: 4, width: 2, height: 2 } })

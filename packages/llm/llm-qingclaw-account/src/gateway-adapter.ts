@@ -13,6 +13,7 @@ import { createPiAiAdapterForProfile, type PiAiAdapter } from '@deepseek-ai/dsh-
 import type { PiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
 import type { ModelKeyCache } from './model-key.ts'
 import { projectWordPreviews } from './preview-history.ts'
+import { AccountRequestTiming } from './request-timing.ts'
 import { installSearchRecall, projectSearchHistory } from './search-history.ts'
 
 interface AccountDirectory<C extends ResolvedDeepSeekOptions> {
@@ -131,19 +132,53 @@ function accountHistory(request: GenerateOptions<string>) {
 async function * accountStream(
   adapter: PiAiAdapter, keys: ModelKeyCache, options: GenerateOptions, defaultMaxTokens: number | undefined,
 ): AsyncGenerator<StreamChunk> {
+  const timing = new AccountRequestTiming()
+  const chunks = accountChunks(adapter, keys, options, defaultMaxTokens, timing)
+  try {
+    while (true) {
+      let item
+      try {
+        item = await chunks.next()
+      } catch (error) {
+        // Preserve typed quota, HTTP and idle timeout facts even when the adapter throws.
+        if (!(error instanceof LlmError)) throw error
+        const failure = error.failure
+        const kind = options.signal?.aborted || failure.code === 'ABORTED' ? 'aborted' : 'error'
+        yield timing.observe({ type: 'finish', reason: { kind, failure } })
+        return
+      }
+      if (item.done) return
+      yield timing.observe(item.value)
+    }
+  } finally {
+    timing.close()
+    await chunks.return(undefined)
+  }
+}
+
+async function * accountChunks(
+  adapter: PiAiAdapter, keys: ModelKeyCache, options: GenerateOptions, defaultMaxTokens: number | undefined,
+  timing: AccountRequestTiming,
+): AsyncGenerator<StreamChunk> {
   options.signal?.throwIfAborted()
   const binding = await keys.resolveBound()
   if (!binding) throw new LlmError('Sign in to QingClaw to use the account provider.', 'ACCOUNT_SIGN_IN_REQUIRED')
+  timing.mark('credentialReadyMs')
   const { stop, ...request } = options
+  const messages = accountHistory(request)
+  timing.mark('historyReadyMs')
   let failure: LlmError | undefined
   const chunks = adapter.stream({
-    ...request, messages: accountHistory(request),
+    ...request, messages,
     ...(request.maxTokens === undefined && defaultMaxTokens !== undefined ? { maxTokens: defaultMaxTokens } : {}),
   }, {
     apiKey: binding.key,
-    ...(stop === undefined ? {} : { onPayload: (body: unknown) => ({ ...(body as object), stop }) }),
+    onPayload: (body: unknown) => {
+      timing.payload(body)
+      return stop === undefined ? body : { ...(body as object), stop }
+    },
     fetch: async (input, init) => {
-      const response = await fetch(input, { ...init, redirect: 'error' })
+      const response = await timing.fetch(input, { ...init, redirect: 'error' })
       if (!response.ok) {
         const text = await response.clone().text()
         let body: unknown
