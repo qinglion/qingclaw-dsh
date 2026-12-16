@@ -29,8 +29,8 @@
 - text: {{clock}} Keep working until I stop you again. {{clock}}
 - button "Copy"
 - paragraph: partial
-- status: Thinking
-- text: Thinking for {{duration}} ···
+- status: Deep diving
+- text: Deep diving for {{duration}} ···
 - button "3 queued messages" [expanded]
 - list:
   - listitem:

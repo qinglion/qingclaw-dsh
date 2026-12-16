@@ -161,7 +161,14 @@
     {
       "glob": "packages/boot/**",
       "kind": "upstream-worthy",
-      "intent": "插件安装读取私服需要的短期令牌",
+      "intent": "插件安装读取私服需要的短期令牌，默认配置诊断不迁移已有用户档案",
+      "exit": "上游合并 PR 后删除",
+      "pr": "待提交"
+    },
+    {
+      "glob": "packages/subprocess/subprocess/**",
+      "kind": "upstream-worthy",
+      "intent": "过滤父环境中的 Git 配置时成组清理编号字段，避免残留配置值及 Git 命令失败",
       "exit": "上游合并 PR 后删除",
       "pr": "待提交"
     },
@@ -197,6 +204,19 @@
       "intent": "原子写入与官方 bundle 注册的发行版补充",
       "exit": "上游合并 PR 后删除",
       "pr": "待提交"
+    },
+    {
+      "glob": "packages/experimental/client-ui-office-frame-forwarding/**",
+      "kind": "upstream-worthy",
+      "intent": "Office 视图主动退出先关闭接收通道，避免 Kit 正常卸载被误判为崩溃",
+      "exit": "上游修复正常卸载的关闭顺序后删除",
+      "pr": "待提交"
+    },
+    {
+      "glob": "packages/shared-texture/frame-forwarding/tests/kit-frames-native.e2e.ts",
+      "kind": "test-adaptation",
+      "intent": "用原生 Kit 验证主动关闭、同一引擎重连和意外崩溃的不同结果",
+      "exit": "上游原生测试覆盖相同视图生命周期后删除"
     },
     {
       "glob": "packages/experimental/**",
@@ -299,6 +319,18 @@
       "kind": "test-adaptation",
       "intent": "包含青狮发行版清单复核的无密钥会话回放",
       "exit": "上游具备等效回放机制后删除"
+    },
+    {
+      "glob": "snapshots/session/cordis-inspect-jsdoc/session.v4.jsonl",
+      "kind": "test-adaptation",
+      "intent": "记录当前工具服务暴露的 registered 描述，保持 API 检查回放与运行时一致",
+      "exit": "上游回放包含相同的工具服务描述后删除"
+    },
+    {
+      "glob": "snapshots/session/dsh-doc-load/session.v4.jsonl",
+      "kind": "test-adaptation",
+      "intent": "记录青狮版插件安装说明在内置开发文档中的实际读取结果",
+      "exit": "青狮安装说明与上游文档独立加载后删除"
     },
     {
       "glob": "THIRD_PARTY_NOTICES.md",

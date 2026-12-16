@@ -4,7 +4,7 @@
  * second fixture pair covers the `provides` option: one package bundles the module ids it provides as chunks of its
  * entry file, and a consumer built by the same preset requires those ids from the module table.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
@@ -390,7 +390,11 @@ describe('provided module build', () => {
 
   beforeAll(async () => {
     fixtures = mkdtempSync(join(tmpdir(), 'dsh-client-provides-'))
+    // Rolldown resolves the importer to its physical path even when the workspace is linked.
+    const physical = join(fixtures, 'physical')
+    mkdirSync(physical)
     const provider = join(fixtures, 'provider')
+    symlinkSync(physical, provider, 'junction')
     for (const [file, source] of Object.entries(PROVIDED_PACKAGES)) {
       mkdirSync(join(provider, 'node_modules', file, '..'), { recursive: true })
       writeFileSync(join(provider, 'node_modules', file), source)

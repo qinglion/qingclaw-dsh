@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium, webkit, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
+import { parseEntryYaml } from '@deepseek-ai/cordis-plugin-include'
 import { BlockAssembler, createUserMessage, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { createLaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment'
@@ -362,6 +363,7 @@ describe.skipIf(webSnapshotMode() === 'record')('web e2e: DeepSeek Messages sett
     await scaffold.ctx.agentDefaultModel.saveSelection({ provider: 'deepseek-official', model: 'deepseek-v4-flash' })
     const patchPath = join(scaffold.harnessHome, 'profiles', 'scaffold', 'cordis.patch.yml')
     expect(await readFile(patchPath, 'utf8')).toContain('model: deepseek-v4-flash')
+    expect(scaffold.ctx.agentDefaultModel.isUserSelected()).toBe(false)
     await page.reload({ waitUntil: 'load' })
     const input = page.locator('[data-composer-input]').first()
     const trigger = page.getByRole('button', { name: '请选择模型', exact: true })
@@ -376,8 +378,13 @@ describe.skipIf(webSnapshotMode() === 'record')('web e2e: DeepSeek Messages sett
     await expect.poll(() => scaffold.ctx.agentDefaultModel.currentSelection()).toMatchObject({
       provider: 'deepseek-official', model: 'deepseek-flash',
     })
+    // The chosen model matches the deployment default. Drop the stale override
+    // but remember this explicit selection across later catalog changes.
+    await expect.poll(() => scaffold.ctx.agentDefaultModel.isUserSelected()).toBe(true)
     const settings = await readFile(patchPath, 'utf8')
-    expect(settings).not.toContain('id: agent-default-model')
+    expect(settings).not.toContain('model: deepseek-v4-flash')
+    const patches = parseEntryYaml(settings) as { id?: string; config?: Record<string, unknown> }[]
+    expect(patches.find(row => row.id === 'agent-default-model')?.config).toMatchObject({ userSelected: true })
     expect(tripwire.pageErrors).toEqual([])
   }, 60_000)
 })

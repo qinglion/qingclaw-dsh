@@ -133,6 +133,8 @@ interface PreviewAssets {
   readonly overrides: ReadonlyMap<string, string>
   /** Manifest of the base image the site serves. */
   readonly manifest: ImageManifest
+  /** Fingerprinted home artwork in the standard Web profile. */
+  readonly atlasReference: string
   cleanup(): void
 }
 
@@ -183,8 +185,14 @@ function requireVfsAssets(): PreviewAssets {
     writeAsset(`preview/${IMAGE_FILE_NAME}`, packed.image)
     for (const archive of packed.lazyArchives) writeAsset(`preview/${archive.name}`, archive.image)
   }
-  const manifestEntry = parseTar(gunzipSync(image)).find(entry => entry.name === IMAGE_MANIFEST_PATH)
+  const entries = parseTar(gunzipSync(image))
+  const manifestEntry = entries.find(entry => entry.name === IMAGE_MANIFEST_PATH)
   if (manifestEntry === undefined) throw new Error('preview boot: the base image carries no manifest')
+  const brand = '@deepseek-ai/dsh-client-ui-brand-official'
+  const prefix = `node_modules/${brand}/lib/assets/`
+  const atlas = entries.find(entry => entry.name.startsWith(`${prefix}breach-atlas-`) && entry.name.endsWith('.webp'))
+  if (atlas === undefined) throw new Error('preview boot: the base image carries no home whale atlas')
+  const atlasReference = `plugins/${brand}/assets/${atlas.name.slice(prefix.length)}`
   const manifest = parseImageManifest(JSON.parse(new TextDecoder().decode(manifestEntry.bytes)), IMAGE_MANIFEST_PATH)
   const currentCache = buildVfsExampleFiles().get('home/storages/session_projcache.json')
   if (currentCache === undefined) throw new Error('preview boot: generated example has no projection cache')
@@ -211,7 +219,7 @@ function requireVfsAssets(): PreviewAssets {
     links: [],
   }
   writeAsset(`preview/${PREVIEW_FIXTURE_MANIFEST_FILE}`, `${JSON.stringify(fixtureManifest, null, 2)}\n`)
-  return { overrides, manifest, cleanup: () => { rmSync(directory, { recursive: true, force: true }) } }
+  return { overrides, manifest, atlasReference, cleanup: () => { rmSync(directory, { recursive: true, force: true }) } }
 }
 
 /**
@@ -299,7 +307,7 @@ it('boots the packed worker deployment to an interactive page', async () => {
       const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] })
       try {
         await bootEmptyPreview(site.origin, browser)
-        await bootPreview(site, assets.manifest, browser)
+        await bootPreview(site, assets, browser)
       } finally {
         await browser.close()
       }
@@ -314,10 +322,10 @@ it('boots the packed worker deployment to an interactive page', async () => {
 /**
  * Open the preview page and hold it to both boot milestones.
  * @param site - Site serving `dist/`, with its request log.
- * @param manifest - Manifest of the base image the site serves.
+ * @param assets - Assets of the base image the site serves.
  * @param browser - Browser to open the page in.
  */
-async function bootPreview(site: Site, manifest: ImageManifest, browser: Browser): Promise<void> {
+async function bootPreview(site: Site, assets: PreviewAssets, browser: Browser): Promise<void> {
   const { origin } = site
   const page = await newEnglishPage(browser)
   const pageErrors: Error[] = []
@@ -574,8 +582,8 @@ async function bootPreview(site: Site, manifest: ImageManifest, browser: Browser
     })
     await page.getByText(SHOWCASE_OLDEST, { exact: true }).waitFor({ timeout: 15_000 })
 
-    await requestLazyChunk(page, site, manifest)
-    await toggleOptionalBundles(page)
+    await requestLazyChunk(page, site, assets.manifest)
+    await toggleOptionalBundles(page, assets.atlasReference)
     await openSessionInspector(page)
     expect(pageErrors.map(error => error.message)).toEqual([])
     expect(consoleErrors.filter(line =>
@@ -627,29 +635,39 @@ async function requestLazyChunk(page: Page, site: Site, manifest: ImageManifest)
  * apply live; the session-titles layer applies after the base layers, and the
  * Inspector bundle runs Session Inspector without the NodeJS Inspector Worker.
  * @param page - Booted preview page.
+ * @param atlasReference - Package asset reference from the packed Web profile.
  */
-async function toggleOptionalBundles(page: Page): Promise<void> {
+async function toggleOptionalBundles(page: Page, atlasReference: string): Promise<void> {
   await page.getByRole('navigation', { name: 'Global panels' }).getByRole('button', { name: 'Plugins', exact: true }).click()
   const panel = page.locator('[data-plugin-panel]')
   const cards = panel.locator('[data-plugin-group="extensions"] [data-plugin-package]')
   await cards.first().waitFor({ timeout: 30_000 })
   const listed = await cards.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-plugin-package')))
   expect(listed.filter(name => name !== null && OPTIONAL_BUNDLES.includes(name)).length).toBeGreaterThan(0)
-  // Package assets resolve from the Worker image: ui-chat's injected mask is a Blob URL that decodes.
-  const mask = await page.evaluate(async () => {
-    const styles = [...document.querySelectorAll('style[data-plugin="@deepseek-ai/dsh-client-ui-chat"]')]
+  // Check the injected styles and decode the real home artwork through the Worker's asset resolver.
+  const atlas = await page.evaluate(async (reference) => {
+    const styles = [...document.querySelectorAll('style[data-plugin]')]
       .map(style => style.textContent).join('\n')
-    const url = /url\((blob:[^)]+)\)/u.exec(styles)?.[1]
-    const unresolved = styles.includes('plugins/@deepseek-ai/dsh-client-ui-chat/assets/')
-    if (url === undefined) return { url: null, width: 0, unresolved }
+    const transport = (globalThis as typeof globalThis & {
+      __DSH_TRANSPORT__?: { resolveAsset(reference: string): string }
+    }).__DSH_TRANSPORT__
+    if (transport === undefined) throw new Error('preview transport is absent after boot')
+    const url = transport.resolveAsset(reference)
+    if (!url.startsWith('blob:')) throw new Error(`unresolved preview asset: ${url}`)
     const image = new Image()
     image.src = url
     await image.decode()
-    return { url, width: image.naturalWidth, unresolved }
-  })
-  expect(mask.url).toMatch(/^blob:/u)
-  expect(mask.unresolved).toBe(false)
-  expect(mask.width).toBeGreaterThan(0)
+    return {
+      url, width: image.naturalWidth, height: image.naturalHeight,
+      styled: styles.includes('url(blob:'),
+      unresolved: /plugins\/(?:@[\w.-]+\/)?[\w.-]+\/assets\//u.test(styles),
+    }
+  }, atlasReference)
+  expect(atlas.url).toMatch(/^blob:/u)
+  expect(atlas.styled).toBe(true)
+  expect(atlas.unresolved).toBe(false)
+  expect(atlas.width).toBeGreaterThan(0)
+  expect(atlas.height).toBeGreaterThan(0)
   const result = await page.evaluate(async () => {
     type Result<T> = { result: { ok: true; value: T } | { ok: false; error: { message: string } } }
     const transport = (globalThis as typeof globalThis & {

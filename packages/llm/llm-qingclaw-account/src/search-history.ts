@@ -1,8 +1,6 @@
 /** Reversible request previews for large, old search results on the account route. */
 import type { Context } from '@deepseek-ai/cordis'
 import type { RequestMessage, ToolCallId, ToolResultMessage, ToolSchema } from '@deepseek-ai/dsh-llm'
-import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
-import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 
 const RECALL = 'qingclaw_recall_search'
 const SEARCHES = new Set(['web_search', 'grep', 'glob'])
@@ -106,9 +104,7 @@ function questionExcerpts(text: string, terms: string[]): string | undefined {
 }
 
 // Match the original result literally. Never open a file or issue a new search.
-function findExcerpts(text: string, query: string): string {
-  const term = query.trim()
-  if (!term || term.length > 160) throw new ToolArgsError(['Provide a literal search term of 1 to 160 characters.'])
+function findExcerpts(text: string, term: string): string {
   const excerpts: string[] = []
   let match = text.indexOf(term)
   while (match >= 0 && excerpts.length < 4) {
@@ -156,7 +152,11 @@ export function projectSearchHistory(messages: RequestMessage[], tools?: readonl
  * @param provider - account provider id.
  */
 export function installSearchRecall(ctx: Context, provider: string): void {
-  ctx.inject(['agents', 'tools'], (scope) => {
+  ctx.inject(['agents', 'tools'], async (scope) => {
+    const [{ defineTool, ToolArgsError, ToolContextUnavailableError }, { AgentToolRegistry }] = await Promise.all([
+      import('@deepseek-ai/dsh-tools'),
+      import('@deepseek-ai/dsh-tools/pipeline'),
+    ])
     const registry = new AgentToolRegistry()
     scope.effect(() => registry.register(defineTool({
       name: RECALL,
@@ -183,7 +183,9 @@ export function installSearchRecall(ctx: Context, provider: string): void {
         }
         if (query !== undefined) {
           if (page !== undefined) throw new ToolArgsError(['Choose either query or page.'])
-          return Promise.resolve(findExcerpts(result.text, query))
+          const term = query.trim()
+          if (!term || term.length > 160) throw new ToolArgsError(['Provide a literal search term of 1 to 160 characters.'])
+          return Promise.resolve(findExcerpts(result.text, term))
         }
         const pages = Math.ceil(result.text.length / PAGE)
         if (page === undefined || !Number.isSafeInteger(page) || page < 1 || page > pages) throw new ToolArgsError(['Invalid search result page.'])

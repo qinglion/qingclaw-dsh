@@ -2,7 +2,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId, type SessionOrigin } from '@deepseek-ai/dsh-session'
 import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
@@ -12,11 +12,11 @@ const migrate = '这是我1.0版本对于这个专题的工作记录，你读取
 const script = { command: 'python migrate.py' }
 const old = { command: 'ruby ~/.clacky/skills/article/push.rb' }
 
-async function harness() {
+async function harness(origin?: SessionOrigin) {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   await mountAgentLoopTestDependencies(ctx)
-  const loop = await mountAgentLoopTestHarness(ctx)
+  await mountAgentLoopTestHarness(ctx)
   const bundle = await ctx.plugin(Qingclaw)
   const executed = vi.fn(async () => 'done')
   for (const name of ['bash', 'pwsh', 'write', 'edit', 'apply_patch', 'read']) {
@@ -29,7 +29,10 @@ async function harness() {
   const make = async (id: string, ...responses: ConstructorParameters<typeof MockAdapter>[0]) => {
     const adapter = new MockAdapter(responses)
     ctx.llm.registerAdapter([id], adapter)
-    const agent = await loop.create(SessionId(id), { provider: id, model: 'model' })
+    const { agent } = await ctx.agents.create({
+      sessionId: SessionId(id), agentOptions: { provider: id, model: 'model' },
+      meta: origin ? { origin, parentSession: SessionId('source') } : {},
+    })
     const run = async (text: string) => {
       agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
       await agent.whenIdle()
@@ -54,6 +57,24 @@ async function harness() {
   }
   return { ctx, make, call, approval, executed, bundle }
 }
+
+it.each(['rewind', 'side', 'subagent'] as const)('routes mid-turn migration guidance and script approval by conversation origin (%s)', async (origin) => {
+  const { make, approval } = await harness(origin)
+  const request = approval()
+  const { agent, run } = await make('continued', () => {
+    agent.steer(createUserMessage({ content: [{ type: 'text', text: migrate }], source: { kind: 'user' } }))
+    return toolCallResponse('first', 'read', {})
+  }, toolCallResponse('script', 'bash', script), textResponse('Done.'))
+  const result = await run('请查看工作记录。')
+  const inputs = agent.session.snapshotEvents().filter(e => e.type === 'user/message').map(e => e.data.source.kind)
+  const primary = origin === 'rewind'
+  expect({
+    followup: inputs.includes('qingclaw-followup'),
+    guidance: inputs.includes('qingclaw-migration'),
+    approvals: request.mock.calls.length,
+    scriptBlocked: result?.isError,
+  }).toEqual({ followup: primary, guidance: primary, approvals: primary ? 1 : 0, scriptBlocked: primary })
+})
 
 it('gives the import path before work starts, pauses the migration script and leaves parallel and future tasks alone', async () => {
   const { make, approval, executed } = await harness()

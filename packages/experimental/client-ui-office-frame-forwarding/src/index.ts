@@ -693,7 +693,7 @@ export default class OfficePreview extends TypertRemoteService {
     await document.attachSurfaceTransport(tx, { timeoutMs: this.config.channelConnectTimeoutMs })
   }
 
-  /** Close the current engine's producer connection and keep the channel; an exited engine has none to close. */
+  /** Detach the producer from a retired channel. An exited engine has none to detach. */
   private async disconnectProducer(record: DocumentRecord): Promise<void> {
     if (!record.attached) return
     record.attached = false
@@ -705,7 +705,9 @@ export default class OfficePreview extends TypertRemoteService {
     const channel = record.channel
     if (channel === undefined) return
     delete record.channel
-    try { await this.disconnectProducer(record) } finally { await this.frames().close(channel.rx) }
+    // Kit interrupts its transport before sending goodbye. Mark an intentional close
+    // on the Host first so it stays distinct from an unexpected engine disconnect.
+    try { await this.frames().close(channel.rx) } finally { await this.disconnectProducer(record) }
   }
 
   private scheduleOrphan(record: DocumentRecord): void {

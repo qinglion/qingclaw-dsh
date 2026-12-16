@@ -1236,7 +1236,7 @@ describe.skipIf(MODE === 'record')('web e2e: late-answered question transcript',
 })
 
 
-it.each(['another-feature', 'cua-app-access'])('answers %s approval without a specialized composer', async (id) => {
+it.each(['another-feature', 'cua-app-access'])('rejects %s through its registered or fallback composer', async (id) => {
   const resources: { scaffold?: WebScaffold; browser?: Browser; waiting?: Promise<unknown> } = {}
   const controller = new AbortController()
   onTestFinished(async () => {
@@ -1261,9 +1261,14 @@ it.each(['another-feature', 'cua-app-access'])('answers %s approval without a sp
     intent: { kind: 'approval', approve: 'Allow', reject: 'Deny' },
   }] })
   resources.waiting = Promise.allSettled([result])
-  const question = page.locator('[data-question-key]')
-  await question.getByRole('radio', { name: 'Deny', exact: true }).click()
-  await question.getByRole('button', { name: 'Submit', exact: true }).click()
+  const question = page.locator(id === 'cua-app-access' ? '[data-approval-key]' : '[data-question-key]')
+  if (id === 'cua-app-access') {
+    await question.getByRole('button', { name: 'Risks', exact: true }).waitFor()
+    await question.getByRole('button', { name: 'Reject', exact: true }).click()
+  } else {
+    await question.getByRole('radio', { name: 'Deny', exact: true }).click()
+    await question.getByRole('button', { name: 'Submit', exact: true }).click()
+  }
   expect(await result).toEqual({ answers: [{ id, selected: ['Deny'] }] })
   await question.waitFor({ state: 'hidden' })
   expect(tripwire.pageErrors).toEqual([])

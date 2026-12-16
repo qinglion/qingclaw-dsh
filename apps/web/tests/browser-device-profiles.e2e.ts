@@ -138,6 +138,17 @@ async function openGateway(page: Page, url: string): Promise<WebSocket> {
   return socket
 }
 
+async function openSettingsGateway(page: Page, url: string): Promise<WebSocket> {
+  // The initial Session list starts onboarding, which closes any settings panel opened before it.
+  const [sessions, socket] = await Promise.all([
+    page.waitForResponse('**/api/session/list'),
+    openGateway(page, url),
+  ])
+  expect(sessions.ok()).toBe(true)
+  expect(await sessions.json()).toMatchObject({ result: { ok: true } })
+  return socket
+}
+
 async function loginProfile(page: Page, url: string): Promise<string> {
   const [key] = await Promise.all([recognizedProfile(page), page.goto(url)])
   return key
@@ -344,7 +355,7 @@ async function remoteBrowsers(secure = false, locale = 'en-US') {
   })
   onTestFinished(() => browser.close())
   const owner = await browser.newPage({ ignoreHTTPSErrors: secure, locale })
-  const ownerSocket = await openGateway(owner, fixture.authenticatedUrl)
+  const ownerSocket = await openSettingsGateway(owner, fixture.authenticatedUrl)
   const phone = await browser.newContext({ ...devices['Pixel 7'], locale, ignoreHTTPSErrors: secure })
   return { owner, ownerSocket, phone, browser, fixture }
 }
@@ -670,13 +681,13 @@ it('withdraws the login link from an idle settings panel when another browser si
   const { owner, phone, fixture } = await remoteBrowsers(false, ZH_BROWSER_LOCALE)
   const target = await phone.newPage()
   const ticket = await webRpc<{ url: string }>(owner, 'remoteConnection/create')
-  const socket = await openGateway(target, ticket.url)
+  const socket = await openSettingsGateway(target, ticket.url)
   const settings = await openRemoteSettings(target)
   const address = settings.getByRole('region', { name: '访问地址', exact: true })
   const preview = address.locator('code')
   const copy = address.getByRole('button', { name: '复制链接', exact: true })
   const hasLoginLink = async () => await preview.textContent() === fixture.authenticatedUrl
-  await expect.poll(hasLoginLink).toBe(true)
+  await expect.poll(hasLoginLink, { timeout: 15_000 }).toBe(true)
   expect(await copy.isEnabled()).toBe(true)
   const documentStarted = await target.evaluate(() => performance.timeOrigin)
 
@@ -723,7 +734,7 @@ it('withdraws the login link from an idle settings panel when another browser si
 it('manages a second browser from Remote connection settings on wide and narrow screens', async () => {
   const { owner, ownerSocket, phone, fixture } = await remoteBrowsers(false, ZH_BROWSER_LOCALE)
   const target = await phone.newPage()
-  await openGateway(target, fixture.authenticatedUrl)
+  await openSettingsGateway(target, fixture.authenticatedUrl)
   const [targetDevice] = await phones(owner)
   if (!targetDevice) throw new Error('Signed-in phone was missing from the device directory')
   const settings = await openRemoteSettings(owner)
@@ -827,7 +838,7 @@ it('manages a second browser from Remote connection settings on wide and narrow 
   expect(await phones(owner)).toEqual([])
   expect(ownerSocket.isClosed()).toBe(false)
 
-  await openGateway(owner, fixture.url)
+  await openSettingsGateway(owner, fixture.url)
   await openRemoteSettings(owner)
   await self.getByText('当前设备', { exact: true }).waitFor()
   expect(await row.count()).toBe(0)

@@ -38,11 +38,10 @@ const SOURCE_DENSITY = 72
 const RENDER_SCALE = 4
 
 /**
- * Fraction of a maskable icon retained by the artwork. The outer square's
- * stroked corners extend beyond the platform's guaranteed circle at full size;
- * this scale moves those corners inside it with an antialiasing margin.
+ * The QingClaw mark reaches about 274 px from the centre of a 512 px tile.
+ * Scaling just the foreground to 74% keeps its edge within the 204.8 px safe radius.
  */
-export const MASKABLE_ARTWORK_SCALE = 0.86
+export const MASKABLE_ARTWORK_SCALE = 0.74
 
 /** Radius a platform mask is guaranteed to show, as a fraction of the icon edge. */
 export const MASKABLE_SAFE_RADIUS_RATIO = 0.4

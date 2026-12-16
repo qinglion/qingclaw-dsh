@@ -8,6 +8,7 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
@@ -74,11 +75,16 @@ function mirrorDependencyLinks(sourceRoot: string, destinationRoot: string): str
   for (const entry of readdirSync(sourceRoot, { withFileTypes: true })) {
     if (entry.name === '.bin') continue
     const source = join(sourceRoot, entry.name)
+    // A previous pnpm install may have hoisted links to optional binaries for another platform.
+    // Required workspace packages are resolved independently by mirrorWorkspaceDependencies.
+    if (entry.isSymbolicLink() && !statSync(source, { throwIfNoEntry: false })) continue
     if (entry.name.startsWith('@') && (entry.isDirectory() || entry.isSymbolicLink())) {
       mkdirSync(join(destinationRoot, entry.name), { recursive: true })
       for (const scoped of readdirSync(source, { withFileTypes: true })) {
         if (!scoped.isDirectory() && !scoped.isSymbolicLink()) continue
-        linkDirectory(join(source, scoped.name), join(destinationRoot, entry.name, scoped.name))
+        const dependency = join(source, scoped.name)
+        if (scoped.isSymbolicLink() && !statSync(dependency, { throwIfNoEntry: false })) continue
+        linkDirectory(dependency, join(destinationRoot, entry.name, scoped.name))
         names.push(`${entry.name}/${scoped.name}`)
       }
       continue

@@ -348,7 +348,13 @@ it('keeps one Remote connection panel, its QR invitation, and login link while a
   })
   try {
     const owner = await browser.newPage({ locale: ZH_BROWSER_LOCALE, viewport: { width: 1440, height: 1000 } })
-    await owner.goto(fixture.authenticatedUrl)
+    // Let the initial Session list trigger onboarding before opening settings.
+    const [sessions] = await Promise.all([
+      owner.waitForResponse('**/api/session/list'),
+      owner.goto(fixture.authenticatedUrl),
+    ])
+    expect(sessions.ok()).toBe(true)
+    expect(await sessions.json()).toMatchObject({ result: { ok: true } })
     await openSettings(owner, 'zh')
     const navigation = owner.getByRole('dialog', { name: '设置', exact: true })
       .getByRole('button', { name: '远程连接', exact: true })
@@ -356,7 +362,9 @@ it('keeps one Remote connection panel, its QR invitation, and login link while a
     await navigation.click()
     const section = owner.getByRole('region', { name: '远程连接', exact: true })
     const loginLink = section.getByRole('region', { name: '访问地址', exact: true }).locator('code')
-    await expect.poll(() => loginLink.innerText()).toBe(fixture.authenticatedUrl)
+    // The address starts at the origin until the authenticated link is ready. Keep credentials out of failure output.
+    const hasLoginLink = async () => await loginLink.innerText() === fixture.authenticatedUrl
+    await expect.poll(hasLoginLink, { timeout: 15_000 }).toBe(true)
     const approvals = section.getByRole('region', { name: '配对申请', exact: true })
     await approvals.waitFor()
     const created = owner.waitForResponse(response => new URL(response.url()).pathname === '/api/remoteConnection/create')
@@ -450,7 +458,7 @@ it('keeps one Remote connection panel, its QR invitation, and login link while a
     expect(applicant.url()).toBe(fixture.url)
     expect((await applicant.context().cookies()).some(cookie => cookie.name.startsWith('dsh-remote-') && cookie.httpOnly)).toBe(true)
     expect(await qr.innerHTML()).toBe(qrMarkup)
-    expect(await loginLink.innerText()).toBe(fixture.authenticatedUrl)
+    expect(await hasLoginLink()).toBe(true)
 
     const scanning = await browser.newPage({ locale: ZH_BROWSER_LOCALE, viewport: { width: 390, height: 844 } })
     const exchanged = scanning.waitForResponse(response => new URL(response.url()).pathname === '/' && new URL(response.url()).searchParams.get('login') === 'qr'

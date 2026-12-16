@@ -45,6 +45,7 @@ const RETRY_REQUEST_EXPECTED = join(SNAPSHOT_DIR, 'retry-request.expected.md')
 const RETRY_EXHAUSTED_EXPECTED = join(SNAPSHOT_DIR, 'retry-exhausted.expected.md')
 const MODE = webSnapshotMode()
 const AUTH_PROVIDER_MESSAGE = 'Authentication Fails, Your api key: sk-preview-secret is invalid'
+const QUOTA_NOTICE = 'Not enough credits. Top up with the model provider, then send the message again.'
 
 // The recorded base: one text-only turn whose derived script the sidecars
 // patch. Kept deliberately tool-free so the derived script is exactly one
@@ -159,7 +160,7 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     // hang (prefix chunks delivered to the loop) before the stop click.
     await expect.poll(() => existsSync(marker), { timeout: 15_000 }).toBe(true)
     await expect.poll(
-      () => page.getByRole('status').filter({ hasText: 'Thinking' }).isVisible(),
+      () => page.getByRole('status').filter({ hasText: 'Deep diving' }).isVisible(),
       { timeout: 10_000 },
     ).toBe(true)
     await page.locator('[data-streaming="true"]:not([inert] *)')
@@ -226,7 +227,7 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     expect(await page.locator('[data-streaming="true"]:not([inert] *)').count()).toBe(0)
     const errorStatus = page.getByRole('status').filter({ hasText: 'This turn failed' })
     await errorStatus.waitFor({ timeout: 10_000 })
-    expect(await errorStatus.textContent()).toContain('API key is invalid')
+    expect(await errorStatus.textContent()).toContain('Authentication failed. Check your model provider credentials and try again.')
     expect(await errorStatus.textContent()).toContain('AUTH')
     expect(await page.locator('body').textContent()).not.toContain('sk-preview-secret')
     const snapshot = await captureStableAria(page, '[class*="centerCol"]', scaffold!.workspaceCwd)
@@ -249,20 +250,23 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
       onTestFailed(() => saveFailureShot(page, `web-e2e-quota-${code}`))
       const { settled } = await sendPrompt()
       await settled
-      const notice = page.getByRole('alert').filter({ hasText: 'Request quota exhausted.' })
+      const notice = page.getByRole('alert').filter({ hasText: QUOTA_NOTICE })
       await notice.waitFor({ timeout: 10_000 })
       expect(await page.getByRole('dialog').count()).toBe(0)
       const failure = page.getByRole('status').filter({ hasText: code })
       await failure.waitFor({ timeout: 10_000 })
-      expect(await failure.textContent()).toContain('Request quota exhausted.')
+      expect(await failure.textContent()).toContain(QUOTA_NOTICE)
       await notice.waitFor({ state: 'hidden', timeout: 10_000 })
       expect(await failure.isVisible()).toBe(true)
       const expected = fileURLToPath(new URL(`./expected/quota-notice/${code.toLowerCase()}.expected.md`, import.meta.url))
-      await compareOrRefreshGolden(expected, await failure.ariaSnapshot(), MODE)
+      const persistedFailure = await failure.ariaSnapshot()
+      await compareOrRefreshGolden(expected, persistedFailure, MODE)
 
       await page.reload({ waitUntil: 'load' })
       await failure.waitFor({ timeout: 15_000 })
+      expect(await failure.ariaSnapshot()).toBe(persistedFailure)
       expect(await notice.count()).toBe(0)
+      expect(await page.getByRole('dialog').count()).toBe(0)
       expect(tripwire.pageErrors).toEqual([])
     }, 120_000,
   )

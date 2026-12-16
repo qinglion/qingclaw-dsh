@@ -10,6 +10,7 @@ import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { RUN_CODE_NAME } from '@deepseek-ai/dsh-tools'
 import { installOfficeReader } from './office-read-tool.ts'
 import { installOfficeToolCompat } from './office-tool-compat.ts'
+import { isPrimaryConversation } from './primary-conversation.ts'
 import { installSessionRename } from './session-rename.ts'
 import { installMigrationPolicy } from './migration.ts'
 import { installScriptOutcome } from './script-outcome.ts'
@@ -140,7 +141,7 @@ export function apply(ctx: Context, config?: Config): void {
     const decision = await next()
     if (decision.kind === 'reject' || signal.aborted) return decision
     // Only admitted mid-turn user input needs a reminder. Queued input wakes a new turn.
-    if (step > 1 && !decision.concludeAfterTools && agent.session.header.origin === undefined) {
+    if (step > 1 && !decision.concludeAfterTools && isPrimaryConversation(agent.session)) {
       const lastUser = decision.messages.findLastIndex(message => message.source.kind === 'user')
       if (lastUser >= 0) {
         const admitted = [...decision.messages]

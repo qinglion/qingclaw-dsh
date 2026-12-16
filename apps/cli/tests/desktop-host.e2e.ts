@@ -36,7 +36,7 @@ it.each([
     export class StartupError extends Error {}
     export const loadProfileDirectory = () => {
       writeFileSync(${JSON.stringify(join(root, 'profile-loaded'))}, 'loaded');
-      return { skippedBundles: [] };
+      return { layers: [], skippedBundles: [] };
     };
     export const reportSkippedBundles = () => {};
     export const loadLayeredEnv = () => ({});

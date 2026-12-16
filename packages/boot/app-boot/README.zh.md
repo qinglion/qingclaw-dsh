@@ -29,6 +29,8 @@ kind: "package-library"
 
 profile 加载时会从 `dsh.profile.bundles` 移除已停用的安装方 bundle 选项，仅在需要时重写 manifest，保留其他字段。[Team 迁移](../../../docs/upgrade-guide/v0.2.1-rc.2/session-team-mode/guide.zh.md)说明默认组合与保留的行覆盖。
 
+对已有的 profile，`--dump-default-config` 仅在内存中过滤已停用的 bundle，并跳过 `cordis.patch.yml`。即使该文件格式有误，也能查看默认配置。下次正常启动时，系统才会迁移已保存的选项，包括电脑操作。
+
 ### 何时使用
 
 在实现共享 `dsh` launcher 或嵌入其低层启动 helper 时使用它。产品功能应放入 profile 组合包，而不是新增应用 bin；只向已运行应用添加插件的代码直接挂载插件即可。

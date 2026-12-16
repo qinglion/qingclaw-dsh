@@ -7,6 +7,8 @@
  */
 
 import { SESSION_FORMAT_VERSION, SessionSeq } from '@deepseek-ai/dsh-session'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { MessageId } from '@deepseek-ai/dsh-llm'
 import { randomBytes } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
@@ -1052,13 +1054,28 @@ describe('session.export download endpoint', () => {
   })
 
   it('exports the separate terminal diagnostics of failed and successful attempts', async () => {
-    const events = ['assistant/attempt', 'assistant/message'].map((type, i) => ({
-      type, seq: SessionSeq(i + 2), time: 2000 + i,
-      data: { stream: [{ type: 'chunk', time: 2000 + i, chunk: {
-        type: 'finish', reason: i ? { kind: 'stop' } : { kind: 'error', failure: { code: 'SERVER', message: 'unavailable' } },
-        requestTiming: { httpStatus: i ? 200 : 503, totalMs: 50 + i },
-      } }] },
-    })) as unknown as SessionEvent[]
+    const events: SessionEvent[] = [
+      {
+        type: 'assistant/attempt', seq: SessionSeq(2), time: 2000,
+        data: { turn: 1, step: 1, stream: [{ type: 'chunk', time: 2000, chunk: {
+          type: 'finish', reason: { kind: 'error', failure: { code: 'SERVER', message: 'unavailable' } },
+          requestTiming: { httpStatus: 503, totalMs: 50 },
+        } }] },
+      },
+      {
+        type: 'assistant/message', seq: SessionSeq(3), time: 2001, surfaceOp: 'append',
+        data: {
+          turn: 1, step: 1,
+          message: {
+            role: 'assistant', id: brandString<MessageId>('reply'),
+            source: { kind: 'model', provider: 'test', model: 'test' }, content: [{ type: 'text', text: 'ok' }],
+          },
+          stream: [{ type: 'chunk', time: 2001, chunk: {
+            type: 'finish', reason: { kind: 'stop' }, requestTiming: { httpStatus: 200, totalMs: 51 },
+          } }],
+        },
+      },
+    ]
     const stored = log('session-root', undefined, events)
     const api = await buildApi({ 'session-root': stored })
     const response = await toFetchHandler(api).fetch(new Request('http://host/api/session.export?sessionId=session-root'))

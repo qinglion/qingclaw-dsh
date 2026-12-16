@@ -46,10 +46,16 @@
     }
   },
   "dependencies": {
+    "@deepseek-ai/dsh-agent-preset": "workspace:*",
     "@deepseek-ai/dsh-client-ui-brand-official": "workspace:*",
     "@deepseek-ai/dsh-client-ui-brand-qingclaw": "workspace:*",
     "@deepseek-ai/dsh-client-ui-plugin-market": "workspace:*",
+    "@deepseek-ai/dsh-command-compact": "workspace:*",
+    "@deepseek-ai/dsh-compaction-basic": "workspace:*",
+    "@deepseek-ai/dsh-latest-reminder": "workspace:*",
+    "@deepseek-ai/dsh-persona": "workspace:*",
     "@deepseek-ai/dsh-plugin-market": "workspace:*",
+    "@deepseek-ai/dsh-tool-web": "workspace:*",
     "@qinglion/dsh-client-ui-qingclaw-account": "workspace:*",
     "@qinglion/dsh-client-ui-qingclaw-platform": "workspace:*",
     "@qinglion/dsh-client-ui-qingclaw-admin": "workspace:*",

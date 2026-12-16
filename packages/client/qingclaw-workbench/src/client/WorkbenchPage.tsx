@@ -57,8 +57,8 @@ function WorkbenchProgress({ pending, t, name }: {
     return <span role="status" className={css.stageLabel}>{t(pending.phase)}</span>
   }
   const stage = installStages.indexOf(pending.phase)
-  const runningLabel = pending.kind === 'update' ? 'updating' : 'installing'
-  const label = t(pending.phase === 'running' ? runningLabel : pending.phase)
+  const runningKey = pending.kind === 'update' ? 'updating' : 'installing'
+  const label = t(pending.phase === 'running' ? runningKey : pending.phase)
   return <span className={css.progress}>
     <span role="status">{label}</span>
     <span className={css.progressTrack} role="progressbar" aria-label={t('installProgress', { name })} aria-valuetext={label}>

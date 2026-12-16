@@ -31,6 +31,8 @@ kind: "package-reference"
 
 挂载此插件来替代 `@deepseek-ai/dsh-llm-deepseek-account`，同时保留 `deepseek-account` 提供方 id。青狮龙虾 bundle 会停用上游账号提供方，并以 `llm-qingclaw-account` entry id 插入此插件。
 
+仅用于推理的宿主无需安装 `@deepseek-ai/dsh-tools` 即可加载账号提供方。宿主同时提供 `agents` 和 `tools` 服务后，插件才会启用搜索结果回查。
+
 ```yaml
 - id: llm-deepseek-account
   disabled: true

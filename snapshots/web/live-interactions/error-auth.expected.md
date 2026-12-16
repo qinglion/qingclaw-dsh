@@ -14,7 +14,7 @@
 - button "Failed" [disabled] [expanded]
 - button "Injected context"
 - status:
-  - text: This turn failedAPI key is invalid
+  - text: This turn failedAuthentication failed. Check your model provider credentials and try again.
   - code: AUTH
 - textbox "Message or run a task, / commands, @ files or sessions"
 - button "Add files or run commands"

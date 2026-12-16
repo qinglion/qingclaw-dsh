@@ -137,20 +137,21 @@ it('preserves fractional coverage along the Apple icon geometry', async () => {
       const context = canvas.getContext('2d')!
       context.drawImage(image, 0, 0, 180, 180)
       const { data } = context.getImageData(0, 0, 180, 180)
-      const green = (x: number, y: number): number => {
+      // Both QingClaw inks have nearly the same red channel (72 and 75) against white.
+      const red = (x: number, y: number): number => {
         const at = (y * 180 + x) * 4
-        return data[at + 1]!
+        return data[at]!
       }
       let partial = 0
       for (let y = 1; y < 179; y += 1) {
         for (let x = 1; x < 179; x += 1) {
-          const value = green(x, y)
-          if (value <= 30 || value >= 215) continue
+          const value = red(x, y)
+          if (value <= 85 || value >= 245) continue
           const neighbors: number[] = []
           for (let dy = -1; dy <= 1; dy += 1) {
-            for (let dx = -1; dx <= 1; dx += 1) neighbors.push(green(x + dx, y + dy))
+            for (let dx = -1; dx <= 1; dx += 1) neighbors.push(red(x + dx, y + dy))
           }
-          if (Math.min(...neighbors) < 25 && Math.max(...neighbors) > 220) partial += 1
+          if (Math.min(...neighbors) < 82 && Math.max(...neighbors) > 248) partial += 1
         }
       }
       return partial

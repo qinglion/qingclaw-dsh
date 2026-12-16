@@ -2,8 +2,7 @@
  * The installed LibreOffice Kit producer renders a two-slide deck through the built receiver and the Host forwarder,
  * with Desktop's sink replaced by an in-process native sink that can hold every presented texture. Covers requested frames and
  * credit return; a slideshow whose state advances while every credit is held and whose newest slide is delivered once
- * credit returns; replacing the engine process, normally and after a crash, on the same channel: the replacement
- * connects only after the previous engine's frames are released and receives the channel's viewport; two engines on
+ * credit returns; explicitly closing a view and recovering from an engine crash on fresh channels; two engines on
  * two channels at once; and an engine whose viewport turns invisible returning its idle surfaces to the shared budget.
  */
 import { receiverAddon } from './desktop-receiver.ts'
@@ -201,21 +200,20 @@ describe.skipIf(!available)('LibreOffice Kit frames through the built receiver a
     expect(failures()).toEqual([])
   }, 60_000)
 
-  it('closes the old channel on detach or crash and serves a replacement engine on a fresh channel', async () => {
+  it('distinguishes Host-initiated close from an engine crash and serves a replacement on a fresh channel', async () => {
     const info = await document.getInfo()
     const area = { x: 0, y: 0, width: info.width, height: info.height }
     await document.renderSurface(area, 320, 240, { requestId: 'held', generation: 2 })
     await vi.waitFor(() => { expect(host.held).toHaveLength(1) })
-    // Normal detach closes the channel while the held frame stays valid until Desktop releases it.
+    // Follow the Office view lifecycle. Kit alone may interrupt the connection without a goodbye.
+    await forwarder.close(channel.rx)
     await document.detachSurfaceTransport()
     await vi.waitFor(() => { expect(state()).toMatchObject({ state: 'closed', cause: 'closed' }) })
     expect(host.held[0]!.pixel).toBe(BLUE)
     host.held[0]!.release()
-    await document.close()
-    const replacement = await open()
+    // A reopened view reuses its engine with a new channel.
     channel = await forwarder.channel()
-    await replacement.attachSurfaceTransport(channel.tx, { timeoutMs: 10_000 })
-    document = replacement
+    await document.attachSurfaceTransport(channel.tx, { timeoutMs: 10_000 })
     await vi.waitFor(() => { expect(state()).toEqual({ state: 'connected', connectionId: 1 }) })
     await forwarder.setViewport(channel.rx, { version: 2, width: 320, height: 240, deviceScaleFactor: 1, visible: true })
     await document.renderSurface(area, 320, 240, { requestId: 'after-replace', generation: 2 })

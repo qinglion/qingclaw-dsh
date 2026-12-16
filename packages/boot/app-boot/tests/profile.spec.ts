@@ -381,6 +381,9 @@ describe('loadProfile', () => {
     ])
     const retiredManifest = readProfileManifest('t', stock)
     writeProfileManifest(stock, retiredManifest)
+    const defaults = loadProfile('t', 'headless', anchor, home, { userLayer: false })
+    expect(defaults.layers.map(layer => layer.packageName)).toEqual(['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-headless'])
+    expect(readProfileManifest('t', stock)).toEqual(retiredManifest)
     loadProfile('t', 'headless', anchor, home)
     expect(readProfileManifest('t', stock).dsh?.profile).toEqual({
       bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-headless'],
@@ -417,6 +420,44 @@ describe('loadProfile', () => {
     })
   })
 
+  it.each(['[invalid YAML', '[]\n'])('leaves a pending Computer Use migration intact when dumping defaults with patch %j', (patch) => {
+    const old = '@deepseek-ai/dsh-cua-bundle'
+    const web = '@deepseek-ai/dsh-web-app'
+    const anchor = stageInstallation({ [web]: { patch: '- insert: [{id: ui-cua, name: "@deepseek-ai/dsh-cua"}]\n' } })
+    const home = tmp()
+    const dir = resolveProfileDir('rescue', home)
+    initProfile(dir, [web, '@deepseek-ai/dsh-deepseek-chat-import', old])
+    writeProfileManifest(dir, { ...readProfileManifest('t', dir), dependencies: { [old]: '1', local: '2' } })
+    const manifest = readFileSync(join(dir, 'package.json'), 'utf8')
+    const path = join(dir, PROFILE_PATCH_FILENAME)
+    writeFileSync(path, patch)
+    const projections = join(dir, '.dsh-module-fallback')
+    mkdirSync(projections)
+    for (const defaults of [
+      loadProfileDirectory('t', dir, anchor, { userLayer: false }),
+      loadProfile('t', 'rescue', anchor, home, { userLayer: false }),
+    ]) {
+      expect(defaults.layers.map(layer => layer.packageName)).toEqual([web])
+      expect(defaults.skippedBundles).toEqual([])
+      expect(defaults.patches).toEqual([])
+      expect(readFileSync(join(dir, 'package.json'), 'utf8')).toBe(manifest)
+      expect(readFileSync(path, 'utf8')).toBe(patch)
+      expect(existsSync(projections)).toBe(true)
+    }
+    if (patch === '[invalid YAML') {
+      expect(() => loadProfile('t', 'rescue', anchor, home)).toThrow()
+      expect(readFileSync(join(dir, 'package.json'), 'utf8')).toBe(manifest)
+      expect(readFileSync(path, 'utf8')).toBe(patch)
+      writeFileSync(path, '[]\n')
+    }
+    const first = loadProfile('t', 'rescue', anchor, home)
+    expect(existsSync(projections)).toBe(false)
+    expect(first.patches).toEqual([{ id: 'ui-cua', name: '@deepseek-ai/dsh-cua', config: { enabled: true } }])
+    expect(readProfileManifest('t', dir)).toMatchObject({ dsh: { profile: { bundles: [web] } } })
+    expect(readProfileManifest('t', dir).dependencies).toEqual({ local: '2' })
+    expect(loadProfile('t', 'rescue', anchor, home).patches).toEqual(first.patches)
+  })
+
   it.each([true, false])('migrates Computer use once and retains profile permissions (Web=%s)', (web) => {
     const old = '@deepseek-ai/dsh-cua-bundle'
     const name = '@deepseek-ai/dsh-web-app'
@@ -442,7 +483,11 @@ describe('loadProfile', () => {
     initProfile(dir, [])
     writeProfileManifest(dir, { dependencies: { '@deepseek-ai/dsh-cua-bundle': '1', other: '2' } })
     rmSync(join(dir, PROFILE_PATCH_FILENAME))
-    loadProfileDirectory('t', dir, stageInstallation({}))
+    const anchor = stageInstallation({})
+    loadProfileDirectory('t', dir, anchor, { userLayer: false })
+    expect(readProfileManifest('t', dir).dependencies).toEqual({ '@deepseek-ai/dsh-cua-bundle': '1', other: '2' })
+    expect(existsSync(join(dir, PROFILE_PATCH_FILENAME))).toBe(false)
+    loadProfileDirectory('t', dir, anchor)
     expect(readProfileManifest('t', dir)).toEqual({ dependencies: { other: '2' } })
     expect(existsSync(join(dir, PROFILE_PATCH_FILENAME))).toBe(false)
   })

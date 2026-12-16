@@ -5,6 +5,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
+import { isPrimaryConversation } from './primary-conversation.ts'
 
 const handoff = '本次涉及青狮升级或对话迁移。先分清旧对话、工作文件和自动化。'
   + '导入 1.0 对话时，引导用户在“青狮插件”查看“青狮龙虾 1.0 对话迁移”，已安装时在通用设置按标题或日期勾选。'
@@ -64,7 +65,7 @@ export function installMigrationPolicy(ctx: Context): void {
   })
   ctx.on('agent/pre-step', async ({ agent, signal }, next): Promise<PreStepDecision> => {
     const decision = await next()
-    if (agent.session.header.origin !== undefined || decision.kind !== 'enter' || signal.aborted) return decision
+    if (!isPrimaryConversation(agent.session) || decision.kind !== 'enter' || signal.aborted) return decision
     const request = decision.messages.findLast(message => message.source.kind === 'user')
     if (!request || !migrationRequest(extractTextContent(request.content, { separator: '\n' }))) return decision
     imports.add(agent.session)

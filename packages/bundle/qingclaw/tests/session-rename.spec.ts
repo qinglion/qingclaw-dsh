@@ -7,7 +7,7 @@ import { loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { createUserMessage, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { PtcRuntime, type PtcRunRequest, type PtcRunResult, type PtcRunSpec } from '@deepseek-ai/dsh-ptc-runtime'
-import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionId, SessionOrigin } from '@deepseek-ai/dsh-session'
 import SessionTitle from '@deepseek-ai/dsh-session-title'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
@@ -29,7 +29,7 @@ class RenameRuntime extends PtcRuntime {
   }
 }
 
-async function setup(mode: 'native' | 'ptc' = 'native') {
+async function setup(mode: 'native' | 'ptc' = 'native', origin?: SessionOrigin) {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   await mountAgentLoopTestDependencies(ctx, { tools: { mode }, workingDirectory: mode === 'ptc' })
@@ -39,7 +39,10 @@ async function setup(mode: 'native' | 'ptc' = 'native') {
   const adapter = new MockAdapter(script)
   ctx.llm.registerAdapter(['fixture'], adapter)
   const options = { provider: 'fixture', model: 'fixture' }
-  const agent = await loop.create(brandString<SessionId>('current'), options)
+  const { agent } = await ctx.agents.create({
+    sessionId: brandString<SessionId>('current'), agentOptions: options,
+    meta: origin ? { origin, parentSession: brandString<SessionId>('other') } : {},
+  })
   ctx.baseUrl = 'file:///'
   await ctx.plugin(Loader).await()
   ctx.loader.builtins.qingclaw = QingClaw
@@ -69,6 +72,15 @@ async function setup(mode: 'native' | 'ptc' = 'native') {
 }
 
 describe('current conversation title', () => {
+  it.each(['rewind', 'side', 'subagent'] as const)('limits renaming to the primary conversation (%s)', async (origin) => {
+    const { ctx, agent, adapter, turn } = await setup('native', origin)
+    const log = await turn(rename(title))
+    const primary = origin === 'rewind'
+    expect(adapter.requests[0]?.tools?.some(item => item.name === tool) ?? false).toBe(primary)
+    expect(log.find(e => e.type === 'tool/result')?.data.message.isError).toBe(!primary)
+    expect(ctx.sessionTitle.get(agent.session)?.title === title).toBe(primary)
+  })
+
   it('renames in one call, returns the actual title and keeps it across later messages', async () => {
     const { ctx, agent, adapter, turn, distribution } = await setup()
     const log = await turn(rename('  合同审查\n· 交付  '))

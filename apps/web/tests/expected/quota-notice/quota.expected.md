@@ -1,3 +1,3 @@
 - status:
-  - text: This turn failedRequest quota exhausted.
+  - text: This turn failedNot enough credits. Top up with the model provider, then send the message again.
   - code: QUOTA

@@ -31,7 +31,7 @@ afterEach(() => {
 })
 
 describe('desktop development project', () => {
-  it('includes declared workspace packages missing from the hoist directory in the runtime inventory', () => {
+  it('ignores dangling hoist links but still requires every declared workspace package', () => {
     const root = temporaryRoot()
     const cli = join(root, 'cli')
     const host = join(root, 'host')
@@ -46,11 +46,22 @@ describe('desktop development project', () => {
     writeFileSync(join(host, 'lib/index.js'), '')
     writeFileSync(join(dependency, 'package.json'), JSON.stringify({ name: 'unhoisted', version: '1.2.3' }))
     symlinkSync(dependency, join(cli, 'node_modules/unhoisted'), process.platform === 'win32' ? 'junction' : 'dir')
+    mkdirSync(join(hoisted, '@scope'))
+    const retired = join(root, 'retired')
+    mkdirSync(retired)
+    for (const name of ['stale', '@scope/stale', '@retired']) {
+      symlinkSync(retired, join(hoisted, name), process.platform === 'win32' ? 'junction' : 'dir')
+    }
+    rmSync(retired, { recursive: true })
     const project = prepareDevelopmentProject({ projectDir: join(root, 'runtime'), cliDir: cli, hostDir: host, dependencyDir: hoisted, release: release(), target: 'mac-arm64' })
     expect(realpathSync(join(project, 'node_modules/unhoisted'))).toBe(realpathSync(dependency))
     const descriptor = JSON.parse(readFileSync(join(project, 'desktop-runtime.json'), 'utf8')) as { platform: string; arch: string; sharedPackages: unknown[] }
     expect(descriptor).toMatchObject({ platform: 'darwin', arch: 'arm64' })
     expect(descriptor.sharedPackages).toContainEqual({ name: 'unhoisted', version: '1.2.3', path: 'node_modules/unhoisted' })
+    rmSync(dependency, { recursive: true })
+    expect(() => prepareDevelopmentProject({
+      projectDir: join(root, 'missing'), cliDir: cli, hostDir: host, dependencyDir: hoisted, release: release(), target: 'mac-arm64',
+    })).toThrow('unhoisted is missing')
   })
 
   it('manages development plugins without modifying the linked workspace packages', async () => {

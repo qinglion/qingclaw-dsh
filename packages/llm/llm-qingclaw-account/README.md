@@ -31,6 +31,8 @@ The desktop client sends text, images, tool calls and tool results to the OpenAI
 
 Mount this plugin instead of `@deepseek-ai/dsh-llm-deepseek-account` while keeping the `deepseek-account` provider id. The QingClaw bundle disables the upstream account provider and inserts this plugin under the `llm-qingclaw-account` entry id.
 
+Inference-only hosts can load the account provider without `@deepseek-ai/dsh-tools`. Search recall becomes available when the host provides both `agents` and `tools`.
+
 ```yaml
 - id: llm-deepseek-account
   disabled: true

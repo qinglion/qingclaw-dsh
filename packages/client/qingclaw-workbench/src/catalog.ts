@@ -155,9 +155,9 @@ export class WorkbenchDirectory {
     }
     if (!record(value) || value.source !== this.source.href) return
     if (typeof value.fetchedAt !== 'number' || !Number.isFinite(value.fetchedAt) || value.fetchedAt > Date.now()) return
+    // A previous client cached just the cards. Refresh once to fill in release requirements.
+    const fetchedAt = value.compatibility === 1 ? value.fetchedAt : -Infinity
     try {
-      // A previous client cached just the cards. Refresh once to fill in release requirements.
-      const fetchedAt = value.compatibility === 1 ? value.fetchedAt : -Infinity
       this.lastGood = { entries: parseWorkbenchCatalog(value, this.source, this.registry), fetchedAt }
     } catch (_invalidCachedCatalog) { /* A malformed cached directory must be fetched again. */ }
   }

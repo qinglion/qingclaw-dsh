@@ -5,6 +5,7 @@ import type { Session } from '@deepseek-ai/dsh-session'
 import { SessionTitleInvalidError } from '@deepseek-ai/dsh-session-title'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
+import { isPrimaryConversation } from './primary-conversation.ts'
 
 const NAME = 'rename_current_session'
 
@@ -36,7 +37,7 @@ export function installSessionRename(ctx: Context): void {
       execute({ title }, exec) {
         exec.signal.throwIfAborted()
         const agent = exec.agent
-        if (!agent || !exec.toolStep || agent.session.header.origin !== undefined || scope.agents.get(agent.id) !== agent
+        if (!agent || !exec.toolStep || !isPrimaryConversation(agent.session) || scope.agents.get(agent.id) !== agent
           || scope.agents.currentInitiator() !== agent || !userTurns.has(agent.session)) {
           throw new ToolContextUnavailableError('Leave the title unchanged and continue the main task.')
         }
@@ -50,7 +51,7 @@ export function installSessionRename(ctx: Context): void {
     })), 'qingclaw.session-rename')
     scope.tools.include(registry)
     const offer = (agent: Agent) => {
-      if (agent.session.header.origin === undefined) registry.set(agent, [NAME])
+      if (isPrimaryConversation(agent.session)) registry.set(agent, [NAME])
     }
     scope.on('agent/created', ({ agent }) => { offer(agent) })
     for (const agent of scope.agents.list()) offer(agent)

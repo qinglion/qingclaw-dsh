@@ -37,6 +37,8 @@ it('forwards the documented pnpm purge command through both package scripts to t
   await copyFile(join(root, 'apps/desktop-publisher/src/desktop-auto-update-environment.mjs'), join(publisher, 'desktop-auto-update-environment.mjs'))
   await writeFile(join(publisher, 'desktop-cos.ts'), "export const createDesktopCos = () => { throw new Error('unexpected COS') }")
   await copyFile(join(root, 'apps/desktop/scripts/upload-target.ts'), join(scripts, 'upload-target.ts'))
+  await mkdir(join(directory, 'distribution'))
+  await copyFile(join(root, 'distribution/qingclaw.mjs'), join(directory, 'distribution/qingclaw.mjs'))
   for (const filename of ['desktop-build-paths.mjs']) {
     await copyFile(join(root, 'apps/desktop/scripts', filename), join(scripts, filename))
   }

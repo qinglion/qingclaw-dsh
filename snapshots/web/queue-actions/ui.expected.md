@@ -14,8 +14,8 @@
 - button "Context injection skill-catalog"
 - button "Context injection time-context"
 - paragraph: partial
-- status: Thinking
-- text: Thinking for {{duration}} ···
+- status: Deep diving
+- text: Deep diving for {{duration}} ···
 - list:
   - listitem:
     - text: Edited queue item

@@ -12,8 +12,6 @@ import { connectFreshWorkspace, expandOwningTurnProcess, newEnglishPage, writeCo
 const SUMMARY = `Next paragraph: ${'inspect the loaded context and pending tools '.repeat(8).trim()}`
 const DELTAS = ['First paragraph', `\nDetails\n\n\n${SUMMARY}`, '\nMore detail', '\n\nExpanded update']
 const UI_EXPECTED = fileURLToPath(new URL('./expected/reasoning-preview/running.expected.md', import.meta.url))
-/** Computed mask of the animated whale: the ui-chat package asset URL, whose `@` is percent-encoded. */
-const WHALE_MASK = /^url\("([^"]*\/plugins\/@deepseek-ai\/dsh-client-ui-chat\/assets\/running-whale%402x-[0-9a-f]{12}\.png)"\)$/
 
 class PausedReasoningAdapter extends LlmAdapter {
   constructor(private readonly prefix: string) { super() }
@@ -71,10 +69,9 @@ it.each(['plain', 'signature'])('shows completed paragraph first lines with a ri
       const reasoning = page.locator('[data-variant="think"][data-state="running"]')
       await expandOwningTurnProcess(page, reasoning)
       await reasoning.waitFor()
-      const whale = page.locator('[data-chat-running] span[aria-hidden="true"]:has(> svg)')
-      const animatedWhale = whale.locator(':scope > span')
-      const restingWhale = whale.locator(':scope > svg')
-      await whale.waitFor()
+      const mark = page.locator('[data-chat-running] span[aria-hidden="true"] > svg[aria-hidden="true"][focusable="false"]')
+      await mark.waitFor()
+      expect(await page.locator('[data-chat-running]').getByRole('status').textContent()).toBe('Deep diving')
       const prompt = (await page.locator('[data-chat-flow-kind="user"]').getByText('Show a streamed reasoning preview.', { exact: true }).boundingBox())!
       const running = (await page.locator('[data-chat-running]').boundingBox())!
       await page.mouse.move(prompt.x + 1, prompt.y + prompt.height / 2)
@@ -85,51 +82,48 @@ it.each(['plain', 'signature'])('shows completed paragraph first lines with a ri
       expect(selected).toContain('Show a streamed reasoning preview.')
       expect(selected).not.toContain('Deep diving')
       await page.evaluate(() => { window.getSelection()?.removeAllRanges() })
-      expect(await whale.locator('animate').count()).toBe(0)
-      const expectStaticWhale = async () => {
-        await expect.poll(() => animatedWhale.isVisible()).toBe(false)
-        await expect.poll(() => restingWhale.isVisible()).toBe(true)
-        expect(await animatedWhale.evaluate(element => getComputedStyle(element).maskImage)).toBe('none')
-        const colors = await restingWhale.locator('path').evaluate((path) => {
+      expect(await mark.locator('animate').count()).toBe(0)
+      expect(await mark.getAttribute('viewBox')).toBe('0 0 100 100')
+      const animations = () => mark.evaluate(element => element.getAnimations({ subtree: true }).map(animation => animation.playState))
+      const visibleMarkColors = async () => {
+        expect(await mark.isVisible()).toBe(true)
+        expect(await mark.evaluate(element => getComputedStyle(element).maskImage)).toBe('none')
+        const colors = await mark.evaluate((element) => {
           const probe = document.createElement('span')
           probe.style.cssText = 'color: Canvas; forced-color-adjust: none'
           document.body.append(probe)
           try {
-            const style = getComputedStyle(path)
             return {
-              stroke: style.stroke.toLowerCase() === 'currentcolor' ? style.color : style.stroke,
               canvas: getComputedStyle(probe).color,
-              length: (path as SVGPathElement).getTotalLength(),
+              paths: [...element.querySelectorAll('path')].map(path => ({
+                fill: getComputedStyle(path).fill, length: path.getTotalLength(),
+              })),
             }
           } finally { probe.remove() }
         })
-        expect(colors.stroke).not.toBe('none')
-        expect(colors.stroke).not.toBe('transparent')
-        expect(colors.stroke).not.toBe(colors.canvas)
-        expect(colors.length).toBeGreaterThan(0)
+        expect(colors.paths).toHaveLength(5)
+        for (const path of colors.paths) {
+          expect(['none', 'transparent', 'rgba(0, 0, 0, 0)', colors.canvas]).not.toContain(path.fill)
+          expect(path.length).toBeGreaterThan(0)
+        }
+        return [...new Set(colors.paths.map(path => path.fill))]
       }
       try {
         await page.emulateMedia({ reducedMotion: 'no-preference', forcedColors: 'none' })
-        await expect.poll(() => animatedWhale.isVisible()).toBe(true)
-        expect(await animatedWhale.evaluate(element => getComputedStyle(element).maskMode)).toBe('alpha')
-        const imageSize = await animatedWhale.evaluate(async (element, mask) => {
-          const source = getComputedStyle(element).maskImage.match(new RegExp(mask))?.[1]
-          if (source === undefined) throw new Error('Running whale mask must use the ui-chat package asset URL')
-          const image = new Image()
-          image.src = source
-          await image.decode()
-          return [image.naturalWidth, image.naturalHeight]
-        }, WHALE_MASK.source)
-        expect(imageSize).toEqual([28, 28])
-        expect(await restingWhale.isVisible()).toBe(false)
-        const firstWhaleFrame = await whale.screenshot({ animations: 'allow' })
-        await expect.poll(async () => !(await whale.screenshot({ animations: 'allow' })).equals(firstWhaleFrame), {
+        expect(await visibleMarkColors()).toEqual(['rgb(72, 112, 122)', 'rgb(75, 182, 176)'])
+        await expect.poll(animations).toEqual(['running', 'running'])
+        const firstFrame = await mark.screenshot({ animations: 'allow' })
+        await expect.poll(async () => !(await mark.screenshot({ animations: 'allow' })).equals(firstFrame), {
           timeout: 5000,
         }).toBe(true)
         await page.emulateMedia({ reducedMotion: 'reduce' })
-        await expectStaticWhale()
+        await expect.poll(animations).toEqual([])
+        await visibleMarkColors()
         await page.emulateMedia({ reducedMotion: 'no-preference', forcedColors: 'active' })
-        await expectStaticWhale()
+        await visibleMarkColors()
+        await page.emulateMedia({ reducedMotion: 'reduce', forcedColors: 'active' })
+        await expect.poll(animations).toEqual([])
+        await visibleMarkColors()
       } finally {
         await page.emulateMedia({ reducedMotion: null, forcedColors: null })
       }
@@ -163,7 +157,7 @@ it.each(['plain', 'signature'])('shows completed paragraph first lines with a ri
       fourth.proceed.resolve(undefined)
       await settled
       await page.getByText('Done', { exact: true }).waitFor()
-      await whale.waitFor({ state: 'detached' })
+      await mark.waitFor({ state: 'detached' })
       expect(console.pageErrors).toEqual([])
       expect(console.warnings).toEqual([])
     } finally {

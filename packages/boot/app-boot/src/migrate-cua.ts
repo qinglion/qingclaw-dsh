@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { isMap, isSeq, parseDocument, type Document, type YAMLSeq } from 'yaml'
 import type { ProfileManifest } from './profile.ts'
 
-const retired = '@deepseek-ai/dsh-cua-bundle'
+/** Selected by older profiles, now provided by the Web composition. */
+export const RETIRED_CUA_BUNDLE = '@deepseek-ai/dsh-cua-bundle'
 const web = '@deepseek-ai/dsh-web-app'
 
 function replaceFile(path: string, contents: string): void {
@@ -40,8 +41,8 @@ function sequence(text: string, path: string): { document: Document; rows: YAMLS
  */
 export function migrateCuaBundle(dir: string, manifest: ProfileManifest, webDirectory: () => string): ProfileManifest {
   const bundles = manifest.dsh?.profile?.bundles ?? []
-  const selected = bundles.includes(retired)
-  if (!selected && !Object.hasOwn(manifest.dependencies ?? {}, retired)) return manifest
+  const selected = bundles.includes(RETIRED_CUA_BUNDLE)
+  if (!selected && !Object.hasOwn(manifest.dependencies ?? {}, RETIRED_CUA_BUNDLE)) return manifest
   if (selected) {
     const path = join(dir, 'cordis.patch.yml')
     const { document, rows } = sequence(existsSync(path) ? readFileSync(path, 'utf8') : '[]', path)
@@ -68,9 +69,12 @@ export function migrateCuaBundle(dir: string, manifest: ProfileManifest, webDire
     replaceFile(path, String(document))
   }
   const next = { ...manifest }
-  if (selected) next.dsh = { ...manifest.dsh, profile: { ...manifest.dsh?.profile, bundles: bundles.filter(name => name !== retired) } }
-  if (manifest.dependencies && Object.hasOwn(manifest.dependencies, retired)) {
-    next.dependencies = Object.fromEntries(Object.entries(manifest.dependencies).filter(([name]) => name !== retired))
+  if (selected) {
+    const kept = bundles.filter(name => name !== RETIRED_CUA_BUNDLE)
+    next.dsh = { ...manifest.dsh, profile: { ...manifest.dsh?.profile, bundles: kept } }
+  }
+  if (manifest.dependencies && Object.hasOwn(manifest.dependencies, RETIRED_CUA_BUNDLE)) {
+    next.dependencies = Object.fromEntries(Object.entries(manifest.dependencies).filter(([name]) => name !== RETIRED_CUA_BUNDLE))
   }
   replaceFile(join(dir, 'package.json'), JSON.stringify(next, undefined, 2) + '\n')
   return next

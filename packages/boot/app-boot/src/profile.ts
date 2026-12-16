@@ -29,7 +29,7 @@ import { applyEntryPatches, type PatchOptions } from '@deepseek-ai/cordis-plugin
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { DshBundleManifest, DshPackageManifest } from '@deepseek-ai/dsh-package-manifest'
 import { INSTALLATION_OWNED_PROFILE_TUPLES, PROFILE_TEMPLATES, RETIRED_BUNDLES } from '@deepseek-ai/dsh-official-bundles'
-import { migrateCuaBundle } from './migrate-cua.ts'
+import { migrateCuaBundle, RETIRED_CUA_BUNDLE } from './migrate-cua.ts'
 import { assertBundlePlatform } from './bundle-platform.ts'
 import { evaluatePluginCompatibility, pluginCompatibilityWarning } from './plugin-compatibility.ts'
 import { readProfileVersionExemptions } from './profile-compatibility.ts'
@@ -696,29 +696,14 @@ function withBundles(manifest: ProfileManifest, bundles: readonly string[]): Pro
  * Normalize an exact installation-owned bundle tuple to its shipped template,
  * preserving all other manifest fields. Other bundle lists remain untouched.
  */
-function normalizeShippedProfile(name: string, dir: string, manifest: ProfileManifest): ProfileManifest {
+function normalizeShippedProfile(name: string, manifest: ProfileManifest): ProfileManifest {
   const installationOwned = INSTALLATION_OWNED_PROFILE_TUPLES[name]
   const template = PROFILE_TEMPLATES[name]
   const bundles = manifest.dsh?.profile?.bundles
   if (template === undefined || bundles === undefined) return manifest
   const isRetiredTuple = installationOwned !== undefined && sameBundles(bundles, installationOwned)
   if (!isRetiredTuple) return manifest
-  const normalized = withBundles(manifest, template.bundles)
-  writeProfileManifest(dir, normalized)
-  return normalized
-}
-
-/**
- * Remove {@link RETIRED_BUNDLES} from a profile's bundle list, writing the
- * manifest back only when it listed one.
- */
-function dropRetiredBundles(dir: string, manifest: ProfileManifest): ProfileManifest {
-  const bundles = manifest.dsh?.profile?.bundles ?? []
-  const kept = bundles.filter(bundle => !RETIRED_BUNDLES.has(bundle))
-  if (kept.length === bundles.length) return manifest
-  const normalized = withBundles(manifest, kept)
-  writeProfileManifest(dir, normalized)
-  return normalized
+  return withBundles(manifest, template.bundles)
 }
 
 /**
@@ -775,7 +760,7 @@ export function resolveBundleDir(
  * @param binName - the diagnostic prefix on thrown errors.
  * @param dir - absolute profile package directory.
  * @param installAnchor - absolute path of the owning dsh app's package.json.
- * @param options - `userLayer: false` skips reading `cordis.patch.yml`.
+ * @param options - `userLayer: false` skips reading `cordis.patch.yml` and leaves pending migrations on disk untouched.
  * @returns the successfully loaded bundle layers and optional user patch layer.
  */
 export function loadProfileDirectory(
@@ -784,9 +769,19 @@ export function loadProfileDirectory(
   installAnchor: string,
   options: { userLayer?: boolean } = {},
 ): Profile {
-  const manifest = dropRetiredBundles(dir, migrateCuaBundle(dir, readProfileManifest(binName, dir),
-    () => resolveBundleDir(binName, '@deepseek-ai/dsh-web-app', installAnchor, dir)))
-  const bundles = manifest.dsh?.profile?.bundles ?? []
+  return loadProfileLayers(binName, dir, installAnchor, readProfileManifest(binName, dir), options.userLayer !== false)
+}
+
+/** Recovery dumps omit retired bundles without reading or migrating the user's patch. */
+function loadProfileLayers(
+  binName: string, dir: string, installAnchor: string, source: ProfileManifest, userLayer: boolean,
+): Profile {
+  const manifest = userLayer
+    ? migrateCuaBundle(dir, source, () => resolveBundleDir(binName, '@deepseek-ai/dsh-web-app', installAnchor, dir))
+    : source
+  const selected = manifest.dsh?.profile?.bundles ?? []
+  const bundles = selected.filter(name => name !== RETIRED_CUA_BUNDLE && !RETIRED_BUNDLES.has(name))
+  if (userLayer && bundles.length !== selected.length) writeProfileManifest(dir, withBundles(manifest, bundles))
   const layers: ProfileLayer[] = []
   const skippedBundles: SkippedBundle[] = []
   const exemptions = bundles.length === 0 ? {} : readProfileVersionExemptions(dir)
@@ -810,7 +805,7 @@ export function loadProfileDirectory(
     }
   }
   const patchPath = join(dir, PROFILE_PATCH_FILENAME)
-  const patches = options.userLayer !== false && existsSync(patchPath)
+  const patches = userLayer && existsSync(patchPath)
     ? loadOverlayPatches(binName, patchPath)
     : []
   return { name: basename(dir), dir, layers, patchPath, patches, skippedBundles }
@@ -843,9 +838,12 @@ export function loadProfile(
     }
     initProfile(dir, template.bundles)
   }
-  removeLinkProjections(dir)
-  normalizeShippedProfile(name, dir, readProfileManifest(binName, dir))
-  return loadProfileDirectory(binName, dir, installAnchor, options)
+  const userLayer = options.userLayer !== false
+  if (userLayer) removeLinkProjections(dir)
+  const saved = readProfileManifest(binName, dir)
+  const manifest = normalizeShippedProfile(name, saved)
+  if (userLayer && manifest !== saved) writeProfileManifest(dir, manifest)
+  return loadProfileLayers(binName, dir, installAnchor, manifest, userLayer)
 }
 
 /**

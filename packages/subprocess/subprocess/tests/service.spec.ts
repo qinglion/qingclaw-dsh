@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { Context } from '@deepseek-ai/cordis'
 import { scrubbedParentEnv, SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
@@ -99,5 +103,27 @@ describe('SubprocessRuntime seam', () => {
       delete process.env.SCRUB_PROBE_PASSWORD
       delete process.env.SCRUB_PROBE_PLAIN
     }
+  })
+
+  it('drops the entire ambient Git config list so Git can read explicit settings', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'dsh-git-env-'))
+    onTestFinished(() => { vi.unstubAllEnvs(); rmSync(cwd, { recursive: true, force: true }) })
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1')
+    vi.stubEnv('GIT_CONFIG_GLOBAL', join(cwd, 'empty.gitconfig'))
+    vi.stubEnv('GIT_CONFIG_COUNT', '1')
+    vi.stubEnv('GIT_CONFIG_KEY_0', 'dsh.probe')
+    vi.stubEnv('GIT_CONFIG_VALUE_0', 'ambient')
+    vi.stubEnv('git_config_value_19', 'orphaned')
+    const env = scrubbedParentEnv()
+    const read = ['config', '--get', 'dsh.probe']
+    expect(execFileSync('git', ['-c', 'dsh.probe=local', ...read], { cwd, env, encoding: 'utf8' }).trim()).toBe('local')
+    expect(env.GIT_CONFIG_COUNT).toBeUndefined()
+    expect(env.GIT_CONFIG_KEY_0).toBeUndefined()
+    expect(env.GIT_CONFIG_VALUE_0).toBeUndefined()
+    expect(env.git_config_value_19).toBeUndefined()
+    expect(env.GIT_CONFIG_GLOBAL).toBe(join(cwd, 'empty.gitconfig'))
+    expect(env.GIT_CONFIG_NOSYSTEM).toBe('1')
+    const explicit = { ...env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'dsh.probe', GIT_CONFIG_VALUE_0: 'provided' }
+    expect(execFileSync('git', read, { cwd, env: explicit, encoding: 'utf8' }).trim()).toBe('provided')
   })
 })

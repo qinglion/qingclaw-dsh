@@ -73,7 +73,9 @@ it('cancels installation, retries and highlights the enabled plugin at 40% alpha
       const manifestPath = join(profile, 'package.json')
       const manifest = await readFile(manifestPath, 'utf8')
       const lockPath = join(profile, 'pnpm-lock.yaml')
-      await writeFile(lockPath, 'original lockfile\n')
+      // The installer reads dependency ownership before running pnpm. The marker checks byte-for-byte restoration.
+      const lockfile = "# original lockfile\nlockfileVersion: '9.0'\nimporters:\n  .: {}\n"
+      await writeFile(lockPath, lockfile)
       // Node stands in for the pnpm executable: `view` answers the check that precedes the run,
       // and the same installer owns and stops the real `add` child.
       await writeFile(join(profile, 'view'), 'console.log(JSON.stringify({ name: process.argv[2], version: "1.0.0", dsh: { bundle: { patch: "./cordis.patch.yml" } } }))\n')
@@ -160,7 +162,7 @@ it('cancels installation, retries and highlights the enabled plugin at 40% alpha
       delivery.resolve(undefined)
       await page.getByText('已取消安装，插件未启用，下载的文件可能保留', { exact: true }).waitFor()
       expect(await readFile(manifestPath, 'utf8')).toBe(manifest)
-      expect(await readFile(lockPath, 'utf8')).toBe('original lockfile\n')
+      expect(await readFile(lockPath, 'utf8')).toBe(lockfile)
       cancelInstallRoute = route => route.continue()
       // Drop the browser's response while the real Host still owns the child process.
       const activeReplySettled = Promise.withResolvers<undefined>()
@@ -188,7 +190,7 @@ it('cancels installation, retries and highlights the enabled plugin at 40% alpha
       await dialog.getByRole('textbox').waitFor()
       await page.getByText('已取消安装，插件未启用，下载的文件可能保留', { exact: true }).waitFor()
       expect(await readFile(manifestPath, 'utf8')).toBe(manifest)
-      expect(await readFile(lockPath, 'utf8')).toBe('original lockfile\n')
+      expect(await readFile(lockPath, 'utf8')).toBe(lockfile)
       expect(await dialog.getByRole('textbox').inputValue()).toBe('slow-package')
       await activeReplySettled.promise
       installBundleRoute = route => route.continue()

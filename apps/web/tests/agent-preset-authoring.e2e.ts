@@ -49,7 +49,7 @@ describe('web e2e: preset roster guidance', () => {
       const sharedGuide = page.getByRole('dialog', { name, exact: true })
       await sharedGuide.getByText(/只读运行时检查/).waitFor()
       expect(await sharedGuide.innerText()).not.toContain('增加了运行时检查')
-      if (name === '创造模式') expect(await sharedGuide.innerText()).toContain('创造模式专注于定制 DSH')
+      if (name === '创造模式') expect(await sharedGuide.innerText()).toContain('新建任务时选择「创造模式」，说明希望增加什么能力、从哪里使用，以及怎样验证效果。')
       await page.keyboard.press('Escape')
       await sharedGuide.waitFor({ state: 'detached' })
     }

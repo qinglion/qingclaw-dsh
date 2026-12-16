@@ -811,9 +811,15 @@ function providedExternalPlugin(
   if (provided !== undefined) {
     // Either half of the same file provides: the source the entry names, or its `lib/types` counterpart, which the
     // artifact pass bundles and every importer sees.
+    // Rolldown can resolve an importer through a linked workspace before calling resolveId.
+    // Register both spellings even when the compiler has yet to write the lib/types file.
+    const physicalDir = realpathSync(packageDir)
     for (const { id: provide, input, file } of provided) {
-      owners.set(resolvePath(packageDir, file), provide)
-      owners.set(resolvePath(packageDir, input), provide)
+      for (const path of [file, input]) {
+        const declared = resolvePath(packageDir, path)
+        owners.set(declared, provide)
+        owners.set(resolvePath(physicalDir, relative(packageDir, declared)), provide)
+      }
     }
   }
   /** Provided ids each module imports, keyed by module id. */

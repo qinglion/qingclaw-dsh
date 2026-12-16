@@ -136,11 +136,13 @@ class OcrOutputLimitError extends Error {
 // On a nearly full volume Vision's default model can exhaust temporary space
 // while compiling. This is a preference only: failure to probe must not block OCR.
 async function preferredRevision(): Promise<'2' | 'default'> {
+  let volume
   try {
-    const volume = await statfs(tmpdir())
-    if (volume.bavail * volume.bsize < 4 * 1024 ** 3) return '2'
-  } catch { /* Let Vision choose the default. */ }
-  return 'default'
+    volume = await statfs(tmpdir())
+  } catch (_unavailableVolume) {
+    return 'default'
+  }
+  return volume.bavail * volume.bsize < 4 * 1024 ** 3 ? '2' : 'default'
 }
 
 function runBatch(

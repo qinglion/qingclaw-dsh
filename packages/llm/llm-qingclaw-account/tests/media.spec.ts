@@ -338,8 +338,11 @@ describe('video_generate tool', () => {
     })
     const { video, registered } = await mount()
     const answer = JSON.parse(String(await video.execute({ prompt: 'whale', title: '海上鲸鱼', seconds: 'auto', sound: false }))) as { id: string }
-    expect(bodies).toEqual([{ request_id: expect.any(String) as unknown, kind: 'video', model: 'video-first', prompt: 'whale',
-      seconds: 5, resolution: '720P', sound: false, media: [] }])
+    expect(bodies).toHaveLength(1)
+    const { request_id: requestId, ...options } = bodies[0]!
+    expect(requestId).toBeTypeOf('string')
+    expect(options).toEqual({ kind: 'video', model: 'video-first', prompt: 'whale',
+      seconds: 5, resolution: '720P', sound: false, media: [] })
     expect(answer.id).toBe('mc_video')
     const finish = await registered.find(item => item.name === 'video_get')!.execute({ id: answer.id })
     const file = savedReceipt(finish).data[0]!

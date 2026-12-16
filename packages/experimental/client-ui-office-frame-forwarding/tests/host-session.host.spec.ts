@@ -295,7 +295,7 @@ test('a restored tab replaces its previous revision and a late release leaves bo
   })
 })
 
-test('reopening an owned view detaches its engine, closes the old channel and connects the engine to a fresh channel', async () => {
+test('reopening an owned view closes the old channel before detaching and reconnecting its engine', async () => {
   await using f = await fixture()
   const first = (await f.open()).document!, native = f.documents[0]!.mock
   const reopened = (await f.open()).document!
@@ -305,9 +305,20 @@ test('reopening an owned view detaches its engine, closes the old channel and co
   expect(native.attachSurfaceTransport.mock.calls).toEqual([connect(1), connect(2)])
   const [detached] = native.detachSurfaceTransport.mock.invocationCallOrder
   const [closed] = f.frameForwarding.close.mock.invocationCallOrder
-  expect(detached).toBeLessThan(closed!)
-  expect(closed).toBeLessThan(native.attachSurfaceTransport.mock.invocationCallOrder[1]!)
+  expect(closed).toBeLessThan(detached!)
+  expect(detached).toBeLessThan(native.attachSurfaceTransport.mock.invocationCallOrder[1]!)
   expect(await f.service.info(first.documentId)).toMatchObject({ nativeView: { rx: rx(2) } })
+})
+
+test('a failed channel close still detaches the engine and prevents reattachment', async () => {
+  await using f = await fixture()
+  await f.open()
+  const native = f.documents[0]!.mock
+  f.frameForwarding.close.mockRejectedValueOnce(new Error('channel close failed'))
+  await expect(f.open()).rejects.toThrow('channel close failed')
+  expect(native.detachSurfaceTransport).toHaveBeenCalledOnce()
+  expect(native.attachSurfaceTransport).toHaveBeenCalledOnce()
+  expect(f.closed).toHaveBeenCalledOnce()
 })
 
 test('reattaching a failed engine rejects open and closes its record without another channel', async () => {

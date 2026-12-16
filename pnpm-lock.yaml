@@ -3429,6 +3429,9 @@ importers:
 
   packages/bundle/qingclaw:
     dependencies:
+      '@deepseek-ai/dsh-agent-preset':
+        specifier: workspace:*
+        version: link:../../preset/agent-preset
       '@deepseek-ai/dsh-client-ui-brand-official':
         specifier: workspace:*
         version: link:../../client/ui-brand-official
@@ -3438,9 +3441,24 @@ importers:
       '@deepseek-ai/dsh-client-ui-plugin-market':
         specifier: workspace:*
         version: link:../../client/ui-plugin-market
+      '@deepseek-ai/dsh-command-compact':
+        specifier: workspace:*
+        version: link:../../compaction/command-compact
+      '@deepseek-ai/dsh-compaction-basic':
+        specifier: workspace:*
+        version: link:../../compaction/compaction-basic
+      '@deepseek-ai/dsh-latest-reminder':
+        specifier: workspace:*
+        version: link:../../context/latest-reminder
+      '@deepseek-ai/dsh-persona':
+        specifier: workspace:*
+        version: link:../../preset/persona
       '@deepseek-ai/dsh-plugin-market':
         specifier: workspace:*
         version: link:../../boot/plugin-market
+      '@deepseek-ai/dsh-tool-web':
+        specifier: workspace:*
+        version: link:../../web/tool-web
       '@qinglion/dsh-client-ui-qingclaw-account':
         specifier: workspace:*
         version: link:../../client/qingclaw-account
