@@ -67,6 +67,17 @@ export interface WorkbenchReadmeDocument {
   readonly resolveImage?: (destination: string) => string | undefined
 }
 
+type UpdateTarget = Pick<WorkbenchPluginItem, 'id' | 'title' | 'version' | 'installedVersion'>
+
+/** A panel-independent snapshot of a single click, with one receipt per selected package. */
+export interface WorkbenchUpdateBatch {
+  readonly targets: readonly UpdateTarget[]
+  readonly completed: number
+  readonly failed: readonly UpdateTarget[]
+  readonly cancelled: number
+  readonly restartRequired: boolean
+}
+
 /** Catalog, installation and favorite state shared by workbench panels. */
 export interface WorkbenchPluginStore {
   readReadme(id: string, version: string, language: string): Promise<WorkbenchReadmeDocument | null>
@@ -75,6 +86,10 @@ export interface WorkbenchPluginStore {
   snapshot(): readonly WorkbenchPluginItem[]
   install(id: string): Promise<void>
   update(id: string): Promise<void>
+  availableUpdates(selection?: readonly UpdateTarget[]): readonly UpdateTarget[]
+  updateAll(): Promise<void>
+  updateBatch(): WorkbenchUpdateBatch | undefined
+  dismissUpdateBatch(): void
   cancel(id: string): Promise<void>
   /** Re-read the professional licence, for a viewer back from the subscription page. */
   refreshEntitlement(): Promise<void>
@@ -209,6 +224,7 @@ interface PendingOperation {
 
 interface InstallTask {
   record: WorkbenchActiveInstall
+  outcome?: WorkbenchInstallResult['application']
   readonly completion: PromiseWithResolvers<void>
   observed: boolean
   readonly identified: PromiseWithResolvers<void>
@@ -255,6 +271,8 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   let incompatibleBundles = new Map<string, WorkbenchIncompatibleVersion>()
   /** The signed-in account's professional licence; absent while signed out or when the account cannot answer. */
   let licence: ProEntitlement | undefined
+  let batch: WorkbenchUpdateBatch | undefined
+  let accountRevision = 0
   const notices: WorkbenchNotice[] = []
   let noticeSeq = 0
   const completed = new Set<PluginInstallRequestId>()
@@ -448,7 +466,8 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
         throw unknownOutcome()
       }
       if (!confirmed) rememberCompletion(task.record.requestId)
-      if (answer.value.application !== 'cancelled') await settle(task.record.name, answer.value, task.record.version)
+      task.outcome = answer.value.application
+      if (task.outcome !== 'cancelled') await settle(task.record.name, answer.value, task.record.version)
       task.completion.resolve()
     } catch (error) { task.completion.reject(error) }
   }
@@ -510,10 +529,11 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     } else { await finish(task, canonical) }
   }
 
-  async function submit(task: InstallTask): Promise<void> {
+  async function submit(task: InstallTask, managedVersion?: string): Promise<void> {
     const { name, version, kind, requestId } = task.record
     try {
-      const ack = await ctx.remote.qingclawWorkbench.startWorkbenchInstall(name, version, kind, requestId).catch(() => undefined)
+      const guard: [] | [string] = managedVersion === undefined ? [] : [managedVersion]
+      const ack = await ctx.remote.qingclawWorkbench.startWorkbenchInstall(name, version, kind, requestId, ...guard).catch(() => undefined)
       if (task.finished) return
       if (ack && !ack.ok && !transportFault(ack.error)) throw remoteFailure(ack.error)
       if (ack?.ok) {
@@ -607,10 +627,83 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     if (offline) throw new Error(kind === 'install' ? '请联网刷新工作台目录后安装' : '请联网刷新工作台目录后更新')
     const incompatible = candidateIssue(entry)
     if (incompatible) throw new WorkbenchCompatibilityError(incompatible)
+    dismissUpdateBatch()
+    return startTask(id, entry.version, kind).completion.promise
+  }
+
+  function startTask(name: string, version: string, kind: 'install' | 'update', managedVersion?: string): InstallTask {
     const requestId = randomUUID() as PluginInstallRequestId
-    const task = createTask({ name: id, version: entry.version, kind, requestId, phase: 'queued' }, true)
-    void submit(task)
-    return task.completion.promise
+    const task = createTask({ name, version, kind, requestId, phase: 'queued' }, true)
+    void submit(task, managedVersion)
+    return task
+  }
+
+  function availableUpdates(selection?: readonly UpdateTarget[]): readonly UpdateTarget[] {
+    if (disposed || offline || !licence?.active) return []
+    const updates = project().filter(item => item.updateAvailable && !item.candidateIncompatible && !item.pending)
+    if (!selection) return updates
+    const eligible = new Map(updates.map(item => [item.id, item]))
+    return selection.filter((item) => {
+      const current = eligible.get(item.id)
+      return current?.version === item.version && current.installedVersion === item.installedVersion
+    })
+  }
+
+  function dismissUpdateBatch(): void {
+    if (!batch || batch.completed !== batch.targets.length) return
+    batch = undefined
+    notify()
+  }
+
+  async function updateAll(): Promise<void> {
+    if (pending.size || (batch && batch.completed < batch.targets.length)) return
+    // A retry covers only failures from the previous click. Neither attempt may
+    // switch a local source or reinstall something removed during the refresh.
+    const selected = availableUpdates(batch?.failed)
+    if (!selected.length) return
+    const revision = accountRevision
+    const initial = { targets: selected, completed: 0, failed: [], cancelled: 0, restartRequired: batch?.restartRequired ?? false }
+    batch = initial
+    notify()
+    try {
+      await load(true)
+    } catch (error) {
+      batch = undefined
+      notify()
+      throw error
+    }
+    const targets = availableUpdates(selected)
+    if (!targets.length || pending.size || revision !== accountRevision) {
+      batch = undefined
+      if (offline) showNotice('loadError')
+      else if (licence?.active === false) showNotice('proRequired')
+      else if (!licence) showNotice(ctx.accountUi.getSnapshot().view?.status === 'credential-stored' ? 'loadError' : 'signInRequired')
+      else showNotice('updatesChanged')
+      return
+    }
+    batch = { ...initial, targets }
+    // Admit the whole selection now. The Host owns serialization and individual
+    // cancellation, even if the user switches panels while the queue is running.
+    await Promise.all(targets.map(async (target) => {
+      const task = startTask(target.id, target.version, 'update', target.installedVersion)
+      let failed = false
+      try {
+        await task.completion.promise
+      } catch (error) {
+        failed = true
+        const [key, versions] = workbenchFailureNotice(error, 'updateError')
+        if (key !== 'updateError') showNotice(key, versions, target.title)
+      }
+      if (disposed || !batch) return
+      batch = {
+        targets,
+        completed: batch.completed + 1,
+        failed: failed ? [...batch.failed, target] : batch.failed,
+        cancelled: batch.cancelled + Number(task.outcome === 'cancelled'),
+        restartRequired: batch.restartRequired || task.outcome === 'restart-required',
+      }
+      notify()
+    }))
   }
 
   async function install(id: string): Promise<void> {
@@ -686,7 +779,10 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     ctx.remote.$on('plugin-manager/changed', profileChanged),
     ctx.on('connection/reset', profileChanged),
     // A licence that starts or lapses elsewhere changes which action the market offers.
-    ctx.on('account-ui/change', changed),
+    ctx.on('account-ui/change', (_state, reset) => {
+      if (reset) { accountRevision++; dismissUpdateBatch() }
+      changed()
+    }),
     ctx.slots.subscribe('main', () => { syncSidebars(); notify() }),
     ctx.slots.inject('sidebar.panellist', () => { syncSidebars(); return clearSidebars }),
   ]
@@ -710,6 +806,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   void load().catch(() => undefined)
   return {
     load, snapshot: project, install, update, cancel, uninstall, setEnabled, refreshEntitlement,
+    availableUpdates, updateAll, updateBatch: () => batch, dismissUpdateBatch,
     notice: () => notices[0],
     notifyNotice: showNotice,
     dismissNotice() { notices.shift(); notify() },

@@ -4063,9 +4063,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the installation outcome the product UI reports.',
       },
       {
-        signature: '@Remote startWorkbenchInstall(name: string, version: string, kind: WorkbenchActiveInstall[\'kind\'], requestId: PluginInstallRequestId): Promise<WorkbenchActiveInstall>',
+        signature: '@Remote startWorkbenchInstall(name: string, version: string, kind: WorkbenchActiveInstall[\'kind\'], requestId: PluginInstallRequestId, managedVersion?: string): Promise<WorkbenchActiveInstall>',
         description: 'Admit one exact release without holding a transport connection while it waits for other installs.',
-        parameters: [{ name: 'name', description: 'catalog package name.' }, { name: 'version', description: 'selected exact version.' }, { name: 'kind', description: 'action requested by the card.' }, { name: 'requestId', description: 'unique client id; retries with this id receive the same admission.' }],
+        parameters: [{ name: 'name', description: 'catalog package name.' }, { name: 'version', description: 'selected exact version.' }, { name: 'kind', description: 'action requested by the card.' }, { name: 'requestId', description: 'unique client id; retries with this id receive the same admission.' }, { name: 'managedVersion', description: 'for bulk updates, require this exact market-managed installation at execution.' }],
         returns: 'the canonical job, also used for cancellation and reading the final outcome.',
       },
       {

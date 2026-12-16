@@ -1,7 +1,7 @@
 /** The built-in QingClaw workbench directory. */
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import {
-  Button, IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconDownloadOutlineRegular,
+  Button, IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconCloseOutlineRegular, IconDownloadOutlineRegular,
   IconRightUpOutlineRegular, IconTrashOutlineRegular,
   Modal, PluginArtworkDefault, StateDot, Switch, Tag, IconRefreshOutlineRegular, IconSearchOutlineRegular, Input, SegmentedControl,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -307,6 +307,55 @@ function WorkbenchDetail({ item, t, actions, onBack }: {
   </section>
 }
 
+/** All installed updates belong to the profile, independent of the current tab and filters. */
+function WorkbenchUpdates({ pluginStore, items, busy, onUpdate, t }: {
+  pluginStore: WorkbenchPluginStore
+  items: readonly WorkbenchPluginItem[]
+  busy: boolean
+  onUpdate: () => void
+  t: TranslateNS<typeof NS>
+}): ReactNode {
+  const batch = pluginStore.updateBatch()
+  const dismiss = useCallback(() => { pluginStore.dismissUpdateBatch() }, [pluginStore])
+  const updates = batch?.targets ?? pluginStore.availableUpdates()
+  if (!updates.length) return null
+  const running = batch && batch.completed < updates.length
+  const done = batch && !running
+  const failed = batch?.failed ?? []
+  const retryable = done && failed.length > 0 && pluginStore.availableUpdates(failed).length > 0
+  const names = updates.map(item => item.title).join(' · ')
+  let heading = t('updateCount', { count: updates.length })
+  let description = names
+  if (batch && running) {
+    heading = t('updateProgress')
+    description = items.find(item => item.pending?.kind === 'update' && item.pending.phase !== 'queued')?.title ?? t('preparing')
+  } else if (batch) {
+    heading = t('updateDone', { count: batch.completed - failed.length - batch.cancelled })
+    const details = []
+    if (failed.length) details.push(t('updateFailed', { names: failed.map(item => item.title).join(' · ') }))
+    if (batch.cancelled) details.push(t('updateCancelled', { count: batch.cancelled }))
+    if (batch.restartRequired) details.push(t('restartApplies'))
+    description = details.join(' · ') || names
+  }
+  return <div className={css.updateBar} data-partial={done && (failed.length > 0 || batch.cancelled > 0) || undefined}>
+    <span className={css.updateIcon} aria-hidden="true">
+      {done && !failed.length && !batch.cancelled ? <IconCheckOutlineRegular size={19} /> : <IconRefreshOutlineRegular size={19} />}
+    </span>
+    <div className={css.updateText} role="status" aria-atomic="true">
+      <strong>{heading}</strong>
+      <span title={description}>{description}</span>
+    </div>
+    {batch && running && <div className={css.updateMeter}>
+      <progress max={updates.length} value={batch.completed} aria-label={heading} />
+      <span>{batch.completed} / {updates.length}</span>
+    </div>}
+    {(!batch || retryable) && <Button variant="primary" size="sm" disabled={busy} onClick={onUpdate}
+      icon={<IconDownloadOutlineRegular size={14} />}>{t(retryable ? 'retryFailed' : 'updateAll')}</Button>}
+    {done && <Button variant="ghost" size="sm" aria-label={t('close')} onClick={dismiss}
+      icon={<IconCloseOutlineRegular size={15} />} />}
+  </div>
+}
+
 /** Keep the current catalog visible during refresh and discard out-of-order responses. */
 export function WorkbenchPage({ pluginStore, openSubscriptionPage, openClientUpdate, renderSlot, t }: Pick<WorkbenchPageProps,
   'pluginStore' | 'openSubscriptionPage' | 'openClientUpdate' | 'renderSlot' | 't'>): ReactNode {
@@ -343,6 +392,13 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, openClientUpd
   }, [pluginStore])
 
   const refresh = useCallback(() => { void reload() }, [reload])
+  const manualRefresh = useCallback(() => {
+    pluginStore.dismissUpdateBatch()
+    refresh()
+  }, [pluginStore, refresh])
+  const updateAll = useCallback(() => {
+    void pluginStore.updateAll().catch(() => { pluginStore.notifyNotice('loadError') })
+  }, [pluginStore])
   useEffect(() => {
     // Progress and settlement notifications re-project the store without another Host read.
     const unsubscribe = pluginStore.subscribe(() => { setItems(pluginStore.snapshot()) })
@@ -363,8 +419,10 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, openClientUpd
   }
 
   const all = items ?? []
-  const profileBusy = all.some(item => item.pending !== undefined)
-  const installBlocked = all.some(item => item.pending?.kind === 'uninstall' || item.pending?.kind === 'toggle')
+  const batch = pluginStore.updateBatch()
+  const updating = batch !== undefined && batch.completed < batch.targets.length
+  const profileBusy = updating || all.some(item => item.pending !== undefined)
+  const installBlocked = updating || all.some(item => item.pending?.kind === 'uninstall' || item.pending?.kind === 'toggle')
   const detail = detailId ? all.find(item => item.id === detailId) : undefined
   useLayoutEffect(() => {
     if (detail) {
@@ -434,10 +492,12 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, openClientUpd
             {categories.map(name => <option key={name}>{name}</option>)}
           </select>}
           <Button variant="ghost" size="sm" aria-label={t('refresh')} title={t('refresh')}
-            disabled={loading} onClick={refresh}
+            disabled={loading || updating} onClick={manualRefresh}
             icon={<IconRefreshOutlineRegular size={15} />} />
         </div>
       </div>
+      <WorkbenchUpdates pluginStore={pluginStore} items={all} busy={loading || loadFailed || profileBusy} t={t}
+        onUpdate={updateAll} />
       {loadFailed && <p className={css.error} role="alert">{t('loadError')}</p>}
       <section className={css.results} id={`${tabsId}-${tab}-panel`} role="tabpanel"
         aria-labelledby={`${tabsId}-${tab}`} aria-busy={loading}>

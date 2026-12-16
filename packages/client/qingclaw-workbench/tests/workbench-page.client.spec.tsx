@@ -39,12 +39,17 @@ function setup(initial = [media, notes]) {
     load: vi.fn(async (_refresh?: boolean) => items),
     snapshot: vi.fn(() => items),
     subscribe: vi.fn((listener: () => void) => { notify = listener; return () => { notify = () => {} } }),
-    setFavorite: vi.fn((id: string, favorite: boolean) => update(id, { favorite })),
+    setFavorite: vi.fn((id: string, favorite: boolean) => { update(id, { favorite }) }),
     cancel: vi.fn(async (_id: string) => {}),
-    install: vi.fn(async (id: string) => update(id, { installed: true, installable: false })),
-    update: vi.fn(async (id: string) => update(id, { installedVersion: '1.0.0', updateAvailable: false })),
-    uninstall: vi.fn(async (id: string) => update(id, { installed: false })),
-    setEnabled: vi.fn(async (id: string, enabled: boolean) => update(id, { enabled })),
+    install: vi.fn(async (id: string) => { update(id, { installed: true, installable: false }) }),
+    update: vi.fn(async (id: string) => { update(id, { installedVersion: '1.0.0', updateAvailable: false }) }),
+    availableUpdates: vi.fn<WorkbenchPluginStore['availableUpdates']>(() => items.filter(item =>
+      item.updateAvailable && !item.candidateIncompatible && !item.pending && !item.upgradeRequired)),
+    updateBatch: vi.fn<WorkbenchPluginStore['updateBatch']>(() => undefined),
+    updateAll: vi.fn(async () => {}),
+    dismissUpdateBatch: vi.fn(),
+    uninstall: vi.fn(async (id: string) => { update(id, { installed: false }) }),
+    setEnabled: vi.fn(async (id: string, enabled: boolean) => { update(id, { enabled }) }),
     notifyNotice: vi.fn((_key: Parameters<WorkbenchPluginStore['notifyNotice']>[0]) => {}),
     dismissNotice: vi.fn(),
     notice: vi.fn(() => undefined),
@@ -68,6 +73,73 @@ it('keeps project creation out of the market', async () => {
   page()
   await screen.findByText(zh.emptyMarket)
   expect(screen.queryByRole('button', { name: '制作工作台' })).toBeNull()
+  expect(screen.queryByRole('button', { name: zh.updateAll })).toBeNull()
+})
+
+it('updates across filters, shows completed receipts and keeps individual cancellation available', async () => {
+  const targets = [media, notes].map(item => ({ ...item, installed: true, marketManaged: true,
+    installedVersion: '0.9.0', updateAvailable: true, installable: false }))
+  const { store, page, publish } = setup(targets)
+  const initial = { targets, failed: [], restartRequired: false, cancelled: 0 }
+  store.updateAll.mockImplementation(async () => {
+    store.updateBatch.mockReturnValue({ ...initial, completed: 1 })
+    publish([{ ...targets[0]!, updateAvailable: false }, { ...targets[1]!, pending: { kind: 'update', phase: 'running' } }])
+  })
+  page()
+  const button = screen.getByRole<HTMLButtonElement>('button', { name: zh.updateAll })
+  await waitFor(() => { expect(button.disabled).toBe(false) })
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: media.title } })
+  expect(screen.queryByRole('article', { name: notes.title })).toBeNull()
+  expect(screen.getByText('2 个插件可升级')).toBeTruthy()
+  fireEvent.click(button)
+  expect(store.updateAll).toHaveBeenCalledTimes(1)
+  expect(store.update).not.toHaveBeenCalled()
+  expect(screen.queryByRole('button', { name: zh.updateAll })).toBeNull()
+  const meter = screen.getByRole<HTMLProgressElement>('progressbar', { name: zh.updateProgress })
+  expect([meter.value, meter.max]).toEqual([1, 2])
+  expect(screen.getByText(notes.title)).toBeTruthy()
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } })
+  fireEvent.click(screen.getByRole('button', { name: t('cancelOperation', { name: notes.title }) }))
+  expect(store.cancel).toHaveBeenCalledWith(notes.id)
+  store.updateBatch.mockReturnValue({ ...initial, completed: 2, cancelled: 1, restartRequired: true })
+  publish([...targets])
+  expect(await screen.findByText('已升级 1 个插件')).toBeTruthy()
+  expect(screen.getByText(/已取消 1 个.*重启后生效/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: zh.retryFailed })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: zh.close }))
+  expect(store.dismissUpdateBatch).toHaveBeenCalledOnce()
+})
+
+it('shows a named failure and offers retry only for a still eligible release', async () => {
+  const failed = { ...notes, marketManaged: true, updateAvailable: true, installedVersion: '0.8.0' }
+  const { store, page, publish } = setup([failed])
+  store.updateBatch.mockReturnValue({ targets: [media, failed], completed: 2, failed: [failed],
+    cancelled: 0, restartRequired: false })
+  page()
+  expect(screen.getByText('已升级 1 个插件')).toBeTruthy()
+  expect(screen.getByText('研究笔记 升级失败')).toBeTruthy()
+  const retry = screen.getByRole<HTMLButtonElement>('button', { name: zh.retryFailed })
+  await waitFor(() => { expect(retry.disabled).toBe(false) })
+  fireEvent.click(retry)
+  expect(store.updateAll).toHaveBeenCalledOnce()
+  expect(store.availableUpdates).toHaveBeenCalledWith([failed])
+  publish([{ ...failed, updateAvailable: false }])
+  await waitFor(() => { expect(screen.queryByRole('button', { name: zh.retryFailed })).toBeNull() })
+})
+
+it('does not submit a batch over an active single install or on a failed refresh', async () => {
+  const { store, page } = setup([{ ...media, pending: { kind: 'install', phase: 'queued' } },
+    { ...notes, updateAvailable: true, marketManaged: true }])
+  page()
+  const action = screen.getByRole<HTMLButtonElement>('button', { name: zh.updateAll })
+  const refresh = screen.getByRole<HTMLButtonElement>('button', { name: zh.refresh })
+  await waitFor(() => { expect(refresh.disabled).toBe(false) })
+  expect(action.disabled).toBe(true)
+  store.load.mockRejectedValueOnce(new Error('offline'))
+  fireEvent.click(refresh)
+  await screen.findByRole('alert')
+  expect(action.disabled).toBe(true)
+  expect(store.updateAll).not.toHaveBeenCalled()
 })
 
 it('filters by author and category, then clears unmatched searches', async () => {
@@ -91,7 +163,7 @@ it('favorites a listing and replaces install with a status once the plugin is in
   page()
   let card = within(await screen.findByRole('article', { name: media.title }))
   fireEvent.click(card.getByRole('button', { name: zh.favorite }))
-  await waitFor(() => expect(card.getByRole('button', { name: zh.unfavorite })).toBeTruthy())
+  await waitFor(() => { expect(card.getByRole('button', { name: zh.unfavorite })).toBeTruthy() })
   fireEvent.click(screen.getByRole('tab', { name: zh.favorites }))
   expect(screen.getAllByRole('article')).toHaveLength(1)
   fireEvent.click(card.getByRole('button', { name: zh.install }))
@@ -112,7 +184,7 @@ it('keeps existing cards on refresh failure and lets the user retry', async () =
   expect((await screen.findByRole('alert')).textContent).toBe(zh.loadError)
   expect(screen.getAllByRole('article')).toHaveLength(2)
   fireEvent.click(screen.getByRole('button', { name: zh.refresh }))
-  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  await waitFor(() => { expect(screen.queryByRole('alert')).toBeNull() })
   expect(store.load).toHaveBeenLastCalledWith(true)
 })
 
@@ -205,7 +277,7 @@ it('guides a newer runtime to the compatible plugin update from the card and det
 it('revalidates the catalog when returning to the panel and shows cached cards while it loads', async () => {
   const { store, page } = setup([media])
   const first = page()
-  await waitFor(() => expect(screen.getByRole('tabpanel').getAttribute('aria-busy')).toBe('false'))
+  await waitFor(() => { expect(screen.getByRole('tabpanel').getAttribute('aria-busy')).toBe('false') })
   first.unmount()
 
   let finish!: (items: WorkbenchPluginItem[]) => void
@@ -262,8 +334,8 @@ it('offers the professional upgrade instead of an installation the registry woul
   expect(openSubscriptionPage).toHaveBeenCalledOnce()
   // Coming back from the page re-reads the licence, and the card offers the installation again.
   openSubscriptionPage.mock.calls[0]?.[0]?.()
-  await waitFor(() => expect(store.refreshEntitlement).toHaveBeenCalledOnce())
-  await waitFor(() => expect(card.getByRole('button', { name: zh.install })).toBeTruthy())
+  await waitFor(() => { expect(store.refreshEntitlement).toHaveBeenCalledOnce() })
+  await waitFor(() => { expect(card.getByRole('button', { name: zh.install })).toBeTruthy() })
   // An installed workbench never offers an upgrade, whatever the account holds.
   fireEvent.click(screen.getByRole('tab', { name: zh.installed }))
   expect(within(screen.getByRole('article', { name: notes.title })).queryByRole('button', { name: zh.upgrade })).toBeNull()
@@ -280,7 +352,7 @@ it('offers the upgrade instead of an update the registry would refuse', async ()
   expect(openSubscriptionPage).toHaveBeenCalledOnce()
   // An update already running keeps reporting its progress instead of swapping the action.
   update(media.id, { pending: { kind: 'update', phase: 'running' } })
-  await waitFor(() => expect(card.getByRole('progressbar').getAttribute('aria-valuetext')).toBe(zh.updating))
+  await waitFor(() => { expect(card.getByRole('progressbar').getAttribute('aria-valuetext')).toBe(zh.updating) })
 })
 
 it('shows the workbench details and installs the exact selection from that page', async () => {
@@ -363,7 +435,7 @@ it('offers an update when the catalog version is newer than the installed one', 
   page()
   const card = within(await screen.findByRole('article', { name: media.title }))
   fireEvent.click(card.getByRole('button', { name: '更新到 1.0.0' }))
-  await waitFor(() => expect(store.update).toHaveBeenCalledWith(media.id))
+  await waitFor(() => { expect(store.update).toHaveBeenCalledWith(media.id) })
 })
 
 it('uninstalls an installed workbench from its detail page after a confirmation', async () => {
@@ -378,7 +450,7 @@ it('uninstalls an installed workbench from its detail page after a confirmation'
   const dialog = within(await screen.findByRole('dialog'))
   expect(dialog.getByText('卸载后它提供的功能会消失。')).toBeTruthy()
   fireEvent.click(dialog.getByRole('button', { name: zh.uninstall }))
-  await waitFor(() => expect(store.uninstall).toHaveBeenCalledWith(media.id))
+  await waitFor(() => { expect(store.uninstall).toHaveBeenCalledWith(media.id) })
 })
 
 it('marks a disabled workbench and toggles it from its page', async () => {
@@ -393,7 +465,7 @@ it('marks a disabled workbench and toggles it from its page', async () => {
   const toggle = detail.getByRole('switch', { name: '启用自媒体工作台' })
   expect(toggle.getAttribute('aria-checked')).toBe('false')
   fireEvent.click(toggle)
-  await waitFor(() => expect(store.setEnabled).toHaveBeenCalledWith(media.id, true))
+  await waitFor(() => { expect(store.setEnabled).toHaveBeenCalledWith(media.id, true) })
 })
 
 it('replaces the installed label with the update action', async () => {
@@ -450,7 +522,7 @@ it('offers the official version and a switch for an identified reserved local co
   expect(detail.getByRole('switch', { name: '启用自媒体工作台' })).toBeTruthy()
   expect(detail.queryByRole('button', { name: '卸载自媒体工作台' })).toBeNull()
   fireEvent.click(detail.getByRole('button', { name: zh.installOfficial }))
-  await waitFor(() => expect(store.install).toHaveBeenCalledWith(media.id))
+  await waitFor(() => { expect(store.install).toHaveBeenCalledWith(media.id) })
 })
 
 it('preserves the tab, search, and category when returning from a workbench detail', async () => {
@@ -505,7 +577,7 @@ it('keeps other installations and updates available while the active plugin repo
   expect(bar.querySelectorAll('[data-complete]')).toHaveLength(1)
   expect(returned.queryByText(/\d+%/u)).toBeNull()
   update(media.id, { pending: { kind: 'install', phase: 'applying' } })
-  await waitFor(() => expect(bar.getAttribute('aria-valuetext')).toBe(zh.applying))
+  await waitFor(() => { expect(bar.getAttribute('aria-valuetext')).toBe(zh.applying) })
   expect(bar.querySelectorAll('[data-complete]')).toHaveLength(2)
   expect(bar.querySelectorAll('[data-current]')).toHaveLength(1)
 })

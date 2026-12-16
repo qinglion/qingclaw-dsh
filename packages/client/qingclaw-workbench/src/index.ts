@@ -200,18 +200,19 @@ export default class QingClawWorkbench extends TypertRemoteService {
    * @param version - selected exact version.
    * @param kind - action requested by the card.
    * @param requestId - unique client id; retries with this id receive the same admission.
+   * @param managedVersion - for bulk updates, require this exact market-managed installation at execution.
    * @returns the canonical job, also used for cancellation and reading the final outcome.
    */
   @Remote
   startWorkbenchInstall(name: string, version: string, kind: WorkbenchActiveInstall['kind'],
-    requestId: PluginInstallRequestId): Promise<WorkbenchActiveInstall> {
+    requestId: PluginInstallRequestId, managedVersion?: string): Promise<WorkbenchActiveInstall> {
     this.assertOpen()
     const previous = this.finishedInstalls.get(requestId)?.record
     if (previous) {
       if (previous.name !== name || previous.version !== version) throw new Error('Conflicting workbench installation request')
       return Promise.resolve(previous)
     }
-    return Promise.resolve(this.enqueueInstall(name, version, kind, requestId).record)
+    return Promise.resolve(this.enqueueInstall(name, version, kind, requestId, managedVersion).record)
   }
 
   /**
@@ -327,7 +328,7 @@ export default class QingClawWorkbench extends TypertRemoteService {
   }
 
   private enqueueInstall(name: string, version: string, kind: WorkbenchActiveInstall['kind'],
-    requestId: PluginInstallRequestId): InstallJob {
+    requestId: PluginInstallRequestId, managedVersion?: string): InstallJob {
     this.assertOpen()
     if (!['install', 'update'].includes(kind) || typeof name !== 'string' || name.length > 214 || !WORKBENCH_PACKAGE.test(name)
       || typeof version !== 'string' || version.length > 255 || !WORKBENCH_VERSION.test(version)) {
@@ -357,7 +358,7 @@ export default class QingClawWorkbench extends TypertRemoteService {
         preflight.signal.throwIfAborted()
         const listed = await this.listedEntry(name, version, preflight.signal)
         preflight.signal.throwIfAborted()
-        return this.installListed(listed, job, observed)
+        return this.installListed(listed, job, observed, managedVersion)
       },
     }
     this.finishedInstalls.delete(requestId)
@@ -403,7 +404,7 @@ export default class QingClawWorkbench extends TypertRemoteService {
 
   /** Install one listed release for the signed-in account and report the outcome. */
   private async installListed(
-    entry: WorkbenchCatalogEntry, job: InstallJob, observed?: QueuedSelection,
+    entry: WorkbenchCatalogEntry, job: InstallJob, observed?: QueuedSelection, managedVersion?: string,
   ): Promise<WorkbenchInstallResult> {
     const { manager, preflight, record: { kind, requestId } } = job
     if (entry.engines) {
@@ -417,6 +418,9 @@ export default class QingClawWorkbench extends TypertRemoteService {
       return { application: 'failed', diagnostic: '排队期间插件安装状态已变化，请刷新后重试。' }
     }
     const source = installed === undefined ? undefined : this.marketBundleSource(installed)
+    if (managedVersion !== undefined && (kind !== 'update' || source === undefined || installed?.version !== managedVersion)) {
+      return { application: 'failed', diagnostic: '插件来源或版本已变化，请刷新后重试。' }
+    }
     const replaceLocal = source === undefined && (installed === undefined
       ? observed === undefined && isReservedWorkbenchPackage(entry.packageName) : isReplaceableWorkbench(installed))
     if (source === undefined && installed !== undefined
@@ -433,8 +437,10 @@ export default class QingClawWorkbench extends TypertRemoteService {
       throw new RemoteError('qingclaw-workbench/pro-required', 'Installing a workbench requires the professional licence.', {})
     }
     const archive = workbenchArchive(entry.registry, entry.packageName, entry.version)
+    // Managed updates keep the profile selection, even if the old version failed to load.
+    const enabled = kind === 'install' || source === undefined || installed?.enabled === true
     // The registry is pinned so a Host fallback registry never becomes the package transport.
-    const options = { enabled: true, saveExact: true, registry: entry.registry,
+    const options = { enabled, saveExact: true, registry: entry.registry,
       expected: { name: entry.packageName, version: entry.version }, authToken: token, requestId }
     this.assertInstallProfile(manager)
     const prior = replaceLocal

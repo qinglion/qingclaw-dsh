@@ -758,9 +758,10 @@ Host-cached public learning feed exposed through the generated `qingclawWorkbenc
  * @param version - selected exact version.
  * @param kind - action requested by the card.
  * @param requestId - unique client id; retries with this id receive the same admission.
+ * @param managedVersion - for bulk updates, require this exact market-managed installation at execution.
  * @returns the canonical job, also used for cancellation and reading the final outcome.
  */
-@Remote startWorkbenchInstall(name: string, version: string, kind: WorkbenchActiveInstall['kind'], requestId: PluginInstallRequestId): Promise<WorkbenchActiveInstall>
+@Remote startWorkbenchInstall(name: string, version: string, kind: WorkbenchActiveInstall['kind'], requestId: PluginInstallRequestId, managedVersion?: string): Promise<WorkbenchActiveInstall>
 
 /**
  * Read a settled outcome without holding a connection for an active job.

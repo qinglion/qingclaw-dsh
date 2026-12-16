@@ -153,7 +153,7 @@ it('re-reads the licence when the account changes elsewhere', async () => {
     expect((await store.load())[0]?.upgradeRequired).toBe(true)
     active = true
     ctx.emit('account-ui/change', { view: undefined, failed: false }, true)
-    await vi.waitFor(() => expect(store.snapshot()[0]?.upgradeRequired).toBe(false))
+    await vi.waitFor(() => { expect(store.snapshot()[0]?.upgradeRequired).toBe(false) })
   } finally { store.dispose(); root(); await ctx.fiber.dispose() }
 })
 
@@ -306,6 +306,212 @@ async function mountProgress(options: {
     setEntitlement: (read: () => Answer<ProEntitlement> | Promise<Answer<ProEntitlement>>) => { entitlementRead = read } }
 }
 
+function updateEntry(name: string): WorkbenchCatalogEntry {
+  return { ...progressEntry, packageName: '@qinglion/dsh-' + name, panelId: name, title: name }
+}
+
+function updateBundle(entry: WorkbenchCatalogEntry, version = '0.9.0') {
+  return { name: entry.packageName, version, installed: true, enabled: true, availability: 'profile',
+    source: workbenchArchive(entry.registry, entry.packageName, version) }
+}
+
+const licensed = {
+  signedIn: () => true,
+  entitlement: (): Answer<ProEntitlement> => ({ ok: true, value: { active: true, plan: 'pro', endsAt: null } }),
+}
+
+it('updates an incompatible installed copy but skips unsupported releases, other sources and non-upgrades', async () => {
+  const repair = updateEntry('repair')
+  const blocked = updateEntry('blocked')
+  const current = updateEntry('current')
+  const newer = updateEntry('newer')
+  const local = updateEntry('smart-review')
+  const bundled = updateEntry('bundled')
+  const runtimeVersion = '0.3.0-rc.2'
+  const entries = [repair, { ...blocked, candidateIncompatible: { version: blocked.version, runtimeVersion, requiredRange: '>=0.4.0' } },
+    current, newer, local, bundled, updateEntry('uninstalled')]
+  const bundles = [
+    { ...updateBundle(repair), error: { incompatible: [{ name: repair.packageName, version: '0.9.0', runtimeVersion,
+      requirements: { dsh: '0.2.3' } }] } },
+    updateBundle(blocked), updateBundle(current, current.version), updateBundle(newer, '1.1.0'),
+    { ...updateBundle(local), source: 'link:./smart-review' },
+    { ...updateBundle(bundled), availability: 'installation' },
+  ]
+  const { ctx, store, root, startWorkbenchInstall, installWorkbench } = await mountProgress({
+    ...licensed, catalog: async () => ({ ok: true, value: { entries, stale: false } }),
+    bundles: async () => ({ ok: true, value: bundles }),
+  })
+  try {
+    expect((await store.load())[0]?.incompatible).toMatchObject({ version: '0.9.0', runtimeVersion })
+    expect(store.availableUpdates().map(item => item.id)).toEqual([repair.packageName])
+    await store.updateAll()
+    expect(startWorkbenchInstall).toHaveBeenCalledTimes(1)
+    expect(startWorkbenchInstall).toHaveBeenCalledWith(repair.packageName, repair.version, 'update', expect.any(String), '0.9.0')
+    expect(installWorkbench).not.toHaveBeenCalled()
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
+it.each([
+  ['offline', 'loadError'], ['signed-out', 'signInRequired'], ['unknown', 'loadError'], ['expired', 'proRequired'],
+])('stops a batch if the refreshed market is %s', async (reason, notice) => {
+  let changed = false
+  const { ctx, store, root, startWorkbenchInstall } = await mountProgress({
+    bundles: async () => ({ ok: true, value: [updateBundle(progressEntry)] }),
+    signedIn: () => !changed || reason !== 'signed-out',
+    stale: () => changed && reason === 'offline',
+    entitlement: () => {
+      if (changed && reason === 'unknown') return { ok: false, error: { code: 'offline', message: 'unavailable' } }
+      if (changed && reason === 'expired') return { ok: true, value: { active: false, plan: null, endsAt: null } }
+      return licensed.entitlement()
+    },
+  })
+  try {
+    await store.load()
+    expect(store.availableUpdates()).toHaveLength(1)
+    changed = true
+    await store.updateAll()
+    expect(store.availableUpdates()).toEqual([])
+    expect(store.updateBatch()).toBeUndefined()
+    expect(store.notice()?.key).toBe(notice)
+    await store.updateAll()
+    expect(startWorkbenchInstall).not.toHaveBeenCalled()
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
+it('rechecks the selected releases and installed copies after refresh without adding new candidates', async () => {
+  const keep = updateEntry('keep')
+  const changed = updateEntry('changed')
+  const replaced = updateEntry('replaced')
+  const switched = updateEntry('switched')
+  const removed = updateEntry('removed')
+  const added = updateEntry('added')
+  let entries = [keep, changed, replaced, switched, removed]
+  let bundles = entries.map(entry => updateBundle(entry))
+  const { ctx, store, root, updateWorkbench } = await mountProgress({
+    ...licensed, catalog: async () => ({ ok: true, value: { entries, stale: false } }),
+    bundles: async () => ({ ok: true, value: bundles }),
+  })
+  try {
+    await store.load()
+    expect(store.availableUpdates()).toHaveLength(5)
+    entries = [keep, { ...changed, version: '1.0.1' }, replaced, switched, removed, added]
+    bundles = [updateBundle(keep), updateBundle(changed), updateBundle(replaced, '0.9.1'),
+      { ...updateBundle(switched), source: 'link:./local' }, updateBundle(added)]
+    await store.updateAll()
+    expect(store.updateBatch()).toMatchObject({ targets: [{ id: keep.packageName }], completed: 1 })
+    expect(updateWorkbench).toHaveBeenCalledTimes(1)
+    expect(updateWorkbench).toHaveBeenCalledWith(keep.packageName, keep.version, expect.any(String))
+    store.dismissUpdateBatch()
+    bundles = []
+    await store.updateAll()
+    expect(store.updateBatch()).toBeUndefined()
+    expect(store.notice()?.key).toBe('updatesChanged')
+    expect(updateWorkbench).toHaveBeenCalledTimes(1)
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
+it('clears the batch after a failed refresh so the next click can retry', async () => {
+  let fail = false
+  const { ctx, store, root, updateWorkbench } = await mountProgress({
+    ...licensed, bundles: async () => ({ ok: true, value: [updateBundle(progressEntry)] }),
+    catalog: async () => fail ? { ok: false, error: { code: 'network', message: 'catalog unavailable' } }
+      : { ok: true, value: { entries: [progressEntry], stale: false } },
+  })
+  try {
+    await store.load()
+    fail = true
+    await expect(store.updateAll()).rejects.toThrow('catalog unavailable')
+    expect(store.updateBatch()).toBeUndefined()
+    expect(updateWorkbench).not.toHaveBeenCalled()
+    fail = false
+    await store.updateAll()
+    expect(updateWorkbench).toHaveBeenCalledTimes(1)
+    expect(store.updateBatch()).toMatchObject({ completed: 1, failed: [] })
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
+it('does not submit a selection under different credentials when the account changes during refresh', async () => {
+  const { ctx, store, root, updateWorkbench } = await mountProgress({
+    ...licensed, bundles: async () => ({ ok: true, value: [updateBundle(progressEntry)] }),
+  })
+  try {
+    await store.load()
+    const refreshing = store.updateAll()
+    ctx.emit('account-ui/change', { view: undefined, failed: false }, true)
+    await refreshing
+    expect(store.updateBatch()).toBeUndefined()
+    expect(updateWorkbench).not.toHaveBeenCalled()
+    expect(store.notice()?.key).toBe('updatesChanged')
+    await store.updateAll()
+    expect(updateWorkbench).toHaveBeenCalledTimes(1)
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
+it('does not start a batch while another package is being installed', async () => {
+  const other = updateEntry('other')
+  const gate = deferred<Answer<WorkbenchInstallResult>>()
+  const { ctx, store, root, installWorkbench, updateWorkbench } = await mountProgress({
+    ...licensed, bundles: async () => ({ ok: true, value: [updateBundle(progressEntry)] }),
+    catalog: async () => ({ ok: true, value: { entries: [progressEntry, other], stale: false } }),
+  })
+  installWorkbench.mockImplementationOnce(() => gate.promise)
+  try {
+    await store.load()
+    const installing = store.install(other.packageName)
+    await store.updateAll()
+    expect(store.updateBatch()).toBeUndefined()
+    expect(updateWorkbench).not.toHaveBeenCalled()
+    gate.resolve({ ok: true, value: { application: 'applied' } })
+    await installing
+    await store.updateAll()
+    expect(updateWorkbench).toHaveBeenCalledTimes(1)
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
+it('admits a batch once, counts cancellations separately, reports restarts and retries only failures', async () => {
+  const failed = updateEntry('failed')
+  const cancelled = updateEntry('cancelled')
+  const restart = updateEntry('restart')
+  const entries = [failed, cancelled, restart]
+  const { ctx, store, root, updateWorkbench, cancelWorkbenchInstall } = await mountProgress({
+    ...licensed, catalog: async () => ({ ok: true, value: { entries, stale: false } }),
+    bundles: async () => ({ ok: true, value: entries.map(entry => updateBundle(entry)) }),
+  })
+  const failure = deferred<Answer<WorkbenchInstallResult>>()
+  const cancellation = deferred<Answer<WorkbenchInstallResult>>()
+  const success = deferred<Answer<WorkbenchInstallResult>>()
+  updateWorkbench.mockImplementationOnce(() => failure.promise).mockImplementationOnce(() => cancellation.promise)
+    .mockImplementationOnce(() => success.promise)
+  try {
+    await store.load()
+    const running = store.updateAll()
+    await store.updateAll()
+    await vi.waitFor(() => { expect(updateWorkbench).toHaveBeenCalledTimes(3) })
+    await store.updateAll()
+    store.dismissUpdateBatch()
+    expect(store.updateBatch()?.completed).toBe(0)
+    expect(store.availableUpdates()).toEqual([])
+    await store.cancel(cancelled.packageName)
+    expect(cancelWorkbenchInstall).toHaveBeenCalledWith(updateWorkbench.mock.calls[1]?.[2])
+    cancellation.resolve({ ok: true, value: { application: 'cancelled' } })
+    await vi.waitFor(() => { expect(store.updateBatch()).toMatchObject({ completed: 1, cancelled: 1, failed: [] }) })
+    failure.resolve({ ok: true, value: { application: 'failed', diagnostic: 'download failed' } })
+    success.resolve({ ok: true, value: { application: 'restart-required' } })
+    await running
+    expect(store.updateBatch()).toMatchObject({ completed: 3, failed: [{ id: failed.packageName }], cancelled: 1, restartRequired: true })
+    expect(store.snapshot().find(item => item.id === restart.packageName)?.restartRequired).toBe(true)
+    expect(updateWorkbench.mock.calls.map(([name]) => name)).toEqual(entries.map(entry => entry.packageName))
+    await store.updateAll()
+    expect(updateWorkbench).toHaveBeenCalledTimes(4)
+    expect(updateWorkbench).toHaveBeenLastCalledWith(failed.packageName, failed.version, expect.any(String))
+    expect(store.updateBatch()).toMatchObject({
+      completed: 1, failed: [], cancelled: 0, restartRequired: true, targets: [{ id: failed.packageName }],
+    })
+    store.dismissUpdateBatch()
+    expect(store.updateBatch()).toBeUndefined()
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
 it('keeps the running installation in the store across page switches and deduplicates clicks', async () => {
   const gate = deferred<Answer<WorkbenchInstallResult>>()
   const { ctx, store, root, installWorkbench, publishQueue, setInstalled } = await mountProgress()
@@ -313,7 +519,7 @@ it('keeps the running installation in the store across page switches and dedupli
   try {
     await store.load()
     const installing = store.install(progressEntry.packageName)
-    await vi.waitFor(() => expect(installWorkbench).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => { expect(installWorkbench).toHaveBeenCalledTimes(1) })
     expect(store.snapshot()[0]?.pending).toMatchObject({ kind: 'install', phase: 'queued' })
     void store.install(progressEntry.packageName)
     await Promise.resolve()
@@ -408,7 +614,7 @@ it('serializes catalog and inventory refreshes queued during rapid panel switche
   const reopening = [store.load(true), store.load(true)]
   try {
     initial.resolve(undefined)
-    await vi.waitFor(() => expect(readCatalog).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => { expect(readCatalog).toHaveBeenCalledTimes(2) })
     refresh.resolve(undefined)
     await Promise.all(reopening)
     expect(readCatalog).toHaveBeenCalledTimes(3)
@@ -434,7 +640,7 @@ it('adopts an installation the Host still runs and reads its receipt after it le
     active = false
     await store.load()
     wait.resolve({ application: 'applied', changed: true, stage: 'install', target: progressEntry.packageName })
-    await vi.waitFor(() => expect(store.snapshot()[0]?.pending).toBeUndefined())
+    await vi.waitFor(() => { expect(store.snapshot()[0]?.pending).toBeUndefined() })
     await vi.waitFor(() => { expect(store.snapshot()[0]?.installed).toBe(true) })
   } finally { store.dispose(); root(); await ctx.fiber.dispose() }
 })
@@ -453,7 +659,7 @@ it('clears an adopted installation that failed or vanished without a second inst
       active = false
       await store.load()
       wait.resolve(outcome)
-      await vi.waitFor(() => expect(store.snapshot()[0]?.pending).toBeUndefined())
+      await vi.waitFor(() => { expect(store.snapshot()[0]?.pending).toBeUndefined() })
       expect(installWorkbench).not.toHaveBeenCalled()
     } finally { store.dispose(); root(); await ctx.fiber.dispose() }
   }
@@ -578,7 +784,7 @@ it('surfaces catalog and inventory failures and ignores answers after dispose', 
   })
   try {
     const reading = store.load(true)
-    await vi.waitFor(() => expect(asked).toBe(true))
+    await vi.waitFor(() => { expect(asked).toBe(true) })
     store.dispose()
     gate.resolve(undefined)
     await reading
@@ -615,7 +821,7 @@ it('adopts an active install discovered during the install refresh', async () =>
   })
   try {
     const installing = store.install(progressEntry.packageName)
-    await vi.waitFor(() => expect(store.snapshot()[0]?.pending).toMatchObject({ kind: 'install' }))
+    await vi.waitFor(() => { expect(store.snapshot()[0]?.pending).toMatchObject({ kind: 'install' }) })
     expect(installWorkbench).not.toHaveBeenCalled()
     active = false
     await store.load()
@@ -642,7 +848,7 @@ it('reuses a pending operation for install and update clicks', async () => {
     active = false
     await store.load()
     wait.resolve({ application: 'applied', changed: true, stage: 'install', target: progressEntry.packageName })
-    await vi.waitFor(() => expect(store.snapshot()[0]?.pending).toBeUndefined())
+    await vi.waitFor(() => { expect(store.snapshot()[0]?.pending).toBeUndefined() })
   } finally { store.dispose(); root(); await ctx.fiber.dispose() }
 })
 
@@ -679,7 +885,7 @@ it('deduplicates and reports uninstall and toggle failures', async () => {
     const gate = deferred<{ ok: true; value: { application: string } }>()
     removeBundle.mockImplementation(() => gate.promise)
     const first = store.uninstall(progressEntry.packageName)
-    await vi.waitFor(() => expect(removeBundle).toHaveBeenCalledTimes(3))
+    await vi.waitFor(() => { expect(removeBundle).toHaveBeenCalledTimes(3) })
     void store.uninstall(progressEntry.packageName)
     void store.setEnabled(progressEntry.packageName, true)
     await Promise.resolve()
@@ -716,7 +922,7 @@ it('reads installed documents, resolves relative images, and restores favorites 
     let notified = 0
     const unsubscribe = store.subscribe(() => { notified += 1 })
     emit('plugin-manager/changed', { reason: 'install' })
-    await vi.waitFor(() => expect(notified).toBeGreaterThan(0))
+    await vi.waitFor(() => { expect(notified).toBeGreaterThan(0) })
     window.dispatchEvent(new StorageEvent('storage', { key: 'qingclaw.workbench.favorites.v1' }))
     window.dispatchEvent(new StorageEvent('storage', { key: null }))
     window.dispatchEvent(new StorageEvent('storage', { key: 'other' }))
