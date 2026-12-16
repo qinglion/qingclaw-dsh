@@ -4147,6 +4147,23 @@ export type Config = LocalConfig
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-pwsh-sandbox -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-qingclaw-bundle -->
+<a id="deepseek-aidsh-qingclaw-bundle"></a>
+
+## `@deepseek-ai/dsh-qingclaw-bundle`
+
+- `inject`: `agents` · `tools` · `sessionProjections`
+- `source`: [`packages/bundle/qingclaw/src/index.ts`](../packages/bundle/qingclaw/src/index.ts)
+
+```ts config-catalog
+/** QingClaw distribution options for a mounted preset. */
+export interface Config {
+  /** Restrict inherited tools in Chat without registering the root services again. */
+  chatToolsOnly?: boolean
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-qingclaw-bundle -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-read-aloud -->
 <a id="deepseek-aidsh-read-aloud"></a>
 
@@ -6894,7 +6911,6 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-mcp-resources` | `tools` | [`packages/mcp/mcp-resources/src/index.ts`](../packages/mcp/mcp-resources/src/index.ts) |
 | `@deepseek-ai/dsh-message-quotes` | — | [`packages/session/message-quotes/src/index.ts`](../packages/session/message-quotes/src/index.ts) |
 | `@deepseek-ai/dsh-plugin-recommendations` | `pluginManager` · `agents` · `skills` · `actionCards` | [`packages/extensions/plugin-recommendations/src/index.ts`](../packages/extensions/plugin-recommendations/src/index.ts) |
-| `@deepseek-ai/dsh-qingclaw-bundle` | `agents` · `tools` · `sessionProjections` | [`packages/bundle/qingclaw/src/index.ts`](../packages/bundle/qingclaw/src/index.ts) |
 | `@deepseek-ai/dsh-sandbox-policy-git` | `fs` · `sandboxPolicy` · `workingDirectory` | [`packages/experimental/sandbox-policy-git/src/index.ts`](../packages/experimental/sandbox-policy-git/src/index.ts) |
 | `@deepseek-ai/dsh-sandbox-ssh` | `ssh` | [`packages/ssh/sandbox-ssh/src/index.ts`](../packages/ssh/sandbox-ssh/src/index.ts) |
 | `@deepseek-ai/dsh-session-checkpoint-policy` | `llm` · `sessionPersistence` · `sessions` · `tools` | [`packages/session/session-checkpoint-policy/src/index.ts`](../packages/session/session-checkpoint-policy/src/index.ts) |

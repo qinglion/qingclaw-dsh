@@ -77,13 +77,19 @@ export function applyQingclawWebPolicy(ctx: Context, agentContext: Context, _sco
   if (!qingclawSearchAvailable(ctx)) return restrictQingClawWebSearch(agentContext)
 }
 
+/** QingClaw distribution options for a mounted preset. */
+export interface Config {
+  /** Restrict inherited tools in Chat without registering the root services again. */
+  chatToolsOnly?: boolean
+}
+
 /**
  * Apply distribution policy at the root or restrict inherited QingClaw tools
  * for the lifetime of the lightweight Chat preset.
  * @param ctx - QingClaw bundle plugin context.
  * @param config - only the Chat preset mounts the scoped tool policy.
  */
-export function apply(ctx: Context, config?: { chatToolsOnly?: boolean }): void {
+export function apply(ctx: Context, config?: Config): void {
   if (config?.chatToolsOnly) {
     // These global registrations can arrive after the preset mounts. Keep
     // Web tools subject to the same provider availability checks as Standard.
