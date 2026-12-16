@@ -32,6 +32,7 @@ import { ModelTokenCache } from './model-token.ts'
 import { DocumentReader, type DocumentArgs } from './document-reader.ts'
 import { formatOcrPreview, prepareOcrOutput } from './ocr-output.ts'
 import { installTurnUsageRefresh } from './turn-usage.ts'
+import { installRetryBudget } from './retry-budget.ts'
 import { installUsageReport } from './usage-report.ts'
 import { QingclawWebTools } from './web-tools.ts'
 import type { WebFetchProvider, WebSearchProvider } from '@deepseek-ai/dsh-web'
@@ -134,6 +135,7 @@ export function apply(ctx: Context, config: Config): void {
   const settings = () => resolveOptions(plainOptions(config), environment)
   settings()
   installTurnUsageRefresh(ctx, PROVIDER)
+  installRetryBudget(ctx, PROVIDER)
   installUsageReport(ctx, PROVIDER)
   const tokens = new ModelTokenCache({
     account: ctx.deepseekAccount,

@@ -18,8 +18,8 @@
   en: 7cee3a75ef64b4c3
   zh: 415ba014bad5e6e2
 /deepseek-ai-dsh-qingclaw-bundle/understand-the-implementation:
-  en: 137e93c3adcaa66a
-  zh: f1a89136d801463b
+  en: 99804f9cc9f116fe
+  zh: 758ab7798e32402b
 /deepseek-ai-dsh-qingclaw-bundle/further-exploration:
   en: 16f8d9698c006d3b
   zh: e6e8a1cc853862c6
@@ -38,6 +38,18 @@
 /deepseek-ai-dsh-qingclaw-bundle/model-experience/qingclaw-distribution-layer/kv-cache-effect:
   en: 6d519c253af1ee65
   zh: 78cd3c8b2e3ec1c5
+/deepseek-ai-dsh-qingclaw-bundle/model-experience/task-scope-and-1-0-migration:
+  en: bfff8eea80e2932f
+  zh: 6c154be3ecf9a866
+/deepseek-ai-dsh-qingclaw-bundle/model-experience/task-scope-and-1-0-migration/what-the-model-sees:
+  en: 6a2f47b3eaeef220
+  zh: 7aa6824c681fe898
+/deepseek-ai-dsh-qingclaw-bundle/model-experience/task-scope-and-1-0-migration/token-effect:
+  en: 9fc5aa1d239b8f37
+  zh: b3c15ef3724506c8
+/deepseek-ai-dsh-qingclaw-bundle/model-experience/task-scope-and-1-0-migration/kv-cache-effect:
+  en: aa8595835126818c
+  zh: f7c11cb32f1eafc3
 /deepseek-ai-dsh-qingclaw-bundle/model-experience/conversation-titles-and-mid-turn-input:
   en: d8ca5fe6e3ee6641
   zh: c4afa3093f1cf09d
@@ -63,8 +75,8 @@
   en: 96f6714c5b7e988d
   zh: e167ccfd691c03a9
 /deepseek-ai-dsh-qingclaw-bundle/known-limitations-and-deferred-work:
-  en: 5a46e544ce8a37d9
-  zh: 8a5565075573f4b6
+  en: 812a13e98a6be33b
+  zh: 7d690780f4ad7b08
 /deepseek-ai-dsh-qingclaw-bundle/known-limitations-and-deferred-work/dev-note:
   en: 05b63bdc5de4ebde
   zh: 319fc1abddd7c8c4

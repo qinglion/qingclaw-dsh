@@ -40,6 +40,10 @@ The account service retains DSH's browser authorization, local PKCE callback, cr
 
 The QingClaw account plugin registers the `qingclaw-tools` search and fetch provider, which sends the short model JWT to the website's `/auth-api/v0/dsh/tools` routes. The distribution plugin keeps `web_search` in every Agent scope only while that provider is registered, so a preset never exposes a paid tool without the backend that bills it; the distribution selects `http` for anonymous `web_fetch`. Each successful call is charged by the website. The bundle also disables the DeepSeek session-log and active-plugin inventory contributors, so QingClaw chat requests omit the `dsh_session_log` and `dsh_plugin_packages` top-level fields. The bundle does not copy the Web roster. Later QingClaw business features can join this bundle as additional plugin rows without changing the DSH agent loop.
 
+During a migration turn, Bash and PowerShell calls in that turn require approval. Outside that turn, recognizable shell references to `.clacky`, local image generation on port 7070 or application session, state and cache paths also require approval. The same path check covers direct writes, edits and patch destinations in those data directories. Existing denials and approval decisions take precedence. An unavailable approval channel blocks these calls. This check matches literal paths and commands. It cannot inspect arbitrary scripts, aliases or dynamically constructed paths.
+
+A foreground script can fail even when the command reports success. The original tool result remains intact. The check sees only the available output, so an empty file created without diagnostics can go undetected.
+
 -----
 
 <a id="further-exploration"></a>
@@ -67,6 +71,20 @@ A checklist review adds one instruction containing the current list to the conve
 #### KV Cache effect
 
 The QingClaw request prefix includes `web_search` whenever the retrieval provider is registered, so a missing provider or a different preset changes the tool catalog and its request prefix. Tool renames leave stored history intact. Reading notices append to the conversation and leave earlier messages intact.
+
+### Task scope and 1.0 migration
+
+#### What the model sees
+
+In ordinary standard chats the model checks available information first. If the user still needs to make a choice that materially changes the result, time or cost, the guidance calls for one focused question before expensive actions. A clear request can proceed. The model should batch ordinary Word formatting with the Office runtime. For tracked changes, author attribution, comparison or clean copies it should prefer an available revision tool and offer the Word revision plugin as an option if needed. Installation and payment stay with the user. An explicit request to import old conversations or move a chat between workspaces adds guidance on the 1.0 conversation import plugin, verifying dependencies and preparing a short handoff for a new chat. If a direct foreground script returns a nonzero exit code or reports a recognizable HTTP, Python or Ruby error, the model receives a reminder to verify receipts and files before claiming success or repeating an operation.
+
+#### Token effect
+
+The scope and Word guidance add fixed text to the standard prompt. Migration instructions and script notices join existing requests. Asking the user pauses the tool and the answer enters a subsequent model step.
+
+#### KV Cache effect
+
+The standard prompt changes the shared prefix. Migration and script notices append to the conversation without rewriting earlier messages.
 
 ### Conversation titles and mid-turn input
 
@@ -107,7 +125,7 @@ Loading the skill adds native tool declarations or PTC bindings on the next step
 - The first release disables account notifications because QingClaw does not yet expose the optional notification endpoints.
 - QingClaw users can open feedback from the sidebar footer. The [distribution patch](cordis.patch.yml) turns off registration of the upstream `/feedback` command and disables its browser controls. This removes the entry from the composer’s `/` and `+` menus while keeping the host feedback services available.
 - The website bills successful searches and fetches per call, cloud OCR per page and audio transcription per second. [Document reading](../../llm/llm-qingclaw-account/README.md#document-and-audio-tools) defaults to local extraction and automatic cloud OCR for unread pages. Anonymous local HTTP fetch stays available when the paid provider is not registered.
-- QingClaw 1.0 local-data migration and the existing free and paid skill catalog are deliberately outside the first QingClaw 2.0 slice.
+- The separate 1.0 conversation import plugin owns the import. The bundle does not transfer files or credentials, change the active workspace or start a new chat automatically.
 
 <a id="dev-note"></a>
 ### Dev Note

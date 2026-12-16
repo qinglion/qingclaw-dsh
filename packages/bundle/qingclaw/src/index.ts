@@ -11,11 +11,15 @@ import { RUN_CODE_NAME } from '@deepseek-ai/dsh-tools'
 import { installOfficeReader } from './office-read-tool.ts'
 import { installOfficeToolCompat } from './office-tool-compat.ts'
 import { installSessionRename } from './session-rename.ts'
+import { installMigrationPolicy } from './migration.ts'
+import { installScriptOutcome } from './script-outcome.ts'
 import { installReadCoverage } from './read-coverage.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     'qingclaw-followup': { kind: 'qingclaw-followup'; form: 'instructions' }
+    'qingclaw-migration': { kind: 'qingclaw-migration'; form: 'instructions' }
+    'qingclaw-script-outcome': { kind: 'qingclaw-script-outcome'; form: 'notice'; summary: string }
     'qingclaw-read-coverage': { kind: 'qingclaw-read-coverage'; form: 'notice'; summary: string }
     'qingclaw-todo-review': { kind: 'qingclaw-todo-review'; form: 'instructions' }
   }
@@ -80,6 +84,8 @@ export function applyQingclawWebPolicy(ctx: Context, agentContext: Context, _sco
 export function apply(ctx: Context): void {
   installOfficeToolCompat(ctx)
   installReadCoverage(ctx)
+  installMigrationPolicy(ctx)
+  installScriptOutcome(ctx)
   installSessionRename(ctx)
   // The stopping hook also runs for terminal tools and output limits. Only a
   // normal model answer can request a checklist review.

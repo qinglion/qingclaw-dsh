@@ -10,9 +10,14 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import type { AccountRequestCredential, DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { AssistantStreamAccumulator, lastAssistantStreamChunk, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { BlockAssembler, createAssistantMessage, createToolResultMessage, createUserMessage, type GenerateOptions, type ToolCallId, LlmRuntime } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import FsLocal from '../../../fs/fs-local/src/index.ts'
 import LocalAttachments from '../../../attachment/attachment-local/src/index.ts'
+import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '../../../test-support/agent-loop-testkit/src/index.ts'
+import * as Retry from '../../llm-retry/src/index.ts'
+import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import * as QingClawAccount from '../src/index.ts'
 
 const contexts: Context[] = []
@@ -101,7 +106,7 @@ async function recordedFinish(ctx: Context, options: Partial<GenerateOptions> = 
   return lastAssistantStreamChunk(stream.snapshot(), 'finish')
 }
 
-async function mount(request: typeof fetch, baseURL = 'https://gateway.qingclaw.test/test/v1') {
+async function mount(request: typeof fetch, baseURL = 'https://gateway.qingclaw.test/test/v1', recovery?: 'normal' | 'always') {
   const refreshUsage = vi.fn(async (_token: string): Promise<void> => {})
   const rejectToken = vi.fn(async (): Promise<void> => {})
   const session: PlatformSession = {
@@ -113,7 +118,10 @@ async function mount(request: typeof fetch, baseURL = 'https://gateway.qingclaw.
   vi.spyOn(globalThis, 'fetch').mockImplementation(request)
   const ctx = new Context()
   contexts.push(ctx)
-  await ctx.plugin(LlmRuntime)
+  if (recovery) {
+    await mountAgentLoopTestDependencies(ctx)
+    await ctx.plugin(Retry)
+  } else await ctx.plugin(LlmRuntime)
   const account: Pick<DeepSeekAccount, 'getPlatformSession' | 'refreshUsage'> & {
     resolveRequestCredential: (url: string) => Promise<AccountRequestCredential>
   } = {
@@ -124,9 +132,167 @@ async function mount(request: typeof fetch, baseURL = 'https://gateway.qingclaw.
     }),
   }
   ctx.provide('deepseekAccount', account as DeepSeekAccount)
-  await ctx.plugin(QingClawAccount, { baseURL })
+  await ctx.plugin(QingClawAccount, {
+    baseURL,
+    ...recovery && {
+      streamIdleTimeoutMs: 100,
+      retryPolicy: { mode: recovery, backoff: { initialDelayMs: 1, maxDelayMs: 1, jitterRatio: 0 } },
+    },
+  })
   return { ctx, rejectToken, refreshUsage }
 }
+
+type Failure = { elapsed: number; cause: 'idle' | 'network' | 503 | 429 | 401 }
+
+async function recoveryHarness(sequence: (Failure | 'tool' | 'success')[], policy: 'normal' | 'always' = 'normal') {
+  let elapsed = 0
+  const requests: string[] = []
+  vi.spyOn(performance, 'now').mockImplementation(() => elapsed)
+  const { ctx } = await mount(async (input, init) => {
+    const request = new Request(input, init)
+    switch (new URL(request.url).pathname) {
+      case '/auth-api/v0/dsh/model_key': return keyGrant(1)
+      case '/auth-api/v0/dsh/model_token': return grant(jwt(1))
+      case '/auth-api/v0/dsh/models': return Response.json({ data: [{ id: 'qwen-plus' }, { id: 'other' }] })
+      case '/auth-api/v0/dsh/model/usage': return new Response('ok')
+      case '/test/v1/chat/completions': break
+      default: throw new Error('Unexpected route ' + request.url)
+    }
+    const { model } = await request.json() as { model: string }
+    requests.push(model)
+    const reply = sequence.shift()
+    if (!reply || reply === 'success') return completionStream(undefined, 'stop', model)
+    if (reply === 'tool') {
+      return completionStream([{ tool_calls: [{ index: 0, id: 'echo', type: 'function',
+        function: { name: 'echo', arguments: '{}' } }] }], 'tool_calls', model)
+    }
+    elapsed += reply.elapsed
+    if (reply.cause === 'network') throw new TypeError('fetch failed', { cause: Object.assign(new Error('closed'), { code: 'EPIPE' }) })
+    if (reply.cause === 'idle') {
+      return new Promise<Response>((_resolve, reject) => {
+        request.signal.addEventListener('abort', () => { reject(new Error('idle request cancelled')) }, { once: true })
+      })
+    }
+    return new Response('upstream unavailable', { status: reply.cause })
+  }, undefined, policy)
+  const loop = await mountAgentLoopTestHarness(ctx)
+  const agent = await loop.create(SessionId('account-retry'), { provider: 'deepseek-account', model: 'qwen-plus' })
+  const send = async (target = agent) => {
+    target.followup(createUserMessage({ content: [{ type: 'text', text: 'Continue' }], source: { kind: 'user' } }))
+    await target.whenIdle()
+    return target.session.readEvents()
+  }
+  return { ctx, agent, loop, send, requests }
+}
+
+describe('QingClaw account recovery', () => {
+  it.each([
+    { delays: [300_000] },
+    { delays: [120_000, 180_000] },
+  ])('stops before another idle attempt after $delays, and allows a fresh manual turn', async ({ delays }) => {
+    const { requests, send } = await recoveryHarness([
+      ...delays.map(elapsed => ({ cause: 'idle' as const, elapsed })),
+      { cause: 503, elapsed: 10 },
+    ])
+    const events = await send()
+    const attempts = events.filter(event => event.type === 'assistant/attempt')
+    expect(attempts.map(event => lastAssistantStreamChunk(event.data.stream, 'finish')?.requestTiming?.totalMs)).toEqual(delays)
+    expect(requests).toHaveLength(delays.length)
+    expect(events.filter(event => event.type === 'llm/retry')).toHaveLength(delays.length - 1)
+    expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'error', error: { code: 'TIMEOUT' } } } })
+    expect((await send()).at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    expect(requests).toHaveLength(delays.length + 2)
+  })
+
+  it('retries short failures through the configured count, even after two failed attempts', async () => {
+    const { send, requests } = await recoveryHarness([
+      { cause: 503, elapsed: 100 }, { cause: 'network', elapsed: 50 }, { cause: 503, elapsed: 299_849 },
+    ])
+    const events = await send()
+    expect(events.filter(event => event.type === 'llm/retry-started')).toHaveLength(3)
+    expect(requests).toHaveLength(4)
+    expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  })
+
+  it('combines mixed transport failures and retains the terminal gateway status on exhaustion', async () => {
+    const { send, requests } = await recoveryHarness([
+      { cause: 429, elapsed: 110_000 }, { cause: 'network', elapsed: 90_000 }, { cause: 503, elapsed: 100_010 },
+    ])
+    const events = await send()
+    expect(requests).toHaveLength(3)
+    expect(events.filter(event => event.type === 'llm/retry')).toHaveLength(2)
+    const last = events.findLast(event => event.type === 'assistant/attempt')
+    expect(last && lastAssistantStreamChunk(last.data.stream, 'finish')).toMatchObject({
+      requestTiming: { httpStatus: 503, totalMs: 100_010 }, reason: { kind: 'error', failure: { code: 'SERVER' } },
+    })
+    expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'error', error: { code: 'SERVER' } } } })
+  })
+
+  it('starts a separate allowance for the next model step of the same turn', async () => {
+    const { ctx, send, requests } = await recoveryHarness([
+      { cause: 503, elapsed: 160_000 }, 'tool', { cause: 503, elapsed: 160_000 },
+    ])
+    ctx.tools.register(defineTool({
+      name: 'echo', description: 'Return a short test result.', parameters: {},
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      execute: async () => 'ok',
+    }))
+    const events = await send()
+    expect(events.filter(event => event.type === 'llm/retry').map(event => event.data.step)).toEqual([1, 2])
+    expect(events.filter(event => event.type === 'tool/result')).toMatchObject([{ data: { message: { isError: false } } }])
+    expect(requests).toHaveLength(4)
+    expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  })
+
+  it('does not automatically resend the old model request after a model switch', async () => {
+    const { ctx, agent, send, requests } = await recoveryHarness([{ cause: 503, elapsed: 1 }, { cause: 503, elapsed: 299_999 }])
+    ctx.on('agent/assistant-stream', ({ agent: current, frame }) => {
+      if (current === agent && frame.type === 'start' && frame.turn === 1) {
+        agent.model.select({ provider: 'deepseek-account', model: 'other' })
+      }
+    })
+    const events = await send()
+    expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'error' } } })
+    expect(requests).toEqual(['qwen-plus'])
+    expect((await send()).at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    expect(requests).toEqual(['qwen-plus', 'other', 'other'])
+  })
+
+  it('honors cancellation during backoff, leaving the next manual request independent', async () => {
+    const { ctx, agent, send, requests } = await recoveryHarness([{ cause: 503, elapsed: 299_999 }, { cause: 503, elapsed: 5 }])
+    const dispose = ctx.on('session/event', (session, event) => {
+      if (session === agent.session && event.type === 'llm/retry') agent.cancel({ kind: 'user' })
+    })
+    const events = await send()
+    expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'aborted' } } })
+    expect(events.some(event => event.type === 'llm/retry-started')).toBe(false)
+    expect(requests).toHaveLength(1)
+    dispose()
+    expect((await send()).at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    expect(requests).toHaveLength(3)
+  })
+
+  it('keeps another provider on its own retry policy', async () => {
+    const { ctx, loop, send, requests } = await recoveryHarness([])
+    const adapter = new MockAdapter([[{
+      type: 'finish', reason: { kind: 'error', failure: { code: 'TIMEOUT', message: 'slow' } },
+      requestTiming: { totalMs: 300_000 },
+    }], textResponse('recovered')])
+    ctx.llm.registerAdapter(['local'], adapter)
+    const other = await loop.create(SessionId('other-retry'), { provider: 'local', model: 'local-chat' })
+    expect((await send(other)).at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    expect(adapter.requests).toHaveLength(2)
+    expect(requests).toHaveLength(0)
+  })
+
+  it('preserves explicit always mode and reports non-transport failures unchanged', async () => {
+    const { send, requests } = await recoveryHarness([{ cause: 503, elapsed: 300_000 }, { cause: 401, elapsed: 500 }], 'always')
+    const events = await send()
+    expect(events.filter(event => event.type === 'llm/retry')).toHaveLength(2)
+    expect(requests).toHaveLength(3)
+    expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  })
+})
 
 async function savedImage(ctx: Context, provider: string, model: string, data?: Buffer) {
   const home = await mkdtemp(join(tmpdir(), 'qingclaw-vision-'))

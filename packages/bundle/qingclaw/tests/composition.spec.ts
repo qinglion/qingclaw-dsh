@@ -1,8 +1,14 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { composeEntries, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import type { Config as SystemPromptConfig } from '@deepseek-ai/dsh-system-prompt'
+import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 
 const REPOSITORY_ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
 
@@ -153,6 +159,43 @@ describe('QingClaw distribution bundle', () => {
       name: '@deepseek-ai/dsh-web-fetch-http',
     })
     expect(composed.find(row => row.id === 'web-fetch-http')?.disabled).not.toBe(true)
+  })
+
+  it('sends scope guidance on the first standard chat request and keeps blocking questions available', async () => {
+    const composed = composeEntries([bundle('base'), bundle('web-app'), bundle('qingclaw')])
+    const standard = composed.find(row => row.id === 'preset-standard')?.config as { plugins: { id: string }[] }
+    expect(standard.plugins.find(row => row.id === 'tool-ask-user')).toEqual({
+      id: 'tool-ask-user', name: '@deepseek-ai/dsh-tool-ask-user',
+    })
+    for (const id of ['user-questions', 'ui-user-questions']) {
+      expect(composed.some(row => row.id === id && !row.disabled)).toBe(true)
+    }
+
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    const systemPrompt = composed.find(row => row.id === 'system-prompt')?.config as SystemPromptConfig
+    await mountAgentLoopTestDependencies(ctx, { systemPrompt })
+    const loop = await mountAgentLoopTestHarness(ctx)
+    const adapter = new MockAdapter([textResponse('OK')])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const agent = await loop.create(SessionId('scope-guidance'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '帮我处理一下这批材料。' }] }))
+    await agent.whenIdle()
+
+    expect(adapter.requests).toHaveLength(1)
+    const guidance = '仅在用户直接交办的普通主对话中遵循以下约定。计划模式、子任务和自动任务沿用各自规则。先看上下文和易查信息。'
+      + '只问可行性时只回答。需求明确、细节易改或用户要求直接做时，在授权范围内执行。'
+      + '若仍需用户选择，且会明显改变成果、耗时或费用，'
+      + '在批量处理、深入检索或改动前单独调用 ask_user_question，只问最关键的一件事，给出选项和建议，等用户回答。'
+      + '工具不可用时用文字问。跳过不算授权，不重复追问。长任务及时简报进展。遇阻先交付已有结果并说明缺口，不反复尝试或擅自扩项。'
+    const system = adapter.requests[0]!.messages.filter(message => message.role === 'system')
+    expect(JSON.stringify(system)).toContain(guidance)
+    expect(JSON.stringify(system)).toContain('Word 普通排版先加载 office')
+    expect(JSON.stringify(system)).toContain('只调字体、段距或页边距无需署名')
+    expect(JSON.stringify(system)).toContain('生成修订前确认署名，单稿先用 word_inspect 定位再用 word_redline 合批处理')
+    expect(JSON.stringify(system)).toContain('已有原稿和清洁稿可用 word_compare')
+    expect(JSON.stringify(system)).toContain('Word 文档修订')
+    expect(JSON.stringify(system)).toContain('不得把普通替换称为留痕修订')
   })
 
   it('keeps the upstream preset roster while fitting standard to the deployment persona', () => {
