@@ -8,7 +8,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import type { AccountRequestCredential, DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
-import { AssistantStreamAccumulator, lastAssistantStreamChunk } from '@deepseek-ai/dsh-llm'
+import { AssistantStreamAccumulator, lastAssistantStreamChunk, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { BlockAssembler, createAssistantMessage, createToolResultMessage, createUserMessage, type GenerateOptions, type ToolCallId, LlmRuntime } from '@deepseek-ai/dsh-llm'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import FsLocal from '../../../fs/fs-local/src/index.ts'
@@ -492,7 +492,7 @@ describe('QingClaw account provider', () => {
     expect(JSON.stringify(messages)).toBe(original)
   })
 
-  it('sends current Office and PDF previews once and keeps read-only handles on the gateway wire', async () => {
+  async function previewGateway(vision = true) {
     const provider = 'deepseek-account'
     const model = 'deepseek-v4.1-flash'
     const requests: ChatCompletionRequest[] = []
@@ -501,7 +501,7 @@ describe('QingClaw account provider', () => {
       switch (new URL(request.url).pathname) {
         case '/auth-api/v0/dsh/model_token': return grant(jwt(1))
         case '/auth-api/v0/dsh/model_key': return keyGrant(1)
-        case '/auth-api/v0/dsh/models': return Response.json({ data: [{ id: model, input_modalities: ['text', 'image'] }] })
+        case '/auth-api/v0/dsh/models': return Response.json({ data: [{ id: model, input_modalities: vision ? ['text', 'image'] : ['text'] }] })
         case '/test/v1/chat/completions':
           requests.push(await request.json() as ChatCompletionRequest)
           return completionStream(undefined, 'stop', model)
@@ -509,8 +509,83 @@ describe('QingClaw account provider', () => {
       }
     })
     await ctx.plugin(FsLocal)
-    const { attachment } = await savedImage(ctx, provider, model)
+    const { attachment, dataURL } = await savedImage(ctx, provider, model)
     const source = { provider, model }
+    return { ctx, requests, source, attachment, dataURL }
+  }
+
+  it('carries all four review pages, effort, output bound and timing through the account adapter', async () => {
+    const { ctx, requests, source, attachment, dataURL } = await previewGateway()
+    const pages = [1, 2, 3, 4]
+    const request = createUserMessage({ source: { kind: 'user' }, content: pages.flatMap(page => [
+      { type: 'text' as const, text: 'Page ' + String(page) }, { type: 'image' as const, attachment },
+    ]) })
+    const finish = await recordedFinish(ctx, {
+      ...source, messages: [request], reasoningEffort: ReasoningEffortId('low'), maxTokens: 1024,
+    })
+    expect(requests).toHaveLength(1)
+    expect(requests[0]).toMatchObject({ reasoning_effort: 'low', max_tokens: 1024 })
+    expect(requests[0]?.tools ?? []).toEqual([])
+    const content = requests[0]?.messages.find(message => message.role === 'user')?.content
+    expect(content).toMatchObject(pages.flatMap(page => [
+      { type: 'text', text: 'Page ' + String(page) },
+      { type: 'text' },
+      { type: 'image_url', image_url: { url: dataURL } },
+    ]))
+    expect(JSON.stringify(content)).toContain(attachment.attachmentId)
+    expect(finish?.requestTiming?.imageCount).toBe(4)
+    expect(finish?.requestTiming?.firstBlockMs).toBeGreaterThanOrEqual(0)
+    expect(finish?.requestTiming?.totalMs).toBeGreaterThanOrEqual(Number(finish?.requestTiming?.firstBlockMs))
+  })
+
+  it('does not reveal an attachment path to a text-only route after a temporary read', async () => {
+    const { ctx, requests, source, attachment, dataURL } = await previewGateway(false)
+    const id = brandString<ToolCallId>('shot')
+    const messages = [
+      createAssistantMessage({ source, content: [{ type: 'tool-call', id, name: 'read_image', arguments: '{"file_path":"/tmp/shot.png"}' }] }),
+      createToolResultMessage({ callId: id, isError: false, content: [
+        { type: 'text', text: '<path>/tmp/shot.png</path>\n<type>image</type>\n' },
+        { type: 'image', attachment },
+      ] }),
+      createAssistantMessage({ source, content: [{ type: 'text', text: 'Seen' }] }),
+      createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Continue' }] }),
+    ]
+    await run(ctx, { ...source, messages, tools: [{ name: 'read_image', description: 'Read', parameters: { type: 'object' } }] })
+    expect(requests).toHaveLength(1)
+    const payload = JSON.stringify(requests[0])
+    expect(payload).not.toContain(dataURL)
+    expect(payload).not.toContain(ctx.attachments.imageHostPath(attachment))
+    expect(payload).toContain('/tmp/shot.png')
+  })
+
+  it('replaces a completed temporary read only when an ordinary gateway request can read it again', async () => {
+    const { ctx, requests, source, attachment, dataURL } = await previewGateway()
+    const id = brandString<ToolCallId>('shot')
+    const tools = ['read', 'read_image'].map(name => ({ name, description: name, parameters: { type: 'object' } }))
+    const messages = [
+      createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Inspect the screenshot.' }] }),
+      createAssistantMessage({ source, content: [{ type: 'tool-call', id, name: 'read_image', arguments: '{"file_path":"/tmp/shot.png"}' }] }),
+      createToolResultMessage({ callId: id, isError: false, content: [
+        { type: 'text', text: `<path>/private/tmp/shot.png</path>\n<type>image</type>\n<content>\nimage/png image, 1x1 px, ${attachment.bytes} bytes\n</content>` },
+        { type: 'image', attachment },
+      ] }),
+    ]
+    const first = await run(ctx, { ...source, messages, tools })
+    messages.push(first.message(source), createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Continue.' }] }))
+    await run(ctx, { ...source, messages, tools })
+    await run(ctx, { ...source, messages, tools: tools.filter(tool => tool.name !== 'read_image') })
+    await run(ctx, { ...source, messages, tools, purpose: 'compaction' })
+    expect(requests.map(body => body.messages.flatMap(m => Array.isArray(m.content) ? m.content : [])
+      .filter(part => part.type === 'image_url').map(part => part.image_url?.url))).toEqual([[dataURL], [], [dataURL], [dataURL]])
+    const handle = requests[1]?.messages.find(message => message.role === 'tool')?.content
+    expect(handle).toContain('/private/tmp/shot.png')
+    expect(handle).toContain(attachment.attachmentId)
+    expect(handle).toContain(JSON.stringify(ctx.attachments.imageHostPath(attachment)))
+  })
+
+  it('sends current Office and PDF previews once and keeps read-only handles on the gateway wire', async () => {
+    const { ctx, requests, source, attachment } = await previewGateway()
+    const { model } = source
     const calls = ['draft.docx', 'source.pdf', 'data.xlsx', 'deck.pptx'].map((input, index) => ({
       type: 'tool-call' as const,
       id: brandString<ToolCallId>('render' + String(index)),

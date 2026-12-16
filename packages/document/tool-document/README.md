@@ -41,12 +41,15 @@ The tools read the Office kit service at each call. When Kit is missing, calls f
 | Field | Default | Meaning |
 |---|---|---|
 | `activationSkills` | `[office]` | Nonempty list of kebab-case skill names whose successful loading activates all three tools |
+| `wordPreviewDpi` | Unset (144 DPI) | Default resolution for `.doc`, `.docx` and `.odt` previews. Accepts integers from 24 to 600. |
 | `maxImages` | `20` | Maximum images one render returns, including worksheet fragments |
 | `maxImagePixels` | `8388608` | Maximum pixels of each image |
 | `maxImageDimension` | `8192` | Maximum width and height of each image |
 | `maxImageBytes` | `33554432` | Maximum PNG bytes across all images of one render |
 
-A render applies the lower of each field and the attachment store's corresponding image limit (`maxImagesPerMessage`, `maxImagePixels`, `maxImageDimension`, `maxMessageImageBytes`), and refuses any single image above `maxImageBytes` of the store. A selection beyond a bound fails instead of being truncated. Rendering requires an attachment store and a calling model route that declares image input. The tool reads that route from the latest model request of the Session, or from the agent options before the first request, and refuses a model whose input modalities omit images or are not declared before any rendering work starts.
+An explicit `dpi` in a `document_render` call overrides the default for that call. The [QingClaw standard preset](../../bundle/qingclaw/presets/standard.patch.yml) sets `wordPreviewDpi` to 96. PDFs, slides and spreadsheets still default to 144 DPI. Preview resolution does not affect file conversion.
+
+A render applies the lower of each configured image limit and the attachment store's corresponding limit (`maxImagesPerMessage`, `maxImagePixels`, `maxImageDimension`, `maxMessageImageBytes`), and refuses any single image above `maxImageBytes` of the store. A selection beyond a bound fails instead of being truncated. Rendering requires an attachment store and a calling model route that declares image input. The tool reads that route from the latest model request of the Session, or from the agent options before the first request, and refuses a model whose input modalities omit images or are not declared before any rendering work starts.
 
 Inputs resolve against the Session working directory and use the filesystem backend's read authority, as `read` and Office previews do, so files outside the workspace are readable. The input extension selects the document family. `document_convert` accepts Word, Excel, and PowerPoint documents: Word exports to pdf, docx, odt, or txt; Excel to pdf, xlsx, ods, or csv; PowerPoint to pdf, pptx, or odp. CSV export requires a worksheet name for a workbook with several sheets. `document_recalculate` accepts xls, xlsx, and ods workbooks and requires xlsx or ods output. `document_render` also accepts PDF. Its optional `renderer` selects `libreoffice` or `poppler` exclusively; `poppler` renders PDF only, so the tool refuses it for other inputs with `INVALID_ARGS` before any filesystem access. Without `renderer`, the Office kit uses the first available renderer of its [`renderers`](../office-kit/README.md#use-this-package) order for the input type, by default Poppler and then LibreOffice for PDF. The result records the renderer used.
 
@@ -94,7 +97,7 @@ The three declarations are documented in the [tool catalog](../../../docs/tool-c
 
 #### Token effect
 
-No Office declarations before activation; three fixed tool schemas afterward, represented as program bindings in PTC mode. Each render adds its summary, one short label per image, and the images, bounded by the configured and attachment image limits; image tokens depend on the route's image pricing. Conversions add two lines.
+Activation adds three tool schemas, represented as program bindings in PTC mode. When `wordPreviewDpi` is set, the `dpi` description lists both defaults. Each render adds a summary, one short label per image and the images, subject to the configured and attachment image limits. Lower DPI reduces the pixel count for a given page. The model route determines the image token cost. Conversions add two lines.
 
 #### KV Cache effect
 

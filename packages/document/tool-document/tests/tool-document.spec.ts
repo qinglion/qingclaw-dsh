@@ -228,6 +228,9 @@ describe('office schema', () => {
     ])
     expect(schemas.map(schema => schema.parameters.required)).toEqual([['input'], ['input', 'format'], ['input', 'format']])
     expect(schemas[0]?.description).toBe('Render document pages, slides, or worksheet areas as images you can view.')
+    expect(schemas[0]?.parameters).toMatchObject({ properties: {
+      dpi: { type: 'integer', description: 'Resolution from 24 to 600; default 144.' },
+    } })
     expect(schemas[0]?.parameters).toMatchObject({ properties: { renderer: { type: 'string', enum: ['libreoffice', 'poppler'],
       description: 'Rendering backend; omit to use the first available for this file type. poppler renders pdf only.' } } })
     expect(schemas[1]?.parameters).toMatchObject({ properties: { format: { enum: ['pdf', 'docx', 'odt', 'txt', 'xlsx', 'ods', 'csv', 'pptx', 'odp'] } } })
@@ -241,6 +244,23 @@ describe('office schema', () => {
       expect(definition.output.schema).toMatchObject({ type: 'object', properties: { operation: { const: definition.name.replace('document_', '') } } })
       expect(definition.output.schema).not.toHaveProperty('oneOf')
     }
+  })
+
+  it('accepts only integer Word preview resolutions from 24 to 600', () => {
+    expect(ToolDocument.Config({}).wordPreviewDpi).toBeUndefined()
+    for (const wordPreviewDpi of [24, 600]) {
+      expect(ToolDocument.Config({ wordPreviewDpi }).wordPreviewDpi).toBe(wordPreviewDpi)
+    }
+    for (const wordPreviewDpi of [23, 600.1, 601, 96.5, NaN, Infinity]) {
+      expect(() => ToolDocument.Config({ wordPreviewDpi })).toThrow()
+    }
+  })
+
+  it('advertises the configured Word resolution separately from the other formats', async () => {
+    const { ctx } = await setup({ config: { wordPreviewDpi: 120 } })
+    expect(ctx.tools.get('document_render')?.parameters).toMatchObject({ properties: {
+      dpi: { type: 'integer', description: 'Resolution from 24 to 600. Defaults to 120 for doc, docx and odt, and 144 for other formats.' },
+    } })
   })
 
   it('removes the tool when its plugin fiber is disposed', async () => {
@@ -282,6 +302,43 @@ describe('office schema', () => {
 })
 
 describe('render', () => {
+  it('leaves Word resolution to the renderer when the preset supplies no override', async () => {
+    const { ctx, kit } = await setup()
+    const result = await office(ctx, { operation: 'render', input: 'report.docx' })
+    expect(kit.renderImages.mock.calls[0]![0]).not.toHaveProperty('dpi')
+    expect(text(result)).toContain('at 144 DPI with libreoffice.')
+  })
+
+  it.each(['doc', 'DOCX', 'odt'])('applies the preview resolution to %s and respects an explicit dpi', async (extension) => {
+    const { ctx, kit } = await setup({ config: { wordPreviewDpi: 96 } })
+    const input = 'draft.' + extension
+    await writeFile(join(dir, input), 'document bytes')
+    const args = { operation: 'render', input, pages: [2], renderer: 'libreoffice' }
+    const preview = await office(ctx, args)
+    expect(kit.renderImages.mock.calls[0]![0]).toMatchObject({
+      extension: extension.toLowerCase(), dpi: 96, pages: [2], renderer: 'libreoffice',
+    })
+    expect(text(preview)).toContain('at 96 DPI with libreoffice.')
+    for (const dpi of [24, 144, 600]) {
+      const explicit = await office(ctx, { ...args, dpi })
+      expect(kit.renderImages.mock.lastCall![0].dpi).toBe(dpi)
+      expect(text(explicit)).toContain(`at ${dpi} DPI with libreoffice.`)
+    }
+    const invalid = await office(ctx, { ...args, dpi: 0 })
+    expect(errorInfo(invalid)).toEqual(invalidArgs)
+    expect(kit.renderImages).toHaveBeenCalledTimes(4)
+  })
+
+  it.each(['pdf', 'ppt', 'pptx', 'odp', 'xls', 'xlsx', 'ods'])('keeps the renderer default for %s', async (extension) => {
+    const { ctx, kit } = await setup({ config: { wordPreviewDpi: 96 } })
+    const input = 'other.' + extension
+    await writeFile(join(dir, input), 'document bytes')
+    const renderer = extension === 'pdf' ? 'poppler' : 'libreoffice'
+    const result = await office(ctx, { operation: 'render', input, renderer })
+    expect(kit.renderImages.mock.calls[0]![0]).not.toHaveProperty('dpi')
+    expect(text(result)).toContain(`at 144 DPI with ${renderer}.`)
+  })
+
   it('returns the rendered images to the model with their locations and bounded request limits', async () => {
     const { ctx, kit } = await setup({ config: { maxImages: 5, maxImagePixels: 1000, maxImageDimension: 100, maxImageBytes: 4096 } })
     const result = await office(ctx, { operation: 'render', input: 'deck.pptx', pages: [2], dpi: 96 })

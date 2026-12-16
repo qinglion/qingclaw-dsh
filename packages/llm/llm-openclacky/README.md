@@ -20,6 +20,7 @@ The OpenClacky route lists its bundled chat models after an API key is configure
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
 
+<a id="protocols"></a>
 ## Protocols
 
 The route selects a transport by model ID.
@@ -32,6 +33,7 @@ The route selects a transport by model ID.
 
 The split follows OpenClacky's own client: Claude aliases are served only over Converse, and `abs-gpt-*` rejects function tools on Chat Completions (`Function tools with reasoning_effort are not supported ... use /v1/responses`).
 
+<a id="configuration"></a>
 ## Configuration
 
 In Settings → Models, select **Get API key** on the built-in OpenClacky card to open the provider's [API key page](https://www.openclacky.com/llm_keys) in your browser. Select **Edit** to enter the key.
@@ -49,31 +51,35 @@ In Settings → Models, select **Get API key** on the built-in OpenClacky card t
     apiKeyEnv: OPENCLACKY_API_KEY
 ```
 
+<a id="model-catalog"></a>
 ## Model catalog
 
 `src/catalog.ts` lists all 30 models with protocol, context window, output cap, and input modalities. The gateway exposes no per-model metadata, so those limits come from the upstream model cards; correct them in that file.
 
+<a id="dev-note"></a>
 ## Dev Note
 
 Provider routing lives in `src/adapter.ts`. The Client entry in `src/client/index.ts` registers the API key shortcut.
 
+<a id="model-experience"></a>
 ## Model Experience
 
 ### OpenClacky models
 
 #### What the model sees
 
-The provider adds one selector group, `OpenClacky`, whose models are named as the gateway names them. Requests carry the harness attribution headers. A route with no stored key advertises no models, so the selector never lists a model every request would refuse. Across all three protocols, vision models receive the current batch of successful Word, spreadsheet, presentation and PDF render images, including on retries. After a subsequent assistant reply, later requests use read-only local attachment paths for these pages where available. This leaves uploads, other tool results and saved history unchanged.
+The provider adds one selector group, `OpenClacky`, whose models are named as the gateway names them. Requests carry the harness attribution headers. A route with no stored key advertises no models, so the selector never lists a model every request would refuse. Across all three protocols, vision models receive the current batch of successful Word, spreadsheet, presentation and PDF render images, including on retries. After a subsequent assistant reply, later requests use read-only local attachment paths for these pages where available. Ordinary Chat Completions and Responses vision requests that declare `read_image` apply the [same rule](../llm-pi-ai/README.md#model-experience) to recoverable temporary images. Initial reads, retries and explicit rereads include the image. Among tool results, Converse sends images only for paired document renders. It sends `read_image` results as text only. The projection preserves uploads and saved history.
 
 #### Token effect
 
-Selecting the provider adds no prompt text or tool schema. Input and output limits come from the chosen catalog entry. Reusing a page path avoids paying for the same image on later requests.
+Selecting the provider adds no prompt text or tool schema. Input and output limits come from the chosen catalog entry. An attachment path costs text tokens and avoids repeated visual input.
 
 #### KV Cache effect
 
-The adapter adds no provider-specific instruction to the shared prompt prefix. The first replacement can invalidate cache entries starting at the replaced page.
+The adapter adds no provider-specific instruction to the shared prompt prefix. The first replacement can invalidate cache entries starting at that tool result.
 
 ## Known Limitations and Deferred Work
+<a id="known-limitations-and-deferred-work"></a>
 
 - Converse thinking blocks are not replayed into later turns; visible text and tool history are.
 - Only the streaming Converse endpoint is implemented; the non-streaming endpoint has no consumer.

@@ -94,3 +94,96 @@ describe('document previews in model requests', () => {
     expect(PiAiAdapter.projectDocumentPreviews(ctx, [])).toEqual([])
   })
 })
+
+const readTools = [{ name: 'read_image', description: 'Read image', parameters: { type: 'object' } }]
+function imageRead(id: string, file: string, name = 'read_image') {
+  return render(id, name, JSON.stringify({ file_path: file }))
+}
+function imagePath(path: string) {
+  return { type: 'text' as const, text: `<path>${path}</path>\n<type>image</type>\n<content>\nimage/png\n</content>` }
+}
+
+describe('temporary native image reads', () => {
+  it('keeps a pending batch and user uploads, then points to readable normalized bytes even after the source has gone', async () => {
+    const { ctx, ask, page } = await setup()
+    await ctx.plugin(FsLocal)
+    const paths = [
+      ['/tmp/crop 1.png', '/private/tmp/crop 1.png'],
+      ['/private/var/folders/jn/abc/T/s.png', '/var/folders/jn/abc/T/s.png'],
+      ['C:\\Users\\me\\AppData\\Local\\Temp\\shot.png', 'c:/users/me/AppData/Local/Temp/shot.png'],
+      ['D:/Windows/Temp/a/签字.png', 'D:\\Windows\\Temp\\a\\签字.png'],
+    ] as const
+    const pending = [ask, createAssistantMessage({ source, content: paths.map(([file], i) => imageRead(String(i), file)) }),
+      ...paths.map(([, path], i) => result(String(i), [imagePath(path), page]))]
+    const blank = createAssistantMessage({ source, content: [{ type: 'text', text: '  ' }] })
+    for (const messages of [pending, [...pending, ask, blank], [...pending, createAssistantMessage({ source, content: [] })]]) {
+      expect(PiAiAdapter.projectDocumentPreviews(ctx, messages, readTools)).toBe(messages)
+    }
+    const reviewed = [...pending, end]
+    expect(PiAiAdapter.projectDocumentPreviews(ctx, reviewed)).toBe(reviewed)
+    expect(PiAiAdapter.documentRenderResults(reviewed).size).toBe(0)
+    const projected = PiAiAdapter.projectDocumentPreviews(ctx, reviewed, readTools)
+    expect(projected[0]).toBe(ask)
+    const path = ctx.attachments.imageHostPath(page.attachment)
+    if (!path) throw new Error('Missing attachment path')
+    expect(await readFile(path)).toEqual(await readFile(new URL('../../llm-deepseek/tests/fixtures/red.png', import.meta.url)))
+    for (let i = 2; i < pending.length; ++i) {
+      expect(projected[i]?.content[0]).toBe(pending[i]?.content[0])
+      const handle = projected[i]?.content[1]
+      expect(handle?.type === 'text' && handle.text).toContain(JSON.stringify(path))
+      expect(pending[i]?.content[1]).toEqual(page)
+    }
+    expect(PiAiAdapter.projectDocumentPreviews(ctx, projected, readTools)).toBe(projected)
+  })
+
+  it('refuses ambiguous or mismatched reads and never generalizes to other tools', async () => {
+    const { ctx, page } = await setup()
+    await ctx.plugin(FsLocal)
+    const temp = '/tmp/shot.png'
+    const invalid = [
+      '/tmp2/shot.png', 'tmp/shot.png', '/case/tmp/shot.png', '/tmp/../case/shot.png', '/tmp/a/./shot.png',
+      '/tmp/shot.png\n<type>', '/tmp/shot.png\0', 'C:\\Temp\\shot.png', 'C:/Users/me/AppData/Local/Temp/../case/a.png',
+      'C:/Users/me/Downloads/case.png', 'file:///tmp/shot.png', '/Users/me/Desktop/proof.png',
+    ]
+    const calls = invalid.map((file, i) => imageRead(String(i), file))
+    const entries = invalid.map((file, i) => result(String(i), [imagePath(file), page]))
+    for (const name of ['screenshot', 'cua_run_code', 'run_code', 'read', 'read_image_preview']) {
+      calls.push(imageRead(name, temp, name))
+      entries.push(result(name, [imagePath(temp), page]))
+    }
+    const usual = [imagePath(temp), page]
+    for (const [i, content] of [[imagePath('/case/original.png'), page], [imagePath('/tmp/other.png'), page],
+      [label, page], [page], [page, page], [label, label], [...usual, page],
+      [imagePath(temp), { ...page, offloaded: true as const }]].entries()) {
+      const id = 'bad' + String(i)
+      calls.push(imageRead(id, temp))
+      entries.push(result(id, content))
+    }
+    calls.push(render('partial', 'read_image', '{'), render('missing', 'read_image', '{}'), imageRead('error', temp),
+      imageRead('duplicate', temp), imageRead('duplicate', temp), imageRead('mixed', temp))
+    entries.push(result('partial', usual), result('missing', usual), result('error', usual, true), result('duplicate', usual),
+      { ...result('wrong', usual), toolCallId: ToolCallId('mixed') })
+    const messages = [createAssistantMessage({ source, content: calls }), ...entries, end]
+    expect(PiAiAdapter.projectDocumentPreviews(ctx, messages, readTools)).toBe(messages)
+  })
+
+  it('preserves two evidence images among 48 reads and gives an explicit reread its own active pixels', async () => {
+    const { ctx, page } = await setup()
+    await ctx.plugin(FsLocal)
+    const messages: RequestMessage[] = []
+    for (let i = 0; i < 48; i++) {
+      const path = (i < 2 ? '/case/' : '/tmp/') + String(i) + '.png'
+      messages.push(createAssistantMessage({ source, content: [imageRead(String(i), path)] }),
+        result(String(i), [imagePath(path), page]))
+    }
+    messages.push(end)
+    const count = (items: RequestMessage[]) => items.flatMap(m => m.content).filter(b => b.type === 'image').length
+    const project = () => PiAiAdapter.projectDocumentPreviews(ctx, messages, readTools)
+    expect(count(project())).toBe(2)
+    const path = '/tmp/47.png'
+    messages.push(createAssistantMessage({ source, content: [imageRead('47', path)] }), result('47', [imagePath(path), page]))
+    expect(count(project())).toBe(3)
+    expect(project().at(-1)).toBe(messages.at(-1))
+    expect(count(messages)).toBe(49)
+  })
+})

@@ -1,34 +1,52 @@
-/** Opt-in request projection for routes that can recover document renders from local attachments. */
+/** Opt-in request projection for routes that can recover previews from local attachments. */
 import type { Context } from '@deepseek-ai/cordis'
 import { offloadedImageText, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
-import type { ContentBlock, RequestMessage, ToolCallBlock, ToolCallId, ToolResultMessage } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, RequestMessage, ToolCallBlock, ToolCallId, ToolResultMessage, ToolSchema } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-fs'
 
-function isRender(call: ToolCallBlock): boolean {
-  if (call.name !== 'document_render' && call.name !== 'office_render') return false
-  let args: unknown
-  try { args = JSON.parse(call.arguments) } catch (_incompleteArguments) { return false }
-  return typeof args === 'object' && args !== null && 'input' in args && typeof args.input === 'string'
-    && /\.(?:docx?|xlsx?|pptx?|od[stp]|pdf)$/iu.test(args.input)
+// Use execution-world paths recorded by the tool, never the current host's
+// TMPDIR, file extensions, image names, or content hashes shared with uploads.
+function temporaryPath(path: string): string | undefined {
+  if (/[\r\n\0<>]/u.test(path) || /(?:^|[\\/])\.{1,2}(?:[\\/]|$)/u.test(path)) return
+  if (/^\/(?:private\/)?(?:tmp|var\/folders\/[^/]+\/[^/]+\/T)\//u.test(path)) {
+    return path.replace(/^\/private\//u, '/')
+  }
+  const windows = path.replaceAll('\\', '/')
+  if (/^[a-z]:\/(?:users\/[^/]+\/appdata\/local\/temp|windows\/temp)\//iu.test(windows)) return windows.toLowerCase()
 }
 
-/**
- * Pair successful document results with their render calls in the same batch.
- * @param messages - ordered request messages, including parallel tool calls.
- * @returns the exact tool messages eligible to carry document previews.
- */
-export function documentRenderResults(messages: readonly RequestMessage[]): ReadonlySet<ToolResultMessage> {
+function previewCall(call: ToolCallBlock, reads: boolean): true | string | undefined {
+  const render = call.name === 'document_render' || call.name === 'office_render'
+  if (!render && !(reads && call.name === 'read_image')) return
+  let args: unknown
+  try { args = JSON.parse(call.arguments) } catch (_incompleteArguments) { return }
+  if (typeof args !== 'object' || !args) return
+  if (render) {
+    if ('input' in args && typeof args.input === 'string' && /\.(?:docx?|xlsx?|pptx?|od[stp]|pdf)$/iu.test(args.input)) return true
+  } else if ('file_path' in args && typeof args.file_path === 'string') return temporaryPath(args.file_path)
+}
+
+function matchesRead(message: ToolResultMessage, path: string): boolean {
+  const [label, image] = message.content
+  if (message.content.length !== 2 || label?.type !== 'text' || image?.type !== 'image') return false
+  const resolved = /^<path>([^<>\r\n]+)<\/path>\n<type>image<\/type>\n/u.exec(label.text)?.[1]
+  return resolved !== undefined && temporaryPath(resolved) === path
+}
+
+function previewResults(messages: readonly RequestMessage[], reads: boolean): ReadonlySet<ToolResultMessage> {
   const results = new Set<ToolResultMessage>()
-  const renders = new Map<ToolCallId, boolean>()
+  const calls = new Map<ToolCallId, true | string | undefined>()
   for (const message of messages) {
     if (message.role === 'assistant') {
-      renders.clear()
+      calls.clear()
       for (const block of message.content) {
-        if (block.type === 'tool-call') renders.set(block.id, !renders.has(block.id) && isRender(block))
+        if (block.type === 'tool-call') calls.set(block.id, calls.has(block.id) ? undefined : previewCall(block, reads))
       }
-    } else if (message.role === 'tool' && renders.get(message.toolCallId)) {
-      renders.delete(message.toolCallId)
-      if (!message.isError && message.source.callId === message.toolCallId
+    } else if (message.role === 'tool') {
+      const preview = calls.get(message.toolCallId)
+      calls.delete(message.toolCallId)
+      if (preview && !message.isError && message.source.callId === message.toolCallId
+        && (preview === true || matchesRead(message, preview))
         && message.content.some(block => block.type === 'image' && !block.offloaded)) results.add(message)
     }
   }
@@ -36,20 +54,31 @@ export function documentRenderResults(messages: readonly RequestMessage[]): Read
 }
 
 /**
- * Send handles after the next assistant reply, keeping every pending page through retries.
- * Only the outbound copy changes. Unmapped images and explicit re-reads retain their pixels.
+ * Pair successful document results with their render calls in the same batch.
+ * Converse uses this as a pixel allowlist, independent of history reduction.
+ * @param messages - ordered request messages, including parallel tool calls.
+ * @returns the exact tool messages eligible to carry document previews.
+ */
+export function documentRenderResults(messages: readonly RequestMessage[]): ReadonlySet<ToolResultMessage> {
+  return previewResults(messages, false)
+}
+
+/**
+ * Send handles after the next assistant reply, keeping every pending image through retries.
+ * Only the outbound copy changes. Unmapped images and new reads retain their pixels.
  * @param ctx - route host supplying attachment and execution-world path mappings.
  * @param messages - immutable request history.
+ * @param tools - ordinary vision requests may also recover temporary reads with read_image.
  * @returns the same list unless a completed preview can be recovered.
  */
-export function projectDocumentPreviews(ctx: Context, messages: RequestMessage[]): RequestMessage[] {
+export function projectDocumentPreviews(ctx: Context, messages: RequestMessage[], tools?: readonly ToolSchema[]): RequestMessage[] {
   const boundary = messages.findLastIndex(message => message.role === 'assistant'
     && message.content.some(block => block.type === 'tool-call' || (block.type === 'text' && block.text.trim().length > 0)))
   if (boundary < 2) return messages
   const attachments = ctx.get('attachments')
   const fs = ctx.get('fs')
   if (!attachments || !fs) return messages
-  const results = documentRenderResults(messages)
+  const results = previewResults(messages, tools?.some(tool => tool.name === 'read_image') === true)
   let projected: RequestMessage[] | undefined
   for (let i = 0; i < boundary; ++i) {
     const message = messages[i]

@@ -5464,10 +5464,12 @@ export interface Config {
 - `source`: [`packages/document/tool-document/src/index.ts:44`](../packages/document/tool-document/src/index.ts)
 
 ```ts config-catalog
-/** Activation skills and render bounds; lower deployment attachment limits take precedence. */
+/** Activation skills, preview resolution and render bounds. Lower attachment limits take precedence. */
 export interface Config {
   /** Skill names whose successful loading admits all three tools from the following step. */
   activationSkills: string[]
+  /** Default DPI for doc, docx and odt previews. Omit to use the renderer default of 144. Explicit call DPI wins. */
+  wordPreviewDpi?: number
   /** Maximum images one render returns, including worksheet fragments. */
   maxImages: number
   /** Maximum pixels of each image. */
