@@ -6,7 +6,7 @@ import { agentEvents } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { PtcInspectableValue, PtcRuntime, type PtcRunRequest, type PtcRunResult, type PtcRunSpec } from '@deepseek-ai/dsh-ptc-runtime'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
@@ -135,7 +135,7 @@ describe('Office text previews', () => {
       await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
       await ctx.plugin(AgentLoop, { agents: [] })
       await ctx.plugin(ToolDocument)
-      await ctx.plugin(Qingclaw)
+      const bundle = await ctx.plugin(Qingclaw)
       const config = { provider: 'mock', model: 'mock' }
       ctx.llm.registerAdapter(['mock'], new MockAdapter([]))
       const agent = await ctx.agentLoop.create(brandString<SessionId>('office-resume'), config)
@@ -146,8 +146,76 @@ describe('Office text previews', () => {
       const restored = name !== 'run_code' && name !== 'office_export'
       expect(Boolean(ctx.tools.registered('document_render', agent))).toBe(restored)
       expect(Boolean(ctx.tools.registered('office_read', agent))).toBe(restored)
+      await bundle.dispose()
+      expect(ctx.tools.registered('office_read', agent)).toBeUndefined()
+      await ctx.plugin(Qingclaw)
+      expect(Boolean(ctx.tools.registered('office_read', agent))).toBe(restored)
     },
   )
+
+  it('admits the reader only for the agent invoking /office and validates the selection before reading', async () => {
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(SkillRegistry)
+    await ctx.plugin(SkillOffice)
+    await ctx.plugin(ToolSkill)
+    await ctx.plugin(Qingclaw)
+    await ctx.plugin(ToolDocument)
+    const adapter = new MockAdapter([textResponse('Ready'), textResponse('Done')])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const config = { provider: 'mock', model: 'mock' }
+    const agent = await ctx.agentLoop.create(brandString<SessionId>('office-invoked'), config)
+    const other = await ctx.agentLoop.create(brandString<SessionId>('office-unrelated'), config)
+    for (const text of ['/office', 'Continue']) {
+      agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
+      await agent.whenIdle()
+    }
+    expect(adapter.requests[0]?.tools?.map(tool => tool.name)).not.toContain('office_read')
+    expect(adapter.requests[1]?.tools?.map(tool => tool.name)).toContain('office_read')
+    expect(ctx.tools.get('office_read', other)).toBeUndefined()
+    const input = 'draft.docx'
+    expect(ctx.tools.get('office_read', agent)?.presentCall?.({ input })).toEqual({
+      card: 'generic', title: 'Read draft.docx', kind: 'read', locations: [{ path: input }],
+    })
+
+    const invalidSheet = 'sheet requires a worksheet name in an XLSX file.'
+    const invalidRange = 'Use positive, ordered start and end indexes and a nonnegative offset.'
+    const cases = [
+      [{ input: 'legacy.doc' }, 'Use document_convert to create a DOCX, PPTX or XLSX first.'],
+      [{ input, pages: [1] }, 'Unknown office_read parameter.'],
+      [{ input, sheet: 'Data' }, invalidSheet],
+      [{ input: 'book.xlsx', sheet: '' }, invalidSheet],
+      [{ input, start: 0 }, invalidRange],
+      [{ input, start: 3, end: 2 }, invalidRange],
+      [{ input, offset: -1 }, invalidRange],
+      [{ input, offset: Number.MAX_SAFE_INTEGER + 1 }, invalidRange],
+    ] as const
+    const batch = await ctx.tools.execute({
+      agent, signal: new AbortController().signal,
+      calls: cases.map(([args], index) => ({
+        type: 'tool-call', name: 'office_read', id: ToolCallId(String(index)), arguments: JSON.stringify(args),
+      })),
+    })
+    expect(batch.results.map(({ result }) => result)).toMatchObject(cases.map(([, reason]) => ({
+      isError: true, content: [{ type: 'text', text: 'Error: invalid arguments: ' + reason }],
+    })))
+  })
+
+  it('refuses an unscoped read without a workspace', async () => {
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await mountAgentLoopTestDependencies(ctx)
+    await ctx.plugin(Qingclaw)
+    const batch = await ctx.tools.execute({
+      signal: new AbortController().signal,
+      calls: [{ type: 'tool-call', name: 'office_read', id: ToolCallId('outside'), arguments: '{"input":"draft.docx"}' }],
+    })
+    expect(batch.results[0]?.result).toMatchObject({
+      isError: true, error: { message: 'Load the office skill in a session with workspace file access.' },
+    })
+  })
 
   it.each(['native', 'ptc'] as const)('shows office_read after skill load and withdraws it on disposal (%s)', async (mode) => {
     const directory = await mkdtemp(join(tmpdir(), 'qingclaw-office-'))

@@ -40,10 +40,12 @@ export const name = 'tool-document'
 /** Required services; `officeKit` is read at each call, and `attachments` and `llm` are checked when rendering. */
 export const inject = ['tools', 'fs', 'workingDirectory', 'agents']
 
-/** Activation skills and render bounds; lower deployment attachment limits take precedence. */
+/** Activation skills, preview resolution and render bounds. Lower attachment limits take precedence. */
 export interface Config {
   /** Skill names whose successful loading admits all three tools from the following step. */
   activationSkills: string[]
+  /** Default DPI for doc, docx and odt previews. Omit to use the renderer default of 144. Explicit call DPI wins. */
+  wordPreviewDpi?: number
   /** Maximum images one render returns, including worksheet fragments. */
   maxImages: number
   /** Maximum pixels of each image. */
@@ -54,10 +56,11 @@ export interface Config {
   maxImageBytes: number
 }
 
-/** Validated activation skills and render bounds. */
+/** Validated activation skills, preview resolution and render bounds. */
 export const Config: z<Partial<Config>, Config> = z.object({
   activationSkills: z.array(z.string().pattern(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)).min(1)
     .default(['office']),
+  wordPreviewDpi: z.natural().min(24).max(600),
   maxImages: z.natural().min(1).max(10_000).default(20),
   maxImagePixels: z.natural().min(1).max(16_777_216).default(8_388_608),
   maxImageDimension: z.natural().min(1).max(16_777_216).default(8192),
@@ -113,6 +116,17 @@ const RENDER_PARAMETERS = {
   },
 } as const
 
+function renderParameters(wordPreviewDpi: number | undefined) {
+  if (wordPreviewDpi === undefined) return RENDER_PARAMETERS
+  return {
+    ...RENDER_PARAMETERS,
+    dpi: {
+      ...RENDER_PARAMETERS.dpi,
+      description: `Resolution from 24 to 600. Defaults to ${wordPreviewDpi} for doc, docx and odt, and 144 for other formats.`,
+    },
+  }
+}
+
 const CONVERT_PARAMETERS = {
   input: { type: 'string', required: true, description: 'Path to doc, docx, odt, xls, xlsx, ods, ppt, pptx, or odp; not modified.' },
   format: {
@@ -153,7 +167,7 @@ function fileOutput<const Operation extends 'convert' | 'recalculate', const For
 /**
  * Register Office tools and add them for each Agent after a successful skill load or an earlier Office declaration.
  * @param ctx - registration scope; disposing it removes the tools.
- * @param config - validated activation skills and render bounds.
+ * @param config - validated activation skills, preview resolution and render bounds.
  */
 export function apply(ctx: Context, config: Config): void {
   const skills = new Set(config.activationSkills)
@@ -183,7 +197,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => tools.register(defineTool({
     name: 'document_render',
     description: 'Render document pages, slides, or worksheet areas as images you can view.',
-    parameters: RENDER_PARAMETERS,
+    parameters: renderParameters(config.wordPreviewDpi),
     output: {
       schema: {
         type: 'object', additionalProperties: false,
@@ -203,9 +217,14 @@ export function apply(ctx: Context, config: Config): void {
     isConcurrencySafe: () => true,
     async execute(args, exec): Promise<OfficeRenderValue> {
       checkParameterNames('document_render', args, PARAMETER_NAMES)
-      checkRenderArguments(args, inputFamily('render', args.input))
+      const family = inputFamily('render', args.input)
+      checkRenderArguments(args, family)
+      let request = args
+      if (family === 'text' && args.dpi === undefined && config.wordPreviewDpi !== undefined) {
+        request = { ...args, dpi: config.wordPreviewDpi }
+      }
       const { agent, kit, target, source } = await prepareInput(ctx, exec, 'render', args.input)
-      return render(ctx, kit, config, agent, exec.signal, args, target, source)
+      return render(ctx, kit, config, agent, exec.signal, request, target, source)
     },
     presentCall: args => ({ card: 'generic', title: `Render ${args.input}`, kind: 'read', locations: [{ path: args.input }] }),
   })), 'tool-document.document_render')

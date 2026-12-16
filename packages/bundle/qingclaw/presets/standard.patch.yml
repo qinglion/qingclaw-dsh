@@ -1,8 +1,6 @@
-# QingClaw runs the upstream standard preset as its product agent. This
-# override removes that declaration's persona row so the deployment's
-# language-aware QingClaw persona remains in effect; every other plugin row
-# mirrors the shipped standard roster. A declaration override replaces the
-# complete config, so upstream standard changes must be mirrored here.
+# QingClaw uses the upstream standard preset with the deployment persona
+# and 96 DPI Word previews. A declaration override replaces the complete
+# config, so mirror all other upstream standard rows and settings here.
 - id: agent-preset-registry
   config:
     default: standard
@@ -132,6 +130,8 @@
         name: '@deepseek-ai/dsh-tool-present'
       - id: tool-document
         name: '@deepseek-ai/dsh-tool-document'
+        config:
+          wordPreviewDpi: 96
       - id: tool-plugin-manager
         name: '@deepseek-ai/dsh-plugin-manager/tools'
         disabled: !!js "!ctx.get('profileContext')"

@@ -20,6 +20,7 @@ import { installSearchRecall, projectSearchHistory } from './search-history.ts'
 interface AccountTransport {
   ctx: Context
   keys: ModelKeyCache
+  vision: boolean
   images?: WeakMap<object, AccountImageTransport>
 }
 
@@ -46,8 +47,9 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
   installSearchRecall(ctx, provider)
   const images = new WeakMap<object, AccountImageTransport>()
   const transport = (connection: C, model: string): AccountTransport => {
-    if (model === 'deepseek-flash' && connection.baseURL === DEFAULT_BASE_URL) return { ctx, keys, images }
-    return { ctx, keys }
+    const vision = connection.models.find(item => item.id === model)?.inputModalities?.includes('image') === true
+    if (model === 'deepseek-flash' && connection.baseURL === DEFAULT_BASE_URL) return { ctx, keys, vision, images }
+    return { ctx, keys, vision }
   }
   let last: { profile: PiAiProviderProfile; adapter: PiAiAdapter } | undefined
   let userId: ReturnType<typeof getOrCreateAnonymousUserId> | undefined
@@ -136,9 +138,9 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
 }
 
 // Auxiliary purpose keys are contributed by other plugins in the host build.
-function accountHistory(ctx: Context, request: GenerateOptions<string>) {
-  return PiAiAdapter.projectDocumentPreviews(ctx, request.purpose === undefined
-    ? projectSearchHistory(request.messages, request.tools) : request.messages)
+function accountHistory(route: AccountTransport, request: GenerateOptions<string>) {
+  const tools = request.purpose === undefined ? request.tools : undefined
+  return PiAiAdapter.projectDocumentPreviews(route.ctx, projectSearchHistory(request.messages, tools), route.vision ? tools : undefined)
 }
 
 /** Retain gateway status, Retry-After and request ids that the SDK otherwise flattens into a string. */
@@ -179,7 +181,7 @@ async function * accountChunks(
   if (!binding) throw new LlmError('Sign in to QingClaw to use the account provider.', 'ACCOUNT_SIGN_IN_REQUIRED')
   timing.mark('credentialReadyMs')
   const { stop, ...request } = options
-  const messages = accountHistory(route.ctx, request)
+  const messages = accountHistory(route, request)
   timing.mark('historyReadyMs')
   let failure: LlmError | undefined
   const chunks = adapter.stream({

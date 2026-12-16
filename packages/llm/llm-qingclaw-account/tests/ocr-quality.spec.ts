@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { cloudOcrDocument, formatOcrPreview } from '../src/ocr-output.ts'
 import { ocrIssue } from '../src/ocr-quality.ts'
 
 describe('OCR quality warnings', () => {
@@ -23,5 +24,53 @@ describe('OCR quality warnings', () => {
     expect(ocrIssue('地'.repeat(101) + 'ABCDE'.repeat(20))).toBe('repeated_text')
     expect(ocrIssue('付款'.repeat(10) + '0'.repeat(300) + '-'.repeat(600))).toBeUndefined()
     expect(ocrIssue('已付款壹万元')).toBeUndefined()
+  })
+
+  it.each(['stop', 'length'])('omits a runaway cloud transcript from the preview on %s', (finish_reason) => {
+    const text = '登记信息\n' + '许可范围\n\n'.repeat(2_668)
+    const result = cloudOcrDocument({
+      page_count: 3,
+      pages: [
+        { index: 0, text: '申请材料', finish_reason: 'stop' },
+        { index: 1, text, text_layer: '附件目录', finish_reason },
+        { index: 2, text: '签章页', finish_reason: 'stop' },
+      ],
+    })
+    const preview = formatOcrPreview(result)
+    expect(result.pages[1]).toMatchObject({
+      text, quality: 'review', quality_reason: 'repeated_text',
+      finish_reason: finish_reason === 'stop' ? 'review' : 'length',
+    })
+    expect(JSON.parse(preview.split('\n')[0]!)).toMatchObject({
+      displayed_pages: 3, cloud_ocr_pages: 3, review_pages: [2], unresolved_pages: [2],
+    })
+    expect(preview).toContain('Page 1\n申请材料\n\nPage 2\n附件目录\n[OCR omitted for review: repeated_text]\n\nPage 3\n签章页')
+    expect(preview).not.toContain('许可范围')
+  })
+
+  it('detects adjacent short labels across blank lines and invisible separators', () => {
+    expect(ocrIssue('登记日期\n' + '负 责 人\r\n\r\n'.repeat(200))).toBe('repeated_text')
+    expect(ocrIssue('Status\u200B\t\u2028'.repeat(200))).toBe('repeated_text')
+    expect(ocrIssue('机构登记编号\n'.repeat(200) + '附注')).toBe('repeated_text')
+  })
+
+  it('requires a majority of the page and at least 64 consecutive label lines', () => {
+    expect(ocrIssue('申请人\n'.repeat(66))).toBeUndefined()
+    expect(ocrIssue('申请人\n'.repeat(67))).toBe('repeated_text')
+    expect(ocrIssue('签字盖章\n'.repeat(63))).toBeUndefined()
+    expect(ocrIssue('签字盖章\n'.repeat(64) + '1'.repeat(256))).toBeUndefined()
+    expect(ocrIssue('签字盖章\n\u200B\n'.repeat(64) + '1'.repeat(255))).toBe('repeated_text')
+    expect(ocrIssue('签字盖章'.repeat(2_000))).toBeUndefined()
+    expect(ocrIssue('abcdefghijkl\n'.repeat(64))).toBe('repeated_text')
+    expect(ocrIssue('abcdefghijklm\n'.repeat(64))).toBeUndefined()
+  })
+
+  it('preserves amounts, ordinary contract clauses and short or scattered runs of labels', () => {
+    expect(ocrIssue('1,000.00元\n'.repeat(200))).toBeUndefined()
+    expect(ocrIssue('人民币壹万元整\n'.repeat(200))).toBeUndefined()
+    expect(ocrIssue('双方应按照约定的日期支付合同价款。\n'.repeat(200))).toBeUndefined()
+    expect(ocrIssue('法定代表人\n'.repeat(40))).toBeUndefined()
+    expect(ocrIssue(('签字盖章\n'.repeat(40) + '---\n').repeat(100))).toBeUndefined()
+    expect(ocrIssue('签字盖章\n'.repeat(200) + '1'.repeat(800))).toBeUndefined()
   })
 })

@@ -1,0 +1,7 @@
+- id: tool-document
+  config:
+    wordPreviewDpi: 96
+
+- insert:
+    - id: qingclaw-distribution
+      name: '@deepseek-ai/dsh-qingclaw-bundle'

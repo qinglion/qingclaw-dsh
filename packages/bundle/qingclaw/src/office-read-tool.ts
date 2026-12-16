@@ -8,6 +8,7 @@ import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepsee
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { readOffice } from './office-reader.ts'
+import { installWordLayoutReview } from './word-layout-review.ts'
 import { isOfficeTool } from './office-tool-compat.ts'
 
 const parameters = {
@@ -28,6 +29,9 @@ export function installOfficeReader(ctx: Context): void {
     name: 'office_read',
     description: 'Read DOCX, PPTX or XLSX text locally first. Includes Word headers and footers, PowerPoint speaker notes, '
       + 'Excel formulas and saved values. When truncated, use next.start and next.offset with the same input, sheet and end. '
+      + 'For Word, verify simple text edits in text or XML. Respect requests to skip visual checks. After layout changes, batch affected pages, '
+      + 'including the last page for signatures. For a full visual check, cover every page of the final version. Report exactly which pages you saw. '
+      + 'Recheck only affected pages after fixes and stop after two automatic correction passes. '
       + 'Use document_render to inspect images, charts and layout, and document_recalculate for missing or stale values.',
     parameters,
     output: {
@@ -56,8 +60,9 @@ export function installOfficeReader(ctx: Context): void {
       return readOffice(bytes, ext, args)
     },
   })), 'qingclaw.office-read')
+  const namesFor = installWordLayoutReview(ctx, tools)
   ctx.tools.include(tools)
-  const activate = (agent: Agent): void => { tools.set(agent, ['office_read']) }
+  const activate = (agent: Agent): void => { tools.set(agent, namesFor(agent)) }
   ctx.on('tools/result', (exec, result) => {
     const args = exec.arguments
     if (exec.agent && exec.name === 'skill' && !result.isError && args && typeof args === 'object' && 'name' in args && args.name === 'office') {
@@ -65,9 +70,12 @@ export function installOfficeReader(ctx: Context): void {
     }
   })
   ctx.on('session/event', (session, event) => {
-    if (event.type !== 'user/message' || event.data.source.kind !== 'skill-invocation' || event.data.source.name !== 'office') return
+    // The preset may publish document_render after our skill or resume listener.
+    // Refresh before the loop captures its next tool set, in either plugin order.
+    const invoked = event.type === 'user/message' && event.data.source.kind === 'skill-invocation' && event.data.source.name === 'office'
+    if (!invoked && event.type !== 'step/end' && event.type !== 'turn/start') return
     const agent = ctx.agents.get(session.id)
-    if (agent?.session === session) activate(agent)
+    if (agent?.session === session && (invoked || tools.get('office_read', agent))) activate(agent)
   })
   const restore = (agent: Agent): void => {
     const names: unknown = agent.session.requestHeader()?.tools

@@ -41,12 +41,15 @@ kind: "package-reference"
 | 字段 | 默认值 | 含义 |
 |---|---|---|
 | `activationSkills` | `[office]` | 非空 kebab-case 技能名列表；成功加载其中任一技能即激活三个工具 |
+| `wordPreviewDpi` | 未设置（144 DPI） | `.doc`、`.docx` 和 `.odt` 文件的默认预览分辨率。可设为 24 到 600 之间的整数。 |
 | `maxImages` | `20` | 一次渲染返回的最大图片数，含工作表分片 |
 | `maxImagePixels` | `8388608` | 每张图片的最大像素数 |
 | `maxImageDimension` | `8192` | 每张图片的最大宽度和高度 |
 | `maxImageBytes` | `33554432` | 一次渲染全部图片的最大 PNG 字节数 |
 
-渲染对每个字段取其与附件存储对应图片上限（`maxImagesPerMessage`、`maxImagePixels`、`maxImageDimension`、`maxMessageImageBytes`）中的较小值，并拒绝超过存储 `maxImageBytes` 的单张图片。超出上限的选择直接失败，不会被截断。渲染要求挂载附件存储，且调用方模型路由声明支持图片输入。工具从会话最近一次模型请求读取该路由，首次请求之前则读取 agent 选项；模型的输入模态不含图片或未声明时，在开始任何渲染工作之前就会被拒绝。
+调用 `document_render` 时显式传入 `dpi`，即可覆盖本次调用的默认值。[青狮龙虾标准预设](../../bundle/qingclaw/presets/standard.patch.yml) 将 `wordPreviewDpi` 设为 96。PDF、幻灯片和电子表格仍默认使用 144 DPI。预览分辨率不影响文件转换。
+
+渲染时，每项图片上限取配置值与附件存储对应上限（`maxImagesPerMessage`、`maxImagePixels`、`maxImageDimension`、`maxMessageImageBytes`）中的较小值，并拒绝超过存储 `maxImageBytes` 的单张图片。超出上限的选择直接失败，不会被截断。渲染要求挂载附件存储，且调用方模型路由声明支持图片输入。工具从会话最近一次模型请求读取该路由，首次请求之前则读取 agent 选项；模型的输入模态不含图片或未声明时，在开始任何渲染工作之前就会被拒绝。
 
 输入相对 Session 工作目录解析，并沿用文件系统后端的读取权限，与 `read` 和 Office 预览一致，因此可以读取工作区外的文件。输入扩展名决定文档类别。`document_convert` 接受 Word、Excel 和 PowerPoint 文档：Word 可导出 pdf、docx、odt 或 txt；Excel 可导出 pdf、xlsx、ods 或 csv；PowerPoint 可导出 pdf、pptx 或 odp。多工作表工作簿导出 CSV 时必须指定工作表名。`document_recalculate` 接受 xls、xlsx 和 ods 工作簿，输出必须为 xlsx 或 ods。`document_render` 还接受 PDF。其可选参数 `renderer` 指定只使用 `libreoffice` 或 `poppler`；`poppler` 只渲染 PDF，因此工具对其他输入在访问文件系统前即以 `INVALID_ARGS` 拒绝。未指定 `renderer` 时，Office 套件按其 [`renderers`](../office-kit/README.zh.md#use-this-package) 中该输入类型的顺序使用第一个可用的后端，PDF 默认先用 Poppler，再用 LibreOffice。结果记录实际使用的后端。
 
@@ -94,7 +97,7 @@ kind: "package-reference"
 
 #### Token 影响
 
-激活前没有 Office 声明；激活后包含三份固定的工具 schema，在 PTC 模式下表示为程序绑定。每次渲染追加摘要、每张图片一条简短标签以及图片本身，受配置与附件图片上限约束；图片 token 取决于路由的图片计价。转换时追加两行。
+激活后会加入三份工具 schema，在 PTC 模式下表示为程序绑定。设置 `wordPreviewDpi` 后，`dpi` 参数说明会列出两种默认值。每次渲染追加摘要、每张图片一条简短标签以及图片本身，受配置与附件图片上限约束。降低 DPI 可减少同一页的像素数。图片的 token 成本由模型路由决定。转换时追加两行。
 
 #### KV Cache 影响
 

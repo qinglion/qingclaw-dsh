@@ -312,7 +312,7 @@ export class PiAiAdapter extends LlmAdapter {
   /** Identify paired document images for transports that opt in to preview handling. */
   static readonly documentRenderResults = documentRenderResults
 
-  /** Replace reviewed document previews only when the route can supply read-only attachment paths. */
+  /** Replace reviewed previews only when the route can supply read-only attachment paths. */
   static readonly projectDocumentPreviews = projectDocumentPreviews
 
   private snapshot: PiAiSnapshot | undefined

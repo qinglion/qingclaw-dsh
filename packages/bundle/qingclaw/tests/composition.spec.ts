@@ -171,13 +171,20 @@ describe('QingClaw distribution bundle', () => {
       expect(web?.config).toMatchObject({ fetch: true })
     }
 
-    // The standard override carries every shipped row except the persona, in
-    // shipped order and configuration, so an upstream change fails here.
+    // Preserve the upstream roster and order except for the deployment persona
+    // and the default Word preview resolution.
     const upstreamStandard = upstream.find(row => row.id === 'preset-standard')?.config as
       { plugins?: { id?: string }[] } | undefined
     const standard = qingclaw.find(row => row.id === 'preset-standard')?.config as
       { plugins?: { id?: string; config?: Record<string, unknown> }[] } | undefined
-    expect(standard?.plugins).toEqual(upstreamStandard?.plugins?.filter(row => row.id !== 'persona'))
+    const shipped = upstreamStandard?.plugins?.filter(row => row.id !== 'persona')
+    expect(shipped?.find(row => row.id === 'tool-document')).toEqual({
+      id: 'tool-document', name: '@deepseek-ai/dsh-tool-document',
+    })
+    expect(standard?.plugins).toEqual(shipped?.map((row) => {
+      if (row.id === 'tool-document') return { ...row, config: { wordPreviewDpi: 96 } }
+      return row
+    }))
 
     const minimal = qingclaw.find(row => row.id === 'preset-minimal')
     const minimalConfig = minimal?.config as { plugins?: { id?: string }[] } | undefined

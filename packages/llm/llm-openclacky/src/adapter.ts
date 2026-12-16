@@ -125,7 +125,8 @@ export class OpenclackyAdapter extends LlmAdapter {
   override stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     const { route, adapter } = this.transportOf(options.model)
     const vision = this.catalog.find(entry => entry.id === options.model)?.input.includes('image')
-    const messages = this.ctx && vision ? PiAiAdapter.projectDocumentPreviews(this.ctx, options.messages) : options.messages
+    const tools = !('purpose' in options) && protocolOf(options.model) !== 'bedrock-converse' ? options.tools : undefined
+    const messages = this.ctx && vision ? PiAiAdapter.projectDocumentPreviews(this.ctx, options.messages, tools) : options.messages
     return completeCacheUsage(adapter.stream({ ...options, provider: route, messages }))
   }
 
