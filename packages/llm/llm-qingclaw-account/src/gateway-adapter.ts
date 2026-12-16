@@ -9,8 +9,9 @@ import {
 import type { GenerateOptions, LlmModelInfo, PreparedAdapterCall, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { providerError } from '@deepseek-ai/dsh-llm-deepseek'
 import type { ResolvedDeepSeekOptions } from '@deepseek-ai/dsh-llm-deepseek'
-import { createPiAiAdapterForProfile, PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
-import type { PiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
+import { createPiAiAdapterForProfile } from '@deepseek-ai/dsh-llm-pi-ai'
+import type { PiAiAdapter, PiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
+import { projectDocumentPreviews } from '@qinglion/dsh-qingclaw-document-previews'
 import { DEFAULT_BASE_URL } from './config.ts'
 import { AccountImageTransport } from './png-transport.ts'
 import type { ModelKeyCache } from './model-key.ts'
@@ -140,7 +141,7 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
 // Auxiliary purpose keys are contributed by other plugins in the host build.
 function accountHistory(route: AccountTransport, request: GenerateOptions<string>) {
   const tools = request.purpose === undefined ? request.tools : undefined
-  return PiAiAdapter.projectDocumentPreviews(route.ctx, projectSearchHistory(request.messages, tools), route.vision ? tools : undefined)
+  return projectDocumentPreviews(route.ctx, projectSearchHistory(request.messages, tools), route.vision ? tools : undefined)
 }
 
 /** Retain gateway status, Retry-After and request ids that the SDK otherwise flattens into a string. */

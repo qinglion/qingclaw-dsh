@@ -16,7 +16,7 @@ import type {
   TokenUsage, ToolCallBlock, ToolResultMessage, ToolSchema,
 } from '@deepseek-ai/dsh-llm'
 
-import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
+import { documentRenderResults } from '@qinglion/dsh-qingclaw-document-previews'
 import { MODELS } from './catalog.ts'
 import type { ConverseImage, ConverseModel, ConverseRouteConfig } from './types.ts'
 
@@ -329,7 +329,7 @@ function toolResultBlock(message: ToolResultMessage, images?: ImagesHook): Conve
  */
 function converseMessages(messages: readonly RequestMessage[], images: ImagesHook | undefined, allowRenders: boolean): ConverseTurn[] {
   const turns: ConverseTurn[] = []
-  const renders = allowRenders && images ? PiAiAdapter.documentRenderResults(messages) : undefined
+  const renders = allowRenders && images ? documentRenderResults(messages) : undefined
   const push = (role: ConverseTurn['role'], blocks: ConverseBlock[]): void => {
     if (blocks.length === 0) return
     const last = turns[turns.length - 1]

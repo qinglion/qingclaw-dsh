@@ -245,6 +245,7 @@ describe('package dependency scope', () => {
       '@deepseek-ai/dsh-util-crypto',
       '@deepseek-ai/dsh-util-text-search',
       '@deepseek-ai/dsh-util-values',
+      '@qinglion/dsh-qingclaw-document-previews',
     ])
     expect(PACKAGE_DEPENDENCY_POLICY.safeHostDependencyExports['@deepseek-ai/dsh-deque']).toEqual(['Deque'])
     expect(PACKAGE_DEPENDENCY_POLICY.safeHostDependencyExports['@deepseek-ai/schemastery']).toEqual(['default'])

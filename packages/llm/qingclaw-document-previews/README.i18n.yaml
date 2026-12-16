@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/llm/qingclaw-document-previews/README.md
+/:
+  en: d92a19bea1b29637
+  zh: 64997ab0f356c7c4
+/qinglion-dsh-qingclaw-document-previews:
+  en: ef316f9a64b2d436
+  zh: f6ce41a9e1cc136f
+/qinglion-dsh-qingclaw-document-previews/summary:
+  en: 56e8f20a84ef9b51
+  zh: 16da011efbd2ca2a
+/qinglion-dsh-qingclaw-document-previews/table-of-contents:
+  en: 4e53164159b5ce41
+  zh: 873b9681fd7b353b
+/qinglion-dsh-qingclaw-document-previews/use-this-package:
+  en: 0a8789e182f43694
+  zh: bffe41780a80b686
+/qinglion-dsh-qingclaw-document-previews/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/qinglion-dsh-qingclaw-document-previews/model-experience/reviewed-images-in-later-requests:
+  en: 992b539f13f4811c
+  zh: 37ef677774450e4b
+/qinglion-dsh-qingclaw-document-previews/model-experience/reviewed-images-in-later-requests/what-the-model-sees:
+  en: 0bc75e6ee90c494d
+  zh: b92051dcb03f9d0b
+/qinglion-dsh-qingclaw-document-previews/model-experience/reviewed-images-in-later-requests/token-effect:
+  en: d88fd2a67dfc1ead
+  zh: 93ab168c586e2971
+/qinglion-dsh-qingclaw-document-previews/model-experience/reviewed-images-in-later-requests/kv-cache-effect:
+  en: 4ea56578c884514b
+  zh: b50deb0d0e378c53
+/qinglion-dsh-qingclaw-document-previews/known-limitations-and-deferred-work:
+  en: d967219234f262e0
+  zh: 44cab67e77b4f57a
+/qinglion-dsh-qingclaw-document-previews/known-limitations-and-deferred-work/dev-note:
+  en: 5c4454b001390c3c
+  zh: 277d671e6432be43

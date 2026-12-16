@@ -65,6 +65,8 @@ const DUPLICATE_SAFE_PACKAGES: readonly string[] = [
   '@deepseek-ai/dsh-util-crypto',
   '@deepseek-ai/dsh-util-text-search',
   '@deepseek-ai/dsh-util-values',
+  // Both preview functions operate on the caller's messages and services without shared state.
+  '@qinglion/dsh-qingclaw-document-previews',
 ]
 
 /**
@@ -133,8 +135,8 @@ const PEER_REQUIRED_HOST_EXPORTS = {
   // OpenClacky's adapters subclass the installed Host adapter and classify its errors by identity.
   // Their request headers and branded IDs travel through that same LLM peer.
   '@deepseek-ai/dsh-llm': ['LlmAdapter', 'LlmError', 'attributionHeaders', 'ReasoningEffortId', 'ToolCallId'],
-  // The factory and preview helpers use the installed Host's adapter runtime and attachment services.
-  '@deepseek-ai/dsh-llm-pi-ai': ['PiAiAdapter', 'createPiAiAdapterForProfile'],
+  // The factory creates an adapter over the installed Host's provider runtime and attachment services.
+  '@deepseek-ai/dsh-llm-pi-ai': ['createPiAiAdapterForProfile'],
   // `instanceof` checks need the translator's own class instance.
   '@deepseek-ai/dsh-experimental-translator': ['TranslationError'],
   // Stateless; a safe classification would turn the forge panel's forge and worktree peers into dependencies.

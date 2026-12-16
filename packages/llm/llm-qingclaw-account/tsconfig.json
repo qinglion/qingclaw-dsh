@@ -21,6 +21,9 @@
       "path": "../llm-pi-ai"
     },
     {
+      "path": "../qingclaw-document-previews"
+    },
+    {
       "path": "../../identity/anonymous-user-id"
     },
     {

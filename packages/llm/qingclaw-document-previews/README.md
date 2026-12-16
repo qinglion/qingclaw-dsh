@@ -1,0 +1,54 @@
+---
+description: "How the QingClaw account and OpenClacky providers keep new document previews visible and replace older images with readable attachment paths."
+kind: "package-library"
+---
+
+# @qinglion/dsh-qingclaw-document-previews
+
+English | [中文](README.zh.md)
+
+## Summary
+
+The QingClaw account and OpenClacky providers use this library to avoid sending the same document pages with every request. Both providers keep the current images through retries. A later request can refer to the normalized attachment by its read-only path while the session retains the original messages.
+
+## Table of Contents
+
+- [Use this package](#use-this-package)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+- [Dev Note](#dev-note)
+
+-----
+
+<a id="use-this-package"></a>
+## Use this package
+
+Call `projectDocumentPreviews(ctx, messages, tools)` before serializing the request. Omit `tools` to limit replacement to document renders. The function returns the original array when every block stays intact. [OpenClacky Converse](../llm-openclacky/src/converse.ts) also uses `documentRenderResults(messages)` to identify the exact tool results eligible to send rendered images.
+
+<a id="model-experience"></a>
+## Model Experience
+
+### Reviewed images in later requests
+
+#### What the model sees
+
+A successful `document_render` or `office_render` result for a Word document, spreadsheet, presentation or PDF keeps its images until the assistant sends nonblank text or calls another tool. Later requests can replace each image with its attachment details and read-only path. When the provider passes a tool list containing `read_image`, a direct temporary image read also qualifies if the call and single-image result identify the same file. The model can reread the path to see the pixels again. Uploads and failed or unmatched results stay intact.
+
+#### Token effect
+
+An attachment reference costs text tokens and avoids repeated visual input. A fresh render or reread sends the new image.
+
+#### KV Cache effect
+
+A replacement can invalidate prefix reuse starting at the changed tool result.
+
+## Known Limitations and Deferred Work
+<a id="known-limitations-and-deferred-work"></a>
+
+- Images stay inline when the host cannot map the attachment into the execution filesystem.
+- The [temporary path checks](src/index.ts) cover `/tmp`, macOS temporary directories and Windows user and system Temp directories. Custom temporary directories keep their images.
+
+<a id="dev-note"></a>
+### Dev Note
+
+The [account adapter](../llm-qingclaw-account/src/gateway-adapter.ts) and [OpenClacky adapter](../llm-openclacky/src/adapter.ts) choose when to project history. Both functions use the caller's messages and services and keep no shared state.

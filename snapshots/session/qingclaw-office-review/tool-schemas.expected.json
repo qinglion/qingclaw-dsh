@@ -1167,6 +1167,105 @@
         }
       },
       {
+        "name": "word_format",
+        "description": "Format a DOCX locally in one batch, keeping the original and its wording. Use office_read for paragraph numbers. This does not edit wording, create tracked changes or inspect rendered pages. Check affected pages separately when needed.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "string",
+              "description": "Source DOCX path."
+            },
+            "output": {
+              "type": "string",
+              "description": "New DOCX path inside the workspace. Existing files are never overwritten."
+            },
+            "rules": {
+              "type": "array",
+              "description": "Up to 32 rules in order. Without a selection, a rule applies to the full body including tables. Later rules override only specified properties.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "start": {
+                    "type": "integer",
+                    "description": "First body paragraph, numbered from 1 as in office_read. Includes tables."
+                  },
+                  "end": {
+                    "type": "integer",
+                    "description": "Last body paragraph, inclusive. Defaults to the last in the body."
+                  },
+                  "styleId": {
+                    "type": "string",
+                    "description": "Match only paragraphs with this exact explicit Word paragraph style ID."
+                  },
+                  "font": {
+                    "type": "string",
+                    "description": "Font name for East Asian and Western text."
+                  },
+                  "sizePt": {
+                    "type": "number",
+                    "description": "Font size in points, 1 to 200, in half-point increments."
+                  },
+                  "bold": {
+                    "type": "boolean"
+                  },
+                  "align": {
+                    "type": "string",
+                    "description": "Use both for justified text.",
+                    "enum": [
+                      "left",
+                      "center",
+                      "right",
+                      "both"
+                    ]
+                  },
+                  "lineSpacing": {
+                    "type": "number",
+                    "description": "Line spacing multiplier, 0.5 to 10."
+                  },
+                  "beforePt": {
+                    "type": "number",
+                    "description": "Space before in points, 0 to 1000."
+                  },
+                  "afterPt": {
+                    "type": "number",
+                    "description": "Space after in points, 0 to 1000."
+                  },
+                  "firstLineChars": {
+                    "type": "number",
+                    "description": "First line indent in characters, 0 to 100."
+                  }
+                }
+              }
+            },
+            "marginsMm": {
+              "type": "object",
+              "description": "Page margins for all sections in millimeters, 0 to 100. Omit unchanged sides.",
+              "additionalProperties": false,
+              "properties": {
+                "top": {
+                  "type": "number"
+                },
+                "right": {
+                  "type": "number"
+                },
+                "bottom": {
+                  "type": "number"
+                },
+                "left": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "required": [
+            "input",
+            "output"
+          ]
+        }
+      },
+      {
         "name": "word_layout_review",
         "description": "Render and check Word layout in one fresh, read-only visual review using the current model. Uses a separate model request unless the last identical review is reused within two minutes. Batch affected pages after edits. Use document_render instead for detailed evidence or high-resolution inspection.",
         "parameters": {

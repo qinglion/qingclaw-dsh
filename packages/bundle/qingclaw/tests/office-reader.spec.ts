@@ -146,10 +146,13 @@ describe('Office text previews', () => {
       const restored = name !== 'run_code' && name !== 'office_export'
       expect(Boolean(ctx.tools.registered('document_render', agent))).toBe(restored)
       expect(Boolean(ctx.tools.registered('office_read', agent))).toBe(restored)
+      expect(Boolean(ctx.tools.registered('word_format', agent))).toBe(restored)
       await bundle.dispose()
       expect(ctx.tools.registered('office_read', agent)).toBeUndefined()
+      expect(ctx.tools.registered('word_format', agent)).toBeUndefined()
       await ctx.plugin(Qingclaw)
       expect(Boolean(ctx.tools.registered('office_read', agent))).toBe(restored)
+      expect(Boolean(ctx.tools.registered('word_format', agent))).toBe(restored)
     },
   )
 
@@ -175,6 +178,7 @@ describe('Office text previews', () => {
     expect(adapter.requests[0]?.tools?.map(tool => tool.name)).not.toContain('office_read')
     expect(adapter.requests[1]?.tools?.map(tool => tool.name)).toContain('office_read')
     expect(ctx.tools.get('office_read', other)).toBeUndefined()
+    expect(ctx.tools.get('word_format', other)).toBeUndefined()
     const input = 'draft.docx'
     expect(ctx.tools.get('office_read', agent)?.presentCall?.({ input })).toEqual({
       card: 'generic', title: 'Read draft.docx', kind: 'read', locations: [{ path: input }],
@@ -248,6 +252,7 @@ describe('Office text previews', () => {
     ctx.llm.registerAdapter(['mock'], adapter)
     const agent = await ctx.agentLoop.create(brandString<SessionId>('office-preview'), { provider: 'mock', model: 'mock' })
     expect(ctx.tools.registered('office_read', agent)).toBeUndefined()
+    expect(ctx.tools.registered('word_format', agent)).toBeUndefined()
     agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Read the header.' }], source: { kind: 'user' } }))
     await agent.whenIdle()
     const events = agent.session.snapshotEvents()
@@ -261,7 +266,9 @@ describe('Office text previews', () => {
     expect(JSON.stringify(result?.content)).not.toContain('Signature')
     expect(await readFile(input)).toEqual(Buffer.from(letter))
     expect(ctx.tools.registered('office_read', agent)).toBeDefined()
+    expect(ctx.tools.registered('word_format', agent)).toBeDefined()
     await bundle.dispose()
     expect(ctx.tools.registered('office_read', agent)).toBeUndefined()
+    expect(ctx.tools.registered('word_format', agent)).toBeUndefined()
   })
 })

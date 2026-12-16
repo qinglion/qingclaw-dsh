@@ -68,7 +68,7 @@ kind: "package-reference"
 
 #### 模型看到什么
 
-模型选择器使用一个 OpenClacky 分组，保留网关的模型名。请求携带 Harness 归属请求头，未配置密钥时列表为空。三种协议的视觉模型都会收到当前批次成功渲染的 Word、表格、演示文稿和 PDF 页面，重试时也会保留。助手做出后续回复后，若有可用的本地只读附件路径，后续请求就用路径替代这些图片。Chat Completions 和 Responses 的普通视觉请求若声明了 `read_image`，也会按[同一规则](../llm-pi-ai/README.zh.md#model-experience)处理可回读的临时图片。首次读取、重试和主动重读时仍会发送图片。在工具结果中，Converse 仅对已配对的文档渲染结果发送图片，`read_image` 结果只发送文本。此处理保留用户上传的图片和已保存的历史。
+模型选择器使用一个 OpenClacky 分组，保留网关的模型名。请求携带 Harness 归属请求头，未配置密钥时列表为空。三种协议的视觉模型都会收到当前批次成功渲染的 Word、表格、演示文稿和 PDF 页面，重试时也会保留。助手做出后续回复后，若有可用的本地只读附件路径，后续请求就用路径替代这些图片。Chat Completions 和 Responses 的普通视觉请求若声明了 `read_image`，也会按[同一规则](../qingclaw-document-previews/README.zh.md#model-experience)处理可回读的临时图片。首次读取、重试和主动重读时仍会发送图片。在工具结果中，Converse 仅对已配对的文档渲染结果发送图片，`read_image` 结果只发送文本。此处理保留用户上传的图片和已保存的历史。
 
 #### Token 影响
 

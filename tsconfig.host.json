@@ -612,6 +612,7 @@
     { "path": "./packages/llm/llm-deepseek-api-key" },
     { "path": "./packages/llm/llm-deepseek-account" },
     { "path": "./packages/llm/llm-qingclaw-account" },
+    { "path": "./packages/llm/qingclaw-document-previews" },
     { "path": "./packages/llm/llm-openclacky/tsconfig.host.json" },
     { "path": "./packages/llm/llm-pi-ai" },
     { "path": "./packages/experimental/llm-mock" },

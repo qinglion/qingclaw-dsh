@@ -7,9 +7,9 @@ import {
   createAssistantMessage, createToolResultMessage, createUserMessage, offloadedImageText, ToolCallId,
   type ContentBlock, type ImageBlock, type RequestMessage,
 } from '@deepseek-ai/dsh-llm'
-import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
-import FsLocal from '../../../fs/fs-local/src/index.ts'
-import LocalAttachments from '../../../attachment/attachment-local/src/index.ts'
+import FsLocal from '@deepseek-ai/dsh-fs-local'
+import LocalAttachments from '@deepseek-ai/dsh-attachment-local'
+import { documentRenderResults, projectDocumentPreviews } from '../src/index.ts'
 
 const source = { provider: 'deepseek-account', model: 'deepseek-flash' }
 const label = { type: 'text' as const, text: 'Page 1' }
@@ -50,11 +50,11 @@ describe('document previews in model requests', () => {
       ask, createAssistantMessage({ source, content: calls }), ...calls.map(call => result(call.id, [label, page, page])),
     ]
     for (const pending of [messages, [...messages, ask], [...messages, createAssistantMessage({ source, content: [] })]]) {
-      expect(PiAiAdapter.projectDocumentPreviews(ctx, pending)).toBe(pending)
+      expect(projectDocumentPreviews(ctx, pending)).toBe(pending)
     }
     const next = createAssistantMessage({ source, content: [render('0')] })
     const history = [...messages, next, result('0', [label, page])]
-    const projected = PiAiAdapter.projectDocumentPreviews(ctx, history)
+    const projected = projectDocumentPreviews(ctx, history)
     const path = ctx.attachments.imageHostPath(page.attachment)
     if (!path) throw new Error('Fixture attachment missing')
     for (let i = 2; i < messages.length; ++i) {
@@ -63,18 +63,39 @@ describe('document previews in model requests', () => {
       expect(messages[i]?.content).toEqual([label, page, page])
     }
     for (const i of [0, 1, messages.length, messages.length + 1]) expect(projected[i]).toBe(history[i])
-    expect(PiAiAdapter.projectDocumentPreviews(ctx, projected)).toBe(projected)
+    expect(projectDocumentPreviews(ctx, projected)).toBe(projected)
+  })
+
+  it('resolves the same reviewed page in each caller’s own attachment store', async () => {
+    const first = await setup()
+    const second = await setup()
+    const page = first.page
+    const rendered = result('shared', [page])
+    const messages = [createAssistantMessage({ source, content: [render('shared')] }), rendered, end]
+    expect(documentRenderResults(messages).has(rendered)).toBe(true)
+    const firstPath = first.ctx.attachments.imageHostPath(page.attachment)
+    const secondPath = second.ctx.attachments.imageHostPath(page.attachment)
+    expect(firstPath).not.toBe(secondPath)
+    await first.ctx.plugin(FsLocal)
+    await second.ctx.plugin(FsLocal)
+    for (const [ctx, readonlyPath] of [[first.ctx, firstPath], [second.ctx, secondPath], [first.ctx, firstPath]] as const) {
+      if (!readonlyPath) throw new Error('Fixture attachment missing')
+      expect(projectDocumentPreviews(ctx, messages)[1]?.content).toEqual([
+        { type: 'text', text: offloadedImageText(page.attachment, { readonlyPath }) },
+      ])
+    }
+    expect(rendered.content).toEqual([page])
   })
 
   it('keeps pixels when the host cannot provide a readable execution-world path', async () => {
     const { ctx, page } = await setup()
     const history = [createAssistantMessage({ source, content: [render('a')] }), result('a', [page]), end]
-    expect(PiAiAdapter.projectDocumentPreviews(ctx, history)).toBe(history)
+    expect(projectDocumentPreviews(ctx, history)).toBe(history)
     await ctx.plugin(FsLocal)
     vi.spyOn(ctx.fs, 'processPathFromHostPath').mockReturnValueOnce(undefined)
-    expect(PiAiAdapter.projectDocumentPreviews(ctx, history)).toBe(history)
+    expect(projectDocumentPreviews(ctx, history)).toBe(history)
     vi.spyOn(ctx.attachments, 'imageHostPath').mockReturnValueOnce(undefined)
-    expect(PiAiAdapter.projectDocumentPreviews(ctx, history)).toBe(history)
+    expect(projectDocumentPreviews(ctx, history)).toBe(history)
   })
 
   it('leaves user uploads, re-reads, unknown, mismatched, failed and already offloaded results alone', async () => {
@@ -90,8 +111,8 @@ describe('document previews in model requests', () => {
       result('e', [{ ...page, offloaded: true }]), result('f', [page]), result('g', [page]), result('missing', [page]),
       result('i', [page]), result('j', [page]), result('k', [page]),
       { ...result('unrelated', [page]), toolCallId: ToolCallId('l') }, end, result('h', [page]), end]
-    expect(PiAiAdapter.projectDocumentPreviews(ctx, history)).toBe(history)
-    expect(PiAiAdapter.projectDocumentPreviews(ctx, [])).toEqual([])
+    expect(projectDocumentPreviews(ctx, history)).toBe(history)
+    expect(projectDocumentPreviews(ctx, [])).toEqual([])
   })
 })
 
@@ -117,12 +138,12 @@ describe('temporary native image reads', () => {
       ...paths.map(([, path], i) => result(String(i), [imagePath(path), page]))]
     const blank = createAssistantMessage({ source, content: [{ type: 'text', text: '  ' }] })
     for (const messages of [pending, [...pending, ask, blank], [...pending, createAssistantMessage({ source, content: [] })]]) {
-      expect(PiAiAdapter.projectDocumentPreviews(ctx, messages, readTools)).toBe(messages)
+      expect(projectDocumentPreviews(ctx, messages, readTools)).toBe(messages)
     }
     const reviewed = [...pending, end]
-    expect(PiAiAdapter.projectDocumentPreviews(ctx, reviewed)).toBe(reviewed)
-    expect(PiAiAdapter.documentRenderResults(reviewed).size).toBe(0)
-    const projected = PiAiAdapter.projectDocumentPreviews(ctx, reviewed, readTools)
+    expect(projectDocumentPreviews(ctx, reviewed)).toBe(reviewed)
+    expect(documentRenderResults(reviewed).size).toBe(0)
+    const projected = projectDocumentPreviews(ctx, reviewed, readTools)
     expect(projected[0]).toBe(ask)
     const path = ctx.attachments.imageHostPath(page.attachment)
     if (!path) throw new Error('Missing attachment path')
@@ -133,7 +154,7 @@ describe('temporary native image reads', () => {
       expect(handle?.type === 'text' && handle.text).toContain(JSON.stringify(path))
       expect(pending[i]?.content[1]).toEqual(page)
     }
-    expect(PiAiAdapter.projectDocumentPreviews(ctx, projected, readTools)).toBe(projected)
+    expect(projectDocumentPreviews(ctx, projected, readTools)).toBe(projected)
   })
 
   it('refuses ambiguous or mismatched reads and never generalizes to other tools', async () => {
@@ -164,7 +185,7 @@ describe('temporary native image reads', () => {
     entries.push(result('partial', usual), result('missing', usual), result('error', usual, true), result('duplicate', usual),
       { ...result('wrong', usual), toolCallId: ToolCallId('mixed') })
     const messages = [createAssistantMessage({ source, content: calls }), ...entries, end]
-    expect(PiAiAdapter.projectDocumentPreviews(ctx, messages, readTools)).toBe(messages)
+    expect(projectDocumentPreviews(ctx, messages, readTools)).toBe(messages)
   })
 
   it('preserves two evidence images among 48 reads and gives an explicit reread its own active pixels', async () => {
@@ -178,7 +199,7 @@ describe('temporary native image reads', () => {
     }
     messages.push(end)
     const count = (items: RequestMessage[]) => items.flatMap(m => m.content).filter(b => b.type === 'image').length
-    const project = () => PiAiAdapter.projectDocumentPreviews(ctx, messages, readTools)
+    const project = () => projectDocumentPreviews(ctx, messages, readTools)
     expect(count(project())).toBe(2)
     const path = '/tmp/47.png'
     messages.push(createAssistantMessage({ source, content: [imageRead('47', path)] }), result('47', [imagePath(path), page]))

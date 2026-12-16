@@ -21,6 +21,12 @@
       "path": "../../preset/agent-preset-registry"
     },
     {
+      "path": "../../plan/plan-mode"
+    },
+    {
+      "path": "../../sandbox/sandbox-policy"
+    },
+    {
       "path": "../../core/session"
     },
     {

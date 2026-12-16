@@ -6,7 +6,7 @@
  * @module @qinglion/dsh-llm-openclacky/adapter
  */
 import type { Context } from '@deepseek-ai/cordis'
-import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
+import { projectDocumentPreviews } from '@qinglion/dsh-qingclaw-document-previews'
 import { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import type {
   GenerateOptions, LlmModelInfo, LlmProviderInfo, LlmResolvedModelInfo, StreamChunk,
@@ -126,7 +126,7 @@ export class OpenclackyAdapter extends LlmAdapter {
     const { route, adapter } = this.transportOf(options.model)
     const vision = this.catalog.find(entry => entry.id === options.model)?.input.includes('image')
     const tools = !('purpose' in options) && protocolOf(options.model) !== 'bedrock-converse' ? options.tools : undefined
-    const messages = this.ctx && vision ? PiAiAdapter.projectDocumentPreviews(this.ctx, options.messages, tools) : options.messages
+    const messages = this.ctx && vision ? projectDocumentPreviews(this.ctx, options.messages, tools) : options.messages
     return completeCacheUsage(adapter.stream({ ...options, provider: route, messages }))
   }
 

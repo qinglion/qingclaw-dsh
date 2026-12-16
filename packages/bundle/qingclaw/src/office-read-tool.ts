@@ -8,6 +8,7 @@ import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepsee
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { readOffice } from './office-reader.ts'
+import { installWordFormat } from './word-format.ts'
 import { installWordLayoutReview } from './word-layout-review.ts'
 import { isOfficeTool } from './office-tool-compat.ts'
 
@@ -60,9 +61,10 @@ export function installOfficeReader(ctx: Context): void {
       return readOffice(bytes, ext, args)
     },
   })), 'qingclaw.office-read')
+  installWordFormat(ctx, tools)
   const namesFor = installWordLayoutReview(ctx, tools)
   ctx.tools.include(tools)
-  const activate = (agent: Agent): void => { tools.set(agent, namesFor(agent)) }
+  const activate = (agent: Agent): void => { tools.set(agent, [...namesFor(agent), 'word_format']) }
   ctx.on('tools/result', (exec, result) => {
     const args = exec.arguments
     if (exec.agent && exec.name === 'skill' && !result.isError && args && typeof args === 'object' && 'name' in args && args.name === 'office') {
