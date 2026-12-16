@@ -16,10 +16,10 @@
 - status: Failed
 - button "Failed" [disabled] [expanded]
 - button "Injected context"
-- status: Retried model request (2/2) · {{duration}}
-- button "Retried model request (2/2) {{duration}}"
+- status: Retried model request (2/2)
+- button "Retried model request (2/2)"
 - status:
-  - text: This turn failedupstream 503
+  - text: This turn failedThe service is temporarily unavailable. Send the message again in a moment.
   - code: SERVER
 - text: plan Plan mode on. Use /plan off to leave. plan Plan mode off. Requested to continue generation
 - status: Completed

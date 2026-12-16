@@ -139,7 +139,10 @@ export class DocumentReader {
     for (const job of this.active) job.controller.abort()
   }
 
-  /** @returns settlement of every outstanding local or remote reader during teardown. */
+  /**
+   * Clear cached pages and cancel active reads during teardown.
+   * @returns a promise that resolves once all local and remote reads have settled.
+   */
   async dispose(): Promise<void> {
     this.clear()
     await Promise.allSettled([...this.active].map(job => job.result))

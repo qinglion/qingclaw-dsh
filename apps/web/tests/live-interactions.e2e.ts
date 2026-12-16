@@ -315,7 +315,7 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
       expect(geometry.scrollWidth).toBe(geometry.clientWidth)
       // The status wraps: the row grows past its single-line height.
       expect(geometry.height).toBeGreaterThan(geometry.minHeight)
-      expect(await retry.getByRole('status').textContent()).toContain('Retrying')
+      expect(await retry.getByRole('status').textContent()).toMatch(/^Waiting to retry \(1\/1\) · \d+s$/)
     } finally {
       await retry.evaluate((element, style) => {
         if (style === null) element.removeAttribute('style')
@@ -369,6 +369,8 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
       await page.getByText(RETRY_PARTIAL, { exact: true }).waitFor({ timeout: 15_000 })
       releaseFailure.resolve(undefined)
       await retryReady.promise
+      const waiting = page.locator('[data-retry-row][data-active="true"]').getByRole('status')
+      await expect.poll(() => waiting.textContent(), { timeout: 10_000 }).toBe('Resent, waiting for a response (1/5)')
       await page.getByRole('tab', { name: 'Trajectory', exact: true }).click()
       await page.getByRole('table').getByRole('button', { name: 'Request #1', exact: true }).click()
       const overview = page.getByRole('tabpanel').locator('dl').first()
@@ -438,7 +440,8 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     // row by retry history would leave the failure invisible.
     const errorStatus = page.getByRole('status').filter({ hasText: 'This turn failed' })
     await errorStatus.waitFor({ timeout: 10_000 })
-    expect(await errorStatus.textContent()).toContain('upstream 503')
+    expect(await errorStatus.textContent()).toContain('The service is temporarily unavailable. Send the message again in a moment.')
+    expect(await errorStatus.textContent()).not.toContain('upstream 503')
     expect(await errorStatus.textContent()).toContain('SERVER')
     // The settled retry chain stays alongside the terminal row as recovery
     // context; the golden pins both.
