@@ -137,7 +137,7 @@ Provider tests exercise platform credential exchange, model discovery and stream
 
 #### Token effect
 
-Authentication and catalog retrieval add no input tokens. The resolved catalog still determines context windows and default output limits. A reference costs text tokens and avoids repeated vision input. Creating the preview requires no model call. Recalling a search page adds a tool result and another inference request.
+Authentication and catalog retrieval add no input tokens. The resolved catalog still determines context windows and default output limits. For listed models, the context meter estimates image tokens through the model’s Chat Completions adapter using the cached catalog. An estimate neither requests credentials nor changes the model selection or gateway usage. A reference costs text tokens and avoids repeated vision input. Creating the preview requires no model call. Recalling a search page adds a tool result and another inference request.
 
 #### KV Cache effect
 

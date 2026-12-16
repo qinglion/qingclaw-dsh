@@ -109,6 +109,11 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
       const connection = await directory.connect(signal)
       return forModel(connection, model).resolveModel(route, model, signal)
     }
+    override imageRequestPricing(route: string, model: string) {
+      const connection = directory.options()
+      if (!connection.models.some(item => item.id === model)) return undefined
+      return forModel(connection, model).imageRequestPricing(route, model)
+    }
     override imageRequestTarget(route: string, model: string, ref: Parameters<PiAiAdapter['imageRequestTarget']>[2]) {
       return forModel(directory.options(), model).imageRequestTarget(route, model, ref)
     }

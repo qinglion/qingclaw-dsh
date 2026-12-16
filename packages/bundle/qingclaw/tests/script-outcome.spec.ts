@@ -19,7 +19,7 @@ async function harness() {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   const policy = await ctx.plugin(installScriptOutcome)
   return { ctx, policy }
 }

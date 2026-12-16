@@ -34,7 +34,7 @@ function fixture() {
 it('registers the plugin body and its copy for the plugin lifetime and shares catalog text between cards', async () => {
   const { ctx, unregister, register, describe, locale } = fixture()
   const openBundle = vi.fn()
-  ctx.provide('pluginNavigation', { openBundle, openList: vi.fn(), openExperimental: vi.fn() })
+  ctx.provide('pluginNavigation', { openItem: vi.fn(), openBundle, openList: vi.fn(), openExperimental: vi.fn() })
   const fiber = await ctx.plugin({ inject, apply })
   await vi.waitFor(() => { expect(register).toHaveBeenCalledOnce() })
   const descriptor = register.mock.calls[0]![0]
@@ -74,7 +74,7 @@ it('registers the body only while the Plugins navigation is present', async () =
   await ctx.plugin({ inject, apply })
   expect(register).not.toHaveBeenCalled()
   const navigation = ctx.plugin({ apply: (child: Context) => {
-    child.provide('pluginNavigation', { openBundle: vi.fn(), openList: vi.fn(), openExperimental: vi.fn() })
+    child.provide('pluginNavigation', { openItem: vi.fn(), openBundle: vi.fn(), openList: vi.fn(), openExperimental: vi.fn() })
   } })
   await navigation
   await vi.waitFor(() => { expect(register).toHaveBeenCalledOnce() })

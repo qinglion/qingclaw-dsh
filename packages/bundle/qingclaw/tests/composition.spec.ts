@@ -7,7 +7,7 @@ import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deep
 import { composeEntries, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import type { Config as SystemPromptConfig } from '@deepseek-ai/dsh-system-prompt'
+import type SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 
 const REPOSITORY_ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
@@ -173,7 +173,7 @@ describe('QingClaw distribution bundle', () => {
 
     const ctx = new Context()
     onTestFinished(() => ctx.fiber.dispose())
-    const systemPrompt = composed.find(row => row.id === 'system-prompt')?.config as SystemPromptConfig
+    const systemPrompt = composed.find(row => row.id === 'system-prompt')?.config as NonNullable<Parameters<typeof SystemPrompt.Config>[0]>
     await mountAgentLoopTestDependencies(ctx, { systemPrompt })
     const loop = await mountAgentLoopTestHarness(ctx)
     const adapter = new MockAdapter([textResponse('OK')])
@@ -253,6 +253,33 @@ describe('QingClaw distribution bundle', () => {
     const sidebar = qingclaw.find(entry => entry.id === 'ui-qingclaw-feedback')
     expect(sidebar).toMatchObject({ name: '@qinglion/dsh-client-ui-qingclaw-feedback' })
     expect(sidebar?.disabled).not.toBe(true)
+  })
+
+  it('retains lightweight Chat with the QingClaw identity and isolates account imports from the desktop grant', () => {
+    const layers = [bundle('base'), bundle('web-app')]
+    const upstream = composeEntries(layers)
+    const entries = composeEntries([...layers, bundle('qingclaw')])
+    const chat = (rows: typeof entries) => rows.find(row => row.id === 'preset-chat')?.config as {
+      plugins: { id: string; config?: { prefix?: string } }[]
+    }
+    const original = chat(upstream)
+    const current = chat(entries)
+    const persona = current.plugins.find(row => row.id === 'persona')
+    expect(persona?.config?.prefix).toContain('青狮龙虾')
+    expect(persona?.config?.prefix).not.toContain('DeepSeek')
+    const upstreamPersona = original.plugins.find(row => row.id === 'persona')
+    if (!upstreamPersona?.config || !persona?.config?.prefix) throw new Error('Missing Chat persona')
+    upstreamPersona.config.prefix = persona.config.prefix
+    expect(current.plugins).toContainEqual({
+      id: 'qingclaw-chat-tools', name: '@deepseek-ai/dsh-qingclaw-bundle', config: { chatToolsOnly: true },
+    })
+    expect({ ...current, plugins: current.plugins.filter(row => row.id !== 'qingclaw-chat-tools') }).toEqual(original)
+    expect(entries.find(row => row.id === 'agent-preset-registry')?.config).toEqual({ default: 'standard' })
+    expect(entries.find(row => row.id === 'deepseek-chat-import')).toMatchObject({
+      isolate: { deepseekAccount: true }, config: { stagingDirectory: expect.anything() },
+    })
+    expect(entries.find(row => row.id === 'ui-cua')).toBeDefined()
+    expect(entries.find(row => row.id === 'ui-plugin-manager')?.config).toMatchObject({ showOfficialEntry: false })
   })
 
   it('disables remote configuration only in the QingClaw Desktop launch overlay', () => {

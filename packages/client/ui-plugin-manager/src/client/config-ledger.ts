@@ -1,8 +1,6 @@
 /**
  * Which plugins bring their own configuration to the Plugins page, read from
- * the three slots the page declares (the official plugins listed beside the
- * official bundles, the bundles with a form on their page, the rows with a
- * page of their own) and from the Factory-declared `settings.section` (the
+ * the page’s item, control, bundle and row slots and from the Factory-declared `settings.section` (the
  * plugins' settings pages). The projection follows the slot ledgers and the
  * active locale and keeps its snapshot until one of them moves.
  */
@@ -15,6 +13,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 
 /** One official plugin as the page lists it: its registration id and its title in the active locale. */
 export interface OfficialItem {
+  /** A matching built-in control is currently mounted. */
+  readonly hasControl?: true
   readonly id: string
   readonly label: string
 }
@@ -49,7 +49,7 @@ export function rowConfigKey(bundle: string, rowId: string): string {
   return `${bundle}#${rowId}`
 }
 
-const SLOTS = ['plugins.item', 'plugins.bundle.config', 'plugins.row.config', 'settings.section'] as const
+const SLOTS = ['plugins.item', 'plugins.item.control', 'plugins.bundle.config', 'plugins.row.config', 'settings.section'] as const
 
 /**
  * Project the configuration ledgers as one observable the page binds.
@@ -60,7 +60,7 @@ export function configLedgerSource(ctx: ClientContext): HostObservable<ConfigLed
   let versions: readonly number[] = []
   let revision = -1
   let ledger: ConfigLedger = { items: [], bundles: new Set(), rows: new Set(), sections: [] }
-  const keysOf = (name: 'plugins.bundle.config' | 'plugins.row.config'): ReadonlySet<string> =>
+  const keysOf = (name: 'plugins.item.control' | 'plugins.bundle.config' | 'plugins.row.config'): ReadonlySet<string> =>
     new Set(ctx.slots.entries(name).flatMap(entry => entry.options.key === undefined ? [] : [entry.options.key]))
   return {
     getSnapshot: () => {
@@ -69,11 +69,13 @@ export function configLedgerSource(ctx: ClientContext): HostObservable<ConfigLed
       if (current !== revision || next.some((version, index) => version !== versions[index])) {
         versions = next
         revision = current
+        const controls = keysOf('plugins.item.control')
         ledger = {
           items: ctx.slots.entries('plugins.item').map(entry => ({
             /* v8 ignore next -- list-slot registration requires id */
             id: entry.options.id ?? '',
             label: resolveSlotLabel(entry.options.label) ?? '',
+            ...entry.options.id && controls.has(entry.options.id) ? { hasControl: true } : {},
           })),
           bundles: keysOf('plugins.bundle.config'),
           rows: keysOf('plugins.row.config'),

@@ -114,7 +114,7 @@ it('contributes experimental navigation only when its destination is available',
 
   const openExperimental = vi.fn((onBack?: () => void) => { onBack?.() })
   const destination = ctx.plugin((scope) => {
-    scope.provide('pluginNavigation', { openExperimental, openBundle: vi.fn(), openList: vi.fn() })
+    scope.provide('pluginNavigation', { openItem: vi.fn(), openExperimental, openBundle: vi.fn(), openList: vi.fn() })
   })
   await destination
   const [entry] = ctx.slots.entries(slot)

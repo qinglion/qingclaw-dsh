@@ -26,7 +26,7 @@ async function harness(...turns: Result[][][]) {
   const ctx = new Context()
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   const policy = ctx.plugin(Qingclaw)
   await policy
   const results: Result[] = []

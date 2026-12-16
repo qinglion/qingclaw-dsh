@@ -118,6 +118,17 @@ export class OpenclackyAdapter extends LlmAdapter {
   }
 
   /**
+   * Measure images through the selected protocol using its own nested route.
+   * @param _provider - registered OpenClacky provider.
+   * @param model - exact model id.
+   * @returns the transport estimate, or undefined to use neutral estimates for Converse.
+   */
+  override imageRequestPricing(_provider: string, model: string) {
+    const { route, adapter } = this.transportOf(model)
+    return adapter.imageRequestPricing(route, model)
+  }
+
+  /**
    * Stream one request through the protocol the model speaks.
    * @param options - the assembled request.
    * @returns harness stream chunks from the selected transport.

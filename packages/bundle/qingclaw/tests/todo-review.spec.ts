@@ -42,7 +42,7 @@ async function createAgent(adapter: MockAdapter, mode: 'native' | 'ptc' = 'nativ
   context = ctx
   await mountAgentLoopTestDependencies(ctx, { tools: { mode }, workingDirectory: mode === 'ptc' })
   if (mode === 'ptc') await ctx.plugin(ChecklistRuntime)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   await ctx.plugin(ToolTodo, { allowParallelInProgress: true })
   await ctx.plugin(Qingclaw)
   ctx.llm.registerAdapter(['mock'], adapter)

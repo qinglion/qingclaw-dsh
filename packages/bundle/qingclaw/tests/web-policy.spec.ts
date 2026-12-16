@@ -1,11 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { bindScopeParent, createScope, type Scope } from '@deepseek-ai/dsh-scope'
-import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime, { type ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
-import { applyQingclawWebPolicy, qingclawSearchAvailable, restrictQingClawWebSearch } from '../src/index.ts'
+import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { apply, applyQingclawWebPolicy, qingclawSearchAvailable, restrictQingClawWebSearch } from '../src/index.ts'
 
 const contexts: Context[] = []
 
@@ -29,11 +27,7 @@ function tool(name: string): ToolDefinition {
 async function runtime(): Promise<Context> {
   const ctx = new Context()
   contexts.push(ctx)
-  // The prompt service registers its section admission record through the projection registry.
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SystemPrompt, {})
-  await ctx.plugin(ToolRuntime)
-  ctx.tools.setRoot(new NativeToolRegistry())
+  await mountAgentLoopTestDependencies(ctx)
   return ctx
 }
 
@@ -59,6 +53,29 @@ async function presetAgent(ctx: Context, withWeb: boolean): Promise<{ agent: Sco
 }
 
 describe('QingClaw Web policy', () => {
+  it('keeps Chat Web tools and isolates inherited media and workspace tools even after late registration', async () => {
+    const ctx = await runtime()
+    const presetKey = {}
+    const preset = await scoped(ctx, presetKey)
+    const key = {}
+    bindScopeParent(key, presetKey)
+    const { key: standard } = await presetAgent(ctx, true)
+    ctx.tools.register(tool('rename_current_session'))
+    apply(preset.ctx, { chatToolsOnly: true })
+    preset.ctx.tools.register(tool('web_search'))
+    preset.ctx.tools.register(tool('web_fetch'))
+    const agent = await scoped(ctx, key)
+    for (const name of [
+      'image_generate', 'audio_generate', 'video_generate', 'media_get', 'video_get', 'parse_document', 'transcribe_audio',
+    ]) ctx.tools.register(tool(name))
+    expect(ctx.tools.getAll(key).map(schema => schema.name).sort()).toEqual(['web_fetch', 'web_search'])
+    expect(ctx.tools.getAll(standard).map(schema => schema.name)).toHaveLength(10)
+    const restore = restrictQingClawWebSearch(agent.ctx)
+    expect(ctx.tools.getAll(key).map(schema => schema.name)).toEqual(['web_fetch'])
+    restore()
+    expect(ctx.tools.getAll(key).map(schema => schema.name).sort()).toEqual(['web_fetch', 'web_search'])
+  })
+
   it('keeps fetch and hides search inherited from the Agent preset', async () => {
     const ctx = await runtime()
     const { agent, key } = await presetAgent(ctx, true)

@@ -8,7 +8,7 @@ import { join } from 'node:path'
  * @param destination - Physical runtime/cli directory prepared for the application.
  * @param platform - Target Desktop operating system.
  */
-export function prepareDesktopCli(destination: string, platform: 'darwin' | 'win32'): void {
+export function prepareDesktopCli(destination: string, platform: 'darwin' | 'win32' | 'linux'): void {
   mkdirSync(join(destination, 'bin'), { recursive: true })
   if (platform === 'win32') {
     copyFileSync(join(import.meta.dirname, '..', 'cli', 'windows-launcher.cjs'), join(destination, 'windows-launcher.cjs'))
@@ -16,6 +16,6 @@ export function prepareDesktopCli(destination: string, platform: 'darwin' | 'win
   for (const name of platform === 'win32' ? ['qingclaw.cmd', 'dsh.cmd'] : ['qingclaw', 'dsh']) {
     const command = join(destination, 'bin', name)
     copyFileSync(join(import.meta.dirname, '..', 'cli', name), command)
-    if (platform === 'darwin') chmodSync(command, 0o755)
+    if (platform !== 'win32') chmodSync(command, 0o755)
   }
 }

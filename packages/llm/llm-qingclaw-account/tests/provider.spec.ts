@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { Context } from '@deepseek-ai/cordis'
+import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import type { AccountRequestCredential, DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
@@ -15,7 +16,6 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import FsLocal from '../../../fs/fs-local/src/index.ts'
 import LocalAttachments from '../../../attachment/attachment-local/src/index.ts'
-import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '../../../test-support/agent-loop-testkit/src/index.ts'
 import * as Retry from '../../llm-retry/src/index.ts'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import * as QingClawAccount from '../src/index.ts'
@@ -549,6 +549,37 @@ describe('QingClaw account provider', () => {
       expect.objectContaining({ id: 'invalid-alias', name: 'invalid-alias' }),
     ])
     expect(listed).toBe(2)
+  })
+
+  it('prices the active catalog without signing in, writing defaults or confusing text and image routes', async () => {
+    const provider = 'deepseek-account'
+    const fetchListing = vi.fn<typeof fetch>(async (input, init) => {
+      const path = new URL(new Request(input, init).url).pathname
+      if (path === '/auth-api/v0/dsh/model_token') return grant(jwt(1))
+      if (path === '/auth-api/v0/dsh/models') return Response.json({ data: [
+        { id: 'vision', input_modalities: ['text', 'image'], default: true },
+        { id: 'plain', input_modalities: ['text'] },
+      ] })
+      throw new Error('unexpected model request')
+    })
+    const { ctx } = await mount(fetchListing)
+    expect(ctx.llm.imageRequestPricing(provider, 'vision')).toBeUndefined()
+    expect(fetchListing).not.toHaveBeenCalled()
+    await ctx.llm.listModels(provider)
+    const { attachment } = await savedImage(ctx, provider, 'vision')
+    const saveSelection = vi.fn()
+    ctx.provide('agentDefaultModel', {
+      currentSelection: () => ({ provider, model: 'plain' }), isUserSelected: () => false, saveSelection,
+    } as never)
+    fetchListing.mockClear()
+    const image = { type: 'image' as const, attachment }
+    const inputs = [image, { ...image, offloaded: true as const }, image]
+    const price = (model: string) => ctx.llm.imageRequestPricing(provider, model)?.priceImages(inputs).map(p => p.visualTokens)
+    expect(price('vision')).toEqual([1372, 0, 1372])
+    expect(price('plain')).toEqual([0, 0, 0])
+    expect(price('missing')).toBeUndefined()
+    expect(fetchListing).not.toHaveBeenCalled()
+    expect(saveSelection).not.toHaveBeenCalled()
   })
 
   it('sizes each request from the capacity the website catalog declares', async () => {

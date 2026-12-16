@@ -65,6 +65,18 @@ async function route(model: string) {
   return { ...setup, source, run }
 }
 
+it('prices only the active pi-ai protocol and leaves Converse on the neutral estimate', async () => {
+  const { ctx, requests, page } = await route('auto')
+  const images = [page, { ...page, offloaded: true as const }]
+  const price = (model: string) => ctx.llm.imageRequestPricing(provider, model)?.priceImages(images).map(p => p.visualTokens)
+  expect(price('auto')).toEqual([1372, 0])
+  expect(price('abs-gpt-6-sol')).toEqual([1372, 0])
+  expect(price('oc-glm-5.3')).toEqual([0, 0])
+  expect(price('abs-claude-fable-5')).toBeUndefined()
+  expect(price('abs-gpt-unknown')).toBeUndefined()
+  expect(requests).toHaveLength(0)
+})
+
 it.each(['auto', 'abs-gpt-6-sol', 'abs-claude-fable-5'])('%s sends document pixels through retries then a handle', async (model) => {
   const { requests, page, bytes, source, run } = await route(model)
   const messages: RequestMessage[] = [

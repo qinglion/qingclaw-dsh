@@ -1,6 +1,6 @@
 {
-  "upstreamTag": "dsh-v0.2.3-alpha.4",
-  "base": "7af730822488501dfada892ac749a314c2ee5547",
+  "upstreamTag": "dsh-v0.3.0-rc.2",
+  "base": "9b84a48b023148cdd088045346d0829b2f43b9cd",
   "entries": [
     {
       "glob": "apps/desktop/installer/**",
@@ -173,6 +173,18 @@
       "pr": "待提交"
     },
     {
+      "glob": "packages/account/deepseek-chat-import/src/index.ts",
+      "kind": "config-seam",
+      "intent": "导入界面和导入请求都读取导入服务所在范围的账号，青狮仅启用本地 ZIP 导入",
+      "exit": "上游导入服务统一账号读取范围后删除"
+    },
+    {
+      "glob": "packages/account/deepseek-chat-import/tests/composition.host.spec.ts",
+      "kind": "test-adaptation",
+      "intent": "覆盖调用者有账号、导入服务隔离账号时的能力查询与请求结果",
+      "exit": "上游覆盖账号隔离场景后删除"
+    },
+    {
       "glob": "packages/account/**",
       "kind": "upstream-worthy",
       "intent": "用量修订刷新与授权取消回调",
@@ -287,6 +299,42 @@
       "kind": "test-adaptation",
       "intent": "包含青狮发行版清单复核的无密钥会话回放",
       "exit": "上游具备等效回放机制后删除"
+    },
+    {
+      "glob": "THIRD_PARTY_NOTICES.md",
+      "kind": "distribution",
+      "intent": "列出青狮运行时附带的依赖及许可证",
+      "exit": "发行版依赖清单独立生成后删除"
+    },
+    {
+      "glob": "packages/document/tool-document/**",
+      "kind": "config-seam",
+      "intent": "允许青狮预设单独设置 Word 默认预览分辨率，显式 DPI 优先",
+      "exit": "上游支持分文档类型配置默认分辨率后删除"
+    },
+    {
+      "glob": "packages/preset/agent-preset/skills/dsh-doc/references/host-plugin.md",
+      "kind": "distribution",
+      "intent": "说明本地插件应从工作区正常安装，失败时保留源码",
+      "exit": "上游安装说明覆盖本地目录与失败处理后删除"
+    },
+    {
+      "glob": "packages/sandbox/sandbox-windows-acl/tests/diagnose-script.spec.ts",
+      "kind": "test-adaptation",
+      "intent": "确保 Windows 诊断用例仅采用测试需要的访问规则",
+      "exit": "上游诊断测试兼容相同的继承权限后删除"
+    },
+    {
+      "glob": "packages/sandbox/sandbox-windows-acl/tests/runner.spec.ts",
+      "kind": "test-adaptation",
+      "intent": "验证 Windows 沙箱运行时测试句柄与错误返回",
+      "exit": "上游覆盖对应的 Windows 回归后删除"
+    },
+    {
+      "glob": "packages/session-query/session-log-export/tests/archive.host.spec.ts",
+      "kind": "test-adaptation",
+      "intent": "验证成功及重试失败各自的终态诊断信息可以导出",
+      "exit": "上游归档测试覆盖等价的逐次诊断后删除"
     }
   ]
 }

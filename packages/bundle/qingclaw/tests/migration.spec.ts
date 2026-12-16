@@ -87,7 +87,7 @@ it('requires approval even when a nested program invokes a script with its own s
       const pipeline = new ToolExecutionPipeline(ctx, { get: (name, scope) => ctx.tools.get(name, scope) })
       const call = await pipeline.prepare({
         name: 'bash', arguments: script, callId: ToolCallId('sub'), rootCallId: exec.rootCallId,
-        parent: { token: exec.token, environment: exec.environment },
+        parent: { token: exec.token, host: exec.host },
         ...exec.agent && { agent: exec.agent }, ...exec.toolStep && { toolStep: exec.toolStep },
         signal: AbortSignal.any([exec.signal, new AbortController().signal]),
       })

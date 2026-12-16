@@ -53,7 +53,7 @@ export type PluginManagerPageProps =
   PropsRuntime<'main'>
   & PropsLocale<'pluginManager'>
   & PropsRenderSlots<
-    | 'plugins.item' | 'plugins.bundle.config' | 'plugins.row.config' | 'plugins.bundle.activation'
+    | 'plugins.item' | 'plugins.item.control' | 'plugins.bundle.config' | 'plugins.row.config' | 'plugins.bundle.activation'
     | 'plugins.add.actions' | 'plugins.tab'
     | 'plugins.detail.actions' | 'plugins.detail.badge' | 'plugins.detail.section'
   >
@@ -238,7 +238,8 @@ const ITEM_ARTWORK = new Map<string, (props: IconProps) => ReactNode>([
 ])
 
 /** An official plugin's card and page artwork; plugins without their own get the default. */
-function itemArtwork(id: string): ReactNode {
+function itemArtwork(id: string, icon?: string): ReactNode {
+  if (icon !== undefined && !ITEM_ARTWORK.has(id)) return <PackageArtwork src={icon} />
   const Artwork = ITEM_ARTWORK.get(id) ?? PluginArtworkDefault
   return <Artwork size={CARD_ARTWORK_SIZE} />
 }
@@ -485,7 +486,7 @@ function CardHead({ title, t, onOpen, icon, tags, description, end }: {
   readonly icon: ReactNode
   readonly tags?: ReactNode
   readonly description: ReactNode
-  readonly end?: ReactNode
+  readonly end: ReactNode
 }): ReactNode {
   const descriptionId = useId()
   return (
@@ -498,7 +499,7 @@ function CardHead({ title, t, onOpen, icon, tags, description, end }: {
         </div>
         {description === undefined ? null : <span className={css.cardDesc} id={descriptionId}>{description}</span>}
       </div>
-      {end === undefined ? null : <div className={css.cardEnd}>{end}</div>}
+      <div className={css.cardEnd}>{end}</div>
     </div>
   )
 }
@@ -649,7 +650,8 @@ function PackageCard({ pkg, t, resolveText, busy, highlighted, newer, onOpen, on
  * One official plugin as a card that opens its page: its icon, its title from
  * the registration, and the one-liner the entry renders in its summary view.
  */
-function ItemCard({ item, t, onOpen, renderSlot }: {
+function ItemCard({ item, icon, t, onOpen, renderSlot }: {
+  readonly icon?: string | undefined
   readonly item: OfficialItem
   readonly t: Translate
   readonly onOpen: (id: string) => void
@@ -659,7 +661,7 @@ function ItemCard({ item, t, onOpen, renderSlot }: {
   const open = useCallback((): void => { onOpen(id) }, [id, onOpen])
   return (
     <li className={`${css.card} ${css.cardLink}`} data-plugin-item={item.id}>
-      <CardHead title={item.label} t={t} onOpen={open} icon={itemArtwork(item.id)} description={renderSlot('plugins.item', { view: 'summary' }, { only: item.id })} />
+      <CardHead title={item.label} t={t} onOpen={open} icon={itemArtwork(item.id, icon)} end={renderSlot('plugins.item.control', {}, { entryKey: item.id })} description={renderSlot('plugins.item', { view: 'summary' }, { only: item.id })} />
     </li>
   )
 }
@@ -687,7 +689,9 @@ function packageRef(pkg: PackageView): PluginPackageRef {
  * contributed actions, its title with the contributed badges over its
  * one-liner, the form the entry renders, and the contributed sections.
  */
-function ItemDetail({ item, t, onBack, renderSlot, form }: {
+function ItemDetail({ item, icon, t, onBack, renderSlot, form, inMore }: {
+  readonly inMore: boolean
+  readonly icon?: string | undefined
   readonly item: OfficialItem
   readonly t: Translate
   readonly onBack: () => void
@@ -698,11 +702,11 @@ function ItemDetail({ item, t, onBack, renderSlot, form }: {
   return (
     <div className={css.detail} data-plugin-item-detail={item.id}>
       <DetailTop
-        crumbLabel={t('backToList')}
-        crumbText={t('crumbRoot')}
+        crumbLabel={inMore ? t('backToPackage', { name: t('moreTitle') }) : t('backToList')}
+        crumbText={inMore ? t('moreTitle') : t('crumbRoot')}
         onBack={onBack}
-        icon={itemArtwork(item.id)}
-        actions={<div className={css.detailActions}>{renderSlot('plugins.detail.actions', { subject })}</div>}
+        icon={itemArtwork(item.id, icon)}
+        actions={<div className={css.detailActions}>{renderSlot('plugins.item.control', {}, { entryKey: item.id })}{renderSlot('plugins.detail.actions', { subject })}</div>}
       />
       <div className={css.detailMain}>
         <div className={css.titleRow}>
@@ -1697,7 +1701,9 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   const openPkg = view.kind === 'package' || view.kind === 'row'
     ? listed.find(pkg => pkg.name === view.name)
     : undefined
-  const openItem = showOfficialEntry && view.kind === 'item' ? ledger.items.find(item => item.id === view.id) : undefined
+  // A distribution without the official list keeps built-in switches accessible on its More page.
+  const items = showOfficialEntry ? ledger.items : ledger.items.filter(item => item.hasControl)
+  const openItem = view.kind === 'item' ? items.find(item => item.id === view.id) : undefined
   // A plugin's settings page also shows on the listed row whose module registered it, or else on the bundle whose
   // package registered it, when that row or bundle registers no configuration of its own; Settings shows it either way.
   const rowModules = new Set(listed.flatMap(pkg => pkg.rows.map(row => row.moduleName)))
@@ -1789,12 +1795,14 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
       onSetEnabled={setPackageEnabled}
     />
   )
-  const basicCards = showOfficialEntry ? ledger.items.map(item => (
-    <ItemCard key={`item:${item.id}`} item={item} t={t} renderSlot={renderSlot} onOpen={openItemCard} />
-  )) : []
+  const rowIcons = new Map(state.packages.flatMap(pkg =>
+    pkg.rows.flatMap(row => row.meta?.icon ? [[row.rowId, row.meta.icon] as const] : [])))
+  const basicCards = items.map(item => (
+    <ItemCard key={`item:${item.id}`} icon={rowIcons.get(item.id)} item={item} t={t} renderSlot={renderSlot} onOpen={openItemCard} />
+  ))
   const listEmpty = showsMoreList
-    ? more.length === 0
-    : basicCards.length === 0 && (!showOfficialEntry || official.length === 0) && mine.length === 0
+    ? more.length === 0 && (showOfficialEntry || basicCards.length === 0)
+    : (!showOfficialEntry || (basicCards.length === 0 && official.length === 0)) && mine.length === 0
   const renderGroup = (id: 'basic' | 'extensions' | 'bundles', heading: string, cards: readonly ReactNode[]): ReactNode => {
     const offersMore = id === 'extensions' && more.length > 0
     if (cards.length === 0 && !offersMore) return null
@@ -1810,6 +1818,24 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
         </div>
         {cards.length > 0 ? <ul className={css.cards}>{cards}</ul> : null}
       </section>
+    )
+  }
+
+  const renderInstalledGroups = (): ReactNode => {
+    if (listEmpty && state.status !== 'error') return <p className={css.empty}>{t('empty')}</p>
+    if (showsMoreList) {
+      return (
+        <section className={css.group} data-plugin-scope="global" data-plugin-group="more">
+          <ul className={css.cards}>{!showOfficialEntry && basicCards}{more.map(packageCard)}</ul>
+        </section>
+      )
+    }
+    return (
+      <>
+        {showOfficialEntry && renderGroup('basic', t('basicTitle'), basicCards)}
+        {showOfficialEntry && renderGroup('extensions', t('extensionsTitle'), extensions.map(packageCard))}
+        {renderGroup('bundles', t('bundlesTitle'), mine.map(packageCard))}
+      </>
     )
   }
 
@@ -1982,35 +2008,20 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
             />
           )
           : null}
-        {onInstalled && loaded && openItem !== undefined
-          ? <ItemDetail form={formFor(openItem.id)} item={openItem} t={t} renderSlot={renderSlot} onBack={backToList} />
-          : null}
-        {loaded && installedCards
-          ? listEmpty && state.status !== 'error'
-            ? <div className={css.installedPanel} {...installedPanel}><p className={css.empty}>{t('empty')}</p></div>
-            : (
-              <div className={css.installedPanel} {...installedPanel}>
-                {showsMoreList ? (
-                  <section className={css.group} data-plugin-scope="global" data-plugin-group="more">
-                    <ul className={css.cards}>{more.map(packageCard)}</ul>
-                  </section>
-                ) : (
-                  <>
-                    {renderGroup('basic', t('basicTitle'), basicCards)}
-                    {showOfficialEntry ? renderGroup('extensions', t('extensionsTitle'), extensions.map(packageCard)) : null}
-                    {renderGroup('bundles', t('bundlesTitle'), mine.map(packageCard))}
-                  </>
-                )}
-                {/* A failed package read trails the groups it left incomplete: right under the groups on a
-                    first-load failure, and after the kept cards when a refresh fails over stale data. */}
-                {state.status === 'error' && !refreshing
-                  ? (
-                    <FailureNotice message={t(state.refreshStatus === 'failed' ? 'refreshError' : 'error')} retryLabel={t('retry')} onRetry={props.refresh} />
-                  )
-                  : null}
-              </div>
-            )
-          : null}
+        {onInstalled && loaded && openItem !== undefined && (
+          <ItemDetail icon={rowIcons.get(openItem.id)} form={formFor(openItem.id)} item={openItem}
+            t={t} renderSlot={renderSlot} inMore={!showOfficialEntry} onBack={showOfficialEntry ? backToList : openMoreList} />
+        )}
+        {loaded && installedCards && (
+          <div className={css.installedPanel} {...installedPanel}>
+            {renderInstalledGroups()}
+            {/* A failed package read trails the groups it left incomplete: right under the groups on a
+                first-load failure, and after the kept cards when a refresh fails over stale data. */}
+            {state.status === 'error' && !refreshing && (
+              <FailureNotice message={t(state.refreshStatus === 'failed' ? 'refreshError' : 'error')} retryLabel={t('retry')} onRetry={props.refresh} />
+            )}
+          </div>
+        )}
         {onInstalled && activated !== undefined && !state.install.open
           ? renderSlot('plugins.bundle.activation', {
             packageName: activated.name,

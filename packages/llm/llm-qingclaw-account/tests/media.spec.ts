@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { LocalFileSystem } from '../../../fs/fs-local/src/index.ts'
 import { Context } from '@deepseek-ai/cordis'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import type { AccountRequestCredential, DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { LlmRuntime } from '@deepseek-ai/dsh-llm'
 import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
@@ -33,6 +34,18 @@ interface RegisteredTool {
   readonly description: string
   readonly parameters: Record<string, unknown>
   execute(args: unknown, exec?: { signal?: AbortSignal; agent?: { session: { id: string } } }): Promise<unknown>
+}
+
+/** Fields exposed to the model after a successful local save. */
+interface SavedFile {
+  path: string
+  workspace_path: string
+  markdown: string
+  audio_base64?: string
+}
+
+function savedReceipt(value: unknown) {
+  return JSON.parse(String(value)) as { data: SavedFile[] }
 }
 
 async function mount(options: { root?: string; readOnly?: boolean; imageModel?: string } = {}) {
@@ -69,7 +82,7 @@ async function mount(options: { root?: string; readOnly?: boolean; imageModel?: 
         const execute = definition.execute.bind(definition)
         registered.push({ ...definition, execute: (args, exec) => execute(args, {
           signal: new AbortController().signal, agent: { session: { id: 'same-session' } }, ...exec,
-        }) } as RegisteredTool)
+        }) })
         return () => {}
       },
     })
@@ -107,6 +120,7 @@ function mediaWebsite(
     if (url.pathname.endsWith('/models')) {
       expect(request.headers.get('x-dsh-auth-token')).toBe('Bearer ' + token)
       const kind = url.searchParams.get('kind')
+      if (!kind) throw new Error('A media model query must specify its kind')
       return Response.json({ data: [
         { id: kind + '-first', kind, default: true, resolutions: ['720P','1080P'] },
         { id: kind + '-second', kind },
@@ -131,6 +145,7 @@ it('advertises the media arguments to both native and PTC chat models', async ()
 
 it('guides explicit media-model selections only on the QingClaw account and for admitted tools', async () => {
   const { ctx, definitions, allowedByAgent } = await mount()
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   const prompt = async (provider: string, tools: string[]) => {
@@ -318,16 +333,16 @@ describe('video_generate tool', () => {
         if (++reads === 1) return payload({ id: 'mc_video', status: 'in_progress' })
         return payload({ id: 'mc_video', status: 'completed', data: [{ url: 'https://cdn.test/video.mp4' }] })
       }
-      bodies.push(await request.json())
+      bodies.push(await request.json() as Record<string, unknown>)
       return payload({ id: 'mc_video', status: 'queued' })
     })
     const { video, registered } = await mount()
-    const answer = JSON.parse(String(await video.execute({ prompt: 'whale', title: '海上鲸鱼', seconds: 'auto', sound: false })))
-    expect(bodies).toEqual([{ request_id: expect.any(String), kind: 'video', model: 'video-first', prompt: 'whale',
+    const answer = JSON.parse(String(await video.execute({ prompt: 'whale', title: '海上鲸鱼', seconds: 'auto', sound: false }))) as { id: string }
+    expect(bodies).toEqual([{ request_id: expect.any(String) as unknown, kind: 'video', model: 'video-first', prompt: 'whale',
       seconds: 5, resolution: '720P', sound: false, media: [] }])
     expect(answer.id).toBe('mc_video')
     const finish = await registered.find(item => item.name === 'video_get')!.execute({ id: answer.id })
-    const [file] = JSON.parse(String(finish)).data
+    const file = savedReceipt(finish).data[0]!
     expect(file.workspace_path).toBe('生成素材/视频/海上鲸鱼-mc_video.mp4')
     expect(await readFile(file.path, 'utf8')).toBe('movie')
     expect(String(finish)).not.toContain('https://')
@@ -352,9 +367,9 @@ describe('video_generate tool', () => {
     })
     const { registered } = await mount()
     const tool = registered.find(item => item.name === 'audio_generate')!
-    const result = JSON.parse(String(await tool.execute({ text:'hello' })))
-    expect(await readFile(result.data[0].path,'utf8')).toBe('mp3')
-    expect(result.data[0].audio_base64).toBeUndefined()
+    const result = savedReceipt(await tool.execute({ text:'hello' }))
+    expect(await readFile(result.data[0]!.path,'utf8')).toBe('mp3')
+    expect(result.data[0]!.audio_base64).toBeUndefined()
     website.mockRestore()
     mediaWebsite(() => payload({ id:'mc_failed', status:'failed',error:'音色不可用' }))
     await expect(tool.execute({ text:'hello' })).rejects.toThrow('音色不可用')
@@ -364,7 +379,7 @@ describe('video_generate tool', () => {
     const bytes = new Uint8Array([9, 8, 7])
     const bodies: Record<string, unknown>[] = []
     mediaWebsite(async (request) => {
-      bodies.push(await request.json())
+      bodies.push(await request.json() as Record<string, unknown>)
       return payload({ id:'mc_test',status:'queued' })
     })
     const { video, root } = await mount()
@@ -422,12 +437,12 @@ describe('workspace media delivery', () => {
     await first.video.execute({ prompt: 'river', output_path: '客户 素材/河边#01 50%.mp4' })
     const second = await mount({ root: first.root })
     const get = second.registered.find(tool => tool.name === 'media_get')!
-    const receipt = JSON.parse(String(await get.execute({ id: 'mc_saved' })))
-    expect(receipt.data.map((f: { workspace_path: string }) => f.workspace_path)).toEqual(['客户 素材/河边#01 50%.mp4', '客户 素材/河边#01 50%-2.mp4'])
-    expect(receipt.data[0].markdown).toBe('[视频](<./客户 素材/河边%2301 50%25.mp4>)')
-    expect(await readFile(receipt.data[1].path, 'utf8')).toBe('/2.mp4')
+    const receipt = savedReceipt(await get.execute({ id: 'mc_saved' }))
+    expect(receipt.data.map(f => f.workspace_path)).toEqual(['客户 素材/河边#01 50%.mp4', '客户 素材/河边#01 50%-2.mp4'])
+    expect(receipt.data[0]!.markdown).toBe('[视频](<./客户 素材/河边%2301 50%25.mp4>)')
+    expect(await readFile(receipt.data[1]!.path, 'utf8')).toBe('/2.mp4')
     expect(JSON.stringify(receipt)).not.toContain('cdn.test')
-    expect(JSON.parse(String(await get.execute({ id: 'mc_saved' })))).toEqual(receipt)
+    expect(savedReceipt(await get.execute({ id: 'mc_saved' }))).toEqual(receipt)
     expect(posted).toBe(1)
     expect(downloads).toBe(2)
     fetcher.mockRestore()
@@ -445,9 +460,9 @@ describe('workspace media delivery', () => {
     await writeFile(join(bundle.root, '个人.png'), 'user')
     await expect(tool.execute({ prompt: 'sun', output_path: '个人.png' })).rejects.toThrow(/mc_retry.*HTTP 400.*media_get/)
     const get = bundle.registered.find(x => x.name === 'media_get')!
-    const receipt = JSON.parse(String(await get.execute({ id: 'mc_retry' })))
-    expect(receipt.data[0].workspace_path).toMatch(/^个人-[a-f0-9]+\.png$/u)
-    expect(await readFile(receipt.data[0].path, 'utf8')).toBe('image')
+    const receipt = savedReceipt(await get.execute({ id: 'mc_retry' }))
+    expect(receipt.data[0]!.workspace_path).toMatch(/^个人-[a-f0-9]+\.png$/u)
+    expect(await readFile(receipt.data[0]!.path, 'utf8')).toBe('image')
     expect(await readFile(join(bundle.root, '个人.png'), 'utf8')).toBe('user')
     expect(posted).toBe(1)
   })

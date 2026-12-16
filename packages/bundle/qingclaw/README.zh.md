@@ -36,6 +36,8 @@ kind: "package-bundle"
 
 patch 定位已有的账号、模型、网页、通知、官方品牌与 Agent preset 行 id，只替换这些行的完整配置或启用状态，再插入青狮自有插件行。青狮默认使用上游的 `standard` 预设。青狮在 `preset-standard` 中去掉上游人设，让部署时设置的人设继续生效，并通过 `tool-document` 的 `wordPreviewDpi` 将 Word 预览的默认分辨率设为 96 DPI。其余插件配置和顺序与上游一致。
 
+聊天模式使用青狮身份，沿用上游聊天预设的网页工具和上下文压缩。聊天模式隐藏青狮的媒体生成和取回、文档解析、音频转写及会话改名工具。使用这些工具或编辑工作区文件时，请切换到标准模式。通用设置允许导入 DeepSeek 导出的 ZIP 文件，导入工具无法访问青狮账号服务。迁移本地 1.0 对话请使用青狮 1.0 对话迁移插件。
+
 账号服务继续复用 DSH 的浏览器授权、本机 PKCE 回调、凭据存储和账号模型选择，青狮 Rails 平台负责实现兼容的服务端协议。账号服务的 `inferenceOrigin` 令牌释放边界会刻意留在官网来源，因此通用账号令牌消费者无法把 30 天设备会话释放给 `api.qingclaw.com`。模型提供方在登录的官网换取当前用户的网关密钥，通过 Authorization 请求头向 `/v1/chat/completions` 发送推理请求。
 
 青狮账号插件会注册 `qingclaw-tools` 搜索与抓取提供方，用短期模型 JWT 调用官网的 `/auth-api/v0/dsh/tools` 路由。发行插件只在该提供方已注册时保留每个 Agent 作用域的 `web_search`，因此 preset 不会在没有后端计费的情况下暴露付费工具；发行配置选择 `http` 提供方进行匿名 `web_fetch`。每次成功调用由官网计费。本 bundle 还会停用 DeepSeek 会话日志与活跃插件清单贡献器，因此青狮聊天请求不会携带 `dsh_session_log` 和 `dsh_plugin_packages` 顶层字段。本 bundle 不复制 Web roster。后续青狮业务能力可以作为额外插件行加入本 bundle，无需修改 DSH agent loop。

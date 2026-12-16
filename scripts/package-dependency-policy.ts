@@ -81,11 +81,13 @@ const SAFE_HOST_DEPENDENCY_EXPORTS = {
   // Pure rendering of the caller's own value; no shared class identity or module state.
   '@deepseek-ai/dsh-error': ['errorMessage'],
   // Each consumer defines its own file operations over its own registry instance; nothing shares identity.
-  '@deepseek-ai/dsh-fs-env': ['EnvironmentFiles'],
+  '@deepseek-ai/dsh-fs-exec-host': ['ExecHostFiles'],
   // Joins paths under the resolved Harness home; it holds no state and creates nothing.
   '@deepseek-ai/dsh-home-paths': ['dshPath'],
   // Builds a dispatcher from the resolved proxy policy; the caller owns and closes it.
   '@deepseek-ai/dsh-http-proxy': ['createRouteDispatcher'],
+  // Stateless host metadata reads over node:os and fixed system commands; each call owns its child processes.
+  '@deepseek-ai/dsh-host-environment': ['collectEnvironment'],
   // Only read the caller's Context or make structural calls on the caller's launch snapshot; the fallback creates a
   // plain object on the spot, and neither function checks class identity or keeps module state.
   '@deepseek-ai/dsh-launch-environment': ['launchEnvironmentOf', 'launchedThroughSsh'],
@@ -100,6 +102,8 @@ const SAFE_HOST_DEPENDENCY_EXPORTS = {
   // Messages and assembled blocks are plain data. Each caller owns its assembler.
   '@deepseek-ai/dsh-llm': ['BlockAssembler', 'callConfigEquals', 'createUserMessage'],
   '@deepseek-ai/dsh-session-format': ['sessionFormatLogFilename'],
+  // A string constant: the error code a kernel read reports for an unregistered state key.
+  '@deepseek-ai/dsh-session-data': ['SESSION_STATE_UNREGISTERED'],
   // A fixed ordering constant; the candidate type a bundled skill builds carries no runtime identity.
   '@deepseek-ai/dsh-skill': ['BUNDLED_SKILL_RANK'],
   '@deepseek-ai/dsh-storage-domain': ['defineDomain'],
@@ -111,6 +115,8 @@ const SAFE_HOST_DEPENDENCY_EXPORTS = {
 
 /** Runtime exports that require every consumer to resolve the provider's shared peer instance. */
 const PEER_REQUIRED_HOST_EXPORTS = {
+  // A native group registers its children in the running Loader’s entry tree.
+  '@deepseek-ai/cordis-plugin-loader': ['Group'],
   // Agent notifications must use the installed Agent and scope dispatch implementation; a side conversation's
   // setup installs model selection into the installed Agent scope.
   '@deepseek-ai/dsh-agent': ['emitAgentEvent', 'installModelSelection'],
@@ -137,6 +143,8 @@ const PEER_REQUIRED_HOST_EXPORTS = {
   '@deepseek-ai/dsh-llm': ['LlmAdapter', 'LlmError', 'attributionHeaders', 'ReasoningEffortId', 'ToolCallId'],
   // The factory creates an adapter over the installed Host's provider runtime and attachment services.
   '@deepseek-ai/dsh-llm-pi-ai': ['createPiAiAdapterForProfile'],
+  // The two login issuers share the directory's display fields and requested browser hints.
+  '@deepseek-ai/dsh-device-hub/identity': ['newDeviceId', 'readBrowserDeviceDetails', 'BROWSER_DEVICE_HINTS'],
   // `instanceof` checks need the translator's own class instance.
   '@deepseek-ai/dsh-experimental-translator': ['TranslationError'],
   // Stateless; a safe classification would turn the forge panel's forge and worktree peers into dependencies.

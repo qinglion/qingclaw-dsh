@@ -60,6 +60,10 @@ declare module '@deepseek-ai/cordis' {
        * @param packageName - npm package name of the bundle.
        */
       openBundle(packageName: string): void
+      /** Open a registered built-in settings page.
+       * @param id Registration id of the settings item.
+       */
+      openItem(id: string): void
       /** Open the Plugins main list without opening a dialog or changing the current Session. */
       openList(): void
       /**
@@ -106,9 +110,23 @@ export const inject = ['slots', 'locale', 'remote', 'remote.pluginManager', 'rem
 export function apply(ctx: ClientContext, config?: SyncedConfig<PluginManagerConfig>): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-plugin-manager: dictionaries')
   const t = ctx.locale.bind(NS)
+  const preference = config?.showOfficialEntry
   const showOfficialEntry: HostObservable<boolean> = {
-    getSnapshot: () => config?.showOfficialEntry?.get() !== false,
-    subscribe: listener => config?.showOfficialEntry?.subscribe(listener) ?? (() => {}),
+    getSnapshot: () => preference?.get() !== false,
+    subscribe: listener => preference?.subscribe(listener) ?? (() => {}),
+  }
+  const watchEntry = (sidebar: boolean, register: () => () => void): (() => void) => {
+    let unregister: (() => void) | undefined
+    const sync = (): void => {
+      if (showOfficialEntry.getSnapshot() === sidebar) unregister ??= register()
+      else {
+        unregister?.()
+        unregister = undefined
+      }
+    }
+    const unsubscribe = showOfficialEntry.subscribe(sync)
+    sync()
+    return () => { unsubscribe(); unregister?.() }
   }
   installPluginReference(ctx, t)
   const controller = new PluginManagerController(ctx)
@@ -169,6 +187,7 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<PluginManagerCon
           'plugins.add.actions': { kind: 'list', scope: 'root' },
           'plugins.tab': { kind: 'list', scope: 'root' },
           'plugins.item': { kind: 'list', scope: 'root' },
+          'plugins.item.control': { kind: 'keyed', scope: 'root' },
           'plugins.bundle.activation': { kind: 'keyed', scope: 'root' },
           'plugins.bundle.config': { kind: 'keyed', scope: 'root' },
           'plugins.row.config': { kind: 'keyed', scope: 'root' },
@@ -196,6 +215,13 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<PluginManagerCon
           instance.actions.setTab('installed')
           instance.actions.setView({ kind: 'more' })
         },
+        openItem: (id: string) => {
+          // A control's setup dialog can open its details from the workbench.
+          // Preserve the caller's return action while this panel stays active.
+          ctx.layout.selectPanel(PANEL_ID)
+          instance.actions.setTab('installed')
+          instance.actions.setView({ kind: 'item', id })
+        },
         openBundle: (packageName: string) => {
           returnFromExperimental = undefined
           ctx.layout.selectPanel(PANEL_ID)
@@ -204,30 +230,17 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<PluginManagerCon
         },
       })
       yield () => { void disposeNavigation() }
-      // Settings lists one entry that leads here.
-      yield ctx.slots.inject('settings.section', () => ctx.slots.register({
+      // Keep third-party management reachable in distributions without the sidebar entry.
+      yield ctx.slots.inject('settings.section', () => watchEntry(false, () => ctx.slots.register({
         name: 'settings.section',
         id: PANEL_ID,
         order: 15,
         label: () => t('settingsEntry'),
         inject: (): PluginsSettingsLinkInjected => ({ openPlugins: openList }),
-      }, PluginsSettingsLink))
+      }, PluginsSettingsLink)))
     })
-    yield ctx.slots.inject('sidebar.panellist', () => {
-      let unregister: (() => void) | undefined
-      const sync = (): void => {
-        if (showOfficialEntry.getSnapshot()) {
-          unregister ??= ctx.slots.register({
-            name: 'sidebar.panellist', id: PANEL_ID, order: 0, label: () => t('panel'), locale: NS,
-          }, PluginsPanelIcon)
-        } else {
-          unregister?.()
-          unregister = undefined
-        }
-      }
-      const unsubscribe = showOfficialEntry.subscribe(sync)
-      sync()
-      return () => { unsubscribe(); unregister?.() }
-    })
+    yield ctx.slots.inject('sidebar.panellist', () => watchEntry(true, () => ctx.slots.register({
+      name: 'sidebar.panellist', id: PANEL_ID, order: 0, label: () => t('panel'), locale: NS,
+    }, PluginsPanelIcon)))
   })
 }

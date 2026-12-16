@@ -1,7 +1,6 @@
 /** Document renderer slot: the owner supplies shared file state, renderers own their presentation. */
 import type { PropsRuntime, SlotHookFactory } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SidebarRightTabActions, UseSidebarRightTabInfo } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
-import type { RefCallback } from 'react'
 import type { DocumentCaptureLocation, DocumentCaptureRect } from './capture-location.ts'
 
 /** Identifies a Session-scoped capture action and its record. */
@@ -56,8 +55,20 @@ export interface DocumentBodyOwner {
   readonly content: DocumentContent
   /** The document toolbar's current wrapping preference. */
   readonly wrap: boolean
-  /** Report a renderer-owned scrollport; passing `null` restores the shared body as the owner. */
-  readonly scrollportRef: RefCallback<HTMLElement>
+  /**
+   * Report a renderer-owned scrollport; passing `null` restores the shared body.
+   * @param scrollport - scrolling element, or null on unmount.
+   * @param navigation - optional renderer-owned line reveal and scroll restoration; absent uses DOM rows and writes scrollTop directly.
+   */
+  readonly scrollportRef: (scrollport: HTMLElement | null, navigation?: DocumentScrollNavigation) => void
+}
+
+/** Navigation a virtualized renderer performs itself because the owner cannot see its unmounted rows. */
+export interface DocumentScrollNavigation {
+  /** Reveal and highlight a 1-based loaded line. */
+  readonly revealLine: (line: number) => void
+  /** Restore a vertical offset in pixels after the renderer measures its layout. */
+  readonly restoreScroll: (top: number) => void
 }
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {

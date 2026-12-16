@@ -1,5 +1,5 @@
 ---
-description: "DeepSeek 账号能力族的包映射：浏览器登录、已存账号授权，以及为每个 DeepSeek API 请求在账号登录与 API 密钥之间选择的请求鉴权。"
+description: "DeepSeek 账号能力族的包映射：浏览器登录、已存账号授权、为每个 DeepSeek API 请求在账号登录与 API 密钥之间选择的请求鉴权，以及 DeepSeek 官网会话的导入。"
 kind: "package-group"
 ---
 
@@ -22,12 +22,13 @@ kind: "package-group"
 <a id="packages"></a>
 ## 包
 
-三个包提供账号功能、DeepSeek 请求鉴权和 QingClaw 授权闸门；它们的 README 覆盖日常使用，全部约定以子系统参考为准。
+四个包分别提供账号功能、DeepSeek 请求鉴权、DeepSeek 官网会话导入和青狮工作台授权。各包的 README 介绍日常用法，子系统参考列出完整约定。
 
 | 包 | 角色 | ctx 键 |
 |---|---|---|
 | [`deepseek-account/`](deepseek-account/README.zh.md) | 浏览器登录、已存授权、Platform 资料、余额与通知读取，以及面向允许目标的仅限 Host 的请求凭据 | `ctx.deepseekAccount` |
 | [`deepseek-auth/`](deepseek-auth/README.zh.md) | 面向所有 DeepSeek API 消费方的请求鉴权：按计费方式排定 API 密钥与账号登录的顺序，把每一种绑定到其部署，并释放请求头 | `ctx.deepseekAuth` |
+| [`deepseek-chat-import/`](deepseek-chat-import/README.zh.md) | 在通用设置中从已登录的账号或上传的导出导入 DeepSeek 官网会话，存为所选工作区中的会话 | `ctx.deepseekChatImport` |
 | [`qingclaw-entitlement/`](qingclaw-entitlement/README.zh.md) | QingClaw 授权闸门：记住已启用的工作台，专业版失效时禁用，续费后恢复 | — |
 
 -----

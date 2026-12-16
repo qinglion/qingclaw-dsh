@@ -21,11 +21,13 @@ function fixture() {
     await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   })
   const application = join(root, 'Application 中文 with spaces.app')
-  const platform = process.platform === 'win32' ? 'win32' : 'darwin'
+  const platform = process.platform
+  if (platform !== 'darwin' && platform !== 'linux' && platform !== 'win32') throw new Error(`unsupported test host ${platform}`)
   const resources = join(application, ...platform === 'darwin' ? ['Contents', 'Resources'] : ['resources'])
   const cli = join(resources, 'runtime', 'cli')
   prepareDesktopCli(cli, platform)
-  const electron = join(application, ...platform === 'darwin' ? ['Contents', 'MacOS', '青狮龙虾'] : ['青狮龙虾.exe'])
+  const executablePath = { darwin: ['Contents', 'MacOS', '青狮龙虾'], linux: ['deepseek-harness'], win32: ['青狮龙虾.exe'] }[platform]
+  const electron = join(application, ...executablePath)
   mkdirSync(dirname(electron), { recursive: true })
   if (platform === 'win32') {
     const bundledNode = join(resources, 'runtime', 'primary-runtime', 'dependencies', 'node', 'bin', 'node.exe')
@@ -67,7 +69,7 @@ function fixture() {
   return { root, command, start, electron }
 }
 
-it.each(process.platform === 'win32' ? ['qingclaw.cmd', 'dsh.cmd'] : ['dsh'])(
+it.each(process.platform === 'win32' ? ['qingclaw.cmd', 'dsh.cmd'] : ['qingclaw', 'dsh'])(
   '%s preserves common arguments, cwd, environment, binary input, stderr and exit status', async (name) => {
     const f = fixture()
     const args = ['plugin', '--profile', 'desktop', 'hello world', '中文 🚀', '']

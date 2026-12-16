@@ -72,7 +72,7 @@ The provider adds one selector group, `OpenClacky`, whose models are named as th
 
 #### Token effect
 
-Selecting the provider adds no prompt text or tool schema. Input and output limits come from the chosen catalog entry. An attachment path costs text tokens and avoids repeated visual input.
+Selecting the provider adds no prompt text or tool schema. Input and output limits come from the chosen catalog entry. An attachment path costs text tokens and avoids repeated visual input. The context meter uses the selected Chat Completions or Responses route to estimate image tokens. Converse keeps the default estimate. These estimates do not change the usage reported by the gateway.
 
 #### KV Cache effect
 

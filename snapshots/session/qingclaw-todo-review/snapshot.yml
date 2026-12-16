@@ -8,4 +8,3 @@ header:
   class: qingclaw-todo-review
   pin: true
   systemPromptSource: web-fetch
-  toolSchemasSource: web-fetch

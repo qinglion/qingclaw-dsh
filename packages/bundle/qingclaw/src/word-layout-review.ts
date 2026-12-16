@@ -23,11 +23,11 @@ const instruction = 'Review only the supplied Word pages for visible layout defe
 
 function available(ctx: Context, agent: Agent): boolean {
   const spawn = ctx.get('subagents')?.getProvider('spawn')
-  return Boolean(spawn?.prepareContinuable && !spawn.inheritsParentContext && spawn.capabilities.agentOptions
+  return Boolean(spawn?.continuable && !spawn.inheritsParentContext && spawn.capabilities.agentOptions
     && ctx.tools.get('subagent', agent) && ctx.tools.get('document_render', agent))
 }
 
-// Preserve the outer tool's identity, step admission, environment and guards.
+// Preserve the outer tool's identity, step admission, execution host and guards.
 // Only the review is a root call. The child session owns the rendered pages.
 async function renderPages(
   ctx: Context, exec: ToolRunContext, input: string, pages: number[], signal: AbortSignal,
@@ -41,7 +41,7 @@ async function renderPages(
   const prepared = await pipeline.prepare({
     name: 'document_render', arguments: { input, pages, dpi: 96 },
     callId: ToolCallId(randomUUID()), rootCallId: exec.rootCallId,
-    parent: { token: exec.token, environment: exec.environment },
+    parent: { token: exec.token, host: exec.host },
     ...exec.agent && { agent: exec.agent }, ...exec.toolStep && { toolStep: exec.toolStep }, signal,
   })
   const outcome = prepared.kind === 'dispatch' ? await pipeline.dispatch(prepared.exec) : prepared

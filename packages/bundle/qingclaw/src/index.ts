@@ -78,10 +78,21 @@ export function applyQingclawWebPolicy(ctx: Context, agentContext: Context, _sco
 }
 
 /**
- * Apply QingClaw-only Agent policy without replacing upstream preset declarations.
+ * Apply distribution policy at the root or restrict inherited QingClaw tools
+ * for the lifetime of the lightweight Chat preset.
  * @param ctx - QingClaw bundle plugin context.
+ * @param config - only the Chat preset mounts the scoped tool policy.
  */
-export function apply(ctx: Context): void {
+export function apply(ctx: Context, config?: { chatToolsOnly?: boolean }): void {
+  if (config?.chatToolsOnly) {
+    // These global registrations can arrive after the preset mounts. Keep
+    // Web tools subject to the same provider availability checks as Standard.
+    ctx.tools.restrict({ deny: [
+      'audio_generate', 'image_generate', 'video_generate', 'video_get', 'media_get',
+      'parse_document', 'transcribe_audio', 'rename_current_session',
+    ] })
+    return
+  }
   installOfficeToolCompat(ctx)
   installReadCoverage(ctx)
   installMigrationPolicy(ctx)

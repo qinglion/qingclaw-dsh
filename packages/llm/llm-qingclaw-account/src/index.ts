@@ -198,7 +198,14 @@ export function apply(ctx: Context, config: Config): void {
       routeMaxTokens: resolved.protocol.maxTokens,
       clientVersion: APP_IDENTITY.version,
     })
-    const preferred = view.listing?.entries.find(entry => Reflect.get(entry, 'default') === true)?.id
+    return { ...resolved.protocol, models: result.resolution, catalog: result }
+  }
+
+  // Synchronous token and image estimates read the catalog without choosing a model.
+  const activeConnection = (view: ListingView): AccountConnection => {
+    const connection = connectionOf(view)
+    const result = connection.catalog
+    const preferred = view.listing?.entries.find(entry => entry.default)?.id
     const defaults = ctx.get('agentDefaultModel') as {
       currentSelection(): { provider: string; model: string }
       isUserSelected(): boolean
@@ -217,7 +224,7 @@ export function apply(ctx: Context, config: Config): void {
       loggedListing = view.listing
       for (const problem of result.problems) console.warn(LOG_TAG, problem)
     }
-    return { ...resolved.protocol, models: result.resolution, catalog: result }
+    return connection
   }
 
   const website = websiteMedia(ctx, tokens, ctx.fiber.entry?.options.id ?? name, kind => settings()[`${kind}Model`])
@@ -626,7 +633,7 @@ export function apply(ctx: Context, config: Config): void {
   const directory = ctx.llm.registerConfigurableProviders([entry])
   let reportedError: string | undefined
   const discovered = (view: ListingView): AccountConnection => {
-    const connection = connectionOf(view)
+    const connection = activeConnection(view)
     const error = connection.catalog.overrideErrors.length === 0 ? undefined : connection.catalog.overrideErrors.join('; ')
     if (error !== reportedError) {
       reportedError = error
@@ -638,7 +645,7 @@ export function apply(ctx: Context, config: Config): void {
   registerAccountAdapter<AccountConnection>(ctx, PROVIDER, keys, {
     providerName: 'QingClaw Account',
     options: () => connectionOf(catalog.current()),
-    connect: async signal => connectionOf(await catalog.view(settings().catalog, signal)),
+    connect: async signal => activeConnection(await catalog.view(settings().catalog, signal)),
     admit: (connection, model) => { refuseListedModel(model, connection.catalog.refusals.get(model)) },
     discoverModels: async (provider) => {
       const view = await catalog.view(settings().catalog)

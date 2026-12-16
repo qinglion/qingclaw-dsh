@@ -11,7 +11,7 @@ interface Registration {
 
 /** A slot registry and locale stand-in: ledgers by slot, versions that move on registration, and a locale revision. */
 function bench() {
-  const entries: Record<string, Registration[]> = { 'plugins.item': [], 'plugins.bundle.config': [], 'plugins.row.config': [], 'plugins.tab': [], 'settings.section': [] }
+  const entries: Record<string, Registration[]> = { 'plugins.item': [], 'plugins.item.control': [], 'plugins.bundle.config': [], 'plugins.row.config': [], 'plugins.tab': [], 'settings.section': [] }
   const versions: Record<string, number> = { 'plugins.item': 0, 'plugins.bundle.config': 0, 'plugins.row.config': 0, 'plugins.tab': 0, 'settings.section': 0 }
   const listeners = new Map<string, Set<() => void>>()
   const localeListeners = new Set<() => void>()
@@ -75,6 +75,25 @@ describe('configLedgerSource', () => {
     expect(source.getSnapshot().items[0]?.label).toBe('Shell')
     b.setLocale()
     expect(source.getSnapshot().items[0]?.label).toBe('终端')
+  })
+
+  it('publishes a late built-in switch only for its own item', () => {
+    const b = bench()
+    b.register('plugins.item', { id: 'ui-cua', label: 'Computer use' })
+    b.register('plugins.item', { id: 'shell', label: 'Shell' })
+    const source = configLedgerSource(b.ctx)
+    const first = source.getSnapshot()
+    const listener = vi.fn()
+    const off = source.subscribe(listener)
+    b.register('plugins.item.control', { key: 'ui-cua' })
+    expect(listener).toHaveBeenCalledOnce()
+    expect(source.getSnapshot()).not.toBe(first)
+    expect(source.getSnapshot().items).toEqual([
+      { id: 'ui-cua', label: 'Computer use', hasControl: true },
+      { id: 'shell', label: 'Shell' },
+    ])
+    off()
+    expect(b.listenerCount()).toBe(0)
   })
 
   it('lists an entry without a label under an empty title and skips a keyed entry without a key', () => {
