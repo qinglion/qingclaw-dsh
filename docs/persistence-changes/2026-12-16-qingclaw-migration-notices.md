@@ -52,7 +52,7 @@ Both use existing text content. The guidance uses the instructions form. The rem
 <a id="verification"></a>
 ## Verification
 
-Tested the JSONL backends from fa4b0422fb and the updated client in both directions. Each read the other's synthetic v4 session, preserved the messages and appended a turn that the original writer could read. The QingClaw migration and script outcome tests also passed.
+Tested the updated client against the JSONL backend used in `dsh-v0.2.3-alpha.4.1` in both directions. Each read the other's synthetic v4 session, preserved the messages and appended a turn that the original writer could read. The QingClaw migration and script outcome tests also passed.
 
 <a id="dev-note"></a>
 ## Dev Note
