@@ -67,4 +67,6 @@ None. Catalog and feed reads add no tokens to model requests.
 <a id="dev-note"></a>
 ### Dev Note
 
+The Host must provide `@deepseek-ai/dsh-app-boot` and `@deepseek-ai/dsh-plugin-market-index` as peers. The workbench reads the running client version and uses the same compatibility rules and index validation as the plugin manager and market.
+
 Use `getWorkbenchCatalog(refresh)` for the directory. Keep the legacy `getFeed(refresh)` response compatible for integrations that display learning content. Submit a market installation or update through `startWorkbenchInstall`. The Host returns its request ID on admission. Clients follow the queue with `watchActiveInstalls()` and read a recent outcome through `getWorkbenchInstallResult(requestId)` when the request leaves the queue. `cancelWorkbenchInstall(requestId)` acts on that request alone. `getWorkbenchReadme(name, version, language)` reads the archive with the same token. The product's other Host plugins read the private registry through `registryAuthorization(registry)`, which returns the account's token without adding it to the Remote surface. The Host plugin manager uses the same short-lived grant when pnpm checks private dependencies during removal.

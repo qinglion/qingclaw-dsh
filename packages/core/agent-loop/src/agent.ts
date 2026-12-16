@@ -383,20 +383,20 @@ export class ReactLoopAgent implements Agent {
     } catch (error: unknown) {
       // A cause is present exactly while the signal is aborted.
       const cause = abortedCancelCause(signal)
-      // The chat can explain a missing workspace from the recorded failure code.
-      turnEnds = cause === undefined
-        ? {
+      if (cause !== undefined) {
+        turnEnds = { kind: 'aborted', reason: cause }
+      } else if (error instanceof LlmError) {
+        turnEnds = { kind: 'error', error: error.failure }
+      } else {
+        // The chat can explain a missing workspace from the recorded failure code.
+        turnEnds = {
           kind: 'error',
-          error: error instanceof LlmError
-            ? error.failure
-            : {
-              message: errorChain(error),
-              code: isHarnessError(error) && error.code === 'WORKING_DIRECTORY_UNAVAILABLE'
-                ? error.code
-                : 'UNKNOWN',
-            },
+          error: {
+            message: errorChain(error),
+            code: isHarnessError(error) && error.code === 'WORKING_DIRECTORY_UNAVAILABLE' ? error.code : 'UNKNOWN',
+          },
         }
-        : { kind: 'aborted', reason: cause }
+      }
       // Before `turn/end` settles the claim, the inbox returns it unless the queue was cleared.
       try {
         this.inbox.returnClaims()

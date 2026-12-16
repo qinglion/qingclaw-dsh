@@ -67,4 +67,6 @@ kind: "package-reference"
 <a id="dev-note"></a>
 ### 开发备注
 
+宿主通过 `peerDependencies` 提供 `@deepseek-ai/dsh-app-boot` 和 `@deepseek-ai/dsh-plugin-market-index`。工作台读取当前客户端版本，与插件管理器共用兼容性判断规则，与插件市场共用索引校验规则。
+
 读取工作台目录请调用 `getWorkbenchCatalog(refresh)`。展示学习内容的已有集成依赖 `getFeed(refresh)` 的响应格式，后续修改应保持兼容。客户端通过 `startWorkbenchInstall` 提交安装或更新，宿主接单后立即返回请求 ID。客户端通过 `watchActiveInstalls()` 跟踪队列，请求离开队列后通过 `getWorkbenchInstallResult(requestId)` 读取近期结果。`cancelWorkbenchInstall(requestId)` 仅取消指定请求。`getWorkbenchReadme(name, version, language)` 使用同一令牌读取压缩包。产品内的其他 Host 插件通过 `registryAuthorization(registry)` 读取私服，该接口返回账号令牌且不进入 Remote 接口。卸载过程中 pnpm 校验私服依赖时，Host 插件管理器复用同一份短时读授权。

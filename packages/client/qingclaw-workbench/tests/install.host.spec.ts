@@ -31,6 +31,7 @@ async function fixture(options: {
   directoryGate?: Promise<void>
   beforeDirectory?: (signal?: AbortSignal | null) => Promise<void>
   entries?: WorkbenchCatalogEntry[]
+  marketIndex?: unknown
   exemptions?: Record<string, string[]>
   plan?: 'pro' | 'free'
   /** Wallet subscription state; a professional plan normally carries one. */
@@ -62,6 +63,9 @@ async function fixture(options: {
       await options.beforeDirectory?.(init?.signal)
       await options.directoryGate
       return Response.json({ schemaVersion: 1, workbenches: options.entries ?? [entry] })
+    }
+    if (options.marketIndex && href.endsWith('/auth-api/v0/dsh/plugin-market/index.json')) {
+      return Response.json(options.marketIndex)
     }
     if (href.endsWith('/auth-api/v0/dsh/registry/read-grant')) return Response.json(grant)
     if (href.includes('/-/user/org.couchdb.user:')) return Response.json({ token: 'registry-bearer' })
@@ -182,6 +186,29 @@ it('preserves an installed plugin on an older client and upgrades it once the ne
       expect.objectContaining({ expected: { name: entry.packageName, version: entry.version } }), { name: entry.packageName, source })
     expect(removeBundle).not.toHaveBeenCalled()
   } finally { runtime.mockRestore(); vi.unstubAllGlobals(); await ctx.fiber.dispose() }
+})
+
+it('rechecks the exact market release before installing from a legacy directory without version ranges', async () => {
+  const runtime = appBoot.getDshRuntimeVersion()
+  const version = {
+    version: entry.version, publishTimestamp: 123, source: { type: 'npm', registry: entry.registry }, engines: { dsh: runtime },
+  }
+  const marketIndex = { format: 1, title: 'Market', plugins: [{ name: entry.packageName, versions: [
+    { ...version, version: '2.0.0', engines: { dsh: '*' } }, version,
+  ] }] }
+  const { ctx, installBundle } = await fixture({ marketIndex })
+  try {
+    const market = ctx.qingclawWorkbench
+    const listing = (await market.getWorkbenchCatalog(false)).entries[0]
+    expect(listing?.engines).toEqual({ dsh: runtime })
+    expect(listing?.candidateIncompatible).toBeUndefined()
+    version.engines.dsh = '>=99.0.0'
+    const incompatible = { version: entry.version, runtimeVersion: runtime, requiredRange: version.engines.dsh, clientTooOld: true }
+    expect(await market.installWorkbench(entry.packageName, entry.version, requestId))
+      .toEqual({ application: 'failed', diagnostic: 'incompatible-version', incompatible })
+    expect((await market.getWorkbenchCatalog(true)).entries[0]?.candidateIncompatible).toEqual(incompatible)
+    expect(installBundle).not.toHaveBeenCalled()
+  } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
 })
 
 it('honors exact profile exemptions for a declared mismatch and rechecks them when starting an install', async () => {
@@ -573,9 +600,11 @@ it.each(['applied', 'failed'])('rechecks the original official source before ret
   const { ctx, installBundle, removeBundle } = await fixture({
     entries: [reservedEntry],
     bundles: [{ name: reservedEntry.packageName, installed: true, enabled: true, availability: 'profile', source }],
-    install: async (_spec, _options, prior) => prior.replaceLocal
-      ? { application, ...application === 'failed' ? { error: { code: 'operation-error' } } : {} }
-      : { application: 'failed', error: { code: 'already-installed' } },
+    install: async (_spec, _options, prior) => {
+      if (!prior.replaceLocal) return { application: 'failed', error: { code: 'already-installed' } }
+      if (application === 'failed') return { application, error: { code: 'operation-error' } }
+      return { application }
+    },
   })
   try {
     expect(await ctx.qingclawWorkbench.updateWorkbench(reservedEntry.packageName, reservedEntry.version, requestId))

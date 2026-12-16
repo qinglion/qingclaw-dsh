@@ -33,10 +33,10 @@ async function mount(installedVersion: () => string | undefined, enabled = () =>
     pluginManager: {
       listBundles: async () => {
         const version = installedVersion()
-        return { ok: true, value: version === undefined ? []
-          : [{ name: catalog.packageName, version, installed: true, enabled: enabled(), availability: 'profile',
-            source: (typeof sourceOverride === 'function' ? sourceOverride() : sourceOverride)
-              ?? workbenchArchive(catalog.registry, catalog.packageName, version) }] }
+        if (version === undefined) return { ok: true, value: [] }
+        return { ok: true, value: [{ name: catalog.packageName, version, installed: true, enabled: enabled(), availability: 'profile',
+          source: (typeof sourceOverride === 'function' ? sourceOverride() : sourceOverride)
+            ?? workbenchArchive(catalog.registry, catalog.packageName, version) }] }
       },
       removeBundle,
       setBundleEnabled,

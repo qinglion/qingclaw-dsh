@@ -164,9 +164,6 @@
     "dd77ddb08d98a48dbed590c0b2d424c7e93a0ed3a8c2a1b6f35d7cec48a2e0b4": 1,
     "df28b34d8a0abcbf86e8ec9362d7cfdf3c5e93aa68ce0f52d859954d23e3c817": 1
   },
-  "apps/desktop/tests/command-manager-flow.spec.ts": {
-    "34263582b48ee29b72b0fe29d11aeebd0a2e86e0dbd4ff3539d8353369e96107": 1
-  },
   "apps/desktop/tests/desktop-publish-tag.spec.ts": {
     "6b8126bab751df74400abc720bda168d03c5f0b25b92977d2fa5513cceaaf43b": 1
   },
@@ -580,18 +577,9 @@
     "d2f6d8f58c1654913be807900d77e4f182f0e8fb2c254779fc9f681224b5ab1e": 1
   },
   "packages/client/qingclaw-workbench/src/client/WorkbenchPage.tsx": {
-    "1f071d19f84dea327ce518ac11fac3c681cf68020bc53f193eb4e107443f7bf0": 1,
-    "2225217e3d7375b0c43331483e578ea03928f1ea644bb8bd30bdf6c9fcced587": 1,
-    "273a694034bdb2b4ddada1a7fa89cebb6561091393c41fcaf5644b3ed0c659e1": 1,
     "372f2f7e2a2eac9a41b6eed360011c083ff54d6e973efa1c77bf6fd609b767e3": 1,
-    "4374ce747410a7c8ce16029b271b6b07e80798992ccbba5b460aee06e9b9f223": 1,
     "4c9e5fb2d77c8d941befd9bd6903769daca62b7a03b1cf0237467a131f741929": 1,
-    "612978ac93dc4c79cde3450d4f67749fcd6d13124fdc0a0d8d35c22182b81898": 1,
-    "6a04d3d8f85fe58b506bd10d9d16c2e12ef35dfcd68f326c5367be24d2eaf7f2": 1,
-    "9f1ddfa835d10963af0152370789d9f2a9bdfc6f438a94084fcde2cee7a72c6a": 1,
-    "b1dd601ba260fe52b96147e9a8f8cf970d7a4a75e0c4fbd7aff7ed5f125914cf": 1,
-    "c0c4295c8e28cbee0b2b640cb195aea03014c63003f18aaa8936b6c9c0ddb7f4": 1,
-    "d6d9f7ad08da8ef8ed0cb9aeaaef878fc835c3bd1f6e2e3746a02e037b85a315": 1
+    "9f1ddfa835d10963af0152370789d9f2a9bdfc6f438a94084fcde2cee7a72c6a": 1
   },
   "packages/client/remote-connection/src/anonymous/pairing.ts": {
     "2a5286a1ffe4640f85193c30e4c45cefea931427cd48834de537192dc9d2a6c8": 1,
@@ -713,8 +701,6 @@
     "aba663618a7fb5cc415342c9f9852fbc8726faefddf6f9f9f1ef3feca188dc9d": 1
   },
   "packages/client/ui-chat/src/client/chat/MessageItem.tsx": {
-    "0dbdc05673c60df929c68a95f32539452ea08569d2b4673ce7636154214aab2b": 1,
-    "24e50379d99a801288a81a40b8b3b6798558840a5c6098d4442ad9679b3c767f": 1,
     "b11b9bdcf943eca0a64e1710a2878a2ccabfb3e2c1026d3b4ea6f38b63adcda7": 1
   },
   "packages/client/ui-chat/src/client/chat/ReasoningRow.tsx": {
@@ -1790,7 +1776,6 @@
     "d9556693c372bd76eb5e6def42695472c8e2598740d345514b39bfb0024590fa": 1
   },
   "packages/core/agent-loop/src/agent.ts": {
-    "554b0bb281c4c493e4e1ccc8a58541e1d5fc3f0fee1ddabaa25456c6b1340bd0": 1,
     "a3edc14d1b7ee004d8ff9021c4951937d20e41f45f524ef14813abaeb48d6267": 1
   },
   "packages/core/session/tests/json.spec.ts": {

@@ -206,9 +206,12 @@ export class DocumentReader {
     const hits = requested?.flatMap(index => cached?.pages.get(index) ?? []) ?? []
     const missing = requested?.filter(index => !cached?.pages.has(index))
     const selected = hits.length ? missing : range
-    const fresh = missing?.length === 0 ? undefined : await readDocument(bytes, args.path, args.source, upload, signal, {
-      ...(selected ? { indexes: selected } : {}), inspectImages: args.inspect_images === true,
-    })
+    let fresh: OcrDocument | undefined
+    if (missing?.length !== 0) {
+      fresh = await readDocument(bytes, args.path, args.source, upload, signal, {
+        ...(selected ? { indexes: selected } : {}), inspectImages: args.inspect_images === true,
+      })
+    }
     signal.throwIfAborted()
     const pages = [...hits, ...(fresh?.pages ?? [])].sort((a, b) => a.index - b.index)
     const total = count ?? pages.length

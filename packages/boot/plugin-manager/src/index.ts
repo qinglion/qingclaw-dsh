@@ -296,6 +296,16 @@ function parsedForRegistry(spec: string): ParsedInstallSpec {
   }
 }
 
+/** An unsaved local copy has no prior dependency. A saved remote source has no local path to preserve. */
+function replacementSource(spec: string | null): { sourcePath?: string } | undefined {
+  if (spec === null) return undefined
+  const source = parsedForRegistry(spec)
+  if ((source.kind === 'path' || source.kind === 'tarball') && source.path !== undefined) {
+    return { sourcePath: source.path }
+  }
+  return {}
+}
+
 /** Whether one acquisition fetches from the account-scoped registry. */
 function usesScopedRegistry(spec: ParsedInstallSpec, prefix: string, registry: string): boolean {
   const scopedArchive = registry + prefix
@@ -1264,10 +1274,9 @@ export class PluginManager extends TypertRemoteService {
             || Object.hasOwn(directDependencies(readProfileManifest('dsh', this.profile.dir)), replacement.name))) {
             throw new Error('The installed plugin source changed.')
           }
-          const source = replacement.source === null ? undefined : parsedForRegistry(replacement.source)
-          const sourcePath = source?.kind === 'path' || source?.kind === 'tarball' ? source.path : undefined
-          const saved = replacement.source === null ? undefined : sourcePath === undefined ? {} : { sourcePath }
-          rollbackPackage = await stageLocalReplacement(this.profile.dir, this.profile.installAnchor, replacement.name, saved)
+          rollbackPackage = await stageLocalReplacement(
+            this.profile.dir, this.profile.installAnchor, replacement.name, replacementSource(replacement.source),
+          )
           if (rollbackPackage !== undefined) {
             replacementNeedsRestart = [...this.ctx.loader.entries()].some(entry => entry.fiber?.uid != null && (
               entry.options.name === replacement.name || entry.options.name.startsWith(`${replacement.name}/`)

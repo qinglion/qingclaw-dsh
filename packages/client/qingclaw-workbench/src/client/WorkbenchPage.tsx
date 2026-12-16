@@ -36,13 +36,13 @@ interface ItemActions {
   installBlocked: boolean
   profileBusy: boolean
   onCancel: () => void
-  onInstall(): void
-  onUpgrade(): void
-  onUpdate(): void
+  onInstall: () => void
+  onUpgrade: () => void
+  onUpdate: () => void
   onClientUpdate?: (() => void) | undefined
-  onUninstall(): void
-  onSetEnabled(enabled: boolean): void
-  onFavorite(): void
+  onUninstall: () => void
+  onSetEnabled: (enabled: boolean) => void
+  onFavorite: () => void
 }
 
 const installStages = ['preparing', 'running', 'applying'] as const
@@ -57,7 +57,8 @@ function WorkbenchProgress({ pending, t, name }: {
     return <span role="status" className={css.stageLabel}>{t(pending.phase)}</span>
   }
   const stage = installStages.indexOf(pending.phase)
-  const label = pending.phase === 'running' ? t(pending.kind === 'update' ? 'updating' : 'installing') : t(pending.phase)
+  const runningLabel = pending.kind === 'update' ? 'updating' : 'installing'
+  const label = t(pending.phase === 'running' ? runningLabel : pending.phase)
   return <span className={css.progress}>
     <span role="status">{label}</span>
     <span className={css.progressTrack} role="progressbar" aria-label={t('installProgress', { name })} aria-valuetext={label}>
@@ -83,11 +84,15 @@ function WorkbenchCompatibility({ item, t }: Pick<ItemActions, 'item' | 't'>): R
   const candidate = acquisitionIssue(item)
   const installed = item.incompatible
   const compatibleUpdate = item.updateAvailable && !candidate && item.engines !== undefined
+  let installedNotice: ReactNode
+  if (installed && installed.version !== candidate?.version) {
+    const key = item.updateAvailable ? 'installedIncompatible' : compatibilityNoticeKey(installed)
+    installedNotice = <p className={css.summary}>
+      {compatibleUpdate ? t('updateInstalledPlugin', { ...installed, targetVersion: item.version }) : t(key, { ...installed })}
+    </p>
+  }
   return <>
-    {installed && installed.version !== candidate?.version && <p className={css.summary}>
-      {compatibleUpdate ? t('updateInstalledPlugin', { ...installed, targetVersion: item.version })
-        : t(item.updateAvailable ? 'installedIncompatible' : compatibilityNoticeKey(installed), { ...installed })}
-    </p>}
+    {installedNotice}
     {candidate && <p className={css.summary}>
       {t(compatibilityNoticeKey(candidate), { ...candidate })}
     </p>}
@@ -135,11 +140,27 @@ function WorkbenchActions({
       {t('update', { version: item.version })}
     </Button>
   } else if (!installed) {
-    const installLabel = t(!item.installable ? 'offlineInstall' : item.installed ? 'installOfficial' : 'install')
+    const installKey = item.installed ? 'installOfficial' : 'install'
+    const installLabel = t(item.installable ? installKey : 'offlineInstall')
     action = <Button variant="primary" size="sm" disabled={installBlocked || !item.installable} onClick={onInstall}
       icon={<IconDownloadOutlineRegular size={14} />}>
       {installLabel}
     </Button>
+  }
+  let status: ReactNode
+  if (installed && !pending) {
+    if (item.incompatible) {
+      if (!needsClient && !blocked) {
+        status = <Tag tone="neutral">{t(item.updateAvailable ? 'incompatible' : 'awaitingCompatibleRelease')}</Tag>
+      }
+    } else if (!item.enabled) {
+      status = <Tag tone="neutral">{t('disabled')}</Tag>
+    } else if (!item.updateAvailable || blocked) {
+      status = <span className={css.installed} title={item.restartRequired ? t('restartApplies') : undefined}>
+        <IconCheckOutlineRegular size={14} />
+        {blocked && item.installedVersion ? t('installedVersion', { version: item.installedVersion }) : t('installed')}
+      </span>
+    }
   }
   return <div className={css.actions}>
     <button type="button" className={css.favorite} aria-label={favoriteLabel}
@@ -148,15 +169,7 @@ function WorkbenchActions({
       {t(item.favorite ? 'saved' : 'favorite')}
     </button>
     {action}
-    {installed && !pending && (item.incompatible
-      ? !needsClient && !blocked && <Tag tone="neutral">{t(item.updateAvailable ? 'incompatible' : 'awaitingCompatibleRelease')}</Tag>
-      : item.enabled
-        ? (!item.updateAvailable || blocked) &&
-          <span className={css.installed} title={item.restartRequired ? t('restartApplies') : undefined}>
-            <IconCheckOutlineRegular size={14} />
-            {blocked && item.installedVersion ? t('installedVersion', { version: item.installedVersion }) : t('installed')}
-          </span>
-        : <Tag tone="neutral">{t('disabled')}</Tag>)}
+    {status}
   </div>
 }
 
@@ -164,12 +177,12 @@ function WorkbenchPreview({ url, label, className }: { url: string; label: strin
   const [failed, setFailed] = useState<string>()
   if (failed === url) return null
   return <div className={className}>
-    <img src={url} alt={label} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(url)} />
+    <img src={url} alt={label} loading="lazy" referrerPolicy="no-referrer" onError={() => { setFailed(url) }} />
   </div>
 }
 
 function WorkbenchCard({ onDetails, ...actions }: ItemActions & {
-  onDetails(id: string, button: HTMLButtonElement): void
+  onDetails: (id: string, button: HTMLButtonElement) => void
 }): ReactNode {
   const { item, t } = actions
   const [failedIcon, setFailedIcon] = useState<string>()
@@ -179,9 +192,9 @@ function WorkbenchCard({ onDetails, ...actions }: ItemActions & {
     <div className={css.cardBody}>
       <div className={css.cardHeading}>
         {item.iconUrl && failedIcon !== item.iconUrl && <img className={css.icon} src={item.iconUrl} alt="" loading="lazy"
-          referrerPolicy="no-referrer" onError={() => setFailedIcon(item.iconUrl)} />}
+          referrerPolicy="no-referrer" onError={() => { setFailedIcon(item.iconUrl) }} />}
         <h2><button type="button" className={css.cardLink} aria-label={t('viewDetails', { name: item.title })}
-          onClick={event => onDetails(item.id, event.currentTarget)}>{item.title}</button></h2>
+          onClick={(event) => { onDetails(item.id, event.currentTarget) }}>{item.title}</button></h2>
         {item.version && <span className={css.version}>{item.version}</span>}
       </div>
       {item.author && <span className={css.author}>{item.author}</span>}
@@ -206,16 +219,16 @@ function WorkbenchPreviews({ item, t }: { item: WorkbenchPluginItem; t: Translat
   return <>
     <div className={css.previewCarousel} aria-label={t('previews', { name: item.title })}>
       {urls.map(url => <button key={url} type="button" className={css.previewSlide}
-        onClick={() => setExpanded(url)} aria-label={t('enlarge', { name: item.title })}>
+        onClick={() => { setExpanded(url) }} aria-label={t('enlarge', { name: item.title })}>
         <img src={url} alt={t('preview', { name: item.title })} loading="lazy" referrerPolicy="no-referrer" />
       </button>)}
     </div>
     {expanded !== undefined && <div className={css.lightbox} role="dialog" aria-modal="true"
-      aria-label={t('preview', { name: item.title })} onClick={() => setExpanded(undefined)}>
+      aria-label={t('preview', { name: item.title })} onClick={() => { setExpanded(undefined) }}>
       <img className={css.lightboxImage} src={expanded} alt="" referrerPolicy="no-referrer"
         onClick={(event) => { event.stopPropagation() }} />
       <button type="button" className={css.lightboxClose} aria-label={t('close')}
-        onClick={() => setExpanded(undefined)}>×</button>
+        onClick={() => { setExpanded(undefined) }}>×</button>
     </div>}
   </>
 }
@@ -224,7 +237,7 @@ function WorkbenchDetail({ item, t, actions, onBack }: {
   item: WorkbenchPluginItem
   t: TranslateNS<typeof NS>
   actions: ItemActions
-  onBack(): void
+  onBack: () => void
 }): ReactNode {
   const heading = useRef<HTMLHeadingElement>(null)
   const titleId = useId()
@@ -234,8 +247,8 @@ function WorkbenchDetail({ item, t, actions, onBack }: {
   const progress = managementProgress(item.pending)
   // Uninstalling removes the workbench from the profile, so it asks for a second click first.
   const [confirming, setConfirming] = useState(false)
-  const startUninstall = useCallback(() => setConfirming(true), [])
-  const cancelUninstall = useCallback(() => setConfirming(false), [])
+  const startUninstall = useCallback(() => { setConfirming(true) }, [])
+  const cancelUninstall = useCallback(() => { setConfirming(false) }, [])
   const { onUninstall } = actions
   const confirmUninstall = useCallback(() => {
     setConfirming(false)
@@ -329,13 +342,14 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, openClientUpd
     }
   }, [pluginStore])
 
+  const refresh = useCallback(() => { void reload() }, [reload])
   useEffect(() => {
     // Progress and settlement notifications re-project the store without another Host read.
     const unsubscribe = pluginStore.subscribe(() => { setItems(pluginStore.snapshot()) })
     // Switching back to this main panel remounts it. Revalidate the Host catalog on entry.
-    void reload()
+    refresh()
     return () => { generation.current++; unsubscribe() }
-  }, [pluginStore, reload])
+  }, [pluginStore, refresh])
 
   // An operation the registry refused reports through the floating notice, so the
   // cards keep their layout instead of pushing a banner into the grid.
@@ -376,7 +390,7 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, openClientUpd
       onUpdate: () => { void act(() => pluginStore.update(item.id), 'updateError', item.title) },
       onUninstall: () => { void act(() => pluginStore.uninstall(item.id), 'uninstallError') },
       onSetEnabled: (enabled) => { void act(() => pluginStore.setEnabled(item.id, enabled), 'toggleError') },
-      onFavorite: () => { void act(() => pluginStore.setFavorite(item.id, !item.favorite), 'preferenceError') },
+      onFavorite: () => { void act(() => { pluginStore.setFavorite(item.id, !item.favorite) }, 'preferenceError') },
     }
   }
   const backToList = useCallback(() => { setDetailId(undefined) }, [])
@@ -389,10 +403,11 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, openClientUpd
   const categories = [...new Set(all.map(item => item.category).filter(Boolean))].sort()
   const selectedCategory = categories.includes(category) ? category : ''
   const needle = query.trim().toLocaleLowerCase()
+  const matches = (value: unknown): boolean => typeof value === 'string' && value.toLocaleLowerCase().includes(needle)
   const visible = all.filter(item =>
     (tab !== 'favorites' || item.favorite) && (tab !== 'installed' || item.installed || item.pending?.kind === 'uninstall')
     && (!selectedCategory || item.category === selectedCategory)
-    && (!needle || [item.title, item.author, item.category, item.packageName].some(value => value?.toLocaleLowerCase().includes(needle))),
+    && (!needle || [item.title, item.author, item.category, item.packageName].some(matches)),
   )
   const filtered = Boolean(needle || selectedCategory)
   const emptyKey = filtered ? 'noMatches'
@@ -414,12 +429,12 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, openClientUpd
           options={tabIds.map(value => ({ value, label: t(value) }))} />
         <div className={css.filters}>
           {categories.length > 0 && <select value={selectedCategory} aria-label={t('category')}
-            onChange={event => setCategory(event.target.value)}>
+            onChange={(event) => { setCategory(event.target.value) }}>
             <option value="">{t('allCategories')}</option>
             {categories.map(name => <option key={name}>{name}</option>)}
           </select>}
           <Button variant="ghost" size="sm" aria-label={t('refresh')} title={t('refresh')}
-            disabled={loading} onClick={reload}
+            disabled={loading} onClick={refresh}
             icon={<IconRefreshOutlineRegular size={15} />} />
         </div>
       </div>

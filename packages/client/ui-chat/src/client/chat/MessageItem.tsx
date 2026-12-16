@@ -129,13 +129,11 @@ function ModelRetryItem({ node, waiting, failed, grouped, inspect, t }: {
 
   // Only the host can confirm a resend. Expiry of the local timer just hides the countdown.
   const retrying = scheduled || waiting
-  const label = waiting
-    ? t('message.retry.waiting')
-    : node.retryState === 'cancelled'
-      ? t('message.retry.cancelled')
-      : scheduled
-        ? t('message.retry.scheduled')
-        : t('message.retry.started')
+  let label: string
+  if (waiting) label = t('message.retry.waiting')
+  else if (node.retryState === 'cancelled') label = t('message.retry.cancelled')
+  else if (scheduled) label = t('message.retry.scheduled')
+  else label = t('message.retry.started')
   const counting = scheduled && remainingSeconds > 0
   const title = t('message.retry.title', { label, retry: node.retry, maximum })
   const status = counting

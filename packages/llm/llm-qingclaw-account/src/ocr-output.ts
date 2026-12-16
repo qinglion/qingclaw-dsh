@@ -134,8 +134,11 @@ export function formatOcrPreview(result: OcrDocument, offset = 0, startPage?: nu
       throw new MediaArgumentError('start_offset is outside the page or splits a character. Use the previous next_offset.')
     }
     if (!text) continue
-    const warning = page.quality === 'review' && page.quality_reason && !NOISY_OCR.has(page.quality_reason)
-      ? ' [review: ' + page.quality_reason + (page.confidence === undefined ? '' : ', confidence ' + page.confidence.toFixed(2)) + ']' : ''
+    let warning = ''
+    if (page.quality === 'review' && page.quality_reason && !NOISY_OCR.has(page.quality_reason)) {
+      const confidence = page.confidence === undefined ? '' : ', confidence ' + page.confidence.toFixed(2)
+      warning = ' [review: ' + page.quality_reason + confidence + ']'
+    }
     const label = '\n\nPage ' + String(page.index + 1) + warning + '\n'
     let end = Math.min(text.length, start + Math.max(0, remaining - label.length))
     if (end < text.length && end > start && /[\uD800-\uDBFF]/u.test(text.charAt(end - 1))) end--

@@ -133,7 +133,8 @@ function* word(doc: Archive): Generator<Unit> {
   let index = 0
   for (const file of sections) {
     const part = posix.basename(file, '.xml')
-    const section = file === body ? 'document' : part.startsWith('header') ? 'hdr' : 'ftr'
+    let section = 'document'
+    if (file !== body) section = part.startsWith('header') ? 'hdr' : 'ftr'
     for (const p of descendants(doc.xml(file, section), 'p')) yield { index: ++index, value: part + ' ' + paragraph(p) }
   }
 }

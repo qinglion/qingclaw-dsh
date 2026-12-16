@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
-import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
+import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings-account/client'
@@ -181,7 +181,9 @@ export function workbenchFailureNotice(error: unknown, fallback: WorkbenchLocale
     if (error.code === 'install-outcome-unknown') return ['operationInterrupted']
   }
   if (error instanceof WorkbenchCompatibilityError) return [compatibilityNoticeKey(error.versions), error.versions]
-  return [needsSignIn(error) ? 'signInRequired' : needsPro(error) ? 'proRequired' : fallback]
+  if (needsSignIn(error)) return ['signInRequired']
+  if (needsPro(error)) return ['proRequired']
+  return [fallback]
 }
 
 function readIds(storage: Storage, key: string): Set<string> {
@@ -259,6 +261,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   let queueRevision = 0
   let reading: Promise<void> | undefined
   let disposed = false
+  const isDisposed = (): boolean => disposed
   const notify = (): void => { if (!disposed) for (const listener of listeners) listener() }
   function showNotice(key: WorkbenchLocaleKey, versions?: WorkbenchIncompatibleVersion, pluginName?: string): void {
     notices.push({ key, seq: ++noticeSeq,
@@ -282,7 +285,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       if (panelId === undefined) continue
       // Existing plugins retain ownership of any launcher they registered.
       if (!ctx.slots.spec('sidebar.panellist') || hasSidebar(panelId)) continue
-      sidebars.set(panelId, ctx.slots.register({ name: 'sidebar.panellist', id: panelId as MainPanelId,
+      sidebars.set(panelId, ctx.slots.register({ name: 'sidebar.panellist', id: panelId,
         label: entry.title }, workbenchPanelIcon(entry.iconUrl)))
     }
   }
@@ -576,11 +579,11 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   }
 
   async function load(refresh = false): Promise<readonly WorkbenchPluginItem[]> {
-    if (disposed) return []
+    if (isDisposed()) return []
     if (!reading || refresh) {
       // Rapid panel switches can queue more than one refresh while the current read finishes.
       while (reading) await reading.catch(() => undefined)
-      if (disposed) return []
+      if (isDisposed()) return []
       const promise = read(refresh)
       reading = promise
       try { await promise } finally { if (reading === promise) reading = undefined }
@@ -662,7 +665,10 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       if (!present(id) || source === undefined || (observed !== undefined && source !== observed)) return
       const result = await ctx.remote.pluginManager.setBundleEnabled(entry.packageName, enabled, source)
       if (!result.ok) throw remoteFailure(result.error)
-      if (result.value.application !== 'overridden') return await settle(id, workbenchInstallOutcome(result.value))
+      if (result.value.application !== 'overridden') {
+        await settle(id, workbenchInstallOutcome(result.value))
+        return
+      }
       await load(true)
       notify()
     })()
@@ -738,7 +744,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       }
       pending.clear()
       void queueStream.dispose()
-      disposers.forEach(dispose => dispose())
+      disposers.forEach((dispose) => { dispose() })
       window.removeEventListener('storage', storageChanged)
       listeners.clear()
       clearSidebars()

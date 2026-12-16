@@ -120,6 +120,10 @@ const PEER_REQUIRED_HOST_EXPORTS = {
   // Agent notifications must use the installed Agent and scope dispatch implementation; a side conversation's
   // setup installs model selection into the installed Agent scope.
   '@deepseek-ai/dsh-agent': ['emitAgentEvent', 'installModelSelection'],
+  // The workbench checks candidates against the running app-boot package's own version and activation rules.
+  '@deepseek-ai/dsh-app-boot': ['evaluatePluginCompatibility', 'getDshRuntimeVersion'],
+  // The workbench's fallback index must use the same format and source validation as the installed plugin market.
+  '@deepseek-ai/dsh-plugin-market-index': ['parseMarketIndex'],
   // File queries and launches use the Host's installed desktop integration.
   '@deepseek-ai/dsh-native-command': [
     'canOpenNativePath', 'nativeFileManager', 'nativeFileApplications', 'openNativeFileApplication',
