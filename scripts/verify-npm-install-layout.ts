@@ -5,7 +5,7 @@
 
 import { readFileSync } from 'node:fs'
 import { posix, resolve } from 'node:path'
-import { inc, maxSatisfying, rsort } from 'semver'
+import { inc, maxSatisfying, rsort, satisfies } from 'semver'
 import {
   buildRegistryIndex,
   resolveNpmPackageLock,
@@ -41,11 +41,12 @@ const SHARED_EXTERNAL_PACKAGE = 'zod'
  */
 export const MAX_RESOLUTION_WORK_UNITS = 1_762_475
 
-// The alpha.4 QingClaw distribution installs 10 additional product plugins. Measured
-// with npm 11.19.1: 383 packages per release × 3716 internal edges = 1,423,228,
-// 2,963 units above the upstream 1,420,265 limit. The distribution has no extra
-// growth allowance; the upstream-only graph and npm timeouts retain their limits.
-const QINGCLAW_RESOLUTION_WORK_UNITS = 383 * 3716
+/**
+ * QingClaw 0.3.0-rc.2 includes ten bundled plugins and their shared document previews.
+ * The dual-release layout has 392 packages per release and 3888 internal edges.
+ * Keep the distribution at its measured size, subject to the upstream ceiling.
+ */
+export const QINGCLAW_RESOLUTION_WORK_UNITS = Math.min(392 * 3888, MAX_RESOLUTION_WORK_UNITS)
 
 /**
  * Measured npm seconds per resolution work unit on the reference host: 180.66 s
@@ -87,9 +88,35 @@ function isDshPackage(name: string): boolean {
   return name === DSH_PACKAGE || name.startsWith(`${DSH_PACKAGE}-`)
 }
 
-/** QingClaw's bundle pins these product plugins at their own workspace versions. */
-function bundledPlugins(bundle: { readonly dependencies?: Readonly<Record<string, string>> } | undefined): ReadonlyMap<string, string> {
-  return new Map(Object.entries(bundle?.dependencies ?? {}).filter(([name]) => name.startsWith('@qinglion/')))
+type ProductManifest = Pick<NpmLockPackage, 'version' | 'dependencies' | 'optionalDependencies'> & PeerDeclarations
+
+/** Include indirect product packages whose peers must follow the same synthetic Host release. */
+function bundledPlugins(
+  bundle: ProductManifest | undefined,
+  lookup: (name: string, range: string) => ProductManifest | undefined,
+): ReadonlyMap<string, string> {
+  const versions = new Map<string, string>()
+  const pending = bundle ? [bundle] : []
+  for (const owner of pending) {
+    for (const field of DEPENDENCY_FIELDS) {
+      for (const [name, range] of Object.entries(owner[field] ?? {})) {
+        if (!name.startsWith('@qinglion/')) continue
+        const previous = versions.get(name)
+        if (previous !== undefined) {
+          if (!satisfies(previous, range)) throw new Error(`${name}@${previous} does not satisfy ${range}`)
+          continue
+        }
+        const target = lookup(name, range)
+        if (target?.version === undefined) {
+          if (field === 'optionalDependencies' || (field === 'peerDependencies' && !requiresPeer(owner, name))) continue
+          throw new Error(`missing QingClaw package ${name}@${range}`)
+        }
+        versions.set(name, target.version)
+        pending.push(target)
+      }
+    }
+  }
+  return versions
 }
 
 function cloneForVersion(manifest: object, version: string, plugins: ReadonlyMap<string, string>): MutableRegistryManifest {
@@ -113,7 +140,12 @@ function cloneForVersion(manifest: object, version: string, plugins: ReadonlyMap
  */
 export function buildDualDshRegistry(index: RegistryIndex, sourceVersion: string): RegistryIndex {
   const output = new Map(index)
-  const plugins = bundledPlugins(index.get(QINGCLAW_BUNDLE)?.get(sourceVersion))
+  const plugins = bundledPlugins(index.get(QINGCLAW_BUNDLE)?.get(sourceVersion), (name, range) => {
+    const versions = index.get(name)
+    if (!versions) return undefined
+    const version = maxSatisfying([...versions.keys()], range)
+    return version === null ? undefined : versions.get(version)
+  })
   let dshPackages = 0
   for (const [name, versions] of index) {
     if (!isDshPackage(name) && !plugins.has(name)) {
@@ -177,7 +209,10 @@ export function assertDualDshInstallLayout(packageLock: NpmPackageLock): DshInst
     [rootVersion, new Set()],
   ])
   const installed = Object.entries(packageLock.packages)
-  const plugins = bundledPlugins(packageLock.packages[`node_modules/${QINGCLAW_BUNDLE}`])
+  const plugins = bundledPlugins(
+    packageLock.packages[`node_modules/${QINGCLAW_BUNDLE}`],
+    name => packageLock.packages[`node_modules/${name}`],
+  )
   let checkedDshEdges = 0
 
   for (const [path, manifest] of installed) {
@@ -377,7 +412,7 @@ async function main(): Promise<void> {
   }, NPM_HANG_GUARD_MS, 'npm resolution hang guard')
   if (result.archiveRequests !== 0) throw new Error(`npm requested ${String(result.archiveRequests)} package archive(s)`)
   const summary = assertDualDshInstallLayout(result.packageLock)
-  const budget = bundledPlugins(result.packageLock.packages[`node_modules/${QINGCLAW_BUNDLE}`]).size > 0
+  const budget = result.packageLock.packages[`node_modules/${QINGCLAW_BUNDLE}`] !== undefined
     ? QINGCLAW_RESOLUTION_WORK_UNITS : MAX_RESOLUTION_WORK_UNITS
   const units = assertResolutionWorkBudget(summary, budget)
   console.log(

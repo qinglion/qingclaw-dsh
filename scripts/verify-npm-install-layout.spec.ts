@@ -7,6 +7,7 @@ import {
   assertSingleExternalInstallation,
   buildDualDshRegistry,
   MAX_RESOLUTION_WORK_UNITS,
+  QINGCLAW_RESOLUTION_WORK_UNITS,
   withNewerExternalRelease,
 } from './verify-npm-install-layout.ts'
 
@@ -59,6 +60,45 @@ describe('npm install layout verifier', () => {
       expect(dual.get(plugin)?.get(version)?.peerDependencies?.[host]).toBe('^' + version)
     }
   })
+
+  it('follows the shared preview dependency through both providers and detects a missing nested copy', async () => {
+    const host = '@deepseek-ai/dsh'
+    const bundle = '@deepseek-ai/dsh-qingclaw-bundle'
+    const llm = '@deepseek-ai/dsh-llm'
+    const account = '@qinglion/dsh-llm-qingclaw-account'
+    const openclacky = '@qinglion/dsh-llm-openclacky'
+    const preview = '@qinglion/dsh-qingclaw-document-previews'
+    const cordis = '@deepseek-ai/cordis'
+    const rc = '0.3.0-rc.2'
+    const releases: (NpmLockPackage & { name: string; version: string })[] = [
+      { name: host, version: rc, dependencies: { [bundle]: rc, [llm]: rc, [cordis]: '4.0.1' } },
+      { name: bundle, version: rc, dependencies: { [account]: '0.9.0', [openclacky]: '0.9.0' } },
+      { name: llm, version: rc },
+      { name: cordis, version: '4.0.1' },
+      { name: account, version: '0.9.0', dependencies: { [preview]: '~' + rc } },
+      { name: openclacky, version: '0.9.0', dependencies: { [preview]: '~' + rc } },
+      { name: preview, version: rc, peerDependencies: { [llm]: rc } },
+    ]
+    const index: RegistryIndex = new Map(releases.map(manifest =>
+      [manifest.name, new Map([[manifest.version, manifest]])]))
+    const dual = buildDualDshRegistry(index, rc)
+    const missing = new Map(index)
+    missing.delete(preview)
+    expect(() => buildDualDshRegistry(missing, rc)).toThrow('missing QingClaw package ' + preview)
+    for (const version of ['0.1.0', '0.2.0']) {
+      expect(dual.get(account)?.get(version)?.dependencies?.[preview]).toBe('^' + version)
+      expect(dual.get(openclacky)?.get(version)?.dependencies?.[preview]).toBe('^' + version)
+      expect(dual.get(preview)?.get(version)?.peerDependencies?.[llm]).toBe('^' + version)
+    }
+    const { packageLock } = await resolveNpmPackageLock(dual, {
+      [host]: '0.2.0', 'dsh-previous': 'npm:' + host + '@0.1.0',
+    }, 30_000)
+    expect(assertDualDshInstallLayout(packageLock)).toEqual({ dshPackagesPerVersion: 6, checkedDshEdges: 14 })
+    const packages = { ...packageLock.packages }
+    Reflect.deleteProperty(packages, 'node_modules/dsh-previous/node_modules/' + preview)
+    expect(() => assertDualDshInstallLayout({ ...packageLock, packages }))
+      .toThrow(`${preview} resolves to node_modules/${preview}@0.2.0, expected 0.1.0`)
+  }, 45_000)
 
   it('creates two incompatible versions of every DSH package', () => {
     const index: RegistryIndex = new Map([
@@ -289,6 +329,13 @@ describe('resolution work budget', () => {
   it('accepts the measured Office install graph', () => {
     expect(assertResolutionWorkBudget({ dshPackagesPerVersion: 317, checkedDshEdges: 2800 }))
       .toBe(887_600)
+  })
+
+  it('rejects one extra internal edge above the measured QingClaw RC2 layout', () => {
+    const layout = { dshPackagesPerVersion: 392, checkedDshEdges: 3888 }
+    expect(assertResolutionWorkBudget(layout, QINGCLAW_RESOLUTION_WORK_UNITS)).toBe(1_524_096)
+    expect(() => assertResolutionWorkBudget({ ...layout, checkedDshEdges: 3889 }, QINGCLAW_RESOLUTION_WORK_UNITS))
+      .toThrow('budget 1524096 unit(s)')
   })
 
   it('accepts a graph exactly at the budget and rejects one internal edge above it', () => {
