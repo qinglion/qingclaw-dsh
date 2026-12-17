@@ -309,10 +309,28 @@
       "exit": "上游文档描述读取器和图片参数后删除"
     },
     {
+      "glob": "packages/fs/tool-fs/src/index.ts",
+      "kind": "config-seam",
+      "intent": "由发行版预设显式启用文档预览并导出读取器类型",
+      "exit": "上游提供同等文档预览配置和读取器接口后删除"
+    },
+    {
       "glob": "packages/fs/tool-fs/src/read.ts",
       "kind": "config-seam",
       "intent": "文档预览启用时让 read 的工具说明和实际读取使用同一宿主文档提供者",
       "exit": "上游支持动态文档读取和工具说明后删除"
+    },
+    {
+      "glob": "packages/fs/tool-fs/src/read-image.ts",
+      "kind": "config-seam",
+      "intent": "让文档内嵌图片和独立图片共用附件元数据定义",
+      "exit": "上游导出可复用的图片附件定义后删除"
+    },
+    {
+      "glob": "packages/fs/tool-fs/src/read-render.ts",
+      "kind": "config-seam",
+      "intent": "按原有行数和字节限制读取预览索引中的指定行",
+      "exit": "上游支持索引式文档分页后删除"
     },
     {
       "glob": "packages/fs/fs-local/tests/filesystem.spec.ts",
@@ -367,6 +385,48 @@
       "kind": "distribution",
       "intent": "说明本地插件应从工作区正常安装，失败时保留源码",
       "exit": "上游安装说明覆盖本地目录与失败处理后删除"
+    },
+    {
+      "glob": "packages/computer-use/cua-windows/README*",
+      "kind": "distribution",
+      "intent": "说明 Windows 电脑操作助手进程的生命周期和安装时的处理",
+      "exit": "上游文档纳入对应生命周期约定后删除"
+    },
+    {
+      "glob": "packages/computer-use/cua-windows/native/entry/NativeServer.cs",
+      "kind": "distribution",
+      "intent": "通过运行文件摘要标识共享服务",
+      "exit": "上游支持相同的运行文件识别后删除"
+    },
+    {
+      "glob": "packages/computer-use/cua-windows/native/entry/Program.cs",
+      "kind": "distribution",
+      "intent": "为安装器提供退出旧版空闲服务的入口",
+      "exit": "上游提供兼容的安装器入口后删除"
+    },
+    {
+      "glob": "packages/computer-use/cua-windows/native/entry/SharedJob.cs",
+      "kind": "distribution",
+      "intent": "区分旧服务缺少 Job 对象与查询权限不足",
+      "exit": "上游支持同等的 Job 存在性检查后删除"
+    },
+    {
+      "glob": "packages/computer-use/cua-windows/native/entry/SharedRuntime.cs",
+      "kind": "distribution",
+      "intent": "核验旧版服务身份和空闲状态后再允许安装器关闭它",
+      "exit": "上游支持安装时处理旧版空闲服务后删除"
+    },
+    {
+      "glob": "packages/computer-use/cua-windows/native/tests/SharedJobChecks.cs",
+      "kind": "test-adaptation",
+      "intent": "覆盖 Windows 共享服务的 Job 生命周期",
+      "exit": "上游覆盖相同的生命周期行为后删除"
+    },
+    {
+      "glob": "packages/computer-use/cua-windows/tests/desktop-smoke.mjs",
+      "kind": "test-adaptation",
+      "intent": "验证电脑操作助手和桌面安装器的配合",
+      "exit": "上游覆盖相同的升级行为后删除"
     },
     {
       "glob": "packages/sandbox/sandbox-windows-acl/tests/diagnose-script.spec.ts",
