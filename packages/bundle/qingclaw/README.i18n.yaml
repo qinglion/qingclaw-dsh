@@ -15,8 +15,11 @@
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-qingclaw-bundle/use-this-package:
-  en: 68ccc40fef041a3d
-  zh: dc1f297ac1f3a572
+  en: a5c7a7cad6d0abef
+  zh: e22b94850ae8f359
+/deepseek-ai-dsh-qingclaw-bundle/use-this-package/reading-and-checking-office-documents:
+  en: d09ea047b9945381
+  zh: 7c2326d6503bdf44
 /deepseek-ai-dsh-qingclaw-bundle/understand-the-implementation:
   en: 8087e6227f5e87cb
   zh: 71387c935257c3f1
@@ -66,11 +69,11 @@
   en: c7eff14654a659a4
   zh: a12be8f99fd81b61
 /deepseek-ai-dsh-qingclaw-bundle/model-experience/office-text-previews/what-the-model-sees:
-  en: 33ad554742c7d72e
-  zh: f07cfe91ecd8ffdf
+  en: e1e71f06a96fe643
+  zh: b12513b5c0dbadf1
 /deepseek-ai-dsh-qingclaw-bundle/model-experience/office-text-previews/token-effect:
-  en: 3fbef35d07d4027b
-  zh: 9262cc94ef1d1106
+  en: 547ec3b6fc40222a
+  zh: ae7bab122dc9388e
 /deepseek-ai-dsh-qingclaw-bundle/model-experience/office-text-previews/kv-cache-effect:
   en: eb2e9af8bfa55feb
   zh: cb966bec0c627766

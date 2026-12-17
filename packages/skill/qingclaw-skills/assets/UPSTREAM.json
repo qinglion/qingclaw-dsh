@@ -2,6 +2,11 @@
   "repository": "https://github.com/anthropics/skills",
   "revision": "c82f95bc9d46711013adb11f692bcd915f559ce0",
   "inputs": {
+    "docx": {
+      "skillSha256": "895d5aa6c4cd98e4aed4c995d846f056f3549086e79bcd6617afea6014f82288",
+      "license": "licenses/documents.txt",
+      "licenseSha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd"
+    },
     "frontend-design": {
       "skillSha256": "d91970639e9f5c37682ac7ab60094d35f1c7c1f38d731bd56396563aee10c1d3",
       "license": "licenses/frontend-design.txt",

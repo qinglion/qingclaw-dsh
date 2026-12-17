@@ -4,7 +4,9 @@ export const catalog = [
     name: 'office',
     description: '制作、编辑和核验 Excel、PowerPoint、Word，读取表格和幻灯片，处理 PDF 表单、拆合与复杂表格。转换、渲染、重算前先加载。普通 Word 阅读用 read，PDF 文本提取用 parse_document。',
     files: {
-      'SKILL.md': '956f9746abe58102e6f806d753318bdfc5628b101c0cd33ff619fd84abfb8a2d',
+      'SKILL.md': '45bbab829a9f366c3ed4a986c7f7e646866e294c8b135957972dc2bc8214a180',
+      'docx.md': '44c35d37aab0c92c6ca72e58028ba8692757a59b6825dabe5744a237555ff87f',
+      'check_word.py': 'f3ea2a10d985b7fb2a0709132c68f7d5edf8453bd00d91cba17892cff78eb731',
       'xlsx.md': '533b8510a8ec23884e18a9ea09107b78d783584236c55992db71895bc1250b2a',
       'verify.py': 'da5f279e13a7c1966614823528bd70b6edf3ad79d3a5977ffeae25d891202ba1',
       'pptx.md': '1e597b9b460e335db3870b50c115ff4dca8ed5edfc2d5f9c4ba34c377d541bed',

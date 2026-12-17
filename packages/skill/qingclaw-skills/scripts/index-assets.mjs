@@ -6,7 +6,7 @@ import { inspect } from 'node:util'
 
 const catalog = []
 for (const [name, resources] of [
-  ['office', ['xlsx.md', 'verify.py', 'pptx.md', 'inspect_slides.py', 'pdf.md', 'pdf_fields.py']],
+  ['office', ['docx.md', 'check_word.py', 'xlsx.md', 'verify.py', 'pptx.md', 'inspect_slides.py', 'pdf.md', 'pdf_fields.py']],
   ['qingclaw-frontend-design', []],
   ['qingclaw-skill-creator', ['create_skill.py']],
 ]) {

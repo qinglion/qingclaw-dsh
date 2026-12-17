@@ -203,6 +203,7 @@ describe('QingClaw distribution bundle', () => {
     const system = adapter.requests[0]!.messages.filter(message => message.role === 'system')
     expect(JSON.stringify(system)).toContain(guidance)
     expect(JSON.stringify(system)).toContain('Word 普通排版先加载 office，DOCX 字体、段落和页边距优先一次调用 word_format')
+    expect(JSON.stringify(system)).toContain('排版核验用文档结构，不为检查转 PDF、截图或渲染页面')
     expect(JSON.stringify(system)).toContain('只调字体、段距或页边距无需署名')
     expect(JSON.stringify(system)).toContain('生成修订前确认署名，单稿先用 word_inspect 定位再用 word_redline 合批处理')
     expect(JSON.stringify(system)).toContain('已有原稿和清洁稿可用 word_compare')

@@ -20,6 +20,20 @@ function relations(content: string) {
 }
 
 describe('Word Markdown preview', () => {
+  it('separates tab stops from tab characters and labels unreferenced headers without losing their text', async () => {
+    const doc = await parseWordPreview(word(
+      '<w:p><w:pPr><w:tabs><w:tab w:val="right" w:pos="1200"/></w:tabs></w:pPr>'
+      + '<w:r><w:t>金额</w:t><w:tab/><w:t>120</w:t></w:r></w:p><w:sectPr><w:footerReference r:id="f"/></w:sectPr>',
+      {
+        [relationship]: relations('<Relationship Id="h" Target="header1.xml"/><Relationship Id="f" Target="footer1.xml"/>'),
+        'word/header1.xml': strToU8('<w:hdr><w:p><w:t>旧名称</w:t></w:p></w:hdr>'),
+        'word/footer1.xml': strToU8('<w:ftr><w:p><w:t>页脚</w:t></w:p></w:ftr>'),
+      },
+    ))
+    expect(doc.lines).toEqual(['[P1] 金额\t120', '[header1:未引用] 旧名称', '[footer1] 页脚'])
+    expect(doc.paragraphs[0]).toBe('document 金额\t120')
+  })
+
   it('links footnotes and endnotes without numbering separators as body paragraphs', async () => {
     const doc = await parseWordPreview(word(
       '<w:p><w:t>付款条件</w:t><w:footnoteReference w:id="2"/><w:endnoteReference w:id="4"/></w:p><w:p><w:t>末段</w:t></w:p>',

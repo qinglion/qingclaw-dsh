@@ -32,9 +32,7 @@ Call `projectDocumentPreviews(ctx, messages, tools)` before serializing the requ
 
 #### What the model sees
 
-The same rule covers pages rendered by `document_render` or `office_render` from Word documents, spreadsheets, presentations and PDFs, and Word pictures selected with `read`. For example, `read({file_path: "draft.docx", images: [2], visual: true})` selects the second picture. This also works for DOC files.
-
-After a successful call, the next model request and any retries carry the images. Once the assistant sends nonblank text or calls another tool, later requests replace each recoverable image with its attachment details and read-only path. When the provider passes a tool list containing `read_image`, a direct temporary image read also qualifies if the call and single-image result identify the same file. The model can reread the path to see the pixels again. Uploads and failed or unmatched results stay intact.
+Use `read` with `images` and `visual: true` to select embedded DOC or DOCX pictures without rendering pages. The same rules apply to those pictures and pages returned by `document_render` or `office_render` for Word, spreadsheets, presentations and PDFs. After a successful call, the next model request and any retries carry the images. Once the assistant sends nonblank text or calls another tool, later requests replace each recoverable image with its attachment details and read-only path. When the provider passes a tool list containing `read_image`, a direct temporary image read also qualifies if the call and single-image result identify the same file. The model can reread the path to see the pixels again. Uploads and failed or unmatched results stay intact.
 
 #### Token effect
 

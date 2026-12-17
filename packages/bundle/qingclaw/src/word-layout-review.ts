@@ -161,8 +161,8 @@ export function installWordLayoutReview(ctx: Context, tools: AgentToolRegistry):
   ctx.effect(() => tools.register(defineTool({
     name: REVIEW,
     description: 'Render and check Word layout in one fresh, read-only visual review using the current model. '
-      + 'Uses a separate model request unless the last identical review is reused within two minutes. Batch affected pages after edits. '
-      + 'Use document_render instead for detailed evidence or high-resolution inspection.',
+      + 'Uses a separate model request unless the last identical review is reused within two minutes. Only for an explicit page preview or visual layout request. '
+      + 'For embedded pictures use read with image numbers.',
     parameters: {
       input: { type: 'string', required: true, description: 'Path to a docx, doc or odt file.' },
       pages: { type: 'array', required: true, items: { type: 'integer' }, description: 'One to four distinct page numbers, starting at 1.' },

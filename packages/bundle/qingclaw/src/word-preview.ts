@@ -201,9 +201,18 @@ interface Table {
   span: number
 }
 
-function section(xml: WordXml, file: string, links: Map<string, string>, styles: Map<string, number>, result: WordPreview): Visitor {
+interface SectionReferences {
+  hasSections: boolean
+  targets: Set<string>
+}
+
+function section(
+  xml: WordXml, file: string, links: Map<string, string>, styles: Map<string, number>,
+  result: WordPreview, refs?: SectionReferences,
+): Visitor {
   const body = file === MAIN
-  const part = posix.basename(file, '.xml')
+  const detached = !body && refs?.hasSections && !refs.targets.has(file)
+  const part = posix.basename(file, '.xml') + (detached ? ':未引用' : '')
   const tables: Table[] = []
   const notes = part === 'footnotes' || part === 'endnotes'
   let label = '[' + part + ']'
@@ -227,6 +236,13 @@ function section(xml: WordXml, file: string, links: Map<string, string>, styles:
   }
   return {
     open(name, attrs) {
+      if (body && refs) {
+        if (name === 'sectPr') refs.hasSections = true
+        if (name === 'headerReference' || name === 'footerReference') {
+          const target = links.get(attrs['r:id']?.value ?? '')
+          if (target) refs.targets.add(target)
+        }
+      }
       if (notes && (name === 'footnote' || name === 'endnote')) {
         const kind = attrs['w:type']?.value
         separator = kind !== undefined && kind !== 'normal'
@@ -261,7 +277,8 @@ function section(xml: WordXml, file: string, links: Map<string, string>, styles:
         case 'ilvl': if (/^[0-8]$/u.test(value)) p.indent = Number(value); break
         case 'b': p.bold = !/^(0|false|off)$/u.test(value); break
         case 'br': case 'cr': p.add('\n'); break
-        case 'tab': p.add('\t'); break
+        // A tab stop has a w:val alignment. Only inline tabs contribute text.
+        case 'tab': if (!value) p.add('\t'); break
         case 'footnoteReference': case 'endnoteReference':
           p.add('[' + name.replace('Reference', '') + ':' + (attrs['w:id']?.value ?? '?') + ']')
           break
@@ -325,12 +342,13 @@ export async function parseWordPreview(source: WordSource, signal?: AbortSignal)
     const styles = await headingStyles(xml)
     const links = await xml.relationships(MAIN)
     const result: WordPreview = { lines: [], paragraphs: [], images: [], textLength: 0 }
-    await xml.parse(MAIN, 'document', section(xml, MAIN, links, styles, result))
+    const refs: SectionReferences = { hasSections: false, targets: new Set() }
+    await xml.parse(MAIN, 'document', section(xml, MAIN, links, styles, result, refs))
     const parts = new Set(links.values())
     for (const file of parts) {
       if (!/^word\/(?:header|footer)\d+\.xml$/u.test(file)) continue
       const root = file.startsWith('word/header') ? 'hdr' : 'ftr'
-      await xml.parse(file, root, section(xml, file, await xml.relationships(file), styles, result))
+      await xml.parse(file, root, section(xml, file, await xml.relationships(file), styles, result, refs))
     }
     // Preserve all existing paragraph numbers. Append referenced note parts after headers and footers.
     for (const root of ['footnotes', 'endnotes']) {

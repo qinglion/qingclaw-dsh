@@ -16,6 +16,7 @@ import * as SkillOffice from '@deepseek-ai/dsh-skill-office'
 import SubagentRuntime, { type SubagentRunInfo } from '@deepseek-ai/dsh-subagent'
 import * as SubagentSpawn from '@deepseek-ai/dsh-subagent-spawn-in-process'
 import * as ToolDocument from '@deepseek-ai/dsh-tool-document'
+import * as ToolFs from '@deepseek-ai/dsh-tool-fs'
 import * as ToolSkill from '@deepseek-ai/dsh-tool-skill'
 import * as ToolSubagent from '@deepseek-ai/dsh-tool-subagent'
 import type { PostToolDecision, ToolExecution, ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -83,8 +84,8 @@ async function mount(args: object, responses: Script, { bundleFirst = true, effo
   ], defaults ? { efforts, defaultEffort: high } : undefined, defaults ? 8192 : undefined)
   ctx.llm.registerAdapter(['mock'], adapter)
   const parent = await loop.create(brandString<SessionId>('parent'), { provider: 'mock', model: 'vision', ...defaults && { reasoningEffort: effort } }, { cwd })
-  const run = async (expected: 'completed' | 'aborted' = 'completed') => {
-    for (const text of ['Keep this case private.', 'Inspect the selected pages.']) {
+  const run = async (expected: 'completed' | 'aborted' = 'completed', request = 'Inspect the selected pages.') => {
+    for (const text of ['Keep this case private.', request]) {
       parent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
       await parent.whenIdle()
     }
@@ -400,4 +401,13 @@ it('expires the last matching review after two minutes', async () => {
   const result = await run()
   expect(JSON.stringify(result?.content)).toContain('Later view')
   expect(starts).toHaveLength(2)
+})
+
+it('avoids both rendering and a child model request for normal Word formatting', async () => {
+  const { ctx, renderImages, starts, run } = await setup({ input, pages }, textResponse('Verified text.'))
+  await ctx.plugin(ToolFs, { documentPreviews: true })
+  const result = await run('completed', '请把 draft.docx 字体调大并检查排版')
+  expect(JSON.stringify(result)).toContain('不要截图或渲染页面')
+  expect(renderImages).not.toHaveBeenCalled()
+  expect(starts).toEqual([])
 })

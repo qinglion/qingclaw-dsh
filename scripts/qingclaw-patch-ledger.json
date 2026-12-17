@@ -303,6 +303,12 @@
       "exit": "技能组索引可自动发现发行版插件后删除"
     },
     {
+      "glob": "packages/fs/tool-fs/README*",
+      "kind": "distribution",
+      "intent": "说明发行版文档预览如何按原件路径读取正文及选取内嵌图片",
+      "exit": "上游文档描述读取器和图片参数后删除"
+    },
+    {
       "glob": "packages/fs/tool-fs/src/read.ts",
       "kind": "config-seam",
       "intent": "文档预览启用时让 read 的工具说明和实际读取使用同一宿主文档提供者",

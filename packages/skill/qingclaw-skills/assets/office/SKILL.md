@@ -7,7 +7,7 @@ description: 制作、编辑和核验 Excel、PowerPoint、Word，读取表格�
 
 保留原件，默认另存副本。下步可用 `document_render`、`document_convert`、`document_recalculate`。恢复会话后若工具缺失，再加载一次 `office`。
 
-- 读取 Word 原件和回读成稿用 `read`，仅核对正文无需渲染。沿用宿主排版、修订和图片核查流程。若用 python-docx 编辑，旧版 .doc 先转换副本。逐个修改 run 以保留格式，避免重写 `paragraph.text`。中日韩字体还需设置 `w:eastAsia`。
+- 直接用 `read` 读取 Word 原件和成稿，核对文字、金额、表格。排版优先 `word_format`。制作、复杂编辑和结构核验按需读取 `docx.md`。不为核验转 PDF、截图或渲染页面。按编号补读内嵌原图，按用户明确要求导出或预览。
 - 普通 PPTX、XLSX 阅读用 `office_read`，旧版 PPT、XLS 先转换副本。读取普通 PDF 文本直接用 `parse_document`，遵守用户指定的本地处理要求。
 - 专项任务用 `read` 读取本技能目录下对应指南。仅在需要时读取相关文件，脚本路径也相对于本技能目录。
   - Excel 制作、公式重算、核账用 `xlsx.md`。保留其他工作表和公式，重算后独立核对合计。

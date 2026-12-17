@@ -77,7 +77,7 @@ export function installWordFormat(ctx: Context, tools: AgentToolRegistry): void 
   ctx.effect(() => tools.register(defineTool({
     name: 'word_format',
     description: 'Format a Word file into a new DOCX, keeping the original and its wording. Use read for Word paragraph numbers. '
-      + 'This does not edit wording, create tracked changes or inspect rendered pages. Check affected pages separately when needed.',
+      + 'This does not edit wording, create tracked changes or inspect rendered pages. Verify the saved document with read and structural checks.',
     parameters,
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
     presentCall: args => ({ card: 'generic', title: 'Format ' + args.input, kind: 'edit', locations: [{ path: args.output }] }),

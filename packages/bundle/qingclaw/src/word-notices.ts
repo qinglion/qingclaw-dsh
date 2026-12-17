@@ -16,23 +16,23 @@ function note(text: string, summary = 'Word 文本预览') {
   })
 }
 
-// Limit the shortcut to unambiguous Word work. Leave mixed inputs, explicit
-// visual review and export requests on the ordinary Office route.
-function wordTextOnly(message: UserMessage, text: string): boolean {
-  const files = message.content.filter(block => block.type === 'file')
-  if (!files.length && !/(?:\.docx?\b|\bword\b)/iu.test(text)) return false
-  if (files.some(file => !/\.docx?$/iu.test(file.attachment.name))) return false
-  if (message.content.some(block => block.type === 'image')) return false
-  const exportOrMixed = /pdf|pptx?|xlsx?|excel|powerpoint|odt|格式转换|导出为|convert|export/iu
-  const layout = /排版|版[式面]|预览|外观|样式|美化|字体|字号|行距|页边距|渲染|目检|打印|分页|跨页|页[眉脚码数]|逐页|第.{1,6}页|复刻|对齐|溢出|重叠|截断/u
-  const pictures = /签[名字章]|盖章|印章|图[片表像]|截图|扫描|照[片相]|视觉|插图|水印|手写/u
-  const visual = /layout|visual|inspect|render|image|photo|screenshot|signature|page|print|preview|typography/iu
-  return ![exportOrMixed, layout, pictures, visual].some(pattern => pattern.test(text))
+// Scope the guard to Word work. Short follow-ups can depend on instructions from earlier turns.
+function wordOutputs(message: UserMessage, text: string): WordTask['wordOutputs'] {
+  const attachment = message.content.some(block => block.type === 'file' && /\.docx?$/iu.test(block.attachment.name))
+  if (!attachment && !/\b(?:docx?|word)\b|排版|字[体号]|行距|页边距|段距|截图|渲染|目检|pdf/iu.test(text)) return undefined
+  const exclusions = text.match(/(?:不[用要必需]|无需|跳过|禁止|别|without|skip|do not|don't|\bno\b)[^，。；,;\n但]{0,24}/giu) ?? []
+  const skipPages = exclusions.some(part => /目检|截图|渲染|预览|看图|视觉|render|preview|screenshot|visual/iu.test(part))
+  const pageCheck = /(?:检查|查看|核对|复核).{0,12}(?:第.{1,5}页|末页).{0,6}(?:版式|排版|布局|溢出|遮挡)/u.test(text)
+    || /layout of page|page \d+ layout|inspect (?:the )?(?:selected )?pages/iu.test(text)
+  const visual = /目检|视觉检查|渲染|预览|(?:版式|排版|打印)效果|(?:页面?|逐页|生成|输出|给我|请)截图|截图(?:检查|核对|给我)|\b(?:render|preview|visual(?:ly)?)\b/iu.test(text)
+  const exportPdf = /(?:转|改成|导出|另存|生成|输出|保存|提供|交付|给我|制作|打印|\bto\b|\bas\b|export).{0,10}pdf/iu.test(text)
+    || /(?:word|docx?)\s*(?:和|及|、|与|\+|and)\s*pdf|pdf\s*(?:版|副本|格式|和\s*word)/iu.test(text)
+  return { pages: (visual || pageCheck) && !skipPages, pdf: exportPdf && !exclusions.some(part => /pdf/iu.test(part)) }
 }
 
 function taskFor(message: UserMessage): WordTask {
   const text = extractTextContent(message.content, { separator: '\n' })
-  const exclude = /(?:不(?:用|要|必|需)|无需|跳过|忽略).{0,10}(?:图片|识图|截图|OCR|插图)/iu.test(text)
+  const exclude = /(?:不(?:用|要|必|需)|无需|跳过|忽略)[^，。；,;\n但]{0,10}(?:图片|识图|内嵌截图|原图|OCR|插图)/iu.test(text)
     || /只(?:需|要)?(?:读|看|改|修改|润色)(?:纯)?(?:文字|文本|正文)|(?:skip|ignore|without) (?:images|pictures|ocr)/iu.test(text)
   const complete = /(?<!普)通读(?!者)|(?:完整|全面|全部|所有|逐[份张页一]|全卷|全文).{0,16}(?:审[阅查核]|核对|阅读|读完|证据|案卷|材料|图片|截图)/u.test(text)
     || /(?:审阅|核对|阅读|查看|检查|读完).{0,8}(?:全部|所有|整份|全文|全卷)/u.test(text)
@@ -40,7 +40,7 @@ function taskFor(message: UserMessage): WordTask {
   const all = complete && !/(?:不要|无需|不必|不用|不需要|如何|怎么).{0,6}(?:通读|全部|全面|完整)|(?:do not|don't|how to) read/iu.test(text)
   const formatOnly = /字体|字号|行距|页边距|排版|润色|(?:修改|调整|套用|只改)格式|format(?:ting)? only/iu.test(text)
     && !/(?:读取|识别|提取|查看|核对|审阅|根据).{0,12}(?:图片|截图|附图|扫描|图中|证据)|OCR/iu.test(text)
-  return { textOnly: wordTextOnly(message, text), skipPictures: exclude || (!all && formatOnly), all, files: new Map() }
+  return { wordOutputs: wordOutputs(message, text), skipPictures: exclude || (!all && formatOnly), all, files: new Map() }
 }
 
 /** Track each new file version independently, even if its length did not change.
@@ -51,7 +51,6 @@ function taskFor(message: UserMessage): WordTask {
  * @returns this version's text and image coverage.
  */
 export function trackWord(task: WordTask | undefined, path: string, version: string, count: number): WordState {
-  if (task && count && !task.skipPictures) task.textOnly = false
   const previous = task?.files.get(path)
   if (previous?.version === version) return previous
   const state: WordState = { path, count, version, done: new Set(), uncertain: new Set() }
@@ -84,15 +83,18 @@ export function installWordNotices(
   ctx: Context, preview: (access: WordAccess) => Promise<WordPreview>, tasks: WeakMap<Session, WordTask>,
 ): void {
   const seen = new WeakSet<WordTask>()
-  const verifyText = '本次只需用 read 回读 Word 原件核对正文、金额和表格。内容无误即可交付，无需渲染、转 PDF 或用脚本和副本反复检查版式。'
+  const verifyText = '用 read 回读 Word 原件核对正文、金额和表格，按需核对文档结构和内嵌原图。不要截图或渲染页面。'
   ctx.tools.guard((exec) => {
-    if (!exec.agent || !tasks.get(exec.agent.session)?.textOnly) return
+    const outputs = exec.agent && tasks.get(exec.agent.session)?.wordOutputs
+    if (!outputs) return
     const args = exec.arguments
     if (!args || typeof args !== 'object' || !('input' in args) || typeof args.input !== 'string'
       || !/\.docx?$/iu.test(args.input)) return
-    if (exec.name === 'document_render' || exec.name === 'office_render' || exec.name === 'word_layout_review'
-      || ((exec.name === 'document_convert' || exec.name === 'office_convert') && 'format' in args && args.format === 'pdf')) {
+    if (!outputs.pages && (exec.name === 'document_render' || exec.name === 'office_render' || exec.name === 'word_layout_review')) {
       return verifyText
+    }
+    if (!outputs.pdf && (exec.name === 'document_convert' || exec.name === 'office_convert') && 'format' in args && args.format === 'pdf') {
+      return '未要求导出 PDF。直接用 read 读取 Word 原件，按需核对文档结构。'
     }
   })
   async function describe(agent: Agent, path: string, signal: AbortSignal, task?: WordTask) {
@@ -111,7 +113,6 @@ export function installWordNotices(
         + ' 张。直接 read 原件路径获取内容，IMG 为未读图片位置，修改和交付使用 Word 原件。'
     } catch {
       signal.throwIfAborted()
-      if (task) task.textOnly = false
       // An encrypted or damaged upload must not prevent the rest of the prompt being sent.
       return label + ' 预览失败，直接 read 原件获取详细原因。不可声称已核对。'
     }
@@ -147,7 +148,6 @@ export function installWordNotices(
         // An invalid attachment falls back to the normal file handle.
       }
     }
-    if (task.textOnly) rows.push(verifyText)
     if (!rows.length) return decision
     return { ...decision, messages: [...decision.messages, note(rows.join('\n'))] }
   })
@@ -163,11 +163,7 @@ export function installWordNotices(
   ctx.on('tools/result', (exec, result) => {
     if (!exec.agent || exec.name !== 'read') return
     const task = tasks.get(exec.agent.session)
-    if (result.isError) {
-      if (task && exec.arguments && typeof exec.arguments === 'object' && 'file_path' in exec.arguments
-        && typeof exec.arguments.file_path === 'string' && /\.docx?$/iu.test(exec.arguments.file_path)) task.textOnly = false
-      return
-    }
+    if (result.isError) return
     if (!task?.all || (exec.arguments && typeof exec.arguments === 'object' && 'images' in exec.arguments)) return
     recordWindow(task, result.value)
   })

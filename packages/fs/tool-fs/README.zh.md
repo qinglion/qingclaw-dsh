@@ -72,7 +72,9 @@ kind: "package-reference"
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-tool-fs)是每个受支持字段及其 JSDoc 的穷尽式真源。
 
-发行版通过 `tool-fs/document-reader` 注册 `DocumentReader`。若注册 `read` 时已有读取器，工具会自动加入文档参数。执行时，事件返回的第一个读取器判断能否处理指定路径。其余路径沿用 UTF-8 读取。文档预览仅支持本地文件系统。
+发行版通过 `tool-fs/document-reader` 注册 `DocumentReader`。若注册 `read` 时已有读取器，工具会自动加入文档参数。执行时，事件返回的第一个读取器判断能否处理指定路径。其余路径沿用 UTF-8 读取。文档预览仅支持本地文件系统。启用文档参数时，工具说明会读取当前文档提供者的用法，兼容读取器稍后才加载的情况。
+
+对支持的文档，使用原件路径和 `offset`、`limit` 分段读取文字。要读取内嵌图片，省略行范围，用非空的 `images` 列表指定从 1 开始的图片编号。将 `visual` 设为 `true` 可请求图片本身，所选模型须支持图片输入。
 
 挂载 `fs-observation-policy` 且关闭 `read` 时，`write` 仍可创建文件，成功写入或编辑会记录本会话后续修改所需的版本。未观察过的已有文件仍受保护；关闭 `read` 不会放宽策略。其他文件系统读取方必须发出 `fs/observed`，已有文件才会成为已观察状态。
 
@@ -202,8 +204,6 @@ Read a file before editing it unless you just created or edited it in this sessi
 #### 模型看到的内容
 
 模型会看到已生成的 [`read`、`read_image`、`write` 和 `edit` schema](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-fs)，参数使用 snake_case。图片工具只在持久附件存储已挂载时出现；schema 本身与路由无关，严格门禁在执行时拒绝。作用域工具限制可以为某个 agent 移除任一定义。
-
-对支持的文档，使用原件路径和 `offset`、`limit` 分段读取文字。要读取内嵌图片，省略行范围，用非空的 `images` 列表指定从 1 开始的图片编号。将 `visual` 设为 `true` 可请求图片本身，所选模型须支持图片输入。
 
 #### Token 影响
 

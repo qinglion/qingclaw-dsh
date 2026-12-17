@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-青狮发行版挂载一个 [DSH Office 提供者](../skill-office/README.zh.md)，提供 Excel、PowerPoint 和 PDF 指南。另有前端设计和项目技能创建两个独立技能。说明和脚本随客户端分发。宿主启动无需下载，也不写入用户的技能目录。
+青狮发行版挂载一个 [DSH Office 提供者](../skill-office/README.zh.md)，提供 Word、Excel、PowerPoint 和 PDF 指南。另有前端设计和项目技能创建两个独立技能。说明和脚本随客户端分发。宿主启动无需下载，也不写入用户的技能目录。
 
 ## 目录
 
@@ -35,6 +35,8 @@ kind: "package-reference"
 
 读取 Word 用 `read` 打开原始路径。提取普通 PDF 文本时用 `parse_document`，遵循其本地处理或付费云 OCR 策略。渲染、转换和重算由宿主文档工具完成。
 
+可按需用 `check_word.py` 检查 DOCX 内部引用、修订标记和节尺寸。仅做排版时可传 `--original 原稿.docx`，比对文字、表格边界、页眉页脚引用和媒体元数据。检查不渲染页面，不读取图片像素，无法确认实际分页、遮挡或所有样式。单个 XML 上限为 32 MiB，每份文件合计 64 MiB，超限返回 `incomplete`。
+
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
@@ -57,7 +59,7 @@ kind: "package-reference"
 
 #### 模型看到什么
 
-目录提供三条摘要。加载 `office` 后，模型获得简短的任务指引，下一步可用文档工具。专项任务可按需从技能目录读取 `xlsx.md`、`pptx.md` 或 `pdf.md`。
+目录提供三条摘要。加载 `office` 后，模型获得简短的任务指引，下一步可用文档工具。专项任务可按需从技能目录读取 `docx.md`、`xlsx.md`、`pptx.md` 或 `pdf.md`。
 
 #### Token 影响
 

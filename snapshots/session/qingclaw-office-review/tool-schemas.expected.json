@@ -1190,7 +1190,7 @@
       },
       {
         "name": "word_format",
-        "description": "Format a Word file into a new DOCX, keeping the original and its wording. Use read for Word paragraph numbers. This does not edit wording, create tracked changes or inspect rendered pages. Check affected pages separately when needed.",
+        "description": "Format a Word file into a new DOCX, keeping the original and its wording. Use read for Word paragraph numbers. This does not edit wording, create tracked changes or inspect rendered pages. Verify the saved document with read and structural checks.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -1289,7 +1289,7 @@
       },
       {
         "name": "word_layout_review",
-        "description": "Render and check Word layout in one fresh, read-only visual review using the current model. Uses a separate model request unless the last identical review is reused within two minutes. Batch affected pages after edits. Use document_render instead for detailed evidence or high-resolution inspection.",
+        "description": "Render and check Word layout in one fresh, read-only visual review using the current model. Uses a separate model request unless the last identical review is reused within two minutes. Only for an explicit page preview or visual layout request. For embedded pictures use read with image numbers.",
         "parameters": {
           "type": "object",
           "properties": {

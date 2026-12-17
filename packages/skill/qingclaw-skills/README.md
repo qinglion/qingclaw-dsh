@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The QingClaw distribution mounts one [DSH Office provider](../skill-office/README.md) with guides for Excel, PowerPoint and PDF. Two separate skills cover frontend design and project skill creation. The package ships its instructions and scripts with the application. Starting the host requires no downloads and leaves user skill directories untouched.
+The QingClaw distribution mounts one [DSH Office provider](../skill-office/README.md) with guides for Word, Excel, PowerPoint and PDF. Two separate skills cover frontend design and project skill creation. The package ships its instructions and scripts with the application. Starting the host requires no downloads and leaves user skill directories untouched.
 
 ## Table of Contents
 
@@ -35,6 +35,8 @@ In a working session, describe the task or invoke a skill directly.
 
 Read Word files by their original path with `read`. Extract ordinary PDF text with `parse_document` and follow its local or paid cloud OCR policy. Use the host's document tools for rendering, conversion and recalculation.
 
+Use `check_word.py` for optional DOCX checks of internal links, revision markup and section dimensions. For formatting-only changes, add `--original source.docx` to compare text, table boundaries, header and footer references, and media metadata. These checks skip rendering and image pixels. They cannot establish actual page breaks, overlap or every style. XML exceeding 32 MiB per part or 64 MiB per document returns `incomplete`.
+
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
@@ -57,7 +59,7 @@ Review [upstream revisions and licenses](assets/UPSTREAM.json) before adapting n
 
 #### What the model sees
 
-The catalog advertises three summaries. Loading `office` supplies a short routing guide and activates document tools on the next step. The model can read `xlsx.md`, `pptx.md` or `pdf.md` relative to the skill directory for a specialized task.
+The catalog advertises three summaries. Loading `office` supplies a short routing guide and activates document tools on the next step. The model can read `docx.md`, `xlsx.md`, `pptx.md` or `pdf.md` relative to the skill directory for a specialized task.
 
 #### Token effect
 

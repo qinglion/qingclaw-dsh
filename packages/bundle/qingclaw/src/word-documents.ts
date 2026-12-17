@@ -31,7 +31,8 @@ export interface WordState {
 export interface WordTask {
   all: boolean
   completed?: boolean
-  textOnly: boolean
+  /** Explicit outputs allowed for a recognized Word request. Embedded images are independent. */
+  wordOutputs: { pages: boolean; pdf: boolean } | undefined
   skipPictures: boolean
   files: Map<string, WordState>
 }

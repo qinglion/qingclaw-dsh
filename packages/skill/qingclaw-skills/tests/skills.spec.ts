@@ -50,14 +50,14 @@ describe('QingClaw skills', () => {
     const office = await ctx.skills.get('office')
     expect(office?.provider).toBe('dsh-office')
     expect(office?.content.includes('load_workspace_dependencies')).toBe(pythonEnvironment === 'workspace-dependencies')
-    for (const file of ['xlsx.md', 'pptx.md', 'pdf.md']) {
+    for (const file of ['docx.md', 'xlsx.md', 'pptx.md', 'pdf.md']) {
       expect(office?.content).toContain(file)
       const guide = await readFile(join(root, 'office', file), 'utf8')
       expect(office?.content).not.toContain(guide.split('\n')[0])
       expect(guide).not.toContain('load_workspace_dependencies')
     }
-    expect(office?.content).toContain('读取 Word 原件和回读成稿用 `read`')
-    expect(office?.content).toContain('w:eastAsia')
+    expect(office?.content).toContain('`read` 读取 Word 原件和成稿')
+    expect(office?.content).toContain('不为核验转 PDF、截图或渲染页面')
     expect(office?.content.length).toBeLessThan(1400)
     expect((await ctx.skills.get('qingclaw-skill-creator'))?.content).toContain('create_skill.py')
     expect((await ctx.skills.get('qingclaw-frontend-design'))?.content).toContain('键盘焦点')

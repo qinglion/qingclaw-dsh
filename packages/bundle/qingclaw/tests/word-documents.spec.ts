@@ -196,8 +196,43 @@ it('checks text without rendering Word copies, then permits an explicit page rev
     await agent.whenIdle()
   }
   await ask('根据材料.docx 制作核对单.docx，核对金额')
-  expect(JSON.stringify(adapter.requests[0]?.messages)).toContain('本次只需用 read')
+  expect(JSON.stringify(adapter.requests[1]?.messages)).toContain('用 read 回读 Word 原件')
   expect(calls).toEqual([{ input: '证据.pdf' }])
-  await ask('请检查核对单.docx 排版并导出 PDF')
+  await ask('请目检核对单.docx 排版并导出 PDF')
   expect(calls).toEqual([{ input: '证据.pdf' }, render, pdf])
+})
+
+it.each([
+  ['请给 Word 调整字体和行距，检查排版', []],
+  ['把附件整理为 Word，无需转 PDF 或截图', []],
+  ['不要截图但导出 PDF', ['document_convert']],
+  ['请查看第 1 页版式', ['document_render']],
+  ['Check the layout of page 1. Do not export to PDF.', ['document_render']],
+  ['核对 Word 内嵌图片和签章，不要逐页截图', []],
+  ['根据 PDF 制作 Word 核对单', []],
+] as const)('separates page previews and exports for an illustrated document: %s', async (text, expected) => {
+  const input = '材料.docx'
+  const { agent, ctx } = await harness([
+    toolCallResponse('render', 'document_render', { input }),
+    toolCallResponse('convert', 'document_convert', { input, format: 'pdf' }),
+    textResponse('完成'),
+  ])
+  const calls: string[] = []
+  for (const name of ['document_render', 'document_convert']) {
+    ctx.tools.register({
+      name, description: 'Word',
+      parameters: { type: 'object', properties: { input: { type: 'string' }, format: { type: 'string' } } },
+      output: { schema: { type: 'string' }, render: () => [{ type: 'text', text: 'done' }] },
+      execute: () => {
+        calls.push(name)
+        return Promise.resolve('done')
+      },
+    })
+  }
+  const attachment = await ctx.attachments.saveFile({ name: input, data: document('合同文本', await readFile(fixture)) })
+  agent.followup(createUserMessage({ source: { kind: 'user' }, content: [
+    { type: 'text', text }, { type: 'file', attachment },
+  ] }))
+  await agent.whenIdle()
+  expect(calls).toEqual(expected)
 })

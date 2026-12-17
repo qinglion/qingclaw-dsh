@@ -72,7 +72,9 @@ All keys are optional. The `read`, `readImage`, `write`, and `edit` switches def
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-tool-fs) is the exhaustive source for every accepted field and its JSDoc.
 
-A distribution registers a `DocumentReader` through `tool-fs/document-reader`. A reader present when `read` registers enables document arguments automatically. At execution, the first reader that the event returns decides whether it handles the supplied path. Other paths use the UTF-8 reader. Document previews require the local filesystem.
+A distribution registers a `DocumentReader` through `tool-fs/document-reader`. A reader present when `read` registers enables document arguments automatically. At execution, the first reader that the event returns decides whether it handles the supplied path. Other paths use the UTF-8 reader. Document previews require the local filesystem. With document arguments enabled, the tool description uses the active reader’s guidance even when that reader loads after the tool.
+
+For a supported document, use the original path and page through text with `offset` and `limit`. To request embedded pictures, omit the line range and pass a nonempty `images` list of one-based identifiers. Set `visual: true` to request the pictures themselves. This requires a model that accepts image input.
 
 With `fs-observation-policy` mounted and `read` disabled, `write` can still create files, and successful writes or edits record the versions needed for later mutations in that session. Existing unobserved files remain protected; disabling `read` does not relax the policy. Another filesystem reader must emit `fs/observed` for an existing file to become observed.
 
@@ -202,8 +204,6 @@ Prefix-stable while the registered tools, plugin scope, restrictions, and guidan
 #### What the model sees
 
 The model sees the generated [`read`, `read_image`, `write`, and `edit` schemas](../../../docs/tool-catalog.md#deepseek-aidsh-tool-fs), with snake_case arguments. The image tool appears only while a durable attachment store is mounted; its schema is route-independent, and the strict gate refuses at execution. Scoped tool restrictions can remove any definition for one agent.
-
-For a supported document, use the original path and page through text with `offset` and `limit`. To request embedded pictures, omit the line range and pass a nonempty `images` list of one-based identifiers. Set `visual: true` to request the pictures themselves. This requires a model that accepts image input.
 
 #### Token effect
 
