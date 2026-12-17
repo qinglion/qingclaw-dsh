@@ -1,6 +1,7 @@
 {
   "nsisLanguage": "ENGLISH",
   "strings": {
+    "INSTALLER_HELPER_BUSY": "Close other windows or sessions using computer control, then retry the update.",
     "INSTALLER_UPDATE_WAIT": "Installing the update. The app will restart automatically when the update is complete.",
     "INSTALLER_INSTALL": "Install now",
     "INSTALLER_FINISH": "Finish",

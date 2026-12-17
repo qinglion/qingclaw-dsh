@@ -53,9 +53,14 @@ it.each(['allowOnlyOneInstallerInstance.nsh', 'installUtil.nsh'])('cleans staged
   expect(adapted).toContain('!ifndef BUILD_UNINSTALLER')
 })
 
-it('stages before stopping the application and promotes before registering the installation', () => {
+it('waits for the staged update decision before stopping or replacing the application', () => {
   const result = directoryInstallSection(section)
-  expect(result.indexOf('!insertmacro dshStageApplication')).toBeLessThan(result.indexOf('!insertmacro CHECK_APP_RUNNING'))
+  expect(result).toContain('!insertmacro dshStageApplication\nCall DshAwaitStageCommit')
+  expect(result.indexOf('Call DshAwaitStageCommit')).toBeLessThan(result.indexOf('!insertmacro CHECK_APP_RUNNING'))
+  expect(result).toContain('${If} $DshStaged == 1\n  ${OrIf} $R4 == $INSTDIR')
+  expect(result.indexOf('!insertmacro CHECK_APP_RUNNING')).toBeLessThan(result.indexOf('Call DshCheckStage'))
+  expect(result).toContain('Call DshCheckStage\n  Call DshReleaseStage\n${Else}\n  SetOutPath $INSTDIR')
+  expect(result.indexOf('Call DshReleaseStage')).toBeLessThan(result.indexOf('Call dshPromoteDirectories'))
   expect(result.indexOf('Call dshPromoteDirectories')).toBeLessThan(result.indexOf('!insertmacro registryAddInstallInfo'))
   expect(result).toContain('!insertmacro addStartMenuLink $keepShortcuts')
   expect(result).toContain('!insertmacro addDesktopLink $keepShortcuts')
@@ -64,7 +69,32 @@ it('stages before stopping the application and promotes before registering the i
   expect(result).not.toContain('File /oname=uninstallerIcon.ico')
 })
 
-it.each(['!include installer.nsh', '!insertmacro setLinkVars', '!insertmacro installApplicationFiles'])(
+it('launches the promoted app directly only for a non-elevated stage and falls back on launch failure', () => {
+  const result = directoryInstallSection(section)
+  expect(result).toContain([
+    'Push $R9',
+    '  StrCpy $R9 0',
+    '  ${If} $DshStaged == 1',
+    '  ${AndIfNot} ${UAC_IsAdmin}',
+    '    ClearErrors',
+    '    Exec \'"$INSTDIR\\${APP_EXECUTABLE_FILENAME}" --updated\'',
+    '    ${IfNot} ${Errors}',
+    '      StrCpy $R9 1',
+    '    ${EndIf}',
+    '  ${EndIf}',
+    '  ${If} $R9 == 0',
+    '    ClearErrors',
+    '    !insertmacro StartApp',
+    '  ${EndIf}',
+    '  Pop $R9',
+    '  ${If} $DshStaged == 1',
+    '    !insertmacro copyFile "$EXEPATH" "$LOCALAPPDATA\\${APP_INSTALLER_STORE_FILE}"',
+    '  ${EndIf}',
+    '  Call dshRemoveCommittedBackup',
+  ].join('\n'))
+})
+
+it.each(['!include installer.nsh', '!insertmacro setLinkVars', 'SetOutPath $INSTDIR', '!insertmacro installApplicationFiles', '!insertmacro StartApp\n'])(
   'rejects a missing or duplicate upstream insertion point: %s', (point) => {
     expect(() => directoryInstallSection(section.replace(point, ''))).toThrow('Desktop NSIS template changed')
     expect(() => directoryInstallSection(`${section}\n${point}`)).toThrow('Desktop NSIS template changed')

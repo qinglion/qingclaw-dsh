@@ -1,4 +1,4 @@
-// The executable is a private helper launched by the dsh Windows provider.
+// Private entry points for the Windows provider and the Desktop installer.
 using System.CommandLine;
 using DeepSeek.Cua.Protocol;
 using DeepSeek.Cua.Windows;
@@ -11,6 +11,9 @@ try
     {
         throw new NativeFailure("UNSUPPORTED", "Windows CUA requires Windows 10 build 19041 or later");
     }
+
+    if (args is ["--retire-idle-server", var previous])
+        return await SharedRuntime.RetireIdleServer(previous) ? 0 : 1;
 
     var serve = new Option<bool>("--serve") { Arity = ArgumentArity.Zero };
     var sharedServer = new Option<bool>("--shared-server") { Arity = ArgumentArity.Zero };

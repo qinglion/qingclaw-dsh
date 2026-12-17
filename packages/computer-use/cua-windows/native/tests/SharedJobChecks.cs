@@ -12,11 +12,13 @@ internal static class SharedJobChecks
     internal static void Run(Action<bool, string> check)
     {
         var name = @"Local\dsh-cua-job-test-" + Guid.NewGuid().ToString("N");
+        check(SharedJob.IsAbsent(name), "A missing lifetime Job permits checking legacy service leases");
         var first = SharedJob.OpenOrCreate(name);
         Process? joined = null;
         SharedJob? second = null;
         try
         {
+            check(!SharedJob.IsAbsent(name), "A live Job excludes the service from legacy retirement");
             joined = StartChild("join", name);
             second = SharedJob.OpenOrCreate(name);
             first.Dispose();

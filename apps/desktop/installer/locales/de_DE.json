@@ -1,6 +1,7 @@
 {
   "nsisLanguage": "GERMAN",
   "strings": {
+    "INSTALLER_HELPER_BUSY": "Schließen Sie andere Fenster oder Sitzungen mit Computersteuerung und versuchen Sie das Update erneut.",
     "INSTALLER_UPDATE_WAIT": "Das Update wird installiert. Anschließend startet die App automatisch neu.",
     "INSTALLER_INSTALL": "Jetzt installieren",
     "INSTALLER_FINISH": "Fertigstellen",

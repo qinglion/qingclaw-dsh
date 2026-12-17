@@ -27,6 +27,8 @@ This bundle is the QingClaw-owned distribution layer over the DSH Web applicatio
 
 Select this bundle after the DSH Web application bundle in a QingClaw profile. QingClaw Desktop embeds it in its profile bundle list, so users do not install or enable it separately. A Web deployment can add the same final layer to receive identical runtime branding and QingClaw account routing.
 
+The [Desktop launch overlay](desktop.patch.yml) sets `minVisibleMs` to zero. The splash fades as soon as the workspace replaces the loading screen or a startup error appears. Web deployments keep the default minimum display time.
+
 Local development and release verification use `https://qingclaw.com` for account authorization and `https://api.qingclaw.com` for inference. An unpackaged launch can set `QINGCLAW_PLATFORM_ORIGIN` and `QINGCLAW_INFERENCE_ORIGIN`. Packaged Desktop validates the deployment and origins in its manifest and applies them after reading the login shell. The account model provider reads the inference origin from the resulting launch environment snapshot.
 
 -----

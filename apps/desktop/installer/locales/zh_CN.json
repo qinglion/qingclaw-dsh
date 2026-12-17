@@ -1,6 +1,7 @@
 {
   "nsisLanguage": "SIMPCHINESE",
   "strings": {
+    "INSTALLER_HELPER_BUSY": "请先关闭其他正在使用电脑操控的窗口或会话，再重试更新",
     "INSTALLER_UPDATE_WAIT": "正在安装更新，更新完成后将自动重启应用。",
     "INSTALLER_INSTALL": "立即安装",
     "INSTALLER_FINISH": "完成",

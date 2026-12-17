@@ -8,7 +8,9 @@
 | CUA 已启用，未主动调用（A 自动启动了 helper） | 未运行 | — | — | — |
 | 正在执行 CUA 操作 | 未运行 | — | — | — |
 
-A 的 helper 必须由 Host 进程持有共享服务的 Job 句柄，这样 A 的 Host 一退出，内核就结束 A 的共享服务。A 的 helper 不含这一逻辑时，共享服务在 Host 退出后继续空闲存活，默认 600000 ms，其间安装器无法备份目录；这种 A 只用于[失败对照](#old-helper-control)。安装器不检查也不结束 helper。
+在独立的 Windows 测试构建上运行 `node packages/computer-use/cua-windows/tests/desktop-smoke.mjs --update-lifetime <新版 helper.exe>`，确认第一个 Host 退出后共享服务仍在运行，最后一个 Host 退出后服务及时结束，安装目录可改名。
+
+从[不含 Job 的旧版](#old-helper-control)升级时，在 PowerShell 7.4 或更高版本运行 `apps/desktop/scripts/smoke-installer-directories.ps1`，除 `-Makensis`、`-SevenZip`、`-FrameLibrary` 外，传入 `-PreviousHelperDirectory` 和 `-NewHelperDirectory` 两个独立的 win-x64 发布目录。使用没有其他进程复用的测试构建。检查活动连接和另一安装路径均受保护，断开连接后安装器能回收空闲旧服务并将新版移入正式目录。
 
 ## 已从源码核对的行为
 
@@ -16,9 +18,9 @@ A 的 helper 必须由 Host 进程持有共享服务的 Job 句柄，这样 A �
 | --- | --- |
 | 左下角账户行 | 更新按钮经 `updates.open()`、`updatesOpen` IPC 进入主进程的 `openUpdatePrompt()`。选择可用版本开始下载，准备就绪后另行确认重启。分别记录两次点击。[按钮](../../../packages/client/ui-settings-general/src/client/DesktopUpdateIndicator.tsx) · [更新入口](../../../packages/client/ui-settings-general/src/client/desktop-update-source.ts) · [preload](../src/preload-app.ts) · [主进程](../src/main.ts) |
 | 安装交接 | 确认前 Host 检查活动任务，确认后锁定并复查。安装要求 Host 在 10 秒优雅关闭期限内退出、退出码为 0，并已发送 `shutdown-complete`。准备完成后调用 `quitAndInstall(true, true)` 请求静默安装并重启。[Host 退出](../src/host-process.ts) · [更新协调器](../src/update-coordinator.ts) |
-| 文件替换 | NSIS 按完整路径检查 Desktop 主程序，同路径更新先把 B 解到同卷的 `<安装目录>.new-*`，再将现有目录移到 `.old-*` 并将 B 提升到正式路径。目录操作对 Windows 错误 5、32、33 有限重试，提升失败会尝试恢复旧目录。安装器不检查也不结束 helper 进程。[安装器](../scripts/installer.nsh) · [目录替换与恢复](../scripts/installer-directories.nsh) |
+| 文件替换 | NSIS 按完整路径检查 Desktop 主程序，同路径更新先把 B 解到同卷的 `<安装目录>.new-*`，再将现有目录移到 `.old-*` 并将 B 提升到正式路径。目录操作对 Windows 错误 5、32、33 有限重试，提升失败会尝试恢复旧目录。首次备份失败时按[旧版恢复条件](../packaging/README.zh.md#runtime-file-selection)检查服务。[安装器](../scripts/installer.nsh) · [目录替换与恢复](../scripts/installer-directories.nsh) |
 | helper 的身份 | 内置 x64 helper 在下方 PowerShell 的 `$relativeHelper` 路径。Host 对实际 exe 计算 SHA-256，以该摘要作为 `--runtime-key` 启动 `--serve` 连接器，在原生 Windows 下同时用 `--host-pid` 传入 Host 自身的 PID。连接器打开或创建以用户、会话和摘要区分的命名 kill-on-close Job，把一个句柄复制到 Host 进程，再复用或通过显式 breakaway 在连接器子进程 Job 之外启动 `--shared-server`；服务启动时加入同一命名 Job，由它执行 CUA 请求。管道按用户、Windows 会话和摘要区分，连接器会核对服务端 PID 和映像文件摘要。[打包路径](../scripts/verify-windows-cua-helper.ts) · [ASAR 拆包](../scripts/windows-asar-unpack.mjs) · [路径解析](../../../packages/computer-use/cua-windows/src/native-build.ts) · [服务身份](../../../packages/computer-use/cua-windows/native/entry/SharedRuntime.cs) |
-| helper 的退出 | provider 释放 Agent 连接、关闭连接器 stdin，必要时终止并等待其进程范围退出。共享服务不属于 Host 的执行 Job，而属于上述命名 Job。Host 进程持有的句柄在它退出或被终止时由内核关闭；最后一个句柄关闭时，内核结束服务并释放其 exe 文件流，包括服务卡在原生清理中的情况。Host 仍在运行时，连接清空的服务按空闲倒计时退出，`connectTimeoutMs` 默认 600000 ms。需分别观察 Host、连接器和服务何时退出。[连接器清理](../../../packages/computer-use/cua-windows/src/native-runtime.ts) · [服务生命周期](../../../packages/computer-use/cua-windows/native/entry/NativeServer.cs) · [Job 生命周期](../../../packages/computer-use/cua-windows/native/entry/SharedJob.cs) · [provider 配置](../../../packages/computer-use/cua-windows/src/index.ts) |
+| helper 的退出 | provider 释放 Agent 连接、关闭连接器 stdin，必要时终止并等待其进程范围退出。共享服务不属于 Host 的执行 Job，而属于上述命名 Job。Host 进程持有的句柄在它退出或被终止时由内核关闭；最后一个句柄关闭时，内核结束服务并释放进程资源，包括服务卡在原生清理中的情况。Host 仍在运行时，连接清空的服务按空闲倒计时退出，`connectTimeoutMs` 默认 600000 ms。需分别观察 Host、连接器和服务何时退出。[连接器清理](../../../packages/computer-use/cua-windows/src/native-runtime.ts) · [服务生命周期](../../../packages/computer-use/cua-windows/native/entry/NativeServer.cs) · [Job 生命周期](../../../packages/computer-use/cua-windows/native/entry/SharedJob.cs) · [provider 配置](../../../packages/computer-use/cua-windows/src/index.ts) |
 
 ## 准备可还原的 A 安装
 

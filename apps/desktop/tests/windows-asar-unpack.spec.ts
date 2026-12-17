@@ -131,7 +131,7 @@ async function packageFixture(input: Awaited<ReturnType<typeof fixture>>) {
   }).pack([{ src: mapping.from, destination: join(destination, 'dsh'), files, metadata }])
 }
 
-it('includes the diagnostic worker in the archive selected by the shipping file rules', async () => {
+it('includes the diagnostic and update workers in the shipping archive', async () => {
   const root = await mkdtemp(join(tmpdir(), 'diagnostic-worker-asar-'))
   roots.push(root)
   const appDir = join(root, 'app')
@@ -140,8 +140,10 @@ it('includes the diagnostic worker in the archive selected by the shipping file 
   await mkdir(join(appDir, 'lib'), { recursive: true })
   await mkdir(resources)
   const worker = join(appDir, 'lib', 'operation-report-worker.js')
+  const stage = join(appDir, 'lib', 'windows-stage-worker.js')
   const excluded = join(appDir, 'lib', 'not-shipped.js')
   await writeFile(worker, 'export {}')
+  await writeFile(stage, 'export {}')
   await writeFile(excluded, 'export {}')
   const config = unsignedWindowsConfig('com.example.diagnostics', join(root, 'dsh'))
   const filesConfig = config.files.map(entry => typeof entry === 'string' ? entry : { ...entry, filter: [...entry.filter] })
@@ -152,7 +154,7 @@ it('includes the diagnostic worker in the archive selected by the shipping file 
   const filter = matcher.createFilter()
   const files: string[] = []
   const metadata = new Map<string, Stats>()
-  for (const file of [worker, excluded]) {
+  for (const file of [worker, stage, excluded]) {
     const stat = await lstat(file)
     if (filter(file, stat)) {
       files.push(file)
@@ -164,6 +166,7 @@ it('includes the diagnostic worker in the archive selected by the shipping file 
   }).pack([{ src: appDir, destination, files, metadata }])
   const archive = await readAsar(join(resources, 'app.asar'))
   expect(archive.getFile('lib/operation-report-worker.js').size).toBe(Buffer.byteLength('export {}'))
+  expect(archive.getFile('lib/windows-stage-worker.js').size).toBe(Buffer.byteLength('export {}'))
   expect(() => archive.getFile('lib/not-shipped.js')).toThrow()
 })
 

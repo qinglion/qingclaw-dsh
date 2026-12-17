@@ -105,6 +105,7 @@ it('accepts initial status, coalesces actions, and ignores late events and actio
     await act(async () => { f.status.resolve(available) })
     expect(screen.getByRole('button', { name: '新版本' })).toBeTruthy()
     await f.emit({ phase: 'verifying', version: available.version })
+    expect(screen.getByRole('button', { name: '正在校验并准备更新…' }).getAttribute('aria-disabled')).toBe('true')
     f.source.open()
     expect(f.open).not.toHaveBeenCalled()
     await f.emit(available)
@@ -169,7 +170,7 @@ it.each(['checking', 'verifying', 'installing'] as const)('shows only the versio
 
 it.each([
   ['checking', '正在检查更新…'],
-  ['verifying', '正在校验更新文件…'],
+  ['verifying', '正在校验并准备更新…'],
   ['installing', '正在准备重启…'],
 ] as const)('retains the state label when %s has no version', async (phase, label) => {
   const f = fixture()

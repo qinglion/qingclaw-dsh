@@ -1,13 +1,15 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AppUpdater } from 'electron-updater'
+import type { WindowsUpdateStage } from '../src/updates/electron-updater/windows-stage.ts'
 import { DESKTOP_HOST_PROTOCOL_VERSION } from '../src/host-protocol.ts'
 import { parseDesktopRelease } from '../src/release.ts'
 import type { DesktopUpdateState } from '../src/ipc.ts'
 import { DesktopUpdatePreparationError } from '../src/update-error.ts'
 import { zh } from '../src/locale.ts'
 
-vi.mock('electron', () => ({ app: { isPackaged: false } }))
+const quitDesktop = vi.hoisted(() => vi.fn())
+vi.mock('electron', () => ({ app: { isPackaged: false, quit: quitDesktop } }))
 vi.mock('electron-updater', () => ({
   default: { autoUpdater: { autoDownload: true, autoInstallOnAppQuit: true } },
 }))
@@ -47,10 +49,18 @@ describe('desktop release metadata', () => {
 const coordinators: InstanceType<typeof DesktopUpdateCoordinator>[] = []
 afterEach(() => {
   for (const item of coordinators.splice(0)) item.dispose()
+  quitDesktop.mockClear()
   vi.restoreAllMocks()
 })
 
-function fixture(channel: 'nightly' | 'stable' | 'develop' = 'nightly', version = '1.1.0-alpha.1', discard?: (updater: AppUpdater) => Promise<void>) {
+type Prepare = NonNullable<ConstructorParameters<typeof DesktopUpdateCoordinator>[9]>
+
+function fixture(
+  channel: 'nightly' | 'stable' | 'develop' = 'nightly',
+  version = '1.1.0-alpha.1',
+  discard?: (updater: AppUpdater) => Promise<void>,
+  prepare?: Prepare,
+) {
   const events = new EventEmitter()
   const checkForUpdates = vi.fn(async () => ({
     isUpdateAvailable: true,
@@ -63,17 +73,246 @@ function fixture(channel: 'nightly' | 'stable' | 'develop' = 'nightly', version 
     return ['verified-package']
   })
   const quitAndInstall = vi.fn()
-  const beforeRestart = vi.fn(async () => true)
+  const beforeRestart = vi.fn<(assertPrepared: () => void) => Promise<boolean>>(async () => true)
   const downloadResult = vi.fn()
   const states: DesktopUpdateState[] = []
   const updater = Object.assign(events, { checkForUpdates, downloadUpdate, quitAndInstall }) as unknown as AppUpdater
   const coordinator = new DesktopUpdateCoordinator(
     (state) => { states.push(state); return state },
-    beforeRestart, updater, () => true, () => version, downloadResult, channel, discard,
+    beforeRestart, updater, () => true, () => version, downloadResult, channel, discard, undefined, prepare,
   )
   coordinators.push(coordinator)
   return { coordinator, updater, events, states, checkForUpdates, downloadUpdate, quitAndInstall, beforeRestart, downloadResult }
 }
+
+function installer() {
+  const exit = Promise.withResolvers<Error>()
+  const stage = { closed: exit.promise, commit: vi.fn(async () => {}) } satisfies WindowsUpdateStage
+  return { stage, close: exit.resolve }
+}
+
+async function windowsFixture() {
+  const child = installer()
+  const prepare = vi.fn<Prepare>().mockResolvedValue(child.stage)
+  const discard = vi.fn(async () => {})
+  const f = fixture(undefined, undefined, discard, prepare)
+  await f.coordinator.check()
+  return {
+    ...f, ...child, prepare, discard,
+    get signal() {
+      const call = prepare.mock.calls[0]
+      if (!call) throw new Error('Background extraction did not start')
+      return call[3]
+    },
+  }
+}
+
+describe('Windows background extraction', () => {
+  const version = '1.1.0-rc.2'
+
+  it('waits for the verified path and extraction before offering a restart', async () => {
+    const f = await windowsFixture()
+    const downloaded = Promise.withResolvers<undefined>()
+    const verified = Promise.withResolvers<string[]>()
+    const extracting = Promise.withResolvers<undefined>()
+    const extracted = Promise.withResolvers<WindowsUpdateStage>()
+    f.downloadUpdate.mockImplementationOnce(async () => {
+      f.events.emit('update-downloaded', { version })
+      downloaded.resolve(undefined)
+      return verified.promise
+    })
+    f.prepare.mockImplementationOnce(async () => {
+      extracting.resolve(undefined)
+      return extracted.promise
+    })
+    const downloading = f.coordinator.download(version)
+    await downloaded.promise
+    expect(f.prepare).not.toHaveBeenCalled()
+    verified.resolve(['verified.exe'])
+    await Promise.race([extracting.promise, downloading])
+    expect(f.prepare).toHaveBeenCalledExactlyOnceWith(f.updater, ['verified.exe'], expect.objectContaining({ version }), expect.any(AbortSignal))
+    expect(f.downloadResult).not.toHaveBeenCalled()
+    expect(f.states.some(state => state.phase === 'ready')).toBe(false)
+    await expect(f.coordinator.install(version)).rejects.toThrow('not ready')
+    expect(f.beforeRestart).not.toHaveBeenCalled()
+    extracted.resolve(f.stage)
+    expect(await downloading).toEqual({ phase: 'ready', version })
+    expect(f.downloadResult).toHaveBeenCalledExactlyOnceWith(true)
+    expect(f.stage.commit).not.toHaveBeenCalled()
+    expect(quitDesktop).not.toHaveBeenCalled()
+  })
+
+  it('keeps the installer after cancellation and quits only once it accepts the handoff', async () => {
+    const f = await windowsFixture()
+    await f.coordinator.download(version)
+    f.beforeRestart.mockResolvedValueOnce(false)
+    expect(await f.coordinator.install(version)).toEqual({ phase: 'ready', version })
+    expect(f.stage.commit).not.toHaveBeenCalled()
+    const committing = Promise.withResolvers<undefined>()
+    const accepted = Promise.withResolvers<undefined>()
+    f.stage.commit.mockImplementationOnce(() => { committing.resolve(undefined); return accepted.promise })
+    const installing = f.coordinator.install(version)
+    await Promise.race([committing.promise, installing])
+    expect(f.stage.commit).toHaveBeenCalledOnce()
+    expect(quitDesktop).not.toHaveBeenCalled()
+    const repeated = f.coordinator.install(version)
+    accepted.resolve(undefined)
+    await Promise.all([installing, repeated])
+    expect(f.stage.commit).toHaveBeenCalledOnce()
+    expect(f.prepare).toHaveBeenCalledOnce()
+    expect(f.quitAndInstall).not.toHaveBeenCalled()
+    expect(quitDesktop).toHaveBeenCalledOnce()
+    f.coordinator.dispose()
+    expect(f.signal.aborted).toBe(false)
+  })
+
+  it.each(['confirmation', 'commit', 'quit'])('ignores late updater errors during staged %s', async (phase) => {
+    const f = await windowsFixture()
+    await f.coordinator.download(version)
+    const lateError = () => { f.events.emit('error', new Error('late updater failure')) }
+    if (phase === 'confirmation') f.beforeRestart.mockImplementationOnce(async () => { lateError(); return true })
+    if (phase === 'commit') f.stage.commit.mockImplementationOnce(async () => { lateError() })
+    await f.coordinator.install(version)
+    if (phase === 'quit') lateError()
+    await f.coordinator.install(version)
+    expect(f.states.some(state => state.phase === 'error')).toBe(false)
+    expect(f.beforeRestart).toHaveBeenCalledOnce()
+    expect(f.stage.commit).toHaveBeenCalledOnce()
+    expect(quitDesktop).toHaveBeenCalledOnce()
+    expect(f.quitAndInstall).not.toHaveBeenCalled()
+  })
+
+  it('retains the standard handoff for installers without background extraction', async () => {
+    const f = await windowsFixture()
+    f.prepare.mockResolvedValueOnce(undefined)
+    await f.coordinator.download(version)
+    await f.coordinator.install(version)
+    expect(f.quitAndInstall).toHaveBeenCalledExactlyOnceWith(true, true)
+    expect(quitDesktop).not.toHaveBeenCalled()
+  })
+
+  it('does not start extraction for a different download than the user approved', async () => {
+    const f = await windowsFixture()
+    f.downloadUpdate.mockImplementationOnce(async () => {
+      f.events.emit('update-downloaded', { version: '2.0.0' })
+      return ['other.exe']
+    })
+    expect(await f.coordinator.download(version)).toMatchObject({ phase: 'error', failedOperation: 'download', version })
+    expect(f.prepare).not.toHaveBeenCalled()
+    expect(f.quitAndInstall).not.toHaveBeenCalled()
+  })
+
+  it('withholds readiness on extraction failure and retries on a new download request', async () => {
+    const f = await windowsFixture()
+    f.prepare.mockRejectedValueOnce(new Error('extraction failed'))
+    expect(await f.coordinator.download(version)).toMatchObject({ phase: 'error', failedOperation: 'download', version })
+    expect(f.downloadResult).toHaveBeenCalledExactlyOnceWith(false, 'download_failed')
+    await expect(f.coordinator.install(version)).rejects.toThrow('not ready')
+    expect(await f.coordinator.download(version)).toEqual({ phase: 'ready', version })
+    expect(f.prepare).toHaveBeenCalledTimes(2)
+    expect(f.quitAndInstall).not.toHaveBeenCalled()
+  })
+
+  it('withdraws a ready installer that exits before restart approval', async () => {
+    const f = await windowsFixture()
+    await f.coordinator.download(version)
+    f.close(new Error('installer exited'))
+    await f.stage.closed
+    expect(f.coordinator.state).toMatchObject({ phase: 'error', failedOperation: 'download', version })
+    await expect(f.coordinator.install(version)).rejects.toThrow('not ready')
+    expect(f.beforeRestart).not.toHaveBeenCalled()
+    expect(f.quitAndInstall).not.toHaveBeenCalled()
+  })
+
+  it('can detect installer loss during confirmation before stopping tasks', async () => {
+    const f = await windowsFixture()
+    await f.coordinator.download(version)
+    const stop = vi.fn()
+    f.beforeRestart.mockImplementationOnce(async (assertPrepared) => {
+      f.close(new Error('installer exited'))
+      await f.stage.closed
+      assertPrepared()
+      stop()
+      return true
+    })
+    expect(await f.coordinator.install(version)).toMatchObject({ phase: 'error', failedOperation: 'install', version })
+    expect(stop).not.toHaveBeenCalled()
+    expect(f.stage.commit).not.toHaveBeenCalled()
+  })
+
+  it('reports an installation failure when the installer exits while Desktop stops its tasks', async () => {
+    const f = await windowsFixture()
+    await f.coordinator.download(version)
+    f.beforeRestart.mockImplementationOnce(async () => {
+      f.close(new Error('installer exited'))
+      await f.stage.closed
+      return true
+    })
+    expect(await f.coordinator.install(version)).toMatchObject({ phase: 'error', failedOperation: 'install', version })
+    expect(f.stage.commit).not.toHaveBeenCalled()
+    expect(f.quitAndInstall).not.toHaveBeenCalled()
+    expect(quitDesktop).not.toHaveBeenCalled()
+  })
+
+  it('prepares a fresh installer on explicit retry after a failed handoff', async () => {
+    const f = await windowsFixture()
+    await f.coordinator.download(version)
+    f.stage.commit.mockImplementationOnce(async () => {
+      const failure = new Error('installer exited before acknowledgement')
+      f.close(failure)
+      throw failure
+    })
+    expect(await f.coordinator.install(version)).toMatchObject({ phase: 'error', failedOperation: 'install', version })
+    expect(quitDesktop).not.toHaveBeenCalled()
+    expect(f.prepare).toHaveBeenCalledOnce()
+    const replacement = installer()
+    f.prepare.mockResolvedValueOnce(replacement.stage)
+    await f.coordinator.install(version)
+    expect(f.prepare).toHaveBeenCalledTimes(2)
+    expect(f.stage.commit).toHaveBeenCalledOnce()
+    expect(replacement.stage.commit).toHaveBeenCalledOnce()
+    expect(f.quitAndInstall).not.toHaveBeenCalled()
+    expect(quitDesktop).toHaveBeenCalledOnce()
+  })
+
+  it('aborts the ready installer on ordinary quit without reporting a download error', async () => {
+    const f = await windowsFixture()
+    await f.coordinator.download(version)
+    const count = f.states.length
+    f.coordinator.dispose()
+    expect(f.signal.aborted).toBe(true)
+    f.close(new Error('cancelled'))
+    await f.stage.closed
+    expect(f.states).toHaveLength(count)
+    expect(f.stage.commit).not.toHaveBeenCalled()
+  })
+
+  it.each(['extracting', 'ready'])('retires the %s installer before discarding its cache on a channel change', async (phase) => {
+    const f = await windowsFixture()
+    const extracting = Promise.withResolvers<undefined>()
+    if (phase === 'extracting') {
+      f.prepare.mockImplementationOnce(async () => {
+        extracting.resolve(undefined)
+        throw await f.stage.closed
+      })
+    }
+    const downloading = f.coordinator.download(version)
+    await Promise.race([extracting.promise, downloading])
+    const aborted = Promise.withResolvers<undefined>()
+    f.signal.addEventListener('abort', () => { aborted.resolve(undefined) }, { once: true })
+    const switching = f.coordinator.switchChannel('stable', async () => {})
+    await Promise.race([aborted.promise, switching])
+    expect(f.discard).not.toHaveBeenCalled()
+    expect(f.checkForUpdates).toHaveBeenCalledOnce()
+    f.close(new Error('cancelled'))
+    await Promise.all([downloading, switching])
+    expect(f.discard).toHaveBeenCalledOnce()
+    expect(f.checkForUpdates).toHaveBeenCalledTimes(2)
+    expect(f.states.some(state => state.phase === 'error')).toBe(false)
+    if (phase === 'extracting') expect(f.downloadResult).not.toHaveBeenCalled()
+    expect(f.stage.commit).not.toHaveBeenCalled()
+  })
+})
 
 describe('desktop update coordinator', () => {
   it.each(['darwin', 'win32'] as const)('transfers the complete application package on %s', (platform) => {
@@ -95,13 +334,17 @@ describe('desktop update coordinator', () => {
     expect(f.quitAndInstall).not.toHaveBeenCalled()
   })
 
-  it('retains an asynchronous installer failure after quitAndInstall returns', async () => {
+  it('reports an asynchronous quitAndInstall failure and retries only on explicit request', async () => {
     const f = fixture()
     await f.coordinator.check()
     await f.coordinator.download('1.1.0-rc.2')
     await f.coordinator.install('1.1.0-rc.2')
     f.events.emit('error', new Error('installer could not start'))
     expect(f.coordinator.state).toMatchObject({ phase: 'error', failedOperation: 'install', message: 'installer could not start' })
+    expect(f.quitAndInstall).toHaveBeenCalledOnce()
+    expect(await f.coordinator.install('1.1.0-rc.2')).toEqual({ phase: 'installing', version: '1.1.0-rc.2' })
+    expect(f.quitAndInstall).toHaveBeenCalledTimes(2)
+    expect(f.downloadUpdate).toHaveBeenCalledOnce()
   })
 
   it('waits for platform preparation after its downloaded event and rejects stale download approval', async () => {

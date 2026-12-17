@@ -2,6 +2,14 @@
 Var RestartStatusJob
 !endif
 
+!macro CloseRestartBanner
+  ${If} $RestartStatusJob != ""
+  ${AndIf} $RestartStatusJob != 0
+    System::Call 'kernel32::CloseHandle(p $RestartStatusJob)'
+    StrCpy $RestartStatusJob 0
+  ${EndIf}
+!macroend
+
 !macro ShowRestartBanner
   Push $0
   ${If} ${Errors}

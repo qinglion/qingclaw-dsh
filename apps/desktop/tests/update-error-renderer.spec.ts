@@ -151,7 +151,7 @@ it('uses client copy and retry when optional policy fields are absent', async ()
   expect(p.element('page').hidden).toBe(true)
 })
 
-it('uses the same modal for download, verification, inspected confirmation and task-aware restart', async () => {
+it('keeps the same modal through download, update preparation, task inspection and restart confirmation', async () => {
   const p = mandatoryPage({ phase: 'available', version: '1.0.1-nightly.1' })
   await expect.poll(() => p.element('update').textContent).toBe('下载更新')
   const modal = p.document.querySelector('main')
@@ -160,7 +160,8 @@ it('uses the same modal for download, verification, inspected confirmation and t
   p.element('update').focus()
   p.element('update').click()
   p.publish({ ...p.initial, update: { phase: 'verifying', version: '1.0.1-nightly.1' } })
-  expect(p.element('status').textContent).toBe('正在校验更新文件…')
+  expect(p.element('status').textContent).toBe('正在校验并准备更新…')
+  expect(p.element('progress').hidden).toBe(true)
   expect(p.element('update').hidden).toBe(true)
   p.publish({ ...p.initial, update: { phase: 'installing', version: '1.0.1-nightly.1' },
     confirmation: { active: false, version: '1.0.1-nightly.1', revision: 1 } })

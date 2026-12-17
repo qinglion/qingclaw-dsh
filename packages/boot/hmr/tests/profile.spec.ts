@@ -27,12 +27,13 @@ vi.mock('chokidar', async (original) => {
 type Overlay = string | { home: 'path' | 'link' }
 
 /** Write each overlay beside the home patch. */
-async function fixture(beforeWatch?: (profile: ProfileContext) => void, overlays: readonly Overlay[] = []) {
+async function fixture(beforeWatch?: (profile: ProfileContext) => void, overlays: readonly Overlay[] = [], homeOverride?: string) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'hmr-profile-')))
   const dir = join(home, 'profiles', 'test')
   initProfile(dir, [])
   writeFileSync(join(dir, 'cordis.yml'), '[]\n')
   const homePatch = join(home, 'cordis.patch.yml')
+  if (homeOverride !== undefined) writeFileSync(homePatch, homeOverride)
   const overlayPaths = overlays.map((overlay, index) => {
     if (typeof overlay === 'string') {
       const path = join(home, `overlay-${index}.yml`)
@@ -69,10 +70,56 @@ async function fixture(beforeWatch?: (profile: ProfileContext) => void, overlays
   onTestFinished(async () => { await ctx.fiber.dispose(); rmSync(home, { recursive: true, force: true }) })
   // Profile, home, and overlay patch watches precede the manifest watch.
   const configWatches = watchers.slice(start, start + 3 + overlayPaths.length)
-  const emit = (index: number, filename: string) => { configWatches[index]!.emit('change', filename) }
+  const emit = (index: number, filename: string, event: 'change' | 'add' = 'change') => { configWatches[index]!.emit(event, filename) }
   const drain = () => ctx.hmr.runExclusive(async () => {})
   return { ctx, profile, dir, home, emit, drain, commit: () => commit?.() }
 }
+
+it('accepts initial add events for the running composition without reconciling the profile again', async () => {
+  const f = await fixture(undefined, ['- id: probe\n  config: { value: overlay }\n'])
+  const reconcile = vi.spyOn(Hmr.prototype, 'reconcileProfile')
+  onTestFinished(() => { reconcile.mockRestore() })
+  f.emit(0, f.profile.patchPath, 'add')
+  f.emit(2, f.profile.overlayPaths[0]!, 'add')
+  f.emit(3, join(f.dir, 'package.json'), 'add')
+  f.commit()
+  await f.drain()
+  expect(f.ctx.get('profileProbe')).toBe('overlay')
+  expect(reconcile).not.toHaveBeenCalled()
+  writeFileSync(f.profile.overlayPaths[0]!, '[]\n')
+  f.emit(2, f.profile.overlayPaths[0]!)
+  await f.drain()
+  expect(reconcile).toHaveBeenCalledOnce()
+  expect(f.ctx.get('profileProbe')).toBe('initial')
+})
+
+it('detects a home patch deleted before registration even when the manifest reports first', async () => {
+  const f = await fixture((profile) => {
+    rmSync(join(profile.home, 'cordis.patch.yml'))
+  }, [], '- id: probe\n  config: { value: home }\n')
+  expect(f.ctx.get('profileProbe')).toBe('home')
+  f.emit(2, join(f.dir, 'package.json'), 'add')
+  f.commit()
+  await f.drain()
+  expect(f.ctx.get('profileProbe')).toBe('initial')
+})
+
+it('retries a failed initial reconciliation even when a later edit restores the boot configuration', async () => {
+  const f = await fixture()
+  const reconcile = vi.spyOn(Hmr.prototype, 'reconcileProfile').mockRejectedValueOnce(new Error('first update failed'))
+  const warn = vi.spyOn(f.ctx.logger, 'warn').mockImplementation(() => {})
+  onTestFinished(() => { reconcile.mockRestore(); warn.mockRestore() })
+  const initial = readFileSync(f.profile.patchPath, 'utf8')
+  writeFileSync(f.profile.patchPath, initial.replace('initial', 'edited'))
+  f.emit(0, f.profile.patchPath, 'add')
+  f.commit()
+  await f.drain()
+  expect(warn).toHaveBeenCalled()
+  writeFileSync(f.profile.patchPath, initial)
+  f.emit(0, f.profile.patchPath)
+  await f.drain()
+  expect(reconcile).toHaveBeenCalledTimes(2)
+})
 
 it('waits for application readiness and applies profile, home and manifest changes', async () => {
   const f = await fixture()

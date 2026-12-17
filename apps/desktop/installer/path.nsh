@@ -117,6 +117,14 @@ FunctionEnd
 !macroend
 !insertmacro InstallerValidatePathFunction ""
 
+; A registered install directory can include a trailing separator.
+!macro InstallerTrimSeparator Path
+    StrCpy $1 ${Path} 1 -1
+    ${If} $1 == "\"
+        StrCpy ${Path} ${Path} -1
+    ${EndIf}
+!macroend
+
 ; A new installation requires an empty directory; updates require the registered executable.
 Function InstallerPreflight
     Call InstallerValidatePath
@@ -125,6 +133,7 @@ Function InstallerPreflight
     ${EndIf}
     StrCpy $INSTDIR $InstallerPath
     ReadRegStr $0 HKCU "${INSTALL_REGISTRY_KEY}" "InstallLocation"
+    !insertmacro InstallerTrimSeparator $0
     ${If} $0 != $INSTDIR
     ${OrIfNot} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
         FindFirst $0 $1 "$INSTDIR\*.*"

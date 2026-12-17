@@ -40,19 +40,11 @@ internal static class SharedRuntime
             await pipe.ConnectAsync(deadline.Token);
         }
         var pid = VerifyServer(pipe, runtime);
-        var hello = JsonSerializer.SerializeToUtf8Bytes(new { type = "lease", runtimeKey = runtime }, WireJson.Options);
-        await pipe.WriteAsync(hello, deadline.Token);
-        await pipe.WriteAsync("\n"u8.ToArray(), deadline.Token);
-        var reader = new FrameReader(pipe);
-        var line = await reader.ReadAsync(8192, deadline.Token)
-            ?? throw new NativeFailure("NATIVE_EOF", "The shared service exited during connection");
-        var ready = WireJson.Parse(line);
-        if (ready.GetProperty("runtimeKey").GetString() != runtime || ready.GetProperty("pid").GetInt32() != pid)
-            throw new NativeFailure("NATIVE_PROTOCOL", "The shared service returned a different process identity");
+        var (reader, instanceId) = await Lease(pipe, runtime, pid, deadline.Token);
         Console.WriteLine(JsonSerializer.Serialize(new
         {
             type = "ready", protocol = 1, runtimeKey = runtime, pid,
-            instanceId = ready.GetProperty("instanceId").GetString(), launcherId, endpoint = @"\\.\pipe\" + PipeName(runtime),
+            instanceId, launcherId, endpoint = @"\\.\pipe\" + PipeName(runtime),
         }, WireJson.Options));
         await Console.Out.FlushAsync();
         // Console.In's synchronized reader can block before it returns an asynchronous result.
@@ -63,6 +55,60 @@ internal static class SharedRuntime
         await parent;
     }
 
+    private static async Task<(FrameReader, string)> Lease(NamedPipeClientStream pipe, string runtime, uint pid, CancellationToken token)
+    {
+        var hello = JsonSerializer.SerializeToUtf8Bytes(new { type = "lease", runtimeKey = runtime }, WireJson.Options);
+        await pipe.WriteAsync(hello, token);
+        await pipe.WriteAsync("\n"u8.ToArray(), token);
+        var reader = new FrameReader(pipe);
+        var line = await reader.ReadAsync(8192, token)
+            ?? throw new NativeFailure("NATIVE_EOF", "The shared service exited during connection");
+        var ready = WireJson.Parse(line);
+        var instanceId = ready.GetProperty("instanceId").GetString();
+        if (ready.GetProperty("type").GetString() != "ready" || ready.GetProperty("protocol").GetInt32() != 1 ||
+            ready.GetProperty("runtimeKey").GetString() != runtime || ready.GetProperty("pid").GetInt32() != pid ||
+            instanceId is null || !Guid.TryParseExact(instanceId, "N", out _))
+            throw new NativeFailure("NATIVE_PROTOCOL", "The shared service returned an invalid lease");
+        return (reader, instanceId);
+    }
+
+    // Pre-Job services have no shutdown request. Only the staged installer helper may need
+    // to retire an idle one after the old application has exited and backup was denied.
+    internal static async Task<bool> RetireIdleServer(string previous)
+    {
+        if (!string.Equals(Path.GetFileName(previous), "dsh-cua-windows.exe", StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(previous, Applications.CanonicalPath(previous), StringComparison.OrdinalIgnoreCase)) return false;
+        var runtime = Applications.Digest(previous);
+        var job = JobName(runtime);
+        if (!SharedJob.IsAbsent(job)) return false;
+        var name = PipeName(runtime);
+        using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
+        pipe.Connect(0);
+        var pid = VerifyServer(pipe, runtime);
+        using var server = Process.GetProcessById(checked((int)pid));
+        // Keep this process object alive across verification and exit, even if the PID is recycled.
+        _ = server.Handle;
+        if (!string.Equals(previous, Applications.RunningExecutable(server.Id), StringComparison.OrdinalIgnoreCase)) return false;
+        using var deadline = new CancellationTokenSource(1500);
+        await Lease(pipe, runtime, pid, deadline.Token);
+        // A disconnect in progress keeps its pipe through input cleanup. Give it one more
+        // chance to finish without dropping our lease and resetting the legacy idle timer.
+        if (pipe.NumberOfServerInstances > 2) await Task.Delay(250, deadline.Token);
+        if (!SharedJob.IsAbsent(job) || !GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var current) || current != pid)
+            return false;
+        // A new connection can consume the listener without changing the instance count.
+        // Check for a free listener on both sides of the count. Legacy admission is not atomic with exit.
+        var endpoint = @"\\.\pipe\" + name;
+        if (!WaitNamedPipeW(endpoint, 250) || pipe.NumberOfServerInstances != 2 ||
+            !WaitNamedPipeW(endpoint, 1) || pipe.NumberOfServerInstances != 2) return false;
+        server.Kill();
+        return server.WaitForExit(1000);
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool WaitNamedPipeW(string name, uint timeout);
+
     // The shared service outlives its connector while other Hosts lease it. Its parent Job permits
     // explicit breakaway, so the service stays outside this connector's kill-on-close Job and only
     // the named lifetime Job decides when it ends.
@@ -71,8 +117,9 @@ internal static class SharedRuntime
         var commandLine = new StringBuilder(
             $"\"{executable}\" --shared-server --runtime-key {runtime} --connect-timeout-ms {timeoutMs} --grace-ms {graceMs}");
         var startup = new StartupInfo { Size = Marshal.SizeOf(typeof(StartupInfo)) };
+        // A shared service can outlive the installation that launched it. Windows locks the working directory.
         if (!CreateProcessW(executable, commandLine, 0, 0, false, CreateBreakawayFromJob | CreateNoWindow,
-                0, Path.GetDirectoryName(executable), ref startup, out var process))
+                0, Environment.SystemDirectory, ref startup, out var process))
             throw Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error());
         if (process.Thread != 0) Win32.CloseHandle(process.Thread);
         if (process.Process != 0) Win32.CloseHandle(process.Process);

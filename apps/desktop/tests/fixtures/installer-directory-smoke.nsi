@@ -12,7 +12,7 @@ LangString decompressionFailed ${LANG_ENGLISH} "Payload extraction failed"
 !macroend
 !ifdef SOURCE_DLL
   LoadLanguageFile "${NSISDIR}\Contrib\Language files\SimpChinese.nlf"
-  !include "..\..\installer\strings.nsh"
+  !include "${STRINGS_FILE}"
   !define DSH_INSTALLER_LOG_DIR "${REPORT_DIR}"
   !include "..\..\scripts\installer.nsh"
 !else
@@ -27,6 +27,7 @@ Section
   Rename "${TARGET_DIR}.plugin-dir.tmp" "${TARGET_DIR}.plugin-dir"
   !ifdef SOURCE_DLL
     File "/oname=$PLUGINSDIR\window-frame.dll" "${SOURCE_DLL}"
+    StrCpy $ConfirmedRestart 0
   !endif
   StrCpy $INSTDIR "${TARGET_DIR}"
   !insertmacro dshStageApplication
@@ -59,9 +60,27 @@ Section
   !ifdef LOCKED_STAGE
     System::Call 'kernel32::CreateFileW(w "$dshNewDirectory\asset.txt", i 0x80000000, i 1, p 0, i 3, i 0, p 0) p.r9'
   !endif
+  !ifdef LEGACY_HELPER
+    StrCpy $ConfirmedRestart 1
+  !endif
+  !ifdef SOURCE_DLL
+    !insertmacro InstallerReportVisibility $0
+    ${If} $0 != $ConfirmedRestart
+      SetErrorLevel 3
+      Quit
+    ${EndIf}
+  !endif
   Call dshPromoteDirectories
   IfErrors failed
-  !insertmacro dshFinishDirectories
+  !insertmacro dshCommitDirectories
+  !ifdef LEGACY_HELPER
+    ${IfNot} ${FileExists} "$dshCommittedBackup\obsolete.txt"
+    ${OrIfNot} ${FileExists} "$INSTDIR\asset.txt"
+      SetErrorLevel 4
+      Quit
+    ${EndIf}
+  !endif
+  Call dshRemoveCommittedBackup
   SetErrorLevel 0
   Quit
   failed:

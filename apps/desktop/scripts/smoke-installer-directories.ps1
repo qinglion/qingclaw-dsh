@@ -3,12 +3,17 @@ param(
   [Parameter(Mandatory)][string]$Makensis,
   [Parameter(Mandatory)][string]$SevenZip,
   [string]$FrameLibrary,
+  [string]$PreviousHelperDirectory,
+  [string]$NewHelperDirectory,
   [scriptblock]$SignExecutable
 )
 $ErrorActionPreference = 'Stop'
 $Makensis = [System.IO.Path]::GetFullPath($Makensis)
 $SevenZip = [System.IO.Path]::GetFullPath($SevenZip)
 if ($FrameLibrary) { $FrameLibrary = [System.IO.Path]::GetFullPath($FrameLibrary) }
+if (($PreviousHelperDirectory -or $NewHelperDirectory) -and !($PreviousHelperDirectory -and $NewHelperDirectory -and $FrameLibrary)) {
+  throw 'The upgrade smoke requires both private helper builds and the installer UI library'
+}
 $scratch = [System.IO.Directory]::CreateTempSubdirectory('dsh-directory-smoke-').FullName
 $fixture = Join-Path $PSScriptRoot '../tests/fixtures/installer-directory-smoke.nsi'
 
@@ -29,7 +34,19 @@ try {
   $brokenArchive = Join-Path $scratch 'broken.7z'
   [System.IO.File]::WriteAllText($brokenArchive, 'invalid archive')
 
-  foreach ($mode in @('first', 'upgrade', 'transient-lock', 'locked', 'locked-stage', 'missing-stage', 'restore-conflict', 'broken', 'cancelled')) {
+  $modes = @('first', 'upgrade', 'transient-lock', 'locked', 'locked-stage', 'missing-stage', 'restore-conflict', 'broken', 'cancelled')
+  if ($FrameLibrary) {
+    $strings = Join-Path $scratch 'strings.nsh'
+    $render = @'
+import { writeFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+const { renderInstallerStrings, readInstallerLocales } = await import(pathToFileURL(process.argv[1]))
+writeFileSync(process.argv[2], renderInstallerStrings(readInstallerLocales()))
+'@
+    Invoke-Checked node @('--input-type=module', '-e', $render, (Join-Path $PSScriptRoot 'installer-locales.mjs'), $strings)
+    if ($PreviousHelperDirectory) { $modes = @('legacy-helper') + $modes }
+  }
+  foreach ($mode in $modes) {
     $caseRoot = Join-Path $scratch $mode
     $target = Join-Path $caseRoot 'Application'
     New-Item -ItemType Directory -Path $caseRoot | Out-Null
@@ -45,7 +62,17 @@ try {
     $caseArchive = if ($mode -eq 'broken') { $brokenArchive } else { $archive }
     $reportDir = Join-Path $caseRoot 'installer-logs'
     $compileArgs = @('/V2', "/DOUTPUT_FILE=$probe", "/DPAYLOAD_FILE=$caseArchive", "/DTARGET_DIR=$target", "/DDSH_SEVENZIP_PATH=$SevenZip")
-    if ($FrameLibrary) { $compileArgs += @("/DSOURCE_DLL=$FrameLibrary", "/DREPORT_DIR=$reportDir") }
+    if ($FrameLibrary) { $compileArgs += @("/DSOURCE_DLL=$FrameLibrary", "/DREPORT_DIR=$reportDir", "/DSTRINGS_FILE=$strings") }
+    if ($mode -eq 'legacy-helper') {
+      $relativeBin = 'resources\app.asar.unpacked\dsh\node_modules\@deepseek-ai\dsh-cua-windows\native\bin\win-x64'
+      $staged = Join-Path $payload $relativeBin
+      New-Item -ItemType Directory -Path $staged -Force | Out-Null
+      Copy-Item -Path (Join-Path $NewHelperDirectory '*') -Destination $staged -Recurse
+      $upgrade = Join-Path $scratch 'upgrade.7z'
+      Invoke-Checked $SevenZip @('a', '-bd', '-t7z', $upgrade, "$payload/*")
+      $compileArgs = $compileArgs -replace '^/DPAYLOAD_FILE=.*$', "/DPAYLOAD_FILE=$upgrade"
+      $compileArgs += '/DLEGACY_HELPER'
+    }
     if ($mode -eq 'missing-stage') { $compileArgs += '/DMISSING_STAGE' }
     if ($mode -eq 'locked-stage') { $compileArgs += '/DLOCKED_STAGE' }
     if ($mode -eq 'restore-conflict') { $compileArgs += '/DRESTORE_CONFLICT' }
@@ -54,7 +81,37 @@ try {
     if ($null -ne $SignExecutable) { & $SignExecutable $probe }
     $handle = $null
     $process = $null
+    $helper = $null
     try {
+      if ($mode -eq 'legacy-helper') {
+        $bin = Join-Path $target $relativeBin
+        New-Item -ItemType Directory -Path $bin -Force | Out-Null
+        Copy-Item -Path (Join-Path $PreviousHelperDirectory '*') -Destination $bin -Recurse
+        $binary = Join-Path $bin 'dsh-cua-windows.exe'
+        $key = (Get-FileHash -LiteralPath $binary).Hash.ToLowerInvariant()
+        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $scope = [Text.Encoding]::UTF8.GetBytes("$sid`:$([Diagnostics.Process]::GetCurrentProcess().SessionId)")
+        $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($scope)).ToLowerInvariant()
+        $helper = Start-Process -FilePath $binary -WorkingDirectory $bin -WindowStyle Hidden -PassThru -ArgumentList @(
+          '--shared-server','--runtime-key',$key,'--connect-timeout-ms','600000','--grace-ms','60000')
+        $lease = [IO.Pipes.NamedPipeClientStream]::new('.', "dsh-cua-$hash-$key", 'InOut')
+        try {
+          $lease.Connect(10000)
+          $reader = [IO.StreamReader]::new($lease)
+          $hello = [Text.Encoding]::UTF8.GetBytes((@{ type = 'lease'; runtimeKey = $key } | ConvertTo-Json -Compress) + "`n")
+          $lease.Write($hello)
+          $ready = $reader.ReadLineAsync().WaitAsync([TimeSpan]::FromSeconds(5)).GetAwaiter().GetResult() | ConvertFrom-Json
+          if ($ready.pid -ne $helper.Id) { throw 'Use a private legacy build with no running service' }
+          $maintenance = Join-Path $NewHelperDirectory 'dsh-cua-windows.exe'
+          & $maintenance --retire-idle-server $binary
+          if ($LASTEXITCODE -ne 1 -or $helper.HasExited) { throw 'Active lease was not protected' }
+        } finally { $lease.Dispose() }
+        $other = Join-Path $caseRoot 'dsh-cua-windows.exe'
+        Copy-Item -LiteralPath $binary -Destination $other
+        & $maintenance --retire-idle-server $other
+        if ($LASTEXITCODE -ne 1 -or $helper.HasExited) { throw 'Another installation lost its helper' }
+        $elapsed = [Diagnostics.Stopwatch]::StartNew()
+      }
       if ($mode -in @('locked', 'transient-lock')) {
         $handle = [System.IO.File]::Open((Join-Path $target 'asset.txt'), 'Open', 'Read', 'Read')
       }
@@ -87,11 +144,20 @@ try {
         $process.WaitForExit()
         throw "Directory smoke $mode did not exit within 60 seconds"
       }
-      $expectedExit = if ($mode -in @('first', 'upgrade', 'transient-lock')) { 0 } else { 2 }
+      $expectedExit = if ($mode -in @('first', 'upgrade', 'transient-lock', 'legacy-helper')) { 0 } else { 2 }
       if ($process.ExitCode -ne $expectedExit) {
         throw "Directory smoke $mode exited with $($process.ExitCode), expected $expectedExit"
       }
+      if ($helper) {
+        if (-not $helper.HasExited) { throw 'Old service survived the update' }
+        if ((Get-FileHash $binary).Hash -ne (Get-FileHash $maintenance).Hash) { throw 'Wrong helper after promotion' }
+        Write-Output "Legacy service removal and test payload upgrade took $($elapsed.ElapsedMilliseconds) ms"
+      }
     } finally {
+      if ($helper) {
+        if (-not $helper.HasExited) { $helper.Kill(); $helper.WaitForExit() }
+        $helper.Dispose()
+      }
       if ($null -ne $handle) { $handle.Dispose() }
       if ($null -ne $process) {
         if (-not $process.HasExited) { $process.Kill($true); $process.WaitForExit() }
@@ -119,11 +185,11 @@ try {
       Write-Output "Directory replacement smoke passed: $mode"
       continue
     }
-    $expectedAsset = if ($mode -in @('first', 'upgrade', 'transient-lock')) { 'new asset' } else { 'old asset' }
+    $expectedAsset = if ($expectedExit -eq 0) { 'new asset' } else { 'old asset' }
     if ([System.IO.File]::ReadAllText((Join-Path $target 'asset.txt')) -ne $expectedAsset) {
       throw "Directory smoke $mode changed the wrong version"
     }
-    $expectObsolete = $mode -notin @('first', 'upgrade', 'transient-lock')
+    $expectObsolete = $expectedExit -ne 0
     if ((Test-Path -LiteralPath (Join-Path $target 'obsolete.txt')) -ne $expectObsolete) {
       throw "Directory smoke $mode did not preserve the expected old-only file state"
     }

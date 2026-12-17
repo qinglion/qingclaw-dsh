@@ -58,6 +58,14 @@ internal sealed class SharedJob : IDisposable
         finally { LocalFree(descriptor); }
     }
 
+    // Only a missing Job identifies a pre-Job service. Access failures leave the service alone.
+    internal static bool IsAbsent(string name)
+    {
+        using var handle = OpenJobObject(JobObjectQuery, false, name);
+        const int fileNotFound = 2;
+        return handle.IsInvalid && Marshal.GetLastWin32Error() == fileNotFound;
+    }
+
     internal static SharedJob Open(string name)
     {
         var handle = OpenJobObject(JobObjectAssignProcess | JobObjectQuery, false, name);
