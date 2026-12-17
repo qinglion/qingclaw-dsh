@@ -1,5 +1,6 @@
 import { parsePluginOperationRecord } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
 import type { DesktopHostProcessOptions } from '../src/host-process.ts'
+import type { DesktopUpdateCoordinator } from '../src/update-coordinator.ts'
 import type { AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
 import { WINDOWS_TITLEBAR_HEIGHT } from '../src/windows-layout.ts'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -22,6 +23,7 @@ const zh = resolveDesktopLocale('zh-CN').messages
 
 type InvokeEvent = { sender?: unknown; senderFrame: { url: string } }
 type InvokeHandler = (event: InvokeEvent, ...args: unknown[]) => unknown
+type BeforeRestart = ConstructorParameters<typeof DesktopUpdateCoordinator>[1]
 
 const fileDrag = vi.hoisted(() => ({ dispose: vi.fn<() => Promise<void>>(), install: vi.fn() }))
 vi.mock('../src/file-drag.ts', () => ({ installDesktopFileDrag: () => { fileDrag.install(); return fileDrag.dispose } }))
@@ -58,7 +60,7 @@ const harness = await vi.hoisted(async () => {
   const hosts: FakeHost[] = []
   const handlers = new Map<string, InvokeHandler>()
   let pluginsEnabled = false
-  let prepareUpdate: (() => Promise<boolean>) | undefined
+  let prepareUpdate: BeforeRestart | undefined
   let publishUpdate: ((state: DesktopUpdateState) => DesktopUpdateState) | undefined
   let feedStateOnSwitch: {
     readonly configVersion: string
@@ -256,8 +258,8 @@ const harness = await vi.hoisted(async () => {
     ipcOn: vi.fn<(channel: string, listener: (event: { sender: unknown; senderFrame: unknown }, ...args: unknown[]) => void) => void>(),
     get updateState() { return updateState },
     set updateState(value: DesktopUpdateState) { updateState = value },
-    get prepareUpdate() { return prepareUpdate! },
-    set prepareUpdate(value: () => Promise<boolean>) { prepareUpdate = value },
+    prepareUpdate(assertPrepared: () => void = vi.fn()) { return prepareUpdate!(assertPrepared) },
+    set beforeRestart(value: BeforeRestart) { prepareUpdate = value },
     get publishUpdate() { return publishUpdate! },
     set publishUpdate(value: (state: DesktopUpdateState) => DesktopUpdateState) { publishUpdate = value },
     get feedStateOnSwitch() { return feedStateOnSwitch },
@@ -415,7 +417,7 @@ vi.mock('../src/update-coordinator.ts', () => ({ DesktopUpdateCoordinator: class
     readonly unlocked: boolean
     readonly bundledDshVersion?: string
   }) | undefined
-  constructor(publish: (state: DesktopUpdateState) => DesktopUpdateState, beforeRestart: () => Promise<boolean>,
+  constructor(publish: (state: DesktopUpdateState) => DesktopUpdateState, beforeRestart: BeforeRestart,
     _updater: unknown, _enabled: unknown, _version: unknown, _downloadResult: unknown, channel: 'nightly' | 'stable' | 'develop',
     _discard?: unknown, feedState?: () => {
       readonly configVersion: string
@@ -424,7 +426,7 @@ vi.mock('../src/update-coordinator.ts', () => ({ DesktopUpdateCoordinator: class
     }) {
     this.selectedChannel = channel
     this.feedState = feedState
-    harness.prepareUpdate = beforeRestart
+    harness.beforeRestart = beforeRestart
     harness.publishUpdate = publish
   }
   async switchChannel(channel: 'nightly' | 'stable' | 'develop', persist: () => Promise<void>) {
@@ -2463,7 +2465,8 @@ describe('desktop main startup', () => {
     harness.shellDialog.isOpen = false
     expect(harness.updateDownload).toHaveBeenCalledExactlyOnceWith('1.0.1-nightly.1', 0)
     expect(harness.updateInstall).not.toHaveBeenCalled()
-    downloading.resolve({ phase: 'ready', version: '1.0.1-nightly.1' })
+    harness.updateState = { phase: 'ready', version: '1.0.1-nightly.1' }
+    downloading.resolve(harness.updateState)
     await Promise.all([action, repeated])
     expect(harness.updateInstall).toHaveBeenCalledExactlyOnceWith('1.0.1-nightly.1', 0)
     await harness.updateCheck()
@@ -2529,6 +2532,18 @@ describe('desktop main startup', () => {
     harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 1 })
     await expect(harness.prepareUpdate()).resolves.toBe(false)
     expect(host.updateTasks.mock.calls).toEqual([['inspect']])
+    expect(host.stop).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('keeps the Host running when the prepared installer exits, admission locked: %s', async (locked) => {
+    const host = await readyForUpdate()
+    harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 0 })
+    const assertPrepared = vi.fn<() => void>()
+    if (locked) assertPrepared.mockReturnValueOnce(undefined)
+    const failure = new Error('prepared installer exited')
+    assertPrepared.mockImplementationOnce(() => { throw failure })
+    await expect(harness.prepareUpdate(assertPrepared)).rejects.toBe(failure)
+    expect(host.updateTasks.mock.calls).toEqual(locked ? [['inspect'], ['lock'], ['unlock']] : [['inspect']])
     expect(host.stop).not.toHaveBeenCalled()
   })
 
