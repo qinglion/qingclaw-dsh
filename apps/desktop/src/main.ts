@@ -815,7 +815,7 @@ async function main(): Promise<void> {
     cachedBundledDshVersion ??= app.isPackaged ? readDesktopRuntime(resources.dsh).release.version : app.getVersion()
   const updates = new DesktopUpdateCoordinator(
     publishUpdate,
-    async () => {
+    async (assertPrepared) => {
       await commandManager.idle()
       await workspaceRecovery
       await startup?.catch(() => undefined)
@@ -840,9 +840,11 @@ async function main(): Promise<void> {
       }
       // The update lock rejects new HTTP requests, including analytics intake.
       await track('desktop_upgrade_install_restart_click', {})
+      assertPrepared()
       if (backend.host !== host) throw new DesktopUpdatePreparationError('tasks-unavailable', locale.messages.updateTasksUnavailable)
       try {
         const stillActive = await host.updateTasks('lock')
+        assertPrepared()
         if (stillActive && !active) throw new DesktopUpdatePreparationError('tasks-changed', locale.messages.updateTasksChanged)
         mandatoryUI?.preparingRestart(stillActive)
         // The embedded Platform document holds credentials issued by the Host that is about to stop.
@@ -897,7 +899,7 @@ async function main(): Promise<void> {
     // flow keeps its own taskbar and Dock attention instead.
     if (!isMandatory()) await windowShown()
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- A quit can begin while the show is awaited.
-    if (quitting) return state
+    if (quitting || updates.state !== state) return updates.state
     return updates.install(version, revision)
   }
   const windowShown = (): Promise<void> => new Promise((resolve) => {

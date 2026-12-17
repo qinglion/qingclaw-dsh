@@ -37,7 +37,15 @@ static int LaunchFailure(DWORD error) {
     return -static_cast<int>(error ? error : ERROR_GEN_FAILURE);
 }
 
-static int ExtractApplication(HWND parent, LPCWSTR tool, LPCWSTR archive, LPCWSTR destination, LPCWSTR log) {
+// Only the ready installer accepts a command. EOF or input during extraction cancels the private stage.
+static bool StageCancelled(HANDLE owner) {
+    DWORD pending = 0;
+    return !PeekNamedPipe(owner, nullptr, 0, nullptr, &pending, nullptr) || pending != 0;
+}
+
+static int ExtractApplication(HWND parent, LPCWSTR tool, LPCWSTR archive, LPCWSTR destination, LPCWSTR log, bool staged) {
+    const HANDLE owner = staged ? GetStdHandle(STD_INPUT_HANDLE) : nullptr;
+    if (staged && (GetFileType(owner) != FILE_TYPE_PIPE || StageCancelled(owner))) return LaunchFailure(ERROR_CANCELLED);
     SECURITY_ATTRIBUTES security = {sizeof(security), nullptr, TRUE};
     InstallerHandle input, output;
     if (!CreatePipe(&input.value, &output.value, &security, 0)) return LaunchFailure(GetLastError());
@@ -67,8 +75,10 @@ static int ExtractApplication(HWND parent, LPCWSTR tool, LPCWSTR archive, LPCWST
     // Error output is UTF-8 so the failure report can quote paths from any code page.
     std::wstring command = L"\"" + std::wstring(tool) + L"\" x -y -bso0 -bse2 -bsp1 -bb0 -sccUTF-8 \"-o" + destination + L"\\.\" \"" + archive + L"\"";
     PROCESS_INFORMATION child = {};
+    DWORD flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW;
+    if (staged) flags |= BELOW_NORMAL_PRIORITY_CLASS;
     if (!CreateProcessW(tool, &command[0], nullptr, nullptr, TRUE,
-        EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW, nullptr, nullptr, &startup.StartupInfo, &child)) return LaunchFailure(GetLastError());
+        flags, nullptr, nullptr, &startup.StartupInfo, &child)) return LaunchFailure(GetLastError());
     InstallerHandle process(child.hProcess), thread(child.hThread);
     output.Close();
     errors.Close();
@@ -77,14 +87,29 @@ static int ExtractApplication(HWND parent, LPCWSTR tool, LPCWSTR archive, LPCWST
     DWORD count = 0;
     DWORD readError = ERROR_SUCCESS;
     while (true) {
+        if (staged) {
+            if (StageCancelled(owner)) { readError = ERROR_CANCELLED; break; }
+            // A large file can leave 7-Zip's progress pipe silent. Wait on the child between checks.
+            DWORD available = 0;
+            if (!PeekNamedPipe(input.value, nullptr, 0, nullptr, &available, nullptr)) {
+                readError = GetLastError();
+                if (readError != ERROR_BROKEN_PIPE) break;
+            }
+            if (!available) {
+                const DWORD state = WaitForSingleObject(process.value, 50);
+                if (state == WAIT_TIMEOUT) continue;
+                if (state != WAIT_OBJECT_0) readError = GetLastError();
+                break;
+            }
+        }
         if (!ReadFile(input.value, buffer, sizeof(buffer), &count, nullptr)) { readError = GetLastError(); break; }
         if (!count) break;
         progress.Read(buffer, count);
         if (parent) SetPropW(parent, L"HarnessInstaller.ExtractProgress", reinterpret_cast<HANDLE>(static_cast<UINT_PTR>(progress.value)));
     }
     if (readError != ERROR_BROKEN_PIPE && readError != ERROR_SUCCESS) {
-        TerminateJobObject(job.value, readError);
-        WaitForSingleObject(process.value, INFINITE);
+        if (!TerminateJobObject(job.value, readError)) job.Close(); // KILL_ON_JOB_CLOSE also covers launch failures.
+        if (WaitForSingleObject(process.value, INFINITE) != WAIT_OBJECT_0) return LaunchFailure(GetLastError());
         return LaunchFailure(readError);
     }
     if (WaitForSingleObject(process.value, INFINITE) != WAIT_OBJECT_0) return LaunchFailure(GetLastError());
@@ -99,6 +124,12 @@ static int ExtractApplication(HWND parent, LPCWSTR tool, LPCWSTR archive, LPCWST
 // Results 0-255 are 7-Zip exit codes, small negative results are negated Win32 errors from launching or supervising it,
 // and any other value is the raw process status.
 extern "C" __declspec(dllexport) int __cdecl InstallerExtract(HWND parent, LPCWSTR tool, LPCWSTR archive, LPCWSTR destination, LPCWSTR log) {
-    try { return ExtractApplication(parent, tool, archive, destination, log); }
+    try { return ExtractApplication(parent, tool, archive, destination, log, false); }
+    catch (const std::bad_alloc&) { return LaunchFailure(ERROR_NOT_ENOUGH_MEMORY); }
+}
+
+// A disconnected updater returns -ERROR_CANCELLED after its private extraction job has exited.
+extern "C" __declspec(dllexport) int __cdecl InstallerExtractStaged(HWND parent, LPCWSTR tool, LPCWSTR archive, LPCWSTR destination, LPCWSTR log) {
+    try { return ExtractApplication(parent, tool, archive, destination, log, true); }
     catch (const std::bad_alloc&) { return LaunchFailure(ERROR_NOT_ENOUGH_MEMORY); }
 }

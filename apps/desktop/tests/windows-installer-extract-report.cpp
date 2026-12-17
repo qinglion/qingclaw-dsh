@@ -1,11 +1,17 @@
-// Extraction failure reports keep 7-Zip's evidence intact while the dialog headline and excerpt stay bounded.
+// Exercise extraction cancellation and the saved and displayed 7-Zip failure reports.
 #define WIN32_LEAN_AND_MEAN
 #define UNICODE
 #include <windows.h>
 #include <cassert>
 #include <string>
+#include <thread>
 #include "../installer/extract-report.h"
 #include "../installer/directory-report.h"
+
+extern "C" __declspec(dllimport) int __cdecl InstallerExtract(
+    HWND parent, LPCWSTR tool, LPCWSTR archive, LPCWSTR destination, LPCWSTR log);
+extern "C" __declspec(dllimport) int __cdecl InstallerExtractStaged(
+    HWND parent, LPCWSTR tool, LPCWSTR archive, LPCWSTR destination, LPCWSTR log);
 
 extern "C" __declspec(dllimport) int __cdecl InstallerReportExtractFailure(
     HWND parent, int code, LPCWSTR archive, LPCWSTR destination, LPCWSTR log, LPCWSTR reportPath, int show,
@@ -39,7 +45,51 @@ static void WriteBytes(const std::wstring& path, const std::string& bytes) {
     CloseHandle(file);
 }
 
-int wmain() {
+// Run this executable as a silent extractor. Its final argument is the test's ready event.
+static int SilentExtractor(LPCWSTR archive) {
+    if (wcscmp(archive, L"ordinary") == 0) return 7;
+    if (GetPriorityClass(GetCurrentProcess()) != BELOW_NORMAL_PRIORITY_CLASS) return 8;
+    const HANDLE ready = OpenEventW(EVENT_MODIFY_STATE, FALSE, archive);
+    if (!ready || !SetEvent(ready)) return 9;
+    Sleep(10000); // The updater must reap this job without waiting for progress output.
+    return 10;
+}
+
+static void CheckCancelledExtraction(const std::wstring& root, const std::wstring& log) {
+    WCHAR tool[MAX_PATH];
+    const DWORD length = GetModuleFileNameW(nullptr, tool, MAX_PATH);
+    assert(length && length < MAX_PATH);
+    HANDLE input = nullptr, output = nullptr;
+    const BOOL created = CreatePipe(&input, &output, nullptr, 0);
+    assert(created);
+    const HANDLE original = GetStdHandle(STD_INPUT_HANDLE);
+    const BOOL redirected = SetStdHandle(STD_INPUT_HANDLE, input);
+    assert(redirected);
+    const std::wstring name = L"Local\\dsh-stage-test-" + std::to_wstring(GetCurrentProcessId());
+    const HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, name.c_str());
+    assert(ready);
+    std::thread owner([ready, output] {
+        const DWORD state = WaitForSingleObject(ready, 10000);
+        assert(state == WAIT_OBJECT_0);
+        CloseHandle(output);
+    });
+    const int cancelled = InstallerExtractStaged(nullptr, tool, name.c_str(), root.c_str(), log.c_str());
+    owner.join();
+    assert(cancelled == -static_cast<int>(ERROR_CANCELLED));
+    CloseHandle(ready);
+    assert(!OpenEventW(SYNCHRONIZE, FALSE, name.c_str()));
+    // EOF before launch skips even a missing tool. Ordinary extraction ignores the updater pipe.
+    const int disconnected = InstallerExtractStaged(nullptr, L"", L"", root.c_str(), log.c_str());
+    assert(disconnected == -static_cast<int>(ERROR_CANCELLED));
+    const int ordinary = InstallerExtract(nullptr, tool, L"ordinary", root.c_str(), log.c_str());
+    assert(ordinary == 7);
+    const BOOL restored = SetStdHandle(STD_INPUT_HANDLE, original);
+    assert(restored);
+    CloseHandle(input);
+}
+
+int wmain(int argc, WCHAR** argv) {
+    if (argc >= 3 && wcscmp(argv[1], L"x") == 0) return SilentExtractor(argv[argc - 1]);
     using namespace extract_report;
 
     // Result codes distinguish 7-Zip's own exit codes, Win32 failures around its process, and raw crash statuses.
@@ -129,6 +179,7 @@ int wmain() {
     const BOOL created = CreateDirectoryW(root.c_str(), nullptr);
     assert(created);
     const std::wstring log = root + L"\\extract.log";
+    CheckCancelledExtraction(root, log);
     WriteBytes(log, "ERROR: Cannot open output file : Access is denied. : C:\\Apps\\Harness.new-1\\\xE6\x96\x87\xE4\xBB\xB6.dll\r\n");
     const std::wstring reportPath = root + L"\\nested\\logs\\extract-failure.log";
     const int written = InstallerReportExtractFailure(nullptr, 2, L"C:\\Temp\\app-64.7z", L"C:\\Apps\\Harness.new-1", log.c_str(), reportPath.c_str(), 0,

@@ -6,6 +6,8 @@
 
 ManifestDPIAware true
 !ifndef BUILD_UNINSTALLER
+  Var ConfirmedRestart
+  !define DSH_CUA_HELPER "resources\app.asar.unpacked\dsh\node_modules\@deepseek-ai\dsh-cua-windows\native\bin\win-x64\dsh-cua-windows.exe"
   !define MUI_CUSTOMFUNCTION_GUIINIT InstallerGuiInit
 !endif
 
@@ -24,6 +26,7 @@ ManifestDPIAware true
     !include "${INSTALLER_SOURCE_DIR}\theme.nsh"
     !include "${INSTALLER_SOURCE_DIR}\pages.nsh"
     !include "${INSTALLER_SOURCE_DIR}\lifecycle.nsh"
+    !include "${INSTALLER_SOURCE_DIR}\..\scripts\staged-update.nsh"
     Function InstallerCheckAppRunning
       !insertmacro customCheckAppRunning
     FunctionEnd
@@ -45,9 +48,24 @@ ManifestDPIAware true
   !insertmacro setInstallModePerUser
   StrCpy $hasPerMachineInstallation 0
   StrCpy $hasPerUserInstallation 1
-  StrCpy $InstallerPath $INSTDIR
   StrCpy $InstallerTheme "auto"
   ${GetParameters} $0
+  ; A malformed or unsupported stage switch must never fall through to a normal update.
+  System::Call 'shlwapi::StrStrIW(w r0, w "/DSH_STAGE") p.r1'
+  ${If} $1 != 0
+    ${GetOptions} $0 "/DSH_STAGE_V1" $1
+    ${If} ${Errors}
+    ${OrIfNot} ${Silent}
+    ${OrIfNot} ${isUpdated}
+    ${OrIfNot} ${isForceRun}
+    ${OrIf} $1 != ""
+      SetErrorLevel 2
+      Quit
+    ${EndIf}
+    StrCpy $DshStaged 1
+  ${EndIf}
+  !insertmacro InstallerTrimSeparator $INSTDIR
+  StrCpy $InstallerPath $INSTDIR
   ${GetOptions} $0 "/THEME=" $1
   ${IfNot} ${Errors}
     ${If} $1 == "light"
@@ -67,15 +85,24 @@ ManifestDPIAware true
   File "/oname=$PLUGINSDIR\brand-dark.bmp" "${INSTALLER_BUILD_DIR}\brand-dark.bmp"
   File "/oname=$PLUGINSDIR\brand-dark-2x.bmp" "${INSTALLER_BUILD_DIR}\brand-dark-2x.bmp"
   File "/oname=$PLUGINSDIR\window-frame.dll" "${INSTALLER_BUILD_DIR}\window-frame.dll"
-  ${If} ${Silent}
-  ${AndIf} ${isUpdated}
-  ${AndIf} ${isForceRun}
-    !insertmacro ShowRestartBanner
+  ${If} $DshStaged == 1
+    Call DshRequireInstalledApp
+  ${Else}
+    ${If} ${Silent}
+    ${AndIf} ${isUpdated}
+    ${AndIf} ${isForceRun}
+      StrCpy $ConfirmedRestart 1
+      !insertmacro ShowRestartBanner
+    ${EndIf}
+    Call InstallerCheckAppRunning
   ${EndIf}
-  Call InstallerCheckAppRunning
   ${If} ${Silent}
     Call InstallerPreflight
     ${If} $InstallerError != ""
+      ${If} $ConfirmedRestart == 1
+        !insertmacro CloseRestartBanner
+        MessageBox MB_OK|MB_ICONEXCLAMATION "$InstallerError"
+      ${EndIf}
       SetErrorLevel 2
       Quit
     ${EndIf}
@@ -128,22 +155,50 @@ ManifestDPIAware true
   Pop $0
 !macroend
 
+!macro InstallerRunExtractor Entry Archive
+  System::Call /NOUNLOAD '$PLUGINSDIR\window-frame.dll::${Entry}(p $HWNDPARENT, w "$PLUGINSDIR\dsh-7za.exe", w "${Archive}", w "$INSTDIR", w "$PLUGINSDIR\extract.log") i.s ?c'
+!macroend
+
 !macro customInstallerExtract Archive
   !insertmacro InstallerPublishStage 1
   System::Store /NOUNLOAD "S"
-  System::Call /NOUNLOAD '$PLUGINSDIR\window-frame.dll::InstallerExtract(p $HWNDPARENT, w "$PLUGINSDIR\dsh-7za.exe", w "${Archive}", w "$INSTDIR", w "$PLUGINSDIR\extract.log") i.s ?c'
+  !ifdef DSH_STAGE_ENABLED
+    ${If} $DshStaged == 1
+      !insertmacro InstallerRunExtractor InstallerExtractStaged "${Archive}"
+    ${Else}
+      !insertmacro InstallerRunExtractor InstallerExtract "${Archive}"
+    ${EndIf}
+  !else
+    !insertmacro InstallerRunExtractor InstallerExtract "${Archive}"
+  !endif
   System::Store "L"
   Pop $R0
+  !ifdef DSH_STAGE_ENABLED
+    ; A cancelled stage has no extraction failure to report.
+    ${If} $DshStaged == 1
+    ${AndIf} $R0 == -1223
+      Call DshCancelStage
+    ${EndIf}
+  !endif
   ; The failure report owns 7-Zip's UTF-8 output; the details view only needs the result code.
   StrCpy $R1 "$R0"
 !macroend
 
-; The report outlives $PLUGINSDIR so a user can send it; silent installs keep only the file. The updater cache
+; The report outlives $PLUGINSDIR so a user can send it; unattended installs keep only the file. The updater cache
 ; directory is never an installation target and leaves with the application on uninstall.
 ; The directory smoke fixture predefines DSH_INSTALLER_LOG_DIR to keep reports inside its scratch tree.
 !ifndef DSH_INSTALLER_LOG_DIR
   !define DSH_INSTALLER_LOG_DIR "$LOCALAPPDATA\${DSH_UPDATER_CACHE_NAME}\installer-logs"
 !endif
+
+!macro InstallerReportVisibility Result
+  StrCpy ${Result} 1
+  ${If} $ConfirmedRestart == 1
+    !insertmacro CloseRestartBanner
+  ${ElseIf} ${Silent}
+    StrCpy ${Result} 0
+  ${EndIf}
+!macroend
 
 !macro customInstallerExtractFailed Archive
   Push $0
@@ -156,10 +211,7 @@ ManifestDPIAware true
   ; GetTime yields zero-padded day, month, year, weekday, hour, minute, second.
   ${GetTime} "" "L" $0 $1 $2 $3 $4 $5 $6
   StrCpy $0 "${DSH_INSTALLER_LOG_DIR}\extract-failure-$2$1$0-$4$5$6.log"
-  StrCpy $1 1
-  ${If} ${Silent}
-    StrCpy $1 0
-  ${EndIf}
+  !insertmacro InstallerReportVisibility $1
   System::Call '$PLUGINSDIR\window-frame.dll::InstallerReportExtractFailure(p $HWNDPARENT, i R0, w "${Archive}", w "$dshNewDirectory", w "$PLUGINSDIR\extract.log", w r0, i r1, w "$(^SetupCaption)", w "$(INSTALLER_EXTRACT_FAILED)", w "$(INSTALLER_EXTRACT_HINT)", w "$(INSTALLER_EXTRACT_COPY)", w "$(INSTALLER_EXTRACT_EXPAND)", w "$(INSTALLER_EXTRACT_COLLAPSE)", w "$(INSTALLER_EXTRACT_SAVED)", w "$(INSTALLER_EXTRACT_UNSAVED)", w "$(INSTALLER_EXTRACT_COPIED)") i.r2 ?c'
   ${If} $2 == 1
     DetailPrint $0
@@ -171,6 +223,21 @@ ManifestDPIAware true
   Pop $2
   Pop $1
   Pop $0
+!macroend
+
+!macro InstallerProcessNotice Icon Text
+  !ifndef BUILD_UNINSTALLER
+    Call DshReleaseStage
+    Call dshCleanupDirectories
+    ${If} $ConfirmedRestart == 1
+      !insertmacro CloseRestartBanner
+      MessageBox MB_OK|${Icon} "${Text}"
+    ${Else}
+  !endif
+    MessageBox MB_OK|${Icon} "${Text}" /SD IDOK
+  !ifndef BUILD_UNINSTALLER
+    ${EndIf}
+  !endif
 !macroend
 
 !macro customCheckAppRunning
@@ -196,13 +263,13 @@ ManifestDPIAware true
       ${Loop}
     ${EndIf}
     ${If} $R0 == 0
-      MessageBox MB_OK|MB_ICONINFORMATION "$(INSTALLER_RUNNING)" /SD IDOK
+      !insertmacro InstallerProcessNotice MB_ICONINFORMATION "$(INSTALLER_RUNNING)"
       SetErrorLevel 2
       Quit
     ${EndIf}
   ${EndIf}
   ${If} $R0 < 0
-    MessageBox MB_OK|MB_ICONEXCLAMATION "$(INSTALLER_UI_ERROR)" /SD IDOK
+    !insertmacro InstallerProcessNotice MB_ICONEXCLAMATION "$(INSTALLER_UI_ERROR)"
     SetErrorLevel 2
     Quit
   ${EndIf}
@@ -221,13 +288,16 @@ ManifestDPIAware true
   Push $6
   ${GetTime} "" "L" $0 $1 $2 $3 $4 $5 $6
   StrCpy $0 "$dshDirectoryLogDirectory\directory-failure-$2$1$0-$4$5$6.log"
-  StrCpy $1 1
-  ${If} ${Silent}
-    StrCpy $1 0
-  ${EndIf}
+  !insertmacro InstallerReportVisibility $1
   StrCpy $3 "$(INSTALLER_DIRECTORY_HINT)"
   ${If} $dshRestoreError != 0
     StrCpy $3 "$(INSTALLER_DIRECTORY_RESTORE_HINT)"
+  ${ElseIf} $ConfirmedRestart == 1
+  ${AndIf} $dshDirectorySource == $dshFinalDirectory
+    System::Call '$PLUGINSDIR\window-frame.dll::InstallerFindProcess(w "$dshFinalDirectory\${DSH_CUA_HELPER}") i.r2 ?c'
+    ${If} $2 == 0
+      StrCpy $3 "$(INSTALLER_HELPER_BUSY)"
+    ${EndIf}
   ${EndIf}
   System::Call '$PLUGINSDIR\window-frame.dll::InstallerReportDirectoryFailure(p $HWNDPARENT, i $dshDirectoryError, w "$dshDirectorySource", w "$dshDirectoryDestination", i $dshRestoreError, w "$dshOldDirectory", w "$PLUGINSDIR\directory-operations.log", w r0, i r1, w "$(^SetupCaption)", w "$(INSTALLER_DIRECTORY_FAILED)", w r3, w "$(INSTALLER_EXTRACT_COPY)", w "$(INSTALLER_EXTRACT_EXPAND)", w "$(INSTALLER_EXTRACT_COLLAPSE)", w "$(INSTALLER_EXTRACT_SAVED)", w "$(INSTALLER_EXTRACT_UNSAVED)", w "$(INSTALLER_EXTRACT_COPIED)") i.r2 ?c'
   ${If} $2 == 1
@@ -243,6 +313,36 @@ ManifestDPIAware true
 !macroend
 
 !ifndef BUILD_UNINSTALLER
+  !macro RecoverBackupLock
+    ${If} $ConfirmedRestart == 1
+    ${AndIf} ${FileExists} "$dshNewDirectory\${DSH_CUA_HELPER}"
+      System::Call '$PLUGINSDIR\window-frame.dll::InstallerFindProcess(w "$dshFinalDirectory\${DSH_CUA_HELPER}") i.r1 ?c'
+      ${If} $1 == 0
+        ; Only the staged helper verifies its predecessor. The next rename decides whether backup is possible.
+        ; The staging GUID can take .NET Framework assembly paths past MAX_PATH.
+        ClearErrors
+        GetFullPathName /SHORT $2 "$dshNewDirectory\${DSH_CUA_HELPER}"
+        ${If} ${Errors}
+        ${OrIf} $2 == ""
+          StrCpy $2 "$dshNewDirectory\${DSH_CUA_HELPER}"
+        ${EndIf}
+        nsExec::ExecToStack /TIMEOUT=4000 '"$2" --retire-idle-server "$dshFinalDirectory\${DSH_CUA_HELPER}"'
+        Pop $1
+        Pop $2
+        ${If} $1 == 0
+          ${Continue}
+        ${EndIf}
+        ClearErrors
+        FileOpen $2 "$PLUGINSDIR\directory-operations.log" a
+        ${IfNot} ${Errors}
+          FileSeek $2 0 END
+          FileWrite $2 "retire-idle-server: $1$\r$\n"
+          FileClose $2
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+  !macroend
+
   !include "${__FILEDIR__}\installer-directories.nsh"
 !endif
 
@@ -253,14 +353,13 @@ ManifestDPIAware true
     StrCpy $0 1
   ${EndIf}
   !insertmacro InstallerPublishStage 4
-  !insertmacro dshFinishDirectories
-  ${If} $RestartStatusJob != ""
-  ${AndIf} $RestartStatusJob != 0
-    System::Call 'kernel32::CloseHandle(p $RestartStatusJob)'
-    StrCpy $RestartStatusJob 0
-  ${EndIf}
   ; Standard uninstall-entry metadata read by inventory tools; the upstream template records it only under its private key.
   WriteRegStr SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY}" InstallLocation "$INSTDIR"
+  !insertmacro dshCommitDirectories
+  ${If} $ConfirmedRestart != 1
+    Call dshRemoveCommittedBackup
+  ${EndIf}
+  !insertmacro CloseRestartBanner
   ${If} $0 == 1
     SetErrors
   ${Else}

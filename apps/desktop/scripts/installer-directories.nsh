@@ -3,6 +3,7 @@
 Var dshFinalDirectory
 Var dshNewDirectory
 Var dshOldDirectory
+Var dshCommittedBackup
 Var dshOldMoved
 Var dshNewMoved
 Var dshDirectoryError
@@ -49,6 +50,13 @@ Var dshRecoveryStopped
       ${ExitDo}
     ${EndIf}
     IntOp $0 $0 + 1
+    !if "${PHASE}" == "backup"
+      !ifmacrodef RecoverBackupLock
+        ${If} $0 == 1
+          !insertmacro RecoverBackupLock
+        ${EndIf}
+      !endif
+    !endif
     ${If} $0 >= 10
       ${ExitDo}
     ${EndIf}
@@ -142,6 +150,7 @@ Function dshCleanupDirectories
   ${If} $dshFinalDirectory != ""
     Call dshRollbackDirectories
   ${EndIf}
+  Call dshRemoveCommittedBackup
 FunctionEnd
 
 ; Only directories created or renamed by this installer are removed during rollback.
@@ -215,10 +224,19 @@ Function dshPromoteDirectories
   ClearErrors
 FunctionEnd
 
-!macro dshFinishDirectories
+; After registration the new directory belongs to the app, including during relaunch.
+!macro dshCommitDirectories
   StrCpy $dshNewMoved ""
   ${If} $dshOldMoved == "1"
-    RMDir /r "\\?\$dshOldDirectory"
+    StrCpy $dshCommittedBackup $dshOldDirectory
     StrCpy $dshOldMoved ""
   ${EndIf}
+  StrCpy $dshFinalDirectory ""
 !macroend
+
+Function dshRemoveCommittedBackup
+  ${If} $dshCommittedBackup != ""
+    RMDir /r "\\?\$dshCommittedBackup"
+    StrCpy $dshCommittedBackup ""
+  ${EndIf}
+FunctionEnd

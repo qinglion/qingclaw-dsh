@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 const require = createRequire(import.meta.url)
 const templates = join(dirname(require.resolve('app-builder-lib/package.json')), 'templates/nsis')
 const patched = Symbol.for('@deepseek-ai/dsh-desktop/directory-installer')
+const cacheInstaller = '!insertmacro copyFile "$EXEPATH" "$LOCALAPPDATA\\${APP_INSTALLER_STORE_FILE}"'
 
 function replaceOnce(source, before, after) {
   if (source.split(before).length !== 2) throw new Error(`Desktop NSIS template changed: ${before}`)
@@ -27,7 +28,9 @@ export function directoryInstallSection(source) {
 !macroundef uninstallOldVersion
 !macro uninstallOldVersion ROOT_KEY
   !insertmacro readReg $R4 "\${ROOT_KEY}" "\${INSTALL_REGISTRY_KEY}" InstallLocation
-  \${If} $R4 == $INSTDIR
+  !insertmacro InstallerTrimSeparator $R4
+  \${If} $DshStaged == 1
+  \${OrIf} $R4 == $INSTDIR
     StrCpy $R0 0
     ClearErrors
   \${Else}
@@ -36,8 +39,38 @@ export function directoryInstallSection(source) {
   \${EndIf}
 !macroend`)
   result = replaceOnce(result, '!insertmacro setLinkVars', `!insertmacro setLinkVars
-!insertmacro dshStageApplication`)
+!insertmacro dshStageApplication
+Call DshAwaitStageCommit`)
+  // Keep the stage locked through app exit. SetOutPath could recreate a removed installation.
+  result = replaceOnce(result, 'SetOutPath $INSTDIR', `\${If} $DshStaged == 1
+  Call DshCheckStage
+  Call DshReleaseStage
+\${Else}
+  SetOutPath $INSTDIR
+\${EndIf}`)
   result = replaceOnce(result, '!insertmacro installApplicationFiles', 'Call dshPromoteDirectories\nIfErrors 0 +3\n  SetErrorLevel 2\n  Quit')
+  // A staged per-user update already knows the promoted executable. Elevated launches
+  // still need the shell to run the app with the interactive user's privileges.
+  result = replaceOnce(result, '!insertmacro StartApp\n', `Push $R9
+  StrCpy $R9 0
+  \${If} $DshStaged == 1
+  \${AndIfNot} \${UAC_IsAdmin}
+    ClearErrors
+    Exec '"$INSTDIR\\\${APP_EXECUTABLE_FILENAME}" --updated'
+    \${IfNot} \${Errors}
+      StrCpy $R9 1
+    \${EndIf}
+  \${EndIf}
+  \${If} $R9 == 0
+    ClearErrors
+    !insertmacro StartApp
+  \${EndIf}
+  Pop $R9
+  \${If} $DshStaged == 1
+    ${cacheInstaller}
+  \${EndIf}
+  Call dshRemoveCommittedBackup
+`)
   result = replaceOnce(result, '!ifdef UNINSTALLER_ICON\n  File /oname=uninstallerIcon.ico "${UNINSTALLER_ICON}"\n!endif\n', '')
   // The staging macro uses the upstream installer macro, including its signed uninstaller.
   return result
@@ -77,7 +110,13 @@ export function installWindowsDirectoryInstaller() {
     const directory = join(this.outDir, '.nsis-directory-installer')
     await mkdir(directory, { recursive: true })
     const section = join(directory, 'installSection.nsh')
-    await writeFile(section, directoryInstallSection(await readFile(join(templates, 'installSection.nsh'), 'utf8')))
+    const installer = join(directory, 'installer.nsh')
+    const upstream = await readFile(join(templates, 'include', 'installer.nsh'), 'utf8')
+    await writeFile(installer, replaceOnce(upstream, cacheInstaller, `\${If} $DshStaged != 1
+        ${cacheInstaller}
+      \${EndIf}`))
+    const sectionSource = directoryInstallSection(await readFile(join(templates, 'installSection.nsh'), 'utf8'))
+    await writeFile(section, replaceOnce(sectionSource, '!include installer.nsh', `!include "${installer}"`))
     const sourceTool = await getPath7za()
     const tool = join(directory, '7za.exe')
     await copyFile(sourceTool, tool)

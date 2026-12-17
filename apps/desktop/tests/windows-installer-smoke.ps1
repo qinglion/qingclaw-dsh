@@ -128,6 +128,85 @@ function Run-Silent([string]$Arguments, [int]$Code) {
     if (-not $process.WaitForExit(60000)) { throw 'Silent setup did not exit' }
     if ($process.ExitCode -ne $Code) { throw "Silent setup returned $($process.ExitCode), expected $Code" }
 }
+function Wait-InstalledApp {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $running = Get-Process -Name $ProductName -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $appPath }
+        if ($running) {
+            $processes.Add($running)
+            return $running
+        }
+        Start-Sleep -Milliseconds 25
+    } while ($timer.Elapsed.TotalSeconds -lt 15)
+    throw 'Installer did not launch the installed test application'
+}
+function Assert-StageReply([Diagnostics.Process]$Setup, [string]$Reply) {
+    # No text encoding, line endings or blocking ReadLine on the single-byte protocol.
+    $buffer = [byte[]]::new(1)
+    $read = $Setup.StandardOutput.BaseStream.ReadAsync($buffer, 0, 1)
+    if (-not $read.Wait(60000)) { throw "Timed out waiting for staged installer reply $Reply" }
+    $actual = if ($read.Result -eq 0) { 'EOF' } else { [string][char]$buffer[0] }
+    if ($actual -cne $Reply) { throw "Staged installer replied '$actual', expected '$Reply'" }
+}
+function Invoke-StagedUpdate([Diagnostics.Process]$RunningApp, [ValidateSet('cancel', 'changed', 'commit')][string]$Case) {
+    $marker = Join-Path $installPath 'previous-build.txt'
+    Set-Content -LiteralPath $marker -Value $Case -Encoding ASCII
+    $oldHash = (Get-FileHash -LiteralPath $appPath).Hash
+    $start = [Diagnostics.ProcessStartInfo]::new($Installer, '--updated /S --force-run /DSH_STAGE_V1')
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    $setup = [Diagnostics.Process]::Start($start)
+    $processes.Add($setup)
+    try {
+        Assert-StageReply $setup 'R'
+        $stages = @(Get-ChildItem -LiteralPath $OutputDirectory -Directory -Force -Filter 'Installed App.new-*')
+        if ($stages.Count -ne 1 -or ($stages[0].Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Expected one private staging directory'
+        }
+        $stagedApp = Join-Path $stages[0].FullName ($ProductName + '.exe')
+        if ($RunningApp.HasExited -or (Get-Content -LiteralPath $marker) -ne $Case -or (Get-FileHash -LiteralPath $stagedApp).Hash -ne $oldHash) {
+            throw "Staging did not prepare a separate copy while the test app was running ($Case)"
+        }
+        if ($Case -eq 'changed') {
+            $license = Get-Item -LiteralPath (Join-Path $stages[0].FullName '7zip-installer-LICENSE.txt')
+            if ($license.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected staged link' }
+            Add-Content -LiteralPath $license.FullName -Value 'changed after readiness' -Encoding ASCII
+        }
+        if ($Case -ne 'cancel') {
+            $setup.StandardInput.BaseStream.WriteByte([byte][char]'C')
+            $setup.StandardInput.BaseStream.Flush()
+        }
+    } finally {
+        $setup.StandardInput.Close()
+    }
+    if ($Case -eq 'commit') {
+        Assert-StageReply $setup 'K'
+        Dismiss $RunningApp 'Installer test application is running.'
+        if (-not $RunningApp.WaitForExit(10000)) { throw 'Old test application did not exit after commit' }
+        $code = 0
+    } else {
+        Assert-StageReply $setup 'EOF'
+        $code = 2
+    }
+    if (-not $setup.WaitForExit(60000)) { throw "Staged installer did not exit ($Case)" }
+    if ($setup.ExitCode -ne $code) { throw "Staged installer returned $($setup.ExitCode), expected $code ($Case)" }
+    if ($Case -eq 'commit') {
+        $restarted = Wait-InstalledApp
+        Dismiss $restarted 'Installer test application is running.'
+        if (-not $restarted.WaitForExit(10000)) { throw 'Restarted test application did not exit' }
+        if (Test-Path -LiteralPath $marker) { throw 'Staged update did not replace the old installation' }
+    } elseif ($RunningApp.HasExited -or (Get-Content -LiteralPath $marker) -ne $Case -or (Get-FileHash -LiteralPath $appPath).Hash -ne $oldHash) {
+        throw "Rejected update disturbed the running installation ($Case)"
+    }
+    $registration = Get-ItemProperty -LiteralPath ('HKCU:\Software\' + $RegistryKey)
+    if ($registration.InstallLocation.TrimEnd('\') -ne $installPath) { throw "Staged update changed InstallLocation ($Case)" }
+    foreach ($pattern in 'Installed App.new-*', 'Installed App.old-*') {
+        if (Get-ChildItem -LiteralPath $OutputDirectory -Directory -Force -Filter $pattern) { throw "Staged installer left $pattern ($Case)" }
+    }
+    Write-Output "PASS: staged-update-$Case"
+}
 try {
     $process = Start-Setup light
     $results.Add('welcome-presented-on-first-show')
@@ -198,14 +277,7 @@ try {
         throw 'Trailing separators changed the registered installation directory'
     }
     $results.Add('registered-directory-with-trailing-separators')
-    $timer = [Diagnostics.Stopwatch]::StartNew()
-    do {
-        $app = Get-Process -Name $ProductName -ErrorAction SilentlyContinue
-        if ($app) { break }
-        Start-Sleep -Milliseconds 25
-    } while ($timer.Elapsed.TotalSeconds -lt 15)
-    if (-not $app -or $app.Path -ne $appPath) { throw 'Finish did not launch the installed test application' }
-    $processes.Add($app)
+    $app = Wait-InstalledApp
     $results.Add('registered-directory-and-checked-launch')
     $results.Add('launch-failure-retry-and-prompt-dismissal')
 
@@ -234,9 +306,11 @@ try {
     [void](Wait-Control $app 'Installer test application is running.' -Dialog)
     Click-Control $process $copy.INSTALLER_INSTALL
     Assert-RunningRejected $process
-    Dismiss $app 'Installer test application is running.'
-    if (-not $app.WaitForExit(10000)) { throw 'Test application did not exit' }
     $results.Add('app-started-on-welcome-rejected-before-extraction')
+
+    Invoke-StagedUpdate $app cancel
+    Invoke-StagedUpdate $app changed
+    Invoke-StagedUpdate $app commit
 
     $otherPath = Join-Path $OutputDirectory 'Other Installation'
     New-Item -ItemType Directory -Path $otherPath | Out-Null
