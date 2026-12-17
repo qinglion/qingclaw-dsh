@@ -65,6 +65,21 @@ describe('QingClaw skills', () => {
     expect(await ctx.skills.list()).toEqual([])
   })
 
+  it('reserves visible names for creation using the current catalog without exposing hidden skills', async () => {
+    const ctx = await registry()
+    await ctx.plugin(Skills)
+    const dispose = ctx.skills.register({ name: 'meeting-log', source: 'runtime', description: 'Existing', content: 'Local' })
+    ctx.skills.register({
+      name: 'manual-only', source: 'runtime', description: 'Manual', content: 'Hidden',
+      invocation: { modelInvocable: false, userInvocable: true },
+    })
+    const creator = await ctx.skills.get('qingclaw-skill-creator')
+    expect(creator?.content).toContain('--reserved "meeting-log,office,qingclaw-frontend-design,qingclaw-skill-creator"')
+    expect(creator?.content).not.toContain('manual-only')
+    dispose()
+    expect((await ctx.skills.get('qingclaw-skill-creator'))?.content).not.toContain('meeting-log')
+  })
+
   it('preserves a higher priority author skill and supports opting out of specific additions', async () => {
     const ctx = await registry()
     const dispose = ctx.skills.register({ name: 'qingclaw-skill-creator', source: 'runtime', description: 'Local', content: 'Existing' })

@@ -210,6 +210,10 @@ it.each([
   ['Check the layout of page 1. Do not export to PDF.', ['document_render']],
   ['核对 Word 内嵌图片和签章，不要逐页截图', []],
   ['根据 PDF 制作 Word 核对单', []],
+  ['Word 只看正文，不允许渲染页面', []],
+  ['请预览附件 PDF，然后用 Word 写一个摘要', []],
+  ['帮我把 PDF 版的合同转成 Word', []],
+  ['给 Word 做个截图', ['document_render']],
 ] as const)('separates page previews and exports for an illustrated document: %s', async (text, expected) => {
   const input = '材料.docx'
   const { agent, ctx } = await harness([

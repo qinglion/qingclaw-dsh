@@ -19,10 +19,10 @@ def check_directory(path):
     return True
 
 
-def create(name, description, source):
+def create(name, description, source, reserved):
     if len(name) > 64 or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
         raise ValueError("请使用 1 至 64 个小写字母、数字和分隔单词的连字符。")
-    if name in {"office", "qingclaw-frontend-design", "qingclaw-skill-creator"} or re.fullmatch(
+    if name in reserved or name in {"office", "dsh-doc", "qingclaw-frontend-design", "qingclaw-skill-creator"} or re.fullmatch(
         r"con|prn|aux|nul|com[0-9]|lpt[0-9]", name
     ):
         raise ValueError("名称已保留，请改名。")
@@ -57,8 +57,9 @@ if __name__ == "__main__":
     parser.add_argument("name")
     parser.add_argument("description")
     parser.add_argument("body", type=Path)
+    parser.add_argument("--reserved", default="", help="Comma-separated skill names already in the session catalog.")
     args = parser.parse_args()
     try:
-        print(create(args.name, args.description, args.body))
+        print(create(args.name, args.description, args.body, args.reserved.split(",")))
     except (ValueError, OSError) as exc:
         parser.error(str(exc))

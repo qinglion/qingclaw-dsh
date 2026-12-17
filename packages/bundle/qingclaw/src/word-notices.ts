@@ -20,14 +20,25 @@ function note(text: string, summary = 'Word 文本预览') {
 function wordOutputs(message: UserMessage, text: string): WordTask['wordOutputs'] {
   const attachment = message.content.some(block => block.type === 'file' && /\.docx?$/iu.test(block.attachment.name))
   if (!attachment && !/\b(?:docx?|word)\b|排版|字[体号]|行距|页边距|段距|截图|渲染|目检|pdf/iu.test(text)) return undefined
-  const exclusions = text.match(/(?:不[用要必需]|无需|跳过|禁止|别|without|skip|do not|don't|\bno\b)[^，。；,;\n但]{0,24}/giu) ?? []
+  // A PDF or slide preview in a mixed request must not grant permission to render Word pages.
+  const clauses = text.split(/[，。；,;\n]|\.\s+|然后|再用|接着|但|\b(?:but|then)\b/iu)
+  const exclusions = clauses.filter(part => /(?:不[用要必需]|不允许|不得|无需|跳过|禁止|别|without|skip|do not|don't|\bno\b)/iu.test(part))
   const skipPages = exclusions.some(part => /目检|截图|渲染|预览|看图|视觉|render|preview|screenshot|visual/iu.test(part))
-  const pageCheck = /(?:检查|查看|核对|复核).{0,12}(?:第.{1,5}页|末页).{0,6}(?:版式|排版|布局|溢出|遮挡)/u.test(text)
-    || /layout of page|page \d+ layout|inspect (?:the )?(?:selected )?pages/iu.test(text)
-  const visual = /目检|视觉检查|渲染|预览|(?:版式|排版|打印)效果|(?:页面?|逐页|生成|输出|给我|请)截图|截图(?:检查|核对|给我)|\b(?:render|preview|visual(?:ly)?)\b/iu.test(text)
-  const exportPdf = /(?:转|改成|导出|另存|生成|输出|保存|提供|交付|给我|制作|打印|\bto\b|\bas\b|export).{0,10}pdf/iu.test(text)
-    || /(?:word|docx?)\s*(?:和|及|、|与|\+|and)\s*pdf|pdf\s*(?:版|副本|格式|和\s*word)/iu.test(text)
-  return { pages: (visual || pageCheck) && !skipPages, pdf: exportPdf && !exclusions.some(part => /pdf/iu.test(part)) }
+  const pages = clauses.some((part) => {
+    if (/(?:pdf|pptx?|xlsx?|powerpoint|excel)/iu.test(part) && !/(?:word|docx?)/iu.test(part)) return false
+    if (/(?:预览|目检|渲染|render|preview).{0,12}(?:pdf|pptx?|xlsx?)/iu.test(part)
+      && !/(?:预览|目检|渲染|render|preview).{0,8}(?:word|docx?)/iu.test(part)) return false
+    return /(?:检查|查看|核对|复核).{0,12}(?:第.{1,5}页|末页).{0,6}(?:版式|排版|布局|溢出|遮挡)/u.test(part)
+      || /layout of page|page \d+ layout|inspect (?:the )?(?:selected )?pages/iu.test(part)
+      || /目检|视觉检查|渲染|预览|(?:版式|排版|打印)效果|(?:页面?|逐页|生成|输出|给我|请|做个|做一张)截图|截图(?:检查|核对|给我)/u.test(part)
+      || /\b(?:render|preview|visual(?:ly)?|take (?:a )?screenshots?)\b/iu.test(part)
+  })
+  const pdf = clauses.some((part) => {
+    if (/pdf.{0,18}(?:转|改成|生成|整理|制作|写|convert|into|\bto\b).{0,10}(?:word|docx?)/iu.test(part)) return false
+    return /(?:转|改成|导出|另存|生成|输出|保存|提供|交付|给我|制作|打印|\bto\b|\bas\b|export).{0,10}pdf/iu.test(part)
+      || /(?:word|docx?)\s*(?:和|及|、|与|\+|and)\s*pdf|pdf\s*(?:副本|和\s*word)/iu.test(part)
+  })
+  return { pages: pages && !skipPages, pdf: pdf && !exclusions.some(part => /pdf/iu.test(part)) }
 }
 
 function taskFor(message: UserMessage): WordTask {

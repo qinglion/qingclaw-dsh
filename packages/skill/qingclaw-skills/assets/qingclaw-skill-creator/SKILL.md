@@ -18,10 +18,10 @@ description: 创建、改进和评测可复用的本地技能（skill-creator）
 3. 首次创建时从项目根目录执行下列命令。若有 `load_workspace_dependencies`，使用它提供的 Python，否则使用已配置的 Python 3。技能目录取自本次加载的资源路径。将示例替换为实际参数，正文文件用 UTF-8。
 
 ```text
-"<python>" -I -B "<技能目录>/create_skill.py" meeting-notes "从会议记录整理决定、负责人和截止日" "说明草稿.md"
+"<python>" -I -B "<技能目录>/create_skill.py" meeting-notes "从会议记录整理决定、负责人和截止日" "说明草稿.md" --reserved "<已占用名称>"
 ```
 
-脚本只新建项目下的 `.dsh/skills/meeting-notes/SKILL.md`。回读检查名称、说明和正文，核对相对路径。目录不可写或重名时保留原文件并说明原因。若无法运行脚本，用工作区工具遵循同样的路径与保护规则，首行和第四行用三个短横线包围 name 和 description 两个 YAML 字段。
+保留命令中的 `--reserved` 和完整名称列表，防止新技能遮盖会话中可用的其他技能。脚本只新建项目下的 `.dsh/skills/meeting-notes/SKILL.md`。回读检查名称、说明和正文，核对相对路径。目录不可写或重名时保留原文件并说明原因。若无法运行脚本，用工作区工具遵循同样的路径与保护规则，首行和第四行用三个短横线包围 name 和 description 两个 YAML 字段。
 
 ## 对比评测并迭代
 

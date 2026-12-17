@@ -1,3 +1,7 @@
+- id: tool-fs
+  config:
+    documentPreviews: true
+
 - insert:
     - id: qingclaw-distribution
       name: '@deepseek-ai/dsh-qingclaw-bundle'

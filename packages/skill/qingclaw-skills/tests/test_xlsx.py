@@ -122,6 +122,28 @@ class ExcelCheck(unittest.TestCase):
         path.write_bytes(b"invalid")
         self.assertEqual(self.check(2, path)["status"], "incomplete")
 
+    def test_missing_hidden_sheet_rejects_an_otherwise_matching_total(self):
+        path = self.directory / "明细.xlsx"
+        broken = self.directory / "缺页.xlsx"
+        book = Workbook()
+        book.active.title = "流水"
+        book.active.append([100])
+        book.active.append([100])
+        hidden = book.create_sheet("隐藏")
+        hidden.sheet_state = "hidden"
+        hidden["A1"] = "#DIV/0!"
+        book.save(path)
+        with ZipFile(path) as source, ZipFile(broken, "w") as output:
+            for part in source.namelist():
+                if part != "xl/worksheets/sheet2.xml":
+                    output.writestr(part, source.read(part))
+        checks = ("--sum", "流水", "A1:A1", "A2")
+        self.assertEqual(self.check(1, path, *checks)["sum"]["status"], "match")
+        for args in ((broken, "--original", path), (path, "--original", broken)):
+            result = self.check(2, *args, *checks)
+            self.assertEqual(result["status"], "incomplete")
+            self.assertIn("missing or unreadable sheets", result["error"])
+
 
 if __name__ == "__main__":
     unittest.main()

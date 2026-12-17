@@ -33,6 +33,18 @@ def fixture(path, variant="form"):
     writer.root_object[NameObject("/AcroForm")] = form
     page[NameObject("/Annots")] = fields
 
+    if variant == "chinese":
+        system = pdf_dict(Registry=TextStringObject("Adobe"), Ordering=TextStringObject("GB1"), Supplement=NumberObject(4))
+        cid = pdf_dict(Type=NameObject("/Font"), Subtype=NameObject("/CIDFontType0"),
+                       BaseFont=NameObject("/STSong-Light"), CIDSystemInfo=system, DW=NumberObject(1000))
+        mapping = DecodedStreamObject()
+        mapping.set_data(b"begincmap\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n"
+                         b"2 beginbfchar\n<6D4B> <6D4B>\n<8BD5> <8BD5>\nendbfchar\nendcmap\n")
+        chinese = pdf_dict(Type=NameObject("/Font"), Subtype=NameObject("/Type0"), BaseFont=NameObject("/STSong-Light"),
+                           Encoding=NameObject("/UniGB-UCS2-H"), DescendantFonts=ArrayObject([writer._add_object(cid)]),
+                           ToUnicode=writer._add_object(mapping))
+        form["/DR"]["/Font"][NameObject("/Chinese")] = writer._add_object(chinese)
+
     def widget(name, kind, **extra):
         y = len(fields) * 40
         field = pdf_dict(Type=NameObject("/Annot"), Subtype=NameObject("/Widget"), T=TextStringObject(name),
@@ -40,6 +52,8 @@ def fixture(path, variant="form"):
         fields.append(writer._add_object(field))
 
     widget("client", "/Tx", MaxLen=NumberObject(8), V=TextStringObject("private"))
+    if variant == "chinese":
+        fields[0].get_object()[NameObject("/DA")] = TextStringObject("/Chinese 11 Tf 0 g")
     widget("serial", "/Tx", Ff=NumberObject(1), V=TextStringObject("001"))
     widget("city", "/Ch", Ff=NumberObject(131072), Opt=ArrayObject([TextStringObject("LA"), TextStringObject("NY")]))
     states = pdf_dict(Off=writer._add_object(DecodedStreamObject()), Yes=writer._add_object(DecodedStreamObject()))
@@ -50,6 +64,8 @@ def fixture(path, variant="form"):
         form[NameObject("/XFA")] = TextStringObject("template")
     if variant == "locked":
         writer.encrypt("fixture")
+    if variant == "malformed":
+        fields.append(TextStringObject("private annotation"))
     writer.write(path)
 
 
@@ -71,8 +87,11 @@ class PdfFieldsTest(unittest.TestCase):
             return json.loads(result.stdout)
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(result.stdout, "")
+        return result.stderr
 
     def test_inspect_and_fill(self):
+        fixture(self.source, "chinese")
         before = self.source.read_bytes()
         info = self.invoke("inspect", self.source)
         self.assertNotIn("private", str(info))
@@ -89,6 +108,25 @@ class PdfFieldsTest(unittest.TestCase):
         saved = PdfReader(self.target)
         self.assertEqual(len(saved.pages), 2)
         self.assertEqual({k: f["/V"] for k, f in saved.get_fields().items()}, {**values, "serial": "001"})
+
+    def test_missing_font_characters_do_not_publish_or_print_filled_text(self):
+        before = self.source.read_bytes()
+        self.data.write_text('{"client":"张三 ABC"}', encoding="utf-8")
+        diagnostic = self.invoke("fill", self.source, self.data, self.target, success=False)
+        self.assertIn("字体", diagnostic)
+        self.assertNotIn("张三", diagnostic)
+        self.assertNotIn("ABC", diagnostic)
+        self.assertFalse(self.target.exists())
+        self.assertEqual(self.source.read_bytes(), before)
+
+    def test_invalid_annotation_neither_leaks_contents_nor_creates_a_copy(self):
+        fixture(self.source, "malformed")
+        self.data.write_text('{"client":"OK"}', encoding="utf-8")
+        for args in [("inspect", self.source), ("fill", self.source, self.data, self.target)]:
+            diagnostic = self.invoke(*args, success=False)
+            self.assertIn("第 2 页", diagnostic)
+            self.assertNotIn("private", diagnostic)
+            self.assertFalse(self.target.exists())
 
     def test_refuses_overwrite(self):
         self.data.write_text('{"client":"OK"}', encoding="utf-8")

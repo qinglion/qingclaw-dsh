@@ -102,7 +102,7 @@ function progress(view: WordPreview, state: WordState): string {
  * @param ctx - distribution scope owning caches and listeners.
  * @returns authorized preview access for legacy calls.
  */
-export function installWordDocuments(ctx: Context) {
+export function installWordDocuments(ctx: Context): (access: WordAccess) => Promise<WordPreview> {
   const pictures = createWordImages(ctx)
   const caches = new WeakMap<Session, Map<string, Cached>>()
   const tasks = new WeakMap<Session, WordTask>()

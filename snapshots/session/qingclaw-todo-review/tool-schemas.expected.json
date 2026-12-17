@@ -249,10 +249,21 @@
     },
     {
       "name": "read",
-      "description": "Read a UTF-8 text file and return line-numbered content.",
+      "description": "Read a UTF-8 text file and return line-numbered content. Read .docx and .doc directly as local Markdown, including tables and [P#] body paragraphs. Use the original path for edits and read it after saving. Read text first without converting to PDF or rendering pages. IMG markers are not image contents. For relevant evidence select images by number (8 OCR or 4 visual at a time). Check every relevant image for a complete review. Use visual for photos, seals or unclear OCR.",
       "parameters": {
         "type": "object",
         "properties": {
+          "images": {
+            "type": "array",
+            "description": "Embedded image numbers from the document index, starting at 1. Returns local OCR by default. Omit to read text.",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "visual": {
+            "type": "boolean",
+            "description": "With images, inspect the selected pictures directly instead of OCR."
+          },
           "file_path": {
             "type": "string",
             "description": "Path to read, resolved by the filesystem backend."

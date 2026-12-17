@@ -17,7 +17,10 @@ const { locks } = workerThreads as typeof workerThreads & {
 
 // Kit buffers both input and output and transfers a copy to its worker. Allow headroom
 // for Writer, the host, the filesystem provider and concurrent user applications.
-/** Byte budget for one in-memory Word copy, bounded by the process and device. */
+/**
+ * Bound Word processing by both process and device memory.
+ * @returns Byte budget for one in-memory Word copy.
+ */
 export function wordBufferBudget(): number {
   const memory = Math.min(totalmem(), process.constrainedMemory() || totalmem())
   return Math.floor(memory / 8)

@@ -5,12 +5,12 @@ import json
 import re
 import sys
 from collections import Counter
-from contextlib import closing
+from contextlib import contextmanager
 from decimal import Decimal, localcontext
 from pathlib import Path
 from zipfile import ZipFile
 
-from openpyxl import load_workbook
+from openpyxl.reader.excel import ExcelReader
 from openpyxl.utils import coordinate_to_tuple
 
 MAX_LOCATIONS = 50
@@ -66,6 +66,17 @@ class SumCheck:
                 "rows": self.count, "expected": str(self.expected), "actual": str(self.actual)}
 
 
+@contextmanager
+def checked_workbook(path, data_only):
+    reader = ExcelReader(path, read_only=True, data_only=data_only, keep_links=False)
+    with reader.archive:
+        reader.read()
+        # openpyxl skips missing sheet parts, even when other sheets cache their values.
+        if reader.wb.sheetnames != [sheet.name for sheet in reader.parser.sheets]:
+            raise ValueError("Workbook references missing or unreadable sheets")
+        yield reader.wb
+
+
 def scan(path, check=None):
     with ZipFile(path) as archive:
         entries = archive.infolist()
@@ -74,9 +85,7 @@ def scan(path, check=None):
             raise ValueError("Workbook exceeds scan budget")
     formulas = visited = 0
     issues = {}
-    options = dict(read_only=True, keep_links=False)
-    with closing(load_workbook(path, **options)) as raw, \
-            closing(load_workbook(path, data_only=True, **options)) as values:
+    with checked_workbook(path, data_only=False) as raw, checked_workbook(path, data_only=True) as values:
         if not raw.worksheets or len(raw.worksheets) > 128:
             raise ValueError("Expected 1 to 128 worksheets")
         if check and check.sheet not in [s.title for s in raw.worksheets]:

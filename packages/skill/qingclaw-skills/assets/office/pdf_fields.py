@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import logging
 import shutil
 import sys
 from pathlib import Path
@@ -10,21 +11,45 @@ from tempfile import SpooledTemporaryFile
 from pypdf import PdfReader, PdfWriter
 from pypdf.constants import FieldDictionaryAttributes
 from pypdf.errors import PyPdfError
+from pypdf.generic import ArrayObject, DictionaryObject
 
 Flags = FieldDictionaryAttributes.FfBits
+
+
+class FormError(Exception):
+    """A diagnostic safe to show without exposing form values."""
+
+
+class PdfWarnings(logging.Handler):
+    def emit(self, record):
+        # pypdf includes the full field value in its font warning even when /V round-trips.
+        if "not supported by font encoding" in record.msg:
+            raise FormError("表单字体无法显示所填文字，未生成副本。请使用支持这些文字的表单。")
+        print("PDF 解析时出现警告，请复核文件结构和页面显示。", file=sys.stderr)
 
 
 def widget_pages(reader):
     # Annotations may omit /P, including in files with blank pages.
     pages = {}
     for number, page in enumerate(reader.pages, 1):
-        for ref in page.annotations or ():
+        annotations = page.get("/Annots")
+        if annotations is None:
+            continue
+        annotations = annotations.get_object()
+        if not isinstance(annotations, ArrayObject):
+            raise FormError(f"第 {number} 页的批注列表损坏，无法核对表单。")
+        for ref in annotations:
             widget = ref.get_object()
+            if not isinstance(widget, DictionaryObject):
+                raise FormError(f"第 {number} 页的批注损坏，无法核对表单。")
             if widget.get("/Subtype") != "/Widget":
                 continue
             field = widget if "/T" in widget else widget.get("/Parent")
             if field is not None:
-                pages.setdefault(field.get_object().indirect_reference, set()).add(number)
+                field = field.get_object()
+                if not isinstance(field, DictionaryObject) or not hasattr(field, "indirect_reference"):
+                    raise FormError(f"第 {number} 页的字段引用损坏，无法核对表单。")
+                pages.setdefault(field.indirect_reference, set()).add(number)
     return pages
 
 
@@ -49,30 +74,30 @@ def describe(field, pages):
 
 def unique_map(pairs):
     if len(dict(pairs)) != len(pairs):
-        raise ValueError("填写数据中有重复字段名。")
+        raise FormError("填写数据中有重复字段名。")
     return dict(pairs)
 
 
 def checked_values(path, fields):
     values = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_map)
     if not isinstance(values, dict) or not values:
-        raise ValueError("请提供非空 JSON 对象，字段名和值均用字符串。")
-    for name, value in values.items():
+        raise FormError("请提供非空 JSON 对象，字段名和值均用字符串。")
+    for index, (name, value) in enumerate(values.items(), 1):
         info = fields.get(name)
         if not info or not info["writable"] or not isinstance(value, str):
-            raise ValueError(f"字段不存在、不可填写或值不是字符串 {name!r}")
+            raise FormError(f"第 {index} 项字段不存在、不可填写或值不是字符串。")
         if "choices" in info and value not in info["choices"]:
-            raise ValueError(f"请使用清单中的选项 {name!r}")
+            raise FormError(f"第 {index} 项请使用清单中的选项。")
         if info.get("max_length") is not None and len(value) > info["max_length"]:
-            raise ValueError(f"内容超过字段长度 {name!r}")
+            raise FormError(f"第 {index} 项内容超过字段长度。")
         if not info.get("multiline") and ("\r" in value or "\n" in value):
-            raise ValueError(f"字段不支持多行 {name!r}")
+            raise FormError(f"第 {index} 项字段不支持多行。")
     return values
 
 
 def fill(reader, original, values, output):
     if output.suffix.lower() != ".pdf":
-        raise ValueError("请使用新的 .pdf 输出路径。")
+        raise FormError("请使用新的 .pdf 输出路径。")
     writer = PdfWriter(clone_from=reader)
     writer.update_page_form_field_values(None, values, auto_regenerate=False)
     expected = {name: field.get("/V") for name, field in original.items()}
@@ -83,7 +108,7 @@ def fill(reader, original, values, output):
         saved = PdfReader(temporary)
         actual = {name: field.get("/V") for name, field in (saved.get_fields() or {}).items()}
         if len(saved.pages) != len(reader.pages) or actual != expected:
-            raise ValueError("回读时页数或字段值有差异，未生成副本。")
+            raise FormError("回读时页数或字段值有差异，未生成副本。")
         temporary.seek(0)
         with output.open("xb") as destination:
             try:
@@ -107,14 +132,14 @@ def run():
     with args.input.open("rb") as source:
         reader = PdfReader(source)
         if reader.is_encrypted:
-            raise ValueError("不支持加密文件，请使用经授权的未加密副本。")
+            raise FormError("不支持加密文件，请使用经授权的未加密副本。")
         form = reader.root_object.get("/AcroForm")
         if form and "/XFA" in form.get_object():
-            raise ValueError("不支持 XFA 动态表单。")
+            raise FormError("不支持 XFA 动态表单。")
+        pages = widget_pages(reader)
         original = reader.get_fields() or {}
         if "/Perms" in reader.root_object or any(f.get("/FT") == "/Sig" and f.get("/V") for f in original.values()):
-            raise ValueError("文档已有签名或权限限制，请使用未签名的空白表单。")
-        pages = widget_pages(reader)
+            raise FormError("文档已有签名或权限限制，请使用未签名的空白表单。")
         fields = {name: describe(field, sorted(pages.get(field.indirect_reference, ())))
                   for name, field in original.items()}
         if args.action == "inspect":
@@ -123,9 +148,18 @@ def run():
 
 
 if __name__ == "__main__":
+    logger = logging.getLogger("pypdf")
+    logger.propagate = False
+    logger.addHandler(PdfWarnings(logging.WARNING))
     try:
         print(json.dumps(run()))
     except FileExistsError:
         sys.exit("输出文件已存在，请另选新路径。")
-    except (OSError, PyPdfError, ValueError) as error:
+    except FormError as error:
         sys.exit(str(error))
+    except json.JSONDecodeError:
+        sys.exit("请检查填写数据的 JSON 格式。")
+    except OSError:
+        sys.exit("无法读写文件，请核对路径、权限和可用空间。")
+    except (PyPdfError, ValueError, TypeError, KeyError, AttributeError, IndexError):
+        sys.exit("无法解析表单，请检查 PDF 文件结构和填写数据编码。")

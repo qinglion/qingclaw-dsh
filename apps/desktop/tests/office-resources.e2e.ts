@@ -11,7 +11,7 @@ import { builtHost, prepareDesktopHome } from './harness.ts'
 afterEach(() => { vi.unstubAllEnvs() })
 
 const SKILL_PROBE = 'desktop-office-skill-probe'
-const OFFICE_SKILLS = ['office']
+const OFFICE_SKILLS = ['office', 'qingclaw-frontend-design', 'qingclaw-skill-creator']
 
 /** Add a test-only profile bundle whose route reports the Host registry's Office skills through the real Loader. */
 function installSkillProbe(profile: string): void {
@@ -26,7 +26,8 @@ import { readdir } from 'node:fs/promises'
 export function apply(ctx) {
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/${SKILL_PROBE}', async handler(_request, response) {
     try {
-      const names = (await ctx.skills.list()).map(skill => skill.name).filter(name => name.startsWith('office'))
+      const names = (await ctx.skills.list()).map(skill => skill.name)
+        .filter(name => name.startsWith('office') || ${JSON.stringify(OFFICE_SKILLS)}.includes(name))
       const listed = new Set(names)
       const loaded = await Promise.all(${JSON.stringify(OFFICE_SKILLS)}.map(async name => {
         const skill = listed.has(name) ? await ctx.skills.get(name) : undefined
@@ -90,11 +91,13 @@ describe.skipIf(!existsSync(builtHost))('built Desktop Host Office resources', (
       expect(skills.officeKit).toBe(true)
       // Agent presets, not the Host root, mount the Office tools.
       expect(skills.tools).toEqual([])
-      // skill-office reads the skills from its packaged assets, independent of the primary runtime directory.
+      // A fallback to the smaller upstream resource set must not pass the QingClaw desktop smoke test.
       expect(skills.names.toSorted()).toEqual(OFFICE_SKILLS)
-      // The advertised resource directory holds only the skill file.
-      expect(skills.resources).toEqual(['SKILL.md'])
-      expect(skills.content.office).toContain('# Office tasks')
+      expect(skills.loaded.every(skill => skill.bytes > 0)).toBe(true)
+      expect(skills.resources?.toSorted()).toEqual([
+        'SKILL.md', 'check_word.py', 'docx.md', 'inspect_slides.py', 'pdf.md', 'pdf_fields.py', 'pptx.md', 'verify.py', 'xlsx.md',
+      ])
+      for (const guide of ['docx.md', 'xlsx.md', 'pdf.md', 'pptx.md']) expect(skills.content.office).toContain(guide)
       expect(skills.content.office).toContain('`document_render`')
       expect(failures).toEqual([])
     } finally {

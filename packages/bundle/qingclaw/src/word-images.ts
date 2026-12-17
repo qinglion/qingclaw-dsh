@@ -190,12 +190,16 @@ async function readBatch(
   return { text, blocks, processed, uncertain }
 }
 
+type PictureReader = (
+  exec: Pick<ToolExecution, 'signal' | 'agent'>, images: readonly Picture[], ids: readonly number[], mode: 'ocr' | 'visual',
+) => Promise<Batch>
+
 /**
  * Serialize native picture recognition and release the per-session text cache with the bundle.
  * @param ctx - owner of the Word reader, attachment service and model route.
  * @returns a reader for a bounded batch of explicitly selected picture positions.
  */
-export function createWordImages(ctx: Context) {
+export function createWordImages(ctx: Context): PictureReader {
   const cache = new WeakMap<object, Map<string, Finding>>()
   const lifetime = new AbortController()
   let tail = Promise.resolve()
@@ -203,9 +207,7 @@ export function createWordImages(ctx: Context) {
     lifetime.abort()
     await tail
   }, 'qingclaw.word-images')
-  return (
-    exec: Pick<ToolExecution, 'signal' | 'agent'>, images: readonly Picture[], ids: readonly number[], mode: 'ocr' | 'visual',
-  ): Promise<Batch> => {
+  return (exec, images, ids, mode) => {
     const signal = AbortSignal.any([exec.signal, lifetime.signal])
     const pending = Promise.withResolvers<Batch>()
     const cancel = (): void => {

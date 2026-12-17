@@ -9,7 +9,10 @@ import { type openWordArchive, wordPart } from './word-preview-archive.ts'
 type Archive = Awaited<ReturnType<typeof openWordArchive>>
 const DOC = 'word/document.xml'
 
-/** Only structural XML is retained. Leave space for UTF-16, the parser tree and the new text. */
+/**
+ * Leave space for UTF-16, the parser tree and the new text.
+ * @returns Maximum bytes of structural XML to retain.
+ */
 export function xmlBudget(): number {
   return Math.min(64 * 1024 * 1024, Math.floor(wordBufferBudget() / 16))
 }

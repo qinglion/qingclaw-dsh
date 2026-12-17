@@ -115,10 +115,10 @@ describe('QingClaw distribution bundle', () => {
     const systemPrompt = composed.find(row => row.id === 'system-prompt')?.config as Record<string, unknown> | undefined
     expect(systemPrompt?.includeHarnessIdentity).toBe(false)
     expect(String(systemPrompt?.personaPrefix)).toContain('使用用户当前消息的语言回答')
-    expect(composed.find(row => row.id === 'workspace-controller')?.config).toEqual({
-      defaultWorkspaceParent: 'qingclaw',
-      documentsDirectory: { __jsExpr: expect.stringContaining('QINGCLAW_DESKTOP_WINDOWS_DOCUMENTS') as unknown },
-    })
+    const workspace = composed.find(row => row.id === 'workspace-controller')?.config as Record<string, unknown> | undefined
+    expect(Object.keys(workspace ?? {}).sort()).toEqual(['defaultWorkspaceParent', 'documentsDirectory'])
+    expect(workspace?.defaultWorkspaceParent).toBe('qingclaw')
+    expect(workspace?.documentsDirectory).toHaveProperty('__jsExpr', expect.stringContaining('QINGCLAW_DESKTOP_WINDOWS_DOCUMENTS'))
     const overridden = composeEntries([bundle('base'), bundle('web-app'), bundle('qingclaw'), [
       { id: 'workspace-controller', config: { documentsDirectory: 'D:\\Custom' } },
     ]])
@@ -132,9 +132,10 @@ describe('QingClaw distribution bundle', () => {
     const office = web.find(row => row.id === 'skill-office')
     expect(office?.name).toBe('@deepseek-ai/dsh-skill-office')
     expect(composed.find(row => row.id === 'skill-office')?.disabled).toBe(true)
-    expect(composed.filter(row => row.id === 'qingclaw-skills')).toEqual([
-      { id: 'qingclaw-skills', name: '@qinglion/dsh-qingclaw-skills', config: office?.config as unknown },
-    ])
+    const skills = composed.filter(row => row.id === 'qingclaw-skills')
+    expect(skills).toHaveLength(1)
+    expect(skills[0]?.name).toBe('@qinglion/dsh-qingclaw-skills')
+    expect(skills[0]?.config).toEqual(office?.config)
     const workbench = composed.find(row => row.id === 'qingclaw-workbench')
     expect(workbench?.name).toBe('@qinglion/dsh-qingclaw-workbench')
     const workbenchConfig = workbench?.config as Record<string, unknown> | undefined

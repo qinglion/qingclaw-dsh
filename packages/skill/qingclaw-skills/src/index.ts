@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
-import { BUNDLED_SKILL_RANK, type SkillCandidate } from '@deepseek-ai/dsh-skill'
+import { BUNDLED_SKILL_RANK, isModelInvocable, type SkillCandidate } from '@deepseek-ai/dsh-skill'
 import * as Office from '@deepseek-ai/dsh-skill-office'
 import z from '@deepseek-ai/schemastery'
 import { catalog } from './catalog.ts'
@@ -91,9 +91,9 @@ export async function mountSkills(ctx: Context, config: ResolvedConfig, root: st
       const entry = extras.find(item => item.name === candidate.name)
       if (!entry || disabled.has(entry.name)) return undefined
       const { rank: _rank, locator: _locator, ...summary } = candidate
+      let content: string
       try {
-        const content = await instructions(root, entry, options.signal)
-        return { ...summary, content }
+        content = await instructions(root, entry, options.signal)
       } catch (error) {
         if (options.signal?.aborted) throw error
         ctx.logger.warn(`Check the packaged files for ${entry.name}. ${String(error)}`)
@@ -101,6 +101,12 @@ export async function mountSkills(ctx: Context, config: ResolvedConfig, root: st
         control.invalidate()
         return undefined
       }
+      if (entry.name === 'qingclaw-skill-creator') {
+        // A skill's front matter can name it differently from its directory or file.
+        const visible = (await ctx.skills.list(options)).filter(isModelInvocable)
+        content = content.replace('<已占用名称>', visible.map(skill => skill.name).join(','))
+      }
+      return { ...summary, content }
     },
   }))
 }
