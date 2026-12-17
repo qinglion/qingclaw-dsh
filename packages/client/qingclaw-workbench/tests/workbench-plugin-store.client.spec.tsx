@@ -468,6 +468,65 @@ it('does not start a batch while another package is being installed', async () =
   } finally { store.dispose(); root(); await ctx.fiber.dispose() }
 })
 
+it('finishes from the local receipt even when an older directory refresh is still blocked', async () => {
+  let version = '0.9.0'
+  let hold = false
+  const directory = deferred<undefined>()
+  const result = deferred<Answer<WorkbenchInstallResult>>()
+  const { ctx, store, root, updateWorkbench } = await mountProgress({
+    ...licensed,
+    catalog: async () => {
+      if (hold) await directory.promise
+      return { ok: true, value: { entries: [progressEntry], stale: false } }
+    },
+    bundles: async () => ({ ok: true, value: [updateBundle(progressEntry, version)] }),
+  })
+  updateWorkbench.mockImplementationOnce(() => result.promise)
+  try {
+    await store.load()
+    const running = store.updateAll()
+    await vi.waitFor(() => { expect(updateWorkbench).toHaveBeenCalledOnce() })
+    hold = true
+    const stale = store.load(true)
+    version = progressEntry.version
+    result.resolve({ ok: true, value: { application: 'applied' } })
+    await vi.waitFor(() => { expect(store.updateBatch()).toMatchObject({ completed: 1, failed: [] }) })
+    expect(store.snapshot()[0]?.installedVersion).toBe(version)
+    directory.resolve(undefined)
+    await Promise.all([stale, running])
+    expect(store.snapshot()[0]).toMatchObject({ installedVersion: version, updateAvailable: false })
+  } finally {
+    directory.resolve(undefined)
+    store.dispose()
+    root()
+    await ctx.fiber.dispose()
+  }
+})
+
+it('reads the restored version on cancellation after a transient inventory listed the target', async () => {
+  let version = '0.9.0'
+  const result = deferred<Answer<WorkbenchInstallResult>>()
+  const { ctx, store, root, updateWorkbench } = await mountProgress({
+    ...licensed, bundles: async () => ({ ok: true, value: [updateBundle(progressEntry, version)] }),
+  })
+  updateWorkbench.mockImplementationOnce(() => result.promise)
+  try {
+    await store.load()
+    const running = store.updateAll()
+    await vi.waitFor(() => { expect(updateWorkbench).toHaveBeenCalledOnce() })
+    await store.cancel(progressEntry.packageName)
+    version = progressEntry.version
+    await store.load(true)
+    expect(store.snapshot()[0]?.installedVersion).toBe('0.9.0')
+    version = '0.9.0'
+    result.resolve({ ok: true, value: { application: 'cancelled' } })
+    await running
+    expect(store.updateBatch()).toMatchObject({ completed: 1, cancelled: 1, failed: [] })
+    expect(store.snapshot()[0]).toMatchObject({ installedVersion: version, updateAvailable: true })
+    expect(store.availableUpdates()).toHaveLength(1)
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
 it('admits a batch once, counts cancellations separately, reports restarts and retries only failures', async () => {
   const failed = updateEntry('failed')
   const cancelled = updateEntry('cancelled')
@@ -1143,3 +1202,70 @@ it('keeps the activation visible when cancellation arrives too late', async () =
     await vi.waitFor(() => { expect(store.snapshot()[0]?.pending).toBeUndefined() })
   } finally { store.dispose(); root(); await ctx.fiber.dispose() }
 })
+
+it.each(['late active snapshot', 'late null receipt', 'missing terminal frame'] as const)(
+  'settles a one-plugin update batch without a manual refresh after a %s', async (scenario) => {
+    let active: ActiveInstallFixture[] = []
+    let receipt: WorkbenchInstallResult | null = null
+    const blocked = deferred<undefined>()
+    let delaySnapshot = false
+    const readActive = vi.fn(() => active)
+    const { ctx, root, store, publishQueue, startWorkbenchInstall, getWorkbenchInstallResult } = await mountProgress({
+      ...licensed,
+      bundles: async () => ({ ok: true, value: [updateBundle(progressEntry, receipt ? progressEntry.version : '0.9.0')] }),
+      start: async (record) => {
+        const running = { ...record, phase: 'running' as const }
+        active = [running]
+        return { ok: true, value: running }
+      },
+      active: readActive,
+      get activeDelay() { return delaySnapshot ? blocked.promise : Promise.resolve() },
+      wait: async () => {
+        const value = receipt
+        if (!value && scenario === 'late null receipt') await blocked.promise
+        return value
+      },
+    })
+    vi.useFakeTimers()
+    try {
+      await store.load()
+      const updating = store.updateAll()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(store.snapshot()[0]?.pending?.phase).toBe('running')
+      readActive.mockClear()
+      if (scenario !== 'missing terminal frame') {
+        // A delayed empty frame predating admission starts a receipt check while the job still runs.
+        delaySnapshot = scenario === 'late active snapshot'
+        await publishQueue([])
+        await vi.advanceTimersByTimeAsync(0)
+        expect(getWorkbenchInstallResult).toHaveBeenCalled()
+        if (delaySnapshot) expect(readActive).toHaveReturnedWith(active)
+      }
+      active = []
+      receipt = { application: 'restart-required' }
+      if (scenario === 'missing terminal frame') {
+        await vi.advanceTimersByTimeAsync(10_000)
+        expect(readActive).toHaveBeenCalled()
+      } else {
+        // Deliver the real completion before releasing the earlier RPC's now-stale response.
+        await publishQueue([])
+        await vi.advanceTimersByTimeAsync(0)
+        blocked.resolve(undefined)
+        await vi.advanceTimersByTimeAsync(0)
+      }
+      expect(store.snapshot()[0]?.pending).toBeUndefined()
+      expect(store.updateBatch()).toMatchObject({ completed: 1, failed: [], cancelled: 0, restartRequired: true })
+      expect(startWorkbenchInstall).toHaveBeenCalledTimes(1)
+      await updating
+      readActive.mockClear()
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(readActive).not.toHaveBeenCalled()
+    } finally {
+      blocked.resolve(undefined)
+      store.dispose()
+      vi.useRealTimers()
+      root()
+      await ctx.fiber.dispose()
+    }
+  },
+)

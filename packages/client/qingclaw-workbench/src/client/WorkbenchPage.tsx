@@ -181,6 +181,12 @@ function WorkbenchPreview({ url, label, className }: { url: string; label: strin
   </div>
 }
 
+function displayedVersion(item: WorkbenchPluginItem): string {
+  if (!item.installedVersion || !item.marketManaged || item.candidateIncompatible) return item.version
+  if (item.pending?.kind === 'update' && item.updateAvailable) return `${item.installedVersion} → ${item.version}`
+  return item.installedVersion
+}
+
 function WorkbenchCard({ onDetails, ...actions }: ItemActions & {
   onDetails: (id: string, button: HTMLButtonElement) => void
 }): ReactNode {
@@ -195,7 +201,7 @@ function WorkbenchCard({ onDetails, ...actions }: ItemActions & {
           referrerPolicy="no-referrer" onError={() => { setFailedIcon(item.iconUrl) }} />}
         <h2><button type="button" className={css.cardLink} aria-label={t('viewDetails', { name: item.title })}
           onClick={(event) => { onDetails(item.id, event.currentTarget) }}>{item.title}</button></h2>
-        {item.version && <span className={css.version}>{item.version}</span>}
+        {item.version && <span className={css.version}>{displayedVersion(item)}</span>}
       </div>
       {item.author && <span className={css.author}>{item.author}</span>}
       {item.description && <p className={css.description}>{item.description}</p>}
@@ -266,7 +272,9 @@ function WorkbenchDetail({ item, t, actions, onBack }: {
           : <PluginArtworkDefault size={42} />}
       </span>
       <div className={css.identity}>
-        <div className={css.titleLine}><h1 id={titleId} ref={heading} tabIndex={-1}>{item.title}</h1><Tag tone="neutral">{item.version}</Tag></div>
+        <div className={css.titleLine}>
+          <h1 id={titleId} ref={heading} tabIndex={-1}>{item.title}</h1><Tag tone="neutral">{displayedVersion(item)}</Tag>
+        </div>
         <span className={css.packageName}>{item.packageName}</span>
       </div>
       <WorkbenchActions {...actions} inDetail />
@@ -307,6 +315,17 @@ function WorkbenchDetail({ item, t, actions, onBack }: {
   </section>
 }
 
+/** Keep the clock outside the live region so it doesn't announce every second. */
+function UpdateElapsed({ startedAt }: { startedAt: number }): ReactNode {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const tick = setInterval(() => { setNow(Date.now()) }, 1000)
+    return () => { clearInterval(tick) }
+  }, [])
+  const seconds = Math.max(0, Math.floor((now - startedAt) / 1000))
+  return <span role="timer">{String(Math.floor(seconds / 60)).padStart(2, '0')}:{String(seconds % 60).padStart(2, '0')}</span>
+}
+
 /** All installed updates belong to the profile, independent of the current tab and filters. */
 function WorkbenchUpdates({ pluginStore, items, busy, onUpdate, t }: {
   pluginStore: WorkbenchPluginStore
@@ -324,9 +343,26 @@ function WorkbenchUpdates({ pluginStore, items, busy, onUpdate, t }: {
   const failed = batch?.failed ?? []
   const retryable = done && failed.length > 0 && pluginStore.availableUpdates(failed).length > 0
   const names = updates.map(item => item.title).join(' · ')
+  const single = updates.length === 1 ? updates[0] : undefined
+  const current = single && items.find(item => item.id === single.id)
   let heading = t('updateCount', { count: updates.length })
   let description = names
-  if (batch && running) {
+  if (single && !done) {
+    const versions = [single.installedVersion, single.version].filter(Boolean).join(' → ')
+    description = `${single.title} · ${versions}`
+    if (running) {
+      const phase = current?.pending?.phase
+      heading = t(phase === 'running' ? 'installingUpdate' : phase ?? 'checkingVersion')
+    }
+  } else if (batch && single) {
+    heading = t('updateDone', { count: 1 })
+    if (batch.cancelled) heading = t('updateStopped')
+    if (failed.length) heading = t('updateFailed', { names })
+    const details = failed.length ? [] : [single.title]
+    if (current?.installedVersion) details.push(t('installedVersion', { version: current.installedVersion }))
+    if (batch.restartRequired) details.push(t('restartApplies'))
+    description = details.join(' · ')
+  } else if (batch && running) {
     heading = t('updateProgress')
     description = items.find(item => item.pending?.kind === 'update' && item.pending.phase !== 'queued')?.title ?? t('preparing')
   } else if (batch) {
@@ -343,11 +379,16 @@ function WorkbenchUpdates({ pluginStore, items, busy, onUpdate, t }: {
     </span>
     <div className={css.updateText} role="status" aria-atomic="true">
       <strong>{heading}</strong>
-      <span title={description}>{description}</span>
+      {description && <span title={description}>{description}</span>}
     </div>
     {batch && running && <div className={css.updateMeter}>
-      <progress max={updates.length} value={batch.completed} aria-label={heading} />
-      <span>{batch.completed} / {updates.length}</span>
+      {single ? <>
+        <progress aria-label={heading} />
+        <UpdateElapsed startedAt={batch.startedAt} />
+      </> : <>
+        <progress max={updates.length} value={batch.completed} aria-label={heading} />
+        <span>{batch.completed} / {updates.length}</span>
+      </>}
     </div>}
     {(!batch || retryable) && <Button variant="primary" size="sm" disabled={busy} onClick={onUpdate}
       icon={<IconDownloadOutlineRegular size={14} />}>{t(retryable ? 'retryFailed' : 'updateAll')}</Button>}

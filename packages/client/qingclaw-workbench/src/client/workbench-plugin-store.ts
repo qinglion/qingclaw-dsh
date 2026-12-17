@@ -4,7 +4,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings-account/client'
-import type { PluginInstallRequestId } from '@deepseek-ai/dsh-plugin-manager/types'
+import type { BundleInfo, PluginInstallRequestId } from '@deepseek-ai/dsh-plugin-manager/types'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type {} from '@qinglion/dsh-qingclaw-workbench/remote'
 import { catalogManagedSource, isReplaceableWorkbench, workbenchInstallOutcome, workbenchVersionIssue } from '../catalog-installation.ts'
@@ -72,6 +72,7 @@ type UpdateTarget = Pick<WorkbenchPluginItem, 'id' | 'title' | 'version' | 'inst
 /** A panel-independent snapshot of a single click, with one receipt per selected package. */
 export interface WorkbenchUpdateBatch {
   readonly targets: readonly UpdateTarget[]
+  readonly startedAt: number
   readonly completed: number
   readonly failed: readonly UpdateTarget[]
   readonly cancelled: number
@@ -258,6 +259,8 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   /** Removals the Host applied to the profile that the installed inventory may still list until a restart. */
   const removed = new Set<string>()
   let entries: readonly WorkbenchCatalogEntry[] = []
+  let inventory: readonly BundleInfo[] = []
+  let inventoryRevision = 0
   let offline = false
   let installed = new Map<string, string | undefined>()
   /** The catalog releases that can be updated from the profile's saved acquisition source. */
@@ -277,6 +280,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   let noticeSeq = 0
   const completed = new Set<PluginInstallRequestId>()
   let queueRevision = 0
+  let queueCheck: ReturnType<typeof setTimeout> | undefined
   let reading: Promise<void> | undefined
   let disposed = false
   const isDisposed = (): boolean => disposed
@@ -321,17 +325,51 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
 
   function track(id: string, view: WorkbenchOperationView, task: InstallTask | undefined, promise: Promise<void>): void {
     pending.set(id, { view, ...task === undefined ? {} : { task }, promise })
+    if (task) scheduleQueueCheck()
     notify()
   }
 
   function forget(id: string, promise: Promise<void>): void {
     if (pending.get(id)?.promise !== promise) return
     pending.delete(id)
+    if (!pending.size) {
+      clearTimeout(queueCheck)
+      queueCheck = undefined
+    }
     notify()
+  }
+
+  // A stream can lose its last frame without disconnecting. Recheck only the local
+  // Host queue while a job is pending, with at most one outstanding check.
+  function scheduleQueueCheck(): void {
+    if (disposed || queueCheck !== undefined || ![...pending.values()].some(operation => operation.task)) return
+    const check = setTimeout(async () => {
+      const revision = queueRevision
+      const active = await ctx.remote.qingclawWorkbench.getActiveInstalls().catch(() => undefined)
+      if (check !== queueCheck || disposed) return
+      queueCheck = undefined
+      if (revision === queueRevision && active?.ok) observeQueue(active.value)
+      scheduleQueueCheck()
+    }, 5000)
+    queueCheck = check
   }
 
   /** Apply one settled installation outcome and refresh the inventory before notifying. */
   async function settle(id: string, result: WorkbenchInstallResult, candidateVersion?: string): Promise<void> {
+    // Post-install directory and licence requests can take much longer than the
+    // receipt. Read local versions directly, including after cancellation rollback.
+    const updating = batch && batch.completed < batch.targets.length && batch.targets.some(target => target.id === id)
+    const cancelledInstall = candidateVersion !== undefined && result.application === 'cancelled'
+    if (updating || cancelledInstall) {
+      const revision = ++inventoryRevision
+      const bundles = await ctx.remote.pluginManager.listBundles().catch(() => undefined)
+      if (!disposed && revision === inventoryRevision && bundles?.ok) {
+        inventoryRevision++
+        applyInventory(bundles.value)
+        notify()
+      }
+      if (cancelledInstall) return
+    }
     if (result.incompatible !== undefined) {
       if (candidateVersion === result.incompatible.version) rejectedCandidates.set(id, result.incompatible)
       throw new WorkbenchCompatibilityError(result.incompatible, result.diagnostic)
@@ -340,6 +378,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       throw new Error(result.diagnostic ?? result.application)
     }
     if (result.application === 'restart-required') restartRequired.add(id)
+    if (updating) return
     // Wait out inventory reads started before the Host committed the change, then read the new inventory.
     if (reading) await reading.catch(() => undefined)
     // A transient inventory read error does not change an already confirmed installation.
@@ -360,6 +399,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   }
 
   async function read(refresh: boolean): Promise<void> {
+    const before = inventoryRevision
     const [catalog, bundles, entitlement] = await Promise.all([
       ctx.remote.qingclawWorkbench.getWorkbenchCatalog(refresh), ctx.remote.pluginManager.listBundles(), readEntitlement(),
     ])
@@ -372,19 +412,33 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       if (entry.engines) rejectedCandidates.delete(entry.packageName)
     }
     offline = catalog.value.stale
+    // A slow directory response may carry an inventory from before the receipt.
+    applyInventory(before === inventoryRevision ? bundles.value : inventory)
+    const revision = queueRevision
+    const active = await ctx.remote.qingclawWorkbench.getActiveInstalls()
+    if (active.ok && revision === queueRevision) observeQueue(active.value)
+  }
+
+  function applyInventory(next: readonly BundleInfo[]): void {
+    // pnpm may expose the new manifest before it commits or rolls back. Keep the
+    // last confirmed copy for each pending update, even if the file disappears.
+    const writing = new Set(batch?.targets.filter(target => pending.get(target.id)?.view.kind === 'update').map(target => target.id))
+    inventory = writing.size
+      ? [...inventory.filter(bundle => writing.has(bundle.name)), ...next.filter(bundle => !writing.has(bundle.name))]
+      : next
     const registries = new Map(entries.map(entry => [entry.packageName, entry.registry]))
-    managed = new Map(bundles.value.flatMap((bundle) => {
+    managed = new Map(inventory.flatMap((bundle) => {
       const registry = registries.get(bundle.name)
       const source = registry === undefined ? undefined : catalogManagedSource(registry, bundle)
       return source === undefined ? [] : [[bundle.name, source]]
     }))
-    replaceable = new Map(bundles.value.filter(bundle => !managed.has(bundle.name) && isReplaceableWorkbench(bundle))
+    replaceable = new Map(inventory.filter(bundle => !managed.has(bundle.name) && isReplaceableWorkbench(bundle))
       .map(bundle => [bundle.name, bundle.source]))
-    installed = new Map(bundles.value.filter(bundle => bundle.availability !== 'missing'
+    installed = new Map(inventory.filter(bundle => bundle.availability !== 'missing'
       && (bundle.installed || bundle.availability === 'installation' || replaceable.has(bundle.name)))
       .map(bundle => [bundle.name, bundle.version]))
-    enabledBundles = new Set(bundles.value.filter(bundle => bundle.enabled).map(bundle => bundle.name))
-    incompatibleBundles = new Map(bundles.value.flatMap((bundle) => {
+    enabledBundles = new Set(inventory.filter(bundle => bundle.enabled).map(bundle => bundle.name))
+    incompatibleBundles = new Map(inventory.flatMap((bundle) => {
       const issue = bundle.error?.incompatible?.[0]
       return issue === undefined ? [] : [[bundle.name, workbenchVersionIssue(issue)]]
     }))
@@ -392,10 +446,6 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       if (!installed.has(name)) removed.delete(name)
     }
     syncSidebars()
-    // A delayed snapshot must not replace a newer queue frame received during this RPC.
-    const revision = queueRevision
-    const active = await ctx.remote.qingclawWorkbench.getActiveInstalls()
-    if (active.ok && revision === queueRevision) observeQueue(active.value)
   }
 
   function createTask(record: WorkbenchActiveInstall, fromClick: boolean): InstallTask {
@@ -438,36 +488,50 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   }
 
   type Receipt = Awaited<ReturnType<typeof ctx.remote.qingclawWorkbench.getWorkbenchInstallResult>>
+  async function readReceipt(id: PluginInstallRequestId, known?: Receipt): Promise<WorkbenchInstallResult | null> {
+    let reply = known ?? await ctx.remote.qingclawWorkbench.getWorkbenchInstallResult(id).catch(() => undefined)
+    if (!reply || (!reply.ok && transportFault(reply.error))) {
+      reply = await ctx.remote.qingclawWorkbench.getWorkbenchInstallResult(id).catch(() => undefined)
+    }
+    if (!reply || (!reply.ok && transportFault(reply.error))) {
+      completed.delete(id)
+      throw unknownOutcome()
+    }
+    if (!reply.ok) throw remoteFailure(reply.error)
+    return reply.value
+  }
+
   async function finish(task: InstallTask, confirmed = true, known?: Receipt): Promise<void> {
     if (task.finished) return
-    if (confirmed) rememberCompletion(task.record.requestId)
+    const { requestId, name, version } = task.record
+    if (confirmed) rememberCompletion(requestId)
     release(task)
     try {
-      let answer = known ?? await ctx.remote.qingclawWorkbench.getWorkbenchInstallResult(task.record.requestId).catch(() => undefined)
-      if (!answer || (!answer.ok && transportFault(answer.error))) {
-        answer = await ctx.remote.qingclawWorkbench.getWorkbenchInstallResult(task.record.requestId).catch(() => undefined)
-      }
-      if (!answer || (!answer.ok && transportFault(answer.error))) {
-        completed.delete(task.record.requestId)
-        throw unknownOutcome()
-      }
-      if (!answer.ok) throw remoteFailure(answer.error)
-      if (answer.value === null) {
+      let result = await readReceipt(requestId, known)
+      if (result === null) {
         // A stream frame captured before a successful admission read can arrive afterwards.
         // Only the Host can distinguish a still-active job from a receipt lost on restart.
-        const active = await ctx.remote.qingclawWorkbench.getActiveInstalls().catch(() => undefined)
-        completed.delete(task.record.requestId)
-        const record = active?.ok && active.value.find(item => item.requestId === task.record.requestId)
-        if (record && !disposed && !pending.has(record.name)) {
+        while (!isDisposed()) {
+          const revision = queueRevision
+          const active = await ctx.remote.qingclawWorkbench.getActiveInstalls().catch(() => undefined)
+          const record = active?.ok && active.value.find(item => item.requestId === requestId)
+          if (!record || pending.has(name) || isDisposed()) break
+          if (revision !== queueRevision) continue
+          completed.delete(requestId)
           task.finished = false
           observeRecord(task, record)
           return
         }
-        throw unknownOutcome()
+        // The first receipt may have been captured just before the job finished.
+        result = await readReceipt(requestId)
+        if (!result) {
+          completed.delete(requestId)
+          throw unknownOutcome()
+        }
       }
-      if (!confirmed) rememberCompletion(task.record.requestId)
-      task.outcome = answer.value.application
-      if (task.outcome !== 'cancelled') await settle(task.record.name, answer.value, task.record.version)
+      if (!confirmed) rememberCompletion(requestId)
+      task.outcome = result.application
+      await settle(name, result, version)
       task.completion.resolve()
     } catch (error) { task.completion.reject(error) }
   }
@@ -491,6 +555,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
 
   function observeQueue(records: readonly WorkbenchActiveInstall[]): void {
     if (disposed) return
+    queueRevision++
     const names = new Map(records.map(record => [record.name, record]))
     for (const operation of [...pending.values()]) {
       const task = operation.task
@@ -662,7 +727,8 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     const selected = availableUpdates(batch?.failed)
     if (!selected.length) return
     const revision = accountRevision
-    const initial = { targets: selected, completed: 0, failed: [], cancelled: 0, restartRequired: batch?.restartRequired ?? false }
+    const initial = { targets: selected, startedAt: Date.now(), completed: 0, failed: [], cancelled: 0,
+      restartRequired: batch?.restartRequired ?? false }
     batch = initial
     notify()
     try {
@@ -697,6 +763,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       if (disposed || !batch) return
       batch = {
         targets,
+        startedAt: initial.startedAt,
         completed: batch.completed + 1,
         failed: failed ? [...batch.failed, target] : batch.failed,
         cancelled: batch.cancelled + Number(task.outcome === 'cancelled'),
@@ -793,7 +860,6 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   })
   void (async () => {
     for await (const frame of queueStream) {
-      queueRevision++
       observeQueue(frame.value)
       frame.accept()
     }
@@ -833,6 +899,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     dispose() {
       if (disposed) return
       disposed = true
+      clearTimeout(queueCheck)
       for (const { task } of pending.values()) {
         if (!task) continue
         task.finished = true

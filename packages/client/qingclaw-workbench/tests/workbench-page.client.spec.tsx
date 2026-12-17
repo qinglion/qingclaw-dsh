@@ -76,11 +76,38 @@ it('keeps project creation out of the market', async () => {
   expect(screen.queryByRole('button', { name: zh.updateAll })).toBeNull()
 })
 
+it('shows a single update by phase and elapsed time, then names the restored version after cancellation', async () => {
+  const target = { ...notes, marketManaged: true, installedVersion: '0.3.4', version: '0.3.13', updateAvailable: true }
+  const { store, page, publish } = setup([target])
+  const batch = { targets: [target], startedAt: Date.now() - 65_000, completed: 0, failed: [], restartRequired: false, cancelled: 0 }
+  store.updateBatch.mockReturnValue(batch)
+  page()
+  await screen.findByText(zh.checkingVersion)
+  publish([{ ...target, pending: { kind: 'update', phase: 'running' } }])
+  const meter = await screen.findByRole('progressbar', { name: zh.installingUpdate })
+  expect(meter.hasAttribute('value')).toBe(false)
+  expect(screen.getByRole('timer').textContent).toMatch(/^\d{2}:[0-5]\d$/)
+  expect(screen.queryByText('0 / 1')).toBeNull()
+  expect(screen.getByText('研究笔记 · 0.3.4 → 0.3.13')).toBeTruthy()
+  expect(screen.getByText('0.3.4 → 0.3.13')).toBeTruthy()
+  publish([{ ...target, pending: { kind: 'update', phase: 'cancelling' } }])
+  await screen.findByRole('progressbar', { name: zh.cancelling })
+  store.updateBatch.mockReturnValue({ ...batch, completed: 1, cancelled: 1 })
+  publish([target])
+  await screen.findByText(zh.updateStopped)
+  expect(screen.getByText('研究笔记 · 已安装 0.3.4')).toBeTruthy()
+  expect(screen.getByText('0.3.4')).toBeTruthy()
+  expect(screen.queryByText('已升级 0 个插件')).toBeNull()
+  expect(screen.queryByRole('timer')).toBeNull()
+  expect(screen.queryByRole('progressbar')).toBeNull()
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '更新到 0.3.13' }).disabled).toBe(false)
+})
+
 it('updates across filters, shows completed receipts and keeps individual cancellation available', async () => {
   const targets = [media, notes].map(item => ({ ...item, installed: true, marketManaged: true,
     installedVersion: '0.9.0', updateAvailable: true, installable: false }))
   const { store, page, publish } = setup(targets)
-  const initial = { targets, failed: [], restartRequired: false, cancelled: 0 }
+  const initial = { targets, startedAt: Date.now(), failed: [], restartRequired: false, cancelled: 0 }
   store.updateAll.mockImplementation(async () => {
     store.updateBatch.mockReturnValue({ ...initial, completed: 1 })
     publish([{ ...targets[0]!, updateAvailable: false }, { ...targets[1]!, pending: { kind: 'update', phase: 'running' } }])
@@ -113,7 +140,7 @@ it('updates across filters, shows completed receipts and keeps individual cancel
 it('shows a named failure and offers retry only for a still eligible release', async () => {
   const failed = { ...notes, marketManaged: true, updateAvailable: true, installedVersion: '0.8.0' }
   const { store, page, publish } = setup([failed])
-  store.updateBatch.mockReturnValue({ targets: [media, failed], completed: 2, failed: [failed],
+  store.updateBatch.mockReturnValue({ targets: [media, failed], startedAt: Date.now(), completed: 2, failed: [failed],
     cancelled: 0, restartRequired: false })
   page()
   expect(screen.getByText('已升级 1 个插件')).toBeTruthy()
