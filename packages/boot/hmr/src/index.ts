@@ -1,6 +1,7 @@
 /** Serialized module and profile-configuration reloads. */
 import assert from 'node:assert/strict'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { isDeepStrictEqual } from 'node:util'
 import { watchConfig as watchExactConfig } from './watch-config.ts'
 import { Context, FiberState, Inject, Service, type Fiber, type Plugin } from '@deepseek-ai/cordis'
 import type { Entry, ModuleLoader, ModuleJob, ResolveResult } from '@deepseek-ai/cordis-plugin-loader'
@@ -9,7 +10,7 @@ import { FSWatcher, watch, type ChokidarOptions } from 'chokidar'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import {
-  readProfileManifest, readProfilePatches, recomposeProfile, PROFILE_PATCH_FILENAME, type RuntimeResolution,
+  prepareProfilePatches, readProfileManifest, readProfilePatches, recomposeProfile, PROFILE_PATCH_FILENAME, type RuntimeResolution,
 } from '@deepseek-ai/dsh-app-boot'
 import type {} from '@deepseek-ai/dsh-cmdline'
 import { handleError } from './error.ts'
@@ -392,9 +393,11 @@ class Hmr extends Service {
       })
       let lastInputs: string | undefined
       let lastBundles = JSON.stringify(profile.startedBundles)
+      let firstRefresh = true
       const refresh = async (manifestOnly: boolean): Promise<void> => {
         const bundles = JSON.stringify(readProfileManifest('dsh', profile.dir).dsh?.profile?.bundles ?? [])
-        if (manifestOnly && bundles === lastBundles) return
+        // The manifest may be the only initial event if a patch disappeared during boot.
+        if (!firstRefresh && manifestOnly && bundles === lastBundles) return
         const inputs = JSON.stringify([bundles, ...patchFiles.map((filename) => {
           try { return readFileSync(filename, 'utf8') }
           catch (error) {
@@ -403,6 +406,20 @@ class Hmr extends Service {
           }
         })])
         if (inputs === lastInputs) return
+        if (firstRefresh) {
+          // A failed reconciliation can leave a partially updated Include. Retries must run in full.
+          firstRefresh = false
+          const root = this.ownerContext[Context.root]
+          const include = root.loader.store.include
+          if (bundles === lastBundles && include?.options.name === 'cordis:include') {
+            const config = include.options.config as Include.Config
+            const patches = prepareProfilePatches(root, readProfilePatches('dsh', profile), new URL('.', config.path).href)
+            if (isDeepStrictEqual(patches, config.patches ?? [])) {
+              lastInputs = inputs
+              return
+            }
+          }
+        }
         const { warnings, pending, restartReason } = await this.reconcileProfile()
         if (restartReason !== undefined) this.ctx.logger.warn('restart required: %s', restartReason)
         if (pending.length > 0) this.ctx.logger.warn('changed modules keep running their previous code until a restart: %o', pending)

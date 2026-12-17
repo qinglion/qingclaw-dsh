@@ -275,21 +275,25 @@ describe('QingClaw distribution bundle', () => {
     })
     expect({ ...current, plugins: current.plugins.filter(row => row.id !== 'qingclaw-chat-tools') }).toEqual(original)
     expect(entries.find(row => row.id === 'agent-preset-registry')?.config).toEqual({ default: 'standard' })
-    expect(entries.find(row => row.id === 'deepseek-chat-import')).toMatchObject({
-      isolate: { deepseekAccount: true }, config: { stagingDirectory: expect.anything() },
-    })
+    const chatImport = entries.find(row => row.id === 'deepseek-chat-import')
+    expect(chatImport).toMatchObject({ isolate: { deepseekAccount: true } })
+    expect(chatImport).toHaveProperty('config.stagingDirectory', expect.anything())
     expect(entries.find(row => row.id === 'ui-cua')).toBeDefined()
     expect(entries.find(row => row.id === 'ui-plugin-manager')?.config).toMatchObject({ showOfficialEntry: false })
   })
 
-  it('disables remote configuration only in the QingClaw Desktop launch overlay', () => {
+  it('disables remote configuration and the minimum splash duration only on QingClaw Desktop', () => {
     const desktop = loadOverlayPatches('desktop', join(REPOSITORY_ROOT, 'apps/desktop-host/cordis.patch.yml'))
     const policy = loadOverlayPatches('qingclaw', join(REPOSITORY_ROOT, 'packages/bundle/qingclaw/desktop.patch.yml'))
     const shared = [bundle('base'), bundle('web-app')]
-    const remote = (layers: typeof shared) => composeEntries(layers).find(row => row.id === 'remote-config')
-    expect(remote([...shared, desktop])).toMatchObject({ disabled: false })
-    expect(remote([...shared, bundle('qingclaw')])).toBeUndefined()
-    expect(remote([...shared, bundle('qingclaw'), desktop, policy])).toMatchObject({ disabled: true })
+    const qingclaw = [...shared, bundle('qingclaw')]
+    const browser = composeEntries(qingclaw)
+    const installed = composeEntries([...qingclaw, desktop, policy])
+    expect(composeEntries([...shared, desktop]).find(row => row.id === 'remote-config')).toMatchObject({ disabled: false })
+    expect(browser.find(row => row.id === 'remote-config')).toBeUndefined()
+    expect(installed.find(row => row.id === 'remote-config')).toMatchObject({ disabled: true })
+    expect(browser.find(row => row.id === 'ui-brand-qingclaw')).not.toHaveProperty('config.minVisibleMs')
+    expect(installed.find(row => row.id === 'ui-brand-qingclaw')).toMatchObject({ config: { minVisibleMs: 0 } })
   })
 
   it('disables upstream DeepSeek telemetry and request metadata only in QingClaw', () => {
