@@ -1,0 +1,47 @@
+{
+  "name": "@qinglion/dsh-qingclaw-skills",
+  "description": "Bundled QingClaw skills for PDF, spreadsheets, presentations, frontend design and skill authoring",
+  "version": "0.3.0-rc.2",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/qinglion/qingclaw-dsh.git",
+    "directory": "packages/skill/qingclaw-skills"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "assets",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "@deepseek-ai/dsh-skill": "workspace:*",
+    "@deepseek-ai/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@deepseek-ai/dsh-skill": "workspace:*",
+    "@deepseek-ai/cordis": "workspace:~",
+    "yaml": "^2.4.2"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh-skill-office": "workspace:*",
+    "@deepseek-ai/schemastery": "workspace:~"
+  }
+}

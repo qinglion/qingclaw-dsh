@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/skill/qingclaw-skills/README.md
+/:
+  en: b66e4cb872c27907
+  zh: eac0a1521119e93d
+/qinglion-dsh-qingclaw-skills:
+  en: 76e4c420735acc90
+  zh: 0893587c4d48ab95
+/qinglion-dsh-qingclaw-skills/summary:
+  en: 3c22347d0068b077
+  zh: d45a35d14474b8e5
+/qinglion-dsh-qingclaw-skills/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 1db86285abf6c499
+/qinglion-dsh-qingclaw-skills/use-this-package:
+  en: 97244baa39215910
+  zh: e9668551de16cd19
+/qinglion-dsh-qingclaw-skills/understand-the-implementation:
+  en: 83ebc8d60987e90b
+  zh: e3429138561a673d
+/qinglion-dsh-qingclaw-skills/further-exploration:
+  en: c41db5576555855d
+  zh: 9dbd8ee88635d4d3
+/qinglion-dsh-qingclaw-skills/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/qinglion-dsh-qingclaw-skills/model-experience/skill-catalog-and-office-resources:
+  en: 2b67fef32d1d63f1
+  zh: bbc9c2f5c093872d
+/qinglion-dsh-qingclaw-skills/model-experience/skill-catalog-and-office-resources/what-the-model-sees:
+  en: b89d425f6c8551d4
+  zh: a7473fecb14baf6f
+/qinglion-dsh-qingclaw-skills/model-experience/skill-catalog-and-office-resources/token-effect:
+  en: f57b779ac5307d72
+  zh: 555200c2aeca5524
+/qinglion-dsh-qingclaw-skills/model-experience/skill-catalog-and-office-resources/kv-cache-effect:
+  en: a2a29d541c29128a
+  zh: a91f459d9d3cfa3f
+/qinglion-dsh-qingclaw-skills/known-limitations-and-deferred-work:
+  en: 056505f60940525a
+  zh: f1c6e84147f46070
+/qinglion-dsh-qingclaw-skills/known-limitations-and-deferred-work/dev-note:
+  en: 9479b010f36a717c
+  zh: a33fbf74dab58341

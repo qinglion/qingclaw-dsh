@@ -32,6 +32,7 @@ describe('QingClaw distribution bundle', () => {
       dependencies?: Record<string, string>
     }
     expect(manifest.dependencies?.['@qinglion/dsh-llm-qingclaw-account']).toBe('workspace:*')
+    expect(manifest.dependencies?.['@qinglion/dsh-qingclaw-skills']).toBe('workspace:*')
     expect(manifest.dependencies?.['@qinglion/dsh-qingclaw-workbench']).toBe('workspace:*')
     expect(manifest.dependencies?.['@qinglion/dsh-qingclaw-entitlement']).toBe('workspace:*')
     expect(manifest.dependencies?.['@qinglion/dsh-client-ui-qingclaw-admin']).toBe('workspace:*')
@@ -68,7 +69,7 @@ describe('QingClaw distribution bundle', () => {
     const added = composed.filter(row => !web.some(upstream => upstream.id === row.id)).map(row => row.id)
     expect(added.sort()).toEqual([
       'llm-openclacky', 'llm-qingclaw-account', 'plugin-market', 'qingclaw-creator', 'qingclaw-distribution', 'qingclaw-entitlement',
-      'qingclaw-workbench',
+      'qingclaw-skills', 'qingclaw-workbench',
       'ui-brand-qingclaw', 'ui-plugin-market', 'ui-qingclaw-account', 'ui-qingclaw-admin', 'ui-qingclaw-feedback',
       'ui-qingclaw-platform', 'ui-qingclaw-plugin-hub',
     ])
@@ -116,7 +117,7 @@ describe('QingClaw distribution bundle', () => {
     expect(String(systemPrompt?.personaPrefix)).toContain('使用用户当前消息的语言回答')
     expect(composed.find(row => row.id === 'workspace-controller')?.config).toEqual({
       defaultWorkspaceParent: 'qingclaw',
-      documentsDirectory: { __jsExpr: expect.stringContaining('QINGCLAW_DESKTOP_WINDOWS_DOCUMENTS') },
+      documentsDirectory: { __jsExpr: expect.stringContaining('QINGCLAW_DESKTOP_WINDOWS_DOCUMENTS') as unknown },
     })
     const overridden = composeEntries([bundle('base'), bundle('web-app'), bundle('qingclaw'), [
       { id: 'workspace-controller', config: { documentsDirectory: 'D:\\Custom' } },
@@ -128,6 +129,12 @@ describe('QingClaw distribution bundle', () => {
     expect(Object.keys(modelConfig ?? {})).toEqual(['catalogURL'])
     expect(JSON.stringify(modelConfig?.catalogURL)).toContain('QINGCLAW_PLATFORM_ORIGIN')
 
+    const office = web.find(row => row.id === 'skill-office')
+    expect(office?.name).toBe('@deepseek-ai/dsh-skill-office')
+    expect(composed.find(row => row.id === 'skill-office')?.disabled).toBe(true)
+    expect(composed.filter(row => row.id === 'qingclaw-skills')).toEqual([
+      { id: 'qingclaw-skills', name: '@qinglion/dsh-qingclaw-skills', config: office?.config as unknown },
+    ])
     const workbench = composed.find(row => row.id === 'qingclaw-workbench')
     expect(workbench?.name).toBe('@qinglion/dsh-qingclaw-workbench')
     const workbenchConfig = workbench?.config as Record<string, unknown> | undefined

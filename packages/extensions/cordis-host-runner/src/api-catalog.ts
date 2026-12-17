@@ -7434,6 +7434,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'session', description: 'the session that owns the task.' }],
   },
   {
+    name: 'tool-fs/document-reader',
+    mode: 'bail',
+    signature: '\'tool-fs/document-reader\'(): DocumentReader | undefined',
+    summary: 'First provider in the active distribution supplies the optional document view.',
+    description: 'First provider in the active distribution supplies the optional document view.',
+    parameters: [],
+  },
+  {
     name: 'tools/change',
     mode: 'emit',
     signature: '\'tools/change\'(): void',
@@ -8960,6 +8968,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'DirectoryRegistrationHandle',
     declaration: 'export interface DirectoryRegistrationHandle {\n    (): void;\n    replace(entries: readonly LlmConfigurableProvider[]): void;\n}',
+  },
+  {
+    name: 'DocumentReader',
+    declaration: 'export interface DocumentReader {\n    readonly description: string;\n    accepts(path: string): boolean;\n    read(input: {\n        fs: FileSystem;\n        target: FsTarget;\n        info: FsInfo;\n        exec: ToolExecution;\n        maxLineLength: number;\n        offset: number;\n        images?: readonly number[];\n        visual: boolean;\n    }): Promise<{\n        lines: readonly string[];\n        blocks?: ImageBlock[];\n        notice?: string;\n    }>;\n}',
   },
   {
     name: 'DocumentRenderer',

@@ -32,7 +32,11 @@ export interface DocumentReader {
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
-    /** First provider in the active distribution supplies the optional document view. */
+    /**
+     * First provider in the active distribution supplies the optional document view.
+     * @mode bail
+     * @returns The active document reader, if available.
+     */
     'tool-fs/document-reader'(): DocumentReader | undefined
   }
 }
@@ -119,17 +123,15 @@ async function loadReadChunks(
  * @param selection - the plugin's selection of each call's files.
  */
 export function applyReadTool(ctx: Context, caps: ReadToolCaps, selection: CallFileSelection): void {
-  const provider = ctx.bail('tool-fs/document-reader')
-  const enabled = caps.documentPreviews || provider !== undefined
-  const guide = provider?.description ?? 'Read documents as Markdown using the original path. Embedded image markers do not include the pictures.'
-  ctx.tools.register(defineTool({
+  const enabled = caps.documentPreviews || ctx.bail('tool-fs/document-reader') !== undefined
+  const read = defineTool({
     name: 'read',
     guidance: {
       order: 'TOOL_READ',
       text: 'Use the read tool — not shell commands like cat, sed, head, or tail — to inspect text files. Use offset and limit to read a line range or continue a large file.',
       retirement: 'The read tool is no longer available. Its guidance no longer applies.',
     },
-    description: 'Read a UTF-8 text file and return line-numbered content.' + (enabled ? ' ' + guide : ''),
+    description: 'Read a UTF-8 text file and return line-numbered content.',
     parameters: {
       ...enabled && {
         images: { type: 'array' as const, items: { type: 'integer' as const }, description: 'Embedded image numbers from the document index, starting at 1. Returns local OCR by default. Omit to read text.' },
@@ -292,5 +294,14 @@ export function applyReadTool(ctx: Context, caps: ReadToolCaps, selection: CallF
         locations: [{ path: args.file_path, line: offset ?? 1 }],
       }
     },
-  }))
+  })
+  // The distribution can mount its reader after tool-fs. Describe the same provider that execute() will use.
+  ctx.tools.register(enabled ? {
+    ...read,
+    get description() {
+      const guide = ctx.bail('tool-fs/document-reader')?.description
+        ?? 'Read documents as Markdown using the original path. Embedded image markers do not include the pictures.'
+      return read.description + ' ' + guide
+    },
+  } : read)
 }

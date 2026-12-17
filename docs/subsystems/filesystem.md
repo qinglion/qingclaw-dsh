@@ -742,4 +742,25 @@ Single-slot decision for the next FileSystem.writeText. Calling `next()` yields 
 ```
 
 Source: [`packages/fs/fs/src/index.ts`](../../packages/fs/fs/src/index.ts)
+
+<a id="tool-fs-events"></a>
+
+### `tool-fs/*` events
+
+<a id="tool-fsdocument-reader--bail"></a>
+
+#### `tool-fs/document-reader` — bail
+
+First provider in the active distribution supplies the optional document view.
+
+```ts cordis-catalog
+/**
+ * First provider in the active distribution supplies the optional document view.
+ * @mode bail
+ * @returns The active document reader, if available.
+ */
+'tool-fs/document-reader'(): DocumentReader | undefined
+```
+
+Source: [`packages/fs/tool-fs/src/read.ts`](../../packages/fs/tool-fs/src/read.ts)
 <!-- END GENERATED cordis-surface -->

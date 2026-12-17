@@ -11,7 +11,7 @@ import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { PtcInspectableValue, PtcRuntime, type PtcRunRequest, type PtcRunResult, type PtcRunSpec } from '@deepseek-ai/dsh-ptc-runtime'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
-import * as SkillOffice from '@deepseek-ai/dsh-skill-office'
+import * as QingclawSkills from '@qinglion/dsh-qingclaw-skills'
 import * as ToolDocument from '@deepseek-ai/dsh-tool-document'
 import * as ToolSkill from '@deepseek-ai/dsh-tool-skill'
 import { strToU8, zipSync } from 'fflate'
@@ -168,7 +168,7 @@ describe('Office text previews', () => {
     await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
     await ctx.plugin(AgentLoop, {})
     await ctx.plugin(SkillRegistry)
-    await ctx.plugin(SkillOffice)
+    await ctx.plugin(QingclawSkills)
     await ctx.plugin(ToolSkill)
     await ctx.plugin(Qingclaw)
     await ctx.plugin(ToolDocument)
@@ -213,7 +213,7 @@ describe('Office text previews', () => {
     })))
   })
 
-  it('reads Word by its original path through PTC without the Office skill', async () => {
+  it.each(['before', 'after'])('reads Word through PTC with the provider mounted %s tool-fs', async (order) => {
     const directory = await mkdtemp(join(tmpdir(), 'qingclaw-word-ptc-'))
     const input = join(directory, 'sample.docx')
     const ctx = new Context()
@@ -225,8 +225,12 @@ describe('Office text previews', () => {
     await mountAgentLoopTestDependencies(ctx, { workingDirectory: true, tools: { mode: 'ptc' } })
     await ctx.plugin(OfficeRuntime)
     await ctx.plugin(AgentLoop, {})
-    await ctx.plugin(Qingclaw)
-    await ctx.plugin(ToolFs, {})
+    if (order === 'before') await ctx.plugin(Qingclaw)
+    await ctx.plugin(ToolFs, { documentPreviews: order === 'after' })
+    if (order === 'after') await ctx.plugin(Qingclaw)
+    await ctx.plugin(SkillRegistry)
+    await ctx.plugin(QingclawSkills)
+    await ctx.plugin(ToolSkill)
     const adapter = new MockAdapter([
       toolCallResponse('inspect', 'run_code', { code: 'read:' + input, description: 'Read Word text' }),
       textResponse('Done'),
@@ -236,6 +240,7 @@ describe('Office text previews', () => {
     agent.followup(createUserMessage({ content: [{ type: 'text', text: '只读 sample.docx 正文' }], source: { kind: 'user' } }))
     await agent.whenIdle()
     const result = agent.session.snapshotEvents().findLast(e => e.type === 'tool/result')?.data.message
+    expect(ctx.tools.registered('read', agent)?.description).toContain('Read .docx and .doc directly')
     expect(JSON.stringify(result?.content)).toContain('Markdown')
     expect(JSON.stringify(result?.content)).toContain('正文')
     expect(ctx.tools.get('office_read', agent)).toBeUndefined()
@@ -268,7 +273,7 @@ describe('Office text previews', () => {
     if (mode === 'ptc') await ctx.plugin(OfficeRuntime)
     await ctx.plugin(AgentLoop, {})
     await ctx.plugin(SkillRegistry)
-    await ctx.plugin(SkillOffice)
+    await ctx.plugin(QingclawSkills)
     await ctx.plugin(ToolSkill)
     await ctx.plugin(ToolDocument)
     const bundle = await ctx.plugin(Qingclaw)
@@ -290,6 +295,14 @@ describe('Office text previews', () => {
     agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Read the header.' }], source: { kind: 'user' } }))
     await agent.whenIdle()
     const events = agent.session.snapshotEvents()
+    const initial = JSON.stringify(adapter.requests[0]?.messages)
+    expect(initial).toContain('office')
+    expect(initial).toContain('qingclaw-skill-creator')
+    expect(initial).not.toContain('xlsx.md')
+    expect(JSON.stringify(adapter.requests[1]?.messages)).toContain('xlsx.md')
+    for (const tool of ['document_convert', 'document_recalculate', 'document_render', 'office_read', 'word_format']) {
+      expect(ctx.tools.registered(tool, agent), tool).toBeDefined()
+    }
     if (mode === 'native') {
       expect(events.filter(e => e.type === 'tool/call').map(e => e.data.name)).toEqual(['skill', 'document_render', 'office_read'])
       expect(events.filter(e => e.type === 'tool/result')[1]?.data.message.content).toEqual([{ type: 'text', text: 'Error: Rendering denied' }])

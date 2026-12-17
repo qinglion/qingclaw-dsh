@@ -1,7 +1,19 @@
+- id: tool-fs
+  config:
+    documentPreviews: true
+
 - id: tool-document
   config:
     wordPreviewDpi: 96
 
+- id: skill-office
+  disabled: true
+
 - insert:
+    - id: qingclaw-skills
+      name: '@qinglion/dsh-qingclaw-skills'
+      config:
+        assetRoot: !!js process.cwd() + '/office-skills'
+        pythonEnvironment: user
     - id: qingclaw-distribution
       name: '@deepseek-ai/dsh-qingclaw-bundle'

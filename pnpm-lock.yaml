@@ -3492,6 +3492,9 @@ importers:
       '@qinglion/dsh-qingclaw-entitlement':
         specifier: workspace:*
         version: link:../../account/qingclaw-entitlement
+      '@qinglion/dsh-qingclaw-skills':
+        specifier: workspace:*
+        version: link:../../skill/qingclaw-skills
       '@qinglion/dsh-qingclaw-workbench':
         specifier: workspace:*
         version: link:../../client/qingclaw-workbench
@@ -22594,6 +22597,25 @@ importers:
       '@deepseek-ai/dsh-working-directory':
         specifier: workspace:*
         version: link:../../session/working-directory
+
+  packages/skill/qingclaw-skills:
+    dependencies:
+      '@deepseek-ai/dsh-skill-office':
+        specifier: workspace:*
+        version: link:../skill-office
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-skill':
+        specifier: workspace:*
+        version: link:../skill
+      yaml:
+        specifier: ^2.4.2
+        version: 2.9.0
 
   packages/skill/skill:
     dependencies:

@@ -129,6 +129,7 @@
     { "path": "./packages/host/product-telemetry-otel" },
     { "path": "./packages/boot/config-editor" },
     { "path": "./packages/client/connection/tsconfig.host.json" },
+    { "path": "./packages/skill/qingclaw-skills" },
     { "path": "./packages/skill/skill-office" },
     { "path": "./packages/connector/feishu" },
     { "path": "./packages/skill/tool-workspace-dependencies" },

@@ -297,6 +297,18 @@
       "exit": "上游支持按发行版关闭入口后删除"
     },
     {
+      "glob": "packages/skill/README*",
+      "kind": "distribution",
+      "intent": "列出青狮内置 Office、前端设计和技能创建插件",
+      "exit": "技能组索引可自动发现发行版插件后删除"
+    },
+    {
+      "glob": "packages/fs/tool-fs/src/read.ts",
+      "kind": "config-seam",
+      "intent": "文档预览启用时让 read 的工具说明和实际读取使用同一宿主文档提供者",
+      "exit": "上游支持动态文档读取和工具说明后删除"
+    },
+    {
       "glob": "packages/fs/fs-local/tests/filesystem.spec.ts",
       "kind": "test-adaptation",
       "intent": "覆盖生成媒体写入项目时的竞争、取消和目录限制",

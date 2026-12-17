@@ -155,6 +155,7 @@ describe('installer preparation preserves application dependencies', () => {
           qingclawInferenceOrigin: 'https://api.qingclaw.com',
         },
       })
+      expect(config.asarUnpack).toContain('**/node_modules/@qinglion/dsh-qingclaw-skills/assets/**/*')
       expect(config.asarUnpack).toContain('**/node_modules/@deepseek-ai/dsh-cua-animations/native/bin/**/*')
       const driver = platform === 'darwin' ? 'dsh-cua-macos' : 'dsh-cua-windows'
       expect(config.asarUnpack).toContain(`**/node_modules/@deepseek-ai/${driver}/native/bin/**/*`)

@@ -5801,6 +5801,8 @@ export interface Config {
 export interface Config {
   /** Register `read` and its guidance. Defaults to true. */
   read?: boolean
+  /** Advertise document reads from the distribution's document reader. Off by default. */
+  documentPreviews?: boolean
   /** Register `read_image` while an attachment store is mounted. Defaults to true. */
   readImage?: boolean
   /** Register `write` and its guidance. Defaults to true. */
@@ -6763,6 +6765,30 @@ export interface Config {
 }
 ```
 <!-- END GENERATED config-catalog:@qinglion/dsh-qingclaw-entitlement -->
+
+<!-- BEGIN GENERATED config-catalog:@qinglion/dsh-qingclaw-skills -->
+<a id="qingliondsh-qingclaw-skills"></a>
+
+## `@qinglion/dsh-qingclaw-skills`
+
+- `inject`: `skills`
+- `refs`: [`Office`](../packages/skill/skill-office/src/index.ts)
+- `source`: [`packages/skill/qingclaw-skills/src/index.ts`](../packages/skill/qingclaw-skills/src/index.ts)
+
+```ts config-catalog
+/** Resolved options retain the upstream provider's Python selection. */
+export interface ResolvedConfig extends Config {
+  /** Interpreter guidance appended when office loads. */
+  pythonEnvironment: Office.PythonEnvironment
+}
+
+/** Options in addition to the original Office provider configuration. */
+export interface Config extends Office.Config {
+  /** Use the original Office assets for office and omit other listed skills. */
+  disabledSkills?: string[]
+}
+```
+<!-- END GENERATED config-catalog:@qinglion/dsh-qingclaw-skills -->
 
 <!-- BEGIN GENERATED config-catalog:@qinglion/dsh-qingclaw-workbench -->
 <a id="qingliondsh-qingclaw-workbench"></a>
