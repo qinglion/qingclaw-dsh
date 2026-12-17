@@ -533,7 +533,8 @@ setPluginEnabledWithModule(id: PluginEntryId | undefined, enabled: boolean, expe
  * HTTP(S) Git URL on another host is installed over SSH instead when access probes bounded by gitTransportTimeoutMs
  * find that only SSH can read it. A run
  * that fails, is cancelled, or adds a package without a bundle patch restores
- * `package.json` and `pnpm-lock.yaml` as they were; downloaded files can stay.
+ * `package.json` and `pnpm-lock.yaml`. An expected upgrade of a pinned registry package also
+ * restores its previous directory. The pnpm store retains downloaded files.
  * @param spec One package spec, including local paths relative to the invocation directory.
  * @param options Whether to activate the installed bundle (defaults to true), the request id a cancellation names,
  * the pending build scripts to allow, whether to save an exact dependency, the registry asked first, and a
@@ -548,9 +549,10 @@ setPluginEnabledWithModule(id: PluginEntryId | undefined, enabled: boolean, expe
  * @param options Installation settings.
  * @param prior Expected package and current source. Null requires no managed installation. An explicit replacement
  * allows a validated legacy copy or the exact managed source to be replaced after preserving its installed files.
+ * Optional upcoming releases prime only the pnpm store. Each later install still validates its own source.
  * @returns Package-manager diagnostics and activation outcome.
  */
-installBundleWithSource(spec: string, options?: InstallBundleOptions, prior?: { readonly name: string; readonly source: string | null; readonly replaceLocal?: true }): Promise<ChangeResult>
+installBundleWithSource(spec: string, options?: InstallBundleOptions, prior?: { readonly name: string readonly source: string | null readonly replaceLocal?: true readonly prefetch?: readonly NonNullable<InstallBundleOptions['expected']>[] }): Promise<ChangeResult>
 
 /** Recover the result of an active installation without cancelling it.
  * @param requestId The id supplied when installation started.
@@ -969,12 +971,12 @@ Source: [`packages/boot/plugin-manager/src/types.ts`](../../packages/boot/plugin
 
 #### `plugin-manager/install-state` — emit
 
-An installation moved between its Host phases. `installing` is announced once per registry the installation asks, with the attempt's registry and position; `cancelling` and `applying` once.
+A registry attempt, transfer sample, or phase change. Each attempt is announced once with its registry and position. Later samples omit the attempt and clear the download when its transfers finish.
 
 ```ts cordis-catalog
 /**
- * An installation moved between its Host phases. `installing` is announced once per registry the
- * installation asks, with the attempt's registry and position; `cancelling` and `applying` once.
+ * A registry attempt, transfer sample, or phase change. Each attempt is announced once with its registry
+ * and position. Later samples omit the attempt and clear the download when its transfers finish.
  * @mode emit
  * @param progress - the installation's request id and phase, with the attempt while installing.
  */

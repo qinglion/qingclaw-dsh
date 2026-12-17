@@ -1,6 +1,11 @@
 /** QingClaw plugins catalog and navigation labels. */
 export const NS = 'qingclaw.workbench'
 
+// IEC unit symbols are the same in every workbench locale.
+const transferUnits = {
+  bytes: '{value} B', kibibytes: '{value} KiB', mebibytes: '{value} MiB', transferRate: '{value}/s',
+}
+
 /** Simplified Chinese plugin catalog messages. */
 export const zh = {
   incompatible: '版本不兼容',
@@ -41,6 +46,8 @@ export const zh = {
   cancelTooLate: '已进入启用阶段，无法取消。',
   operationInterrupted: '连接中断，请刷新查看插件状态。',
   preparing: '准备中…',
+  ...transferUnits,
+  downloading: '下载依赖包',
   installing: '安装中…',
   applying: '启用中…',
   disabling: '停用中…',
@@ -130,6 +137,8 @@ export const en = {
   cancelTooLate: 'Enabling has started. Cancellation is no longer available.',
   operationInterrupted: 'Connection interrupted. Refresh to check the plugin status.',
   preparing: 'Preparing…',
+  ...transferUnits,
+  downloading: 'Downloading packages',
   installing: 'Installing…',
   applying: 'Enabling…',
   disabling: 'Disabling…',
@@ -216,6 +225,8 @@ export const ja: Record<WorkbenchLocaleKey, string> = {
   cancelTooLate: '有効化が始まったため、キャンセルできません。',
   operationInterrupted: '接続が切れました。再読み込みしてプラグインの状態を確認してください。',
   preparing: '準備中…',
+  ...transferUnits,
+  downloading: 'パッケージをダウンロード中',
   installing: 'インストール中…',
   applying: '有効化中…',
   disabling: '無効化中…',
@@ -302,6 +313,8 @@ export const es: Record<WorkbenchLocaleKey, string> = {
   cancelTooLate: 'La activación ya ha empezado. No se puede cancelar.',
   operationInterrupted: 'Se interrumpió la conexión. Actualiza para comprobar el estado del complemento.',
   preparing: 'Preparando…',
+  ...transferUnits,
+  downloading: 'Descargando paquetes',
   installing: 'Instalando…',
   applying: 'Activando…',
   disabling: 'Desactivando…',
@@ -388,6 +401,8 @@ export const fr: Record<WorkbenchLocaleKey, string> = {
   cancelTooLate: 'L’activation a commencé. L’annulation est impossible.',
   operationInterrupted: 'Connexion interrompue. Actualisez pour vérifier l’état du plugin.',
   preparing: 'Préparation…',
+  ...transferUnits,
+  downloading: 'Téléchargement des paquets',
   installing: 'Installation…',
   applying: 'Activation…',
   disabling: 'Désactivation…',
@@ -474,6 +489,8 @@ export const de: Record<WorkbenchLocaleKey, string> = {
   cancelTooLate: 'Die Aktivierung hat begonnen. Abbrechen ist nicht mehr möglich.',
   operationInterrupted: 'Verbindung unterbrochen. Aktualisiere die Ansicht, um den Pluginstatus zu prüfen.',
   preparing: 'Vorbereitung…',
+  ...transferUnits,
+  downloading: 'Paketdownload',
   installing: 'Wird installiert…',
   applying: 'Wird aktiviert…',
   disabling: 'Wird deaktiviert…',
@@ -560,6 +577,8 @@ export const ru: Record<WorkbenchLocaleKey, string> = {
   cancelTooLate: 'Активация уже началась. Отмена недоступна.',
   operationInterrupted: 'Соединение прервано. Обновите страницу, чтобы проверить состояние плагина.',
   preparing: 'Подготовка…',
+  ...transferUnits,
+  downloading: 'Загрузка пакетов',
   installing: 'Установка…',
   applying: 'Включение…',
   disabling: 'Отключение…',
@@ -646,6 +665,8 @@ export const pt: Record<WorkbenchLocaleKey, string> = {
   cancelTooLate: 'A ativação já começou. Não é possível cancelar.',
   operationInterrupted: 'A conexão foi interrompida. Atualize para verificar o estado do plugin.',
   preparing: 'Preparando…',
+  ...transferUnits,
+  downloading: 'Baixando pacotes',
   installing: 'Instalando…',
   applying: 'Ativando…',
   disabling: 'Desativando…',

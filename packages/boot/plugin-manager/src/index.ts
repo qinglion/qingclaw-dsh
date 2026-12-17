@@ -29,13 +29,14 @@ import { OPTIONAL_BUNDLES, OFFICIAL_ON_DEMAND_CATALOG, PROTECTED_PLUGINS } from 
 import type {} from '@deepseek-ai/dsh-hmr'
 import type { ProfileContext, ProfileManifest, RuntimeResolution } from '@deepseek-ai/dsh-app-boot'
 import type { PluginLocalizedMeta } from '@deepseek-ai/dsh-package-manifest'
-import { assertProfilePackageIdle, bundleManifest, directDependencies, readProfileRegistry, registryArguments, runProfilePnpm, saveManifest, viewProfilePackage } from './operations.ts'
+import { assertProfilePackageIdle, bundleManifest, directDependencies, readProfileRegistry, recoverProfileUpgrade, registryArguments, runProfilePnpm, saveManifest, viewProfilePackage } from './operations.ts'
 import { classifyInstallFailure } from './install-failure.ts'
 import { officialBundleInstallTarget } from './official-install-target.ts'
 import { dependencySpec, InvalidInstallSpecError, parseInstallSpec, pinnedGitOrigin, type ParsedInstallSpec } from './install-spec.ts'
 import { attributeFailure, normalizeRegistry, NPMMIRROR_REGISTRY, OFFICIAL_NPM_REGISTRY, registryAuthEnvironment, registryPlan } from './registry.ts'
 import { detachLocalProfileRows, flatten, hasAnonymousProfilePluginCandidates, writeAnonymousProfilePluginSuspension, writePluginEnabled, type AnonymousProfilePluginRow } from './patch.ts'
 import { stageLocalReplacement } from './legacy-local-plugins.ts'
+import { checkpointUpgrade, upgradeRecordPath } from './install-recovery.ts'
 import { incompatiblePlugin, ManagementFailure } from './failure.ts'
 import { PluginManagerError, readProfileState } from './error.ts'
 import { installPluginReference } from './plugin-reference.ts'
@@ -70,7 +71,7 @@ export interface Config {
   githubConnectionTimeoutMs?: number
   /** Maximum duration of each HTTP(S) and SSH access probe of a self-hosted Git repository before installation, in milliseconds. */
   gitTransportTimeoutMs?: number
-  /** Maximum time one captured package run may print nothing before the manager terminates it, in milliseconds. */
+  /** Maximum time without output or new archive bytes before the manager terminates the run, in milliseconds. */
   idleTimeoutMs?: number
   /** The registry lookups and installations ask first, as an http(s) URL; absent, the one pnpm's own configuration names. */
   registry?: string
@@ -320,9 +321,20 @@ function usesScopedRegistry(spec: ParsedInstallSpec, prefix: string, registry: s
 
 /** A scoped registry route and its process-only credential. */
 interface ScopedRegistryAccess {
+  readonly scope: string
   readonly registry: string
   readonly flag: string
   readonly env: Record<string, string>
+}
+
+/** pnpm 11 resolves a named registry archive by name and version, matching later lockfile reads.
+ * A bare URL instead creates a different store key for this first add. Only the scoped registry
+ * can resolve these names: do not reinterpret subpath registries, aliases or arbitrary URLs. */
+function scopedArchive(access: ScopedRegistryAccess, release: NonNullable<InstallBundleOptions['expected']>): string | undefined {
+  const { name, version } = release
+  if (new URL(access.registry).pathname !== '/' || !name.startsWith(access.scope + '/')
+    || !/^[a-z0-9][a-z0-9._-]*$/.test(name.slice(access.scope.length + 1)) || !semver.valid(version)) return undefined
+  return access.registry + name + '/-/' + name.slice(access.scope.length + 1) + '-' + version + '.tgz'
 }
 
 /** Only registry package names are retained before installation resolves its target. */
@@ -1152,7 +1164,8 @@ export class PluginManager extends TypertRemoteService {
    * HTTP(S) Git URL on another host is installed over SSH instead when access probes bounded by gitTransportTimeoutMs
    * find that only SSH can read it. A run
    * that fails, is cancelled, or adds a package without a bundle patch restores
-   * `package.json` and `pnpm-lock.yaml` as they were; downloaded files can stay.
+   * `package.json` and `pnpm-lock.yaml`. An expected upgrade of a pinned registry package also
+   * restores its previous directory. The pnpm store retains downloaded files.
    * @param spec One package spec, including local paths relative to the invocation directory.
    * @param options Whether to activate the installed bundle (defaults to true), the request id a cancellation names,
    * the pending build scripts to allow, whether to save an exact dependency, the registry asked first, and a
@@ -1170,10 +1183,16 @@ export class PluginManager extends TypertRemoteService {
    * @param options Installation settings.
    * @param prior Expected package and current source. Null requires no managed installation. An explicit replacement
    * allows a validated legacy copy or the exact managed source to be replaced after preserving its installed files.
+   * Optional upcoming releases prime only the pnpm store. Each later install still validates its own source.
    * @returns Package-manager diagnostics and activation outcome.
    */
   installBundleWithSource(spec: string, options?: InstallBundleOptions,
-    prior?: { readonly name: string; readonly source: string | null; readonly replaceLocal?: true }): Promise<ChangeResult> {
+    prior?: {
+      readonly name: string
+      readonly source: string | null
+      readonly replaceLocal?: true
+      readonly prefetch?: readonly NonNullable<InstallBundleOptions['expected']>[]
+    }): Promise<ChangeResult> {
     const requestId = options?.requestId
     const control: InstallControl = { abort: new AbortController(), phase: 'installing', result: Promise.resolve(null) }
     const stopped = (): boolean => control.abort.signal.aborted || this.abort.signal.aborted
@@ -1186,7 +1205,7 @@ export class PluginManager extends TypertRemoteService {
       if (stopped()) throw new InstallCancelledError()
       const replacement = prior?.replaceLocal === true ? prior : undefined
       if (replacement !== undefined && options?.expected?.name !== replacement.name) throw new ManagementFailure('invalid-spec')
-      if (replacement !== undefined) await assertProfilePackageIdle(this.profile.dir)
+      await assertProfilePackageIdle(this.profile.dir)
       if (prior !== undefined && (replacement === undefined || prior.source !== null)) this.assertInstallSource(prior.name, prior.source)
       const before = readProfileManifest('dsh', this.profile.dir).dependencies ?? {}
       // With HMR, an installed package is removed before another version is installed, so its plugins stop first.
@@ -1204,18 +1223,26 @@ export class PluginManager extends TypertRemoteService {
       let rollbackPackage: (() => Promise<void>) | undefined
       let oldPatch: Awaited<ReturnType<typeof detachLocalProfileRows>>
       let attemptedPackageChange = false
+      let commitUpgrade: (() => Promise<void>) | undefined
       let replacementNeedsRestart = false
       const previousRegistry = replacement === undefined ? undefined : this.installedFrom.get(replacement.name)
+      const restoreAttempt = async (): Promise<void> => {
+        await assertProfilePackageIdle(this.profile.dir)
+        await this.restoreFiles(files)
+        if (commitUpgrade) await recoverProfileUpgrade(this.profile.dir, this.profile.packageManager ?? { command: this.pnpmCommand })
+        commitUpgrade = undefined
+      }
       const restoreReplacement = async (error: unknown): Promise<void> => {
         try {
-          await this.restoreFiles(files)
+          await restoreAttempt()
           if (attemptedPackageChange && rollbackPackage !== undefined && replacement !== undefined) {
             await rollbackPackage()
             if (previousRegistry === undefined) this.installedFrom.delete(replacement.name)
             else this.installedFrom.set(replacement.name, previousRegistry)
           }
         } catch (failure) {
-          throw new Error(`${messageOf(error)}; restoring the previous installation failed: ${messageOf(failure)}`, { cause: error })
+          throw new PluginManagerError(`${messageOf(error)}; restoring the previous installation failed: ${messageOf(failure)}`,
+            'PLUGIN_MANAGER_RECOVERY_FAILED', { cause: failure })
         }
       }
       try {
@@ -1289,7 +1316,7 @@ export class PluginManager extends TypertRemoteService {
         let run: PackageResult | undefined
         let used: Registry = null
         for (const [index, registry] of plan.entries()) {
-          if (index > 0) await this.restoreFiles(files)
+          if (index > 0) await restoreAttempt()
           // A stop that landed while the files went back, or before the first run, starts no run with a dead signal.
           if (stopped()) throw new InstallCancelledError()
           result.registries.push(registry)
@@ -1299,8 +1326,31 @@ export class PluginManager extends TypertRemoteService {
             ...registry === requested ? registryAuthEnvironment(registry, options?.authToken) : {},
             ...scoped?.env,
           }
-          const args = ['add', installSpec, ...options?.saveExact === true ? ['--save-exact'] : [], ...registryArguments(registry)]
-          if (scoped !== undefined) args.push(scoped.flag)
+          const routes = [...registryArguments(registry)]
+          if (scoped !== undefined) routes.push(scoped.flag)
+          let targetSpec = installSpec
+          if (scoped && scoped.registry === requested && options?.expected && prior?.name === options.expected.name
+            && scopedArchive(scoped, options.expected) === installSpec) {
+            targetSpec = options.expected.name + '@' + installSpec
+            if (index === 0 && prior.prefetch?.length) {
+              const specs = [targetSpec]
+              for (const release of prior.prefetch) {
+                const url = scopedArchive(scoped, release)
+                if (url) specs.push(release.name + '@' + url)
+              }
+              if (specs.length > 1) {
+                // A rejected cache fill must not reject another plugin. Normal per-package reads still
+                // own authentication, retries and installation; never continue after cancellation.
+                const warm = await this.runPnpm(['store', 'add', ...specs, ...routes, '--config.fetch-retries=0'],
+                  control.abort.signal, requestId, undefined, environment)
+                if (stopped()) throw new InstallCancelledError()
+                if (warm.exitCode !== 0) this.ownerContext.logger.warn('Plugin cache fill failed, continuing with individual downloads')
+              }
+            }
+          }
+          const args = ['add', targetSpec, ...options?.saveExact === true ? ['--save-exact'] : [], ...routes]
+          if (options?.expected) commitUpgrade = await checkpointUpgrade(this.profile.dir, options.expected, files)
+          if (stopped()) throw new InstallCancelledError()
           attemptedPackageChange = true
           run = await this.runPnpm(args, control.abort.signal, requestId, options?.expected, environment,
             rollbackPackage === undefined ? undefined : replacement?.name)
@@ -1360,13 +1410,15 @@ export class PluginManager extends TypertRemoteService {
           files.set(this.profile.patchPath, oldPatch.previous)
           await writeFileAtomic(this.profile.patchPath, oldPatch.next, { mode: 0o600 })
         }
+        if (stopped()) throw new InstallCancelledError()
+        control.phase = 'applying'
+        await commitUpgrade?.()
         this.installedFrom.set(name, used)
       } catch (error) {
         // pnpm has exited by now, so the files it rewrote go back as they were.
         await restoreReplacement(error)
         throw error
       }
-      control.phase = 'applying'
       announce('applying')
       result.bundle = name
       if (version !== undefined) result.version = version
@@ -1504,7 +1556,7 @@ export class PluginManager extends TypertRemoteService {
       && usesScopedRegistry(parsedForRegistry(dependencySpec(name, spec, this.profile.dir)), prefix, registry))
     if (!retained && (incoming === undefined || !usesScopedRegistry(incoming, prefix, registry))) return undefined
     const authToken = requested === registry && token !== undefined ? token : (await access.authorization()).token
-    return { registry, flag: `--config.${access.scope}:registry=${registry}`, env: registryAuthEnvironment(registry, authToken) }
+    return { registry, scope: access.scope, flag: `--config.${access.scope}:registry=${registry}`, env: registryAuthEnvironment(registry, authToken) }
   }
 
   /** The rows a bundle's patch inserts and the existing rows it changes; an unreadable patch throws. */
@@ -1555,6 +1607,12 @@ export class PluginManager extends TypertRemoteService {
       outputBytes: this.outputBytes, activateNewBundles: false, idleTimeoutMs: this.idleTimeoutMs,
       lookupTimeoutMs: this.inspectTimeoutMs, ...expected === undefined ? {} : { expected },
       ...stagedReplacement === undefined ? {} : { stagedReplacement },
+      onDownload: (download) => {
+        if (requestId === undefined || signal?.aborted || this.abort.signal.aborted) return
+        this.ownerContext.emit('plugin-manager/install-state', {
+          requestId, phase: 'installing', ...download === undefined ? {} : { download },
+        })
+      },
       onOutput: (text, stream) => {
         this.ownerContext.emit('plugin-manager/install-log', { ...identity, jobId, argv, cwd, stream, text })
       },
@@ -1707,6 +1765,11 @@ export class PluginManager extends TypertRemoteService {
       settled = await withFileLock(join(this.profile.dir, 'package.json'), async () => {
         if (this.abort.signal.aborted) {
           throw new PluginManagerError('plugin-manager: the manager is disposed; retry after the Host reloads it', 'PLUGIN_MANAGER_UNAVAILABLE')
+        }
+        if (existsSync(upgradeRecordPath(this.profile.dir))) {
+          await assertProfilePackageIdle(this.profile.dir)
+          const access = reason === 'install' ? await this.scopedRegistryAccess() : undefined
+          await recoverProfileUpgrade(this.profile.dir, this.profile.packageManager ?? { command: this.pnpmCommand }, access)
         }
         const before = this.diskState()
         const result: ChangeResult = { ...request, changed: false,

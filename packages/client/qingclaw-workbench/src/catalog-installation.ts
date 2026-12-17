@@ -1,8 +1,10 @@
 /** Match the catalog's management actions to the installation recorded in the profile. */
+import lt from 'semver/functions/lt.js'
+import valid from 'semver/functions/valid.js'
 import minVersion from 'semver/ranges/min-version.js'
 import validRange from 'semver/ranges/valid.js'
 import type { BundleInfo, ChangeResult, IncompatiblePlugin } from '@deepseek-ai/dsh-plugin-manager/types'
-import { isReservedWorkbenchPackage, marketSource } from './market-source.ts'
+import { isReservedWorkbenchPackage, marketArchiveVersion, marketSource } from './market-source.ts'
 import type { WorkbenchIncompatibleVersion, WorkbenchInstallResult } from './types.ts'
 
 type CatalogBundle = Pick<BundleInfo, 'name' | 'availability' | 'source' | 'enabled' | 'installed'>
@@ -64,4 +66,23 @@ export function isReplaceableWorkbench(bundle: CatalogBundle): boolean {
   if (!isReservedWorkbenchPackage(bundle.name) || bundle.availability === 'installation') return false
   if (bundle.source === undefined) return bundle.availability === 'profile' && bundle.enabled
   return bundle.installed
+}
+
+/**
+ * After an interrupted update, unpacked files can already match the listing while the profile still pins
+ * the previous version. Keep that update eligible until the profile has committed it, even if another
+ * operation first restores the old files. Never turn a newer installation into a downgrade.
+ * @param registry - the registry required by the directory.
+ * @param name - catalog package name.
+ * @param listed - exact release on offer.
+ * @param installed - the inventory captured at admission or read before the write.
+ * @returns the version to use for update selection and its execution guard.
+ */
+export function updateBaseline(registry: string, name: string, listed: string,
+  installed?: { readonly version?: string; readonly source?: string }): string | undefined {
+  const current = installed?.version
+  const saved = marketArchiveVersion(registry, name, installed?.source)
+  if (!saved || !current || saved === current || !valid(saved) || !valid(listed)) return current
+  if (lt(listed, saved) || (current === listed && lt(saved, listed))) return saved
+  return current
 }

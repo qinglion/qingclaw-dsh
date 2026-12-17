@@ -50,9 +50,20 @@ export function workbenchArchive(registry: string, name: string, version: string
  * @returns the saved URL when it identifies a catalog archive from this registry.
  */
 export function marketSource(registry: string, name: string, source?: string): string | undefined {
+  return marketArchiveVersion(registry, name, source) === undefined ? undefined : source
+}
+
+/**
+ * Read the exact version pinned by a managed archive, independently of the unpacked files.
+ * @param registry - catalog registry root.
+ * @param name - installed package name.
+ * @param source - recorded dependency spec.
+ * @returns the canonical archive version, or undefined for foreign and local sources.
+ */
+export function marketArchiveVersion(registry: string, name: string, source?: string): string | undefined {
   if (!WORKBENCH_PACKAGE.test(name) || source === undefined) return undefined
   const prefix = workbenchArchive(registry, name, '').slice(0, -'.tgz'.length)
   if (!source.startsWith(prefix) || !source.endsWith('.tgz')) return undefined
   const version = source.slice(prefix.length, -'.tgz'.length)
-  return WORKBENCH_VERSION.test(version) && workbenchArchive(registry, name, version) === source ? source : undefined
+  return WORKBENCH_VERSION.test(version) && workbenchArchive(registry, name, version) === source ? version : undefined
 }

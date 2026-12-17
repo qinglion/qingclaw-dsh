@@ -47,7 +47,23 @@ interface ItemActions {
 
 const installStages = ['preparing', 'running', 'applying'] as const
 
-/** Each segment represents one Host stage. pnpm supplies no total download or installation size. */
+const transferNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 })
+
+function transferSize(bytes: number, t: TranslateNS<typeof NS>): string {
+  if (bytes < 1024) return t('bytes', { value: bytes })
+  if (bytes < 1024 * 1024) return t('kibibytes', { value: transferNumber.format(bytes / 1024) })
+  return t('mebibytes', { value: transferNumber.format(bytes / (1024 * 1024)) })
+}
+
+function transferStats(download: NonNullable<WorkbenchPendingOperation['download']>, t: TranslateNS<typeof NS>): string {
+  const { receivedBytes, totalBytes, bytesPerSecond } = download
+  const size = [transferSize(receivedBytes, t)]
+  if (totalBytes !== undefined) size.push(transferSize(totalBytes, t))
+  const rate = bytesPerSecond ? t('transferRate', { value: transferSize(bytesPerSecond, t) }) : ''
+  return [size.join(' / '), rate].filter(Boolean).join(' · ')
+}
+
+/** A known archive length measures network transfer only. Installation and activation keep their own stages. */
 function WorkbenchProgress({ pending, t, name }: {
   pending: WorkbenchPendingOperation
   t: TranslateNS<typeof NS>
@@ -55,6 +71,16 @@ function WorkbenchProgress({ pending, t, name }: {
 }): ReactNode {
   if (pending.phase === 'queued' || pending.phase === 'cancelling') {
     return <span role="status" className={css.stageLabel}>{t(pending.phase)}</span>
+  }
+  if (pending.phase === 'running' && pending.download) {
+    const { receivedBytes, totalBytes } = pending.download
+    const stats = transferStats(pending.download, t)
+    return <span className={css.progress}>
+      <span role="status">{t('downloading')}</span>
+      <span className={css.transfer}>{stats}</span>
+      <progress aria-label={t('installProgress', { name })} aria-valuetext={stats}
+        value={totalBytes === undefined ? undefined : receivedBytes} max={totalBytes} />
+    </span>
   }
   const stage = installStages.indexOf(pending.phase)
   const runningKey = pending.kind === 'update' ? 'updating' : 'installing'
@@ -345,6 +371,8 @@ function WorkbenchUpdates({ pluginStore, items, busy, onUpdate, t }: {
   const names = updates.map(item => item.title).join(' · ')
   const single = updates.length === 1 ? updates[0] : undefined
   const current = single && items.find(item => item.id === single.id)
+  const active = items.find(item => item.pending?.kind === 'update' && item.pending.phase !== 'queued')
+  const transfer = running && active?.pending?.phase === 'running' ? active.pending.download : undefined
   let heading = t('updateCount', { count: updates.length })
   let description = names
   if (single && !done) {
@@ -364,7 +392,7 @@ function WorkbenchUpdates({ pluginStore, items, busy, onUpdate, t }: {
     description = details.join(' · ')
   } else if (batch && running) {
     heading = t('updateProgress')
-    description = items.find(item => item.pending?.kind === 'update' && item.pending.phase !== 'queued')?.title ?? t('preparing')
+    description = active?.title ?? t('preparing')
   } else if (batch) {
     heading = t('updateDone', { count: batch.completed - failed.length - batch.cancelled })
     const details = []
@@ -373,6 +401,7 @@ function WorkbenchUpdates({ pluginStore, items, busy, onUpdate, t }: {
     if (batch.restartRequired) details.push(t('restartApplies'))
     description = details.join(' · ') || names
   }
+  if (transfer && single) heading = t('downloading')
   return <div className={css.updateBar} data-partial={done && (failed.length > 0 || batch.cancelled > 0) || undefined}>
     <span className={css.updateIcon} aria-hidden="true">
       {done && !failed.length && !batch.cancelled ? <IconCheckOutlineRegular size={19} /> : <IconRefreshOutlineRegular size={19} />}
@@ -380,10 +409,12 @@ function WorkbenchUpdates({ pluginStore, items, busy, onUpdate, t }: {
     <div className={css.updateText} role="status" aria-atomic="true">
       <strong>{heading}</strong>
       {description && <span title={description}>{description}</span>}
+      {transfer && <span className={css.transfer} aria-live="off">{transferStats(transfer, t)}</span>}
     </div>
     {batch && running && <div className={css.updateMeter}>
       {single ? <>
-        <progress aria-label={heading} />
+        <progress aria-label={heading} max={transfer?.totalBytes}
+          value={transfer?.totalBytes === undefined ? undefined : transfer.receivedBytes} />
         <UpdateElapsed startedAt={batch.startedAt} />
       </> : <>
         <progress max={updates.length} value={batch.completed} aria-label={heading} />

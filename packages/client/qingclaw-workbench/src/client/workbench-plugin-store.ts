@@ -7,7 +7,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings-account/client'
 import type { BundleInfo, PluginInstallRequestId } from '@deepseek-ai/dsh-plugin-manager/types'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type {} from '@qinglion/dsh-qingclaw-workbench/remote'
-import { catalogManagedSource, isReplaceableWorkbench, workbenchInstallOutcome, workbenchVersionIssue } from '../catalog-installation.ts'
+import { catalogManagedSource, isReplaceableWorkbench, updateBaseline, workbenchInstallOutcome, workbenchVersionIssue } from '../catalog-installation.ts'
 import type {
   ProEntitlement, WorkbenchActiveInstall, WorkbenchCatalogEntry, WorkbenchIncompatibleVersion,
   WorkbenchInstallResult, WorkbenchPendingOperation,
@@ -426,9 +426,9 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     inventory = writing.size
       ? [...inventory.filter(bundle => writing.has(bundle.name)), ...next.filter(bundle => !writing.has(bundle.name))]
       : next
-    const registries = new Map(entries.map(entry => [entry.packageName, entry.registry]))
+    const catalog = new Map(entries.map(entry => [entry.packageName, entry]))
     managed = new Map(inventory.flatMap((bundle) => {
-      const registry = registries.get(bundle.name)
+      const registry = catalog.get(bundle.name)?.registry
       const source = registry === undefined ? undefined : catalogManagedSource(registry, bundle)
       return source === undefined ? [] : [[bundle.name, source]]
     }))
@@ -436,7 +436,12 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       .map(bundle => [bundle.name, bundle.source]))
     installed = new Map(inventory.filter(bundle => bundle.availability !== 'missing'
       && (bundle.installed || bundle.availability === 'installation' || replaceable.has(bundle.name)))
-      .map(bundle => [bundle.name, bundle.version]))
+      .map((bundle) => {
+        const entry = catalog.get(bundle.name)
+        const version = entry && managed.has(bundle.name)
+          ? updateBaseline(entry.registry, bundle.name, entry.version, bundle) : bundle.version
+        return [bundle.name, version]
+      }))
     enabledBundles = new Set(inventory.filter(bundle => bundle.enabled).map(bundle => bundle.name))
     incompatibleBundles = new Map(inventory.flatMap((bundle) => {
       const issue = bundle.error?.incompatible?.[0]
@@ -446,6 +451,10 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       if (!installed.has(name)) removed.delete(name)
     }
     syncSidebars()
+  }
+
+  function installView({ kind, phase, download }: WorkbenchActiveInstall): WorkbenchOperationView {
+    return { kind, phase, ...download === undefined ? {} : { download } }
   }
 
   function createTask(record: WorkbenchActiveInstall, fromClick: boolean): InstallTask {
@@ -458,17 +467,20 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       const [key, versions] = workbenchFailureNotice(error, record.kind === 'install' ? 'installError' : 'updateError')
       showNotice(key, versions, entries.find(entry => entry.packageName === record.name)?.title ?? record.name)
     })
-    track(record.name, { kind: record.kind, phase: record.phase }, task, completion.promise)
+    track(record.name, installView(record), task, completion.promise)
     return task
   }
 
   function observeRecord(task: InstallTask, record: WorkbenchActiveInstall): void {
     const current = pending.get(record.name)
     const changed = current?.view.phase !== record.phase || current.view.kind !== record.kind
+      || current.view.download?.receivedBytes !== record.download?.receivedBytes
+      || current.view.download?.totalBytes !== record.download?.totalBytes
+      || current.view.download?.bytesPerSecond !== record.download?.bytesPerSecond
     task.record = record
     task.observed = true
     task.identified.resolve()
-    if (changed) track(record.name, { kind: record.kind, phase: record.phase }, task, task.completion.promise)
+    if (changed) track(record.name, installView(record), task, task.completion.promise)
   }
 
   // Drop the busy state on authoritative removal, independently of the receipt or inventory RPC.

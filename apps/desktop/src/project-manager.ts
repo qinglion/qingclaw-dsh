@@ -13,7 +13,7 @@ import {
   writeFileSync,
   writeSync,
 } from 'node:fs'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import {
   DESKTOP_HOST_PACKAGE,
   desktopCorePackageOverrides,
@@ -62,11 +62,11 @@ function migrateProfileSettings(projectDir: string): void {
 export class DesktopProjectManager {
   /**
    * @param paths - Electron-owned package state and reserved desktop profile paths.
-   * @param runtime - location of the bundled application runtime.
+   * @param runtime - bundled application runtime. The optional pnpm launcher restores interrupted upgrades offline.
    */
   constructor(
     readonly paths: DesktopPaths,
-    readonly runtime: { readonly dsh: string },
+    readonly runtime: { readonly dsh: string; readonly pnpm?: string; readonly nodeBin?: string },
   ) {}
 
   /**
@@ -79,7 +79,7 @@ export class DesktopProjectManager {
   }
 
   /**
-   * Load application metadata and prepare the external plugin profile without installing packages.
+   * Prepare the external plugin profile and recover interrupted upgrades from local files.
    */
   async applyRelease(): Promise<void> {
     await this.withLock(async () => {
@@ -89,7 +89,14 @@ export class DesktopProjectManager {
       createPluginProfile(this.paths.profile)
       removeLinkProjections(this.paths.profile)
       const anchor = join(this.runtime.dsh, 'node_modules', DSH_PACKAGE, 'package.json')
-      const warnings = await recoverLocalProfilePlugins(this.paths.profile, anchor).catch((error: unknown) => [String(error)])
+      const launcher = this.runtime.pnpm === undefined ? undefined : {
+        command: process.execPath, args: ['--expose-internals', this.runtime.pnpm],
+        env: {
+          ELECTRON_RUN_AS_NODE: '1', DSH_DESKTOP_NODE_EXECUTABLE: process.execPath,
+          PATH: `${this.runtime.nodeBin ?? ''}${delimiter}${process.env.PATH ?? ''}`,
+        },
+      }
+      const warnings = await recoverLocalProfilePlugins(this.paths.profile, anchor, launcher).catch((error: unknown) => [String(error)])
       for (const warning of warnings) console.warn('desktop: local plugin recovery deferred', warning)
     })
   }

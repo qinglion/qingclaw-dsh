@@ -185,3 +185,21 @@ it('orders releases and prereleases like SemVer', () => {
   expect(compareVersions('1.0.0-alpha', '1.0.0-1')).toBeGreaterThan(0)
   expect(compareVersions('1.0.0-alpha', '1.0.0-beta')).toBeLessThan(0)
 })
+
+it('keeps the previous pin eligible when a newer archive was unpacked but never committed', async () => {
+  const previous = workbenchArchive(entry.registry, name, '1.9.0')
+  let source = previous
+  const { ctx, store, root } = await mount(() => '2.0.0', undefined, () => source)
+  try {
+    expect((await store.load())[0]).toMatchObject({ installedVersion: '1.9.0', updateAvailable: true })
+    source = workbenchArchive(entry.registry, name, entry.version)
+    expect((await store.load())[0]).toMatchObject({ installedVersion: '2.0.0', updateAvailable: false })
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
+it('never offers a downgrade when the on-disk release is newer than the listing and pin', async () => {
+  const { ctx, store, root } = await mount(() => '2.1.0', undefined, workbenchArchive(entry.registry, name, '1.9.0'))
+  try {
+    expect((await store.load())[0]).toMatchObject({ installedVersion: '2.1.0', updateAvailable: false })
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})

@@ -1,11 +1,14 @@
 /** Keep user-authored profile plugins loadable through real hoisted pnpm operations and a cold boot. */
+import { createHash } from 'node:crypto'
+import { createServer } from 'node:http'
+import { execa } from 'execa'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { FiberState } from '@deepseek-ai/cordis'
 import Timer from '@deepseek-ai/cordis-plugin-timer'
-import { boot, initProfile, loadProfileDirectory, readProfilePatches, type ProfileContext } from '@deepseek-ai/dsh-app-boot'
+import { boot, initProfile, loadProfileDirectory, readProfileManifest, readProfilePatches, type ProfileContext } from '@deepseek-ai/dsh-app-boot'
 import Hmr from '@deepseek-ai/dsh-hmr'
 import { expect, it, onTestFinished } from 'vitest'
 import PluginManager from '../src/index.ts'
@@ -204,3 +207,66 @@ it.each(['copied', 'registered'])('preserves the %s same-name source on a failed
   expect(active.some(row => row.options.id === 'official-workbench')).toBe(true)
   expect(active.some(row => row.options.id === 'local-workbench')).toBe(false)
 }, 90_000)
+
+it('fills the private pnpm store once for a batch, installing each exact archive without a second transfer', async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'workbench-cache-')))
+  const dir = join(home, 'profiles', 'test')
+  const server = createServer()
+  onTestFinished(async () => {
+    server.closeAllConnections()
+    await new Promise<void>((resolve) => { server.close(() => { resolve() }) })
+    rmSync(home, { recursive: true, force: true })
+  })
+  await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('Loopback server unavailable')
+  const registry = 'http://127.0.0.1:' + String(address.port) + '/'
+  const token = 'synthetic-read-grant'
+  const scope = '@workbench-test'
+  const version = '1.0.0'
+  const downloads: string[] = []
+  const documents = new Map<string, Buffer>()
+  const releases = ['first', 'second', 'third'].map(id => ({
+    name: scope + '/' + id, version, archive: scope + '/' + id + '/-/' + id + '-' + version + '.tgz',
+  }))
+  for (const { name, archive } of releases) {
+    writeBundle(join(home, 'package'), name, version, '[]')
+    await execa('tar', ['-czf', 'package.tgz', 'package'], { cwd: home })
+    const bytes = readFileSync(join(home, 'package.tgz'))
+    const integrity = 'sha512-' + createHash('sha512').update(bytes).digest('base64')
+    const dist = { integrity, tarball: registry + archive }
+    documents.set(name, Buffer.from(JSON.stringify({
+      name, 'dist-tags': { latest: version }, versions: { [version]: { name, version, dist } },
+      time: { [version]: '2021-01-01T00:00:00.000Z' },
+    })))
+    documents.set(archive, bytes)
+  }
+  server.on('request', (request, response) => {
+    const path = decodeURIComponent((request.url ?? '').slice(1))
+    const data = documents.get(path)
+    if (!data || request.headers.authorization !== 'Bearer ' + token) { response.writeHead(403).end(); return }
+    if (path.endsWith('.tgz') && request.method === 'GET') downloads.push(path)
+    response.setHeader('Content-Type', path.endsWith('.tgz') ? 'application/octet-stream' : 'application/json')
+    response.setHeader('Content-Length', data.length)
+    response.end(data)
+  })
+  writeFileSync(join(home, 'package.json'), JSON.stringify({ name: 'desktop', dependencies: { core: '1.0.0' } }))
+  writeBundle(join(home, 'node_modules', 'core'), 'core', version, '[{"insert":[{"id":"manager","name":"cordis:manager"}]}]')
+  initProfile(dir, ['core'])
+  writeFileSync(join(dir, 'cordis.yml'), '[]\n')
+  writeFileSync(join(dir, 'pnpm-workspace.yaml'), 'packages: ["."]\nnodeLinker: hoisted\nstoreDir: '
+    + JSON.stringify(join(home, 'store')) + '\nfetchRetries: 0\n')
+  const ctx = await launch(dir, home)
+  try {
+    ctx.provide('pluginRegistryAccess', { scope, registry, authorization: async () => ({ token, expiresAt: Date.now() + 60000 }) })
+    for (const [index, { name, archive }] of releases.entries()) {
+      const result = await ctx.pluginManager.installBundleWithSource(registry + archive, {
+        registry, authToken: token, enabled: false, saveExact: true, expected: { name, version },
+      }, { name, source: null, ...index === 0 ? { prefetch: releases.slice(1) } : {} })
+      expect(result, JSON.stringify(result)).toMatchObject({ application: 'applied' })
+      expect([...downloads].sort()).toEqual(releases.map(item => item.archive).sort())
+      expect(readProfileManifest('dsh', dir).dependencies?.[name]).toBe(registry + archive)
+      expect(readFileSync(join(dir, 'pnpm-lock.yaml'), 'utf8')).not.toContain(token)
+    }
+  } finally { await ctx.fiber.dispose() }
+}, 60_000)

@@ -8,10 +8,12 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
  *   installation manifest could not be read or parsed; `cause` is the original error. Repair the
  *   profile files before retrying.
  * - `PLUGIN_MANAGER_UNAVAILABLE`: the manager was disposed before the change started.
+ * - `PLUGIN_MANAGER_RECOVERY_FAILED`: the previous installation could not be saved or restored safely.
  */
 export const PLUGIN_MANAGER_ERROR_CODES = [
   'PLUGIN_MANAGER_PROFILE_READ_FAILED',
   'PLUGIN_MANAGER_UNAVAILABLE',
+  'PLUGIN_MANAGER_RECOVERY_FAILED',
 ] as const
 
 /** One {@link PluginManagerError} code. */

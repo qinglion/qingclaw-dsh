@@ -16,7 +16,7 @@ import type {
 } from './types.ts'
 import { readRegistryReadme } from './readme.ts'
 import { OFFICIAL_REGISTRY, WorkbenchDirectory } from './catalog.ts'
-import { catalogManagedSource, isReplaceableWorkbench, workbenchInstallOutcome, workbenchVersionIssue } from './catalog-installation.ts'
+import { catalogManagedSource, isReplaceableWorkbench, updateBaseline, workbenchInstallOutcome, workbenchVersionIssue } from './catalog-installation.ts'
 import { isReservedWorkbenchPackage, WORKBENCH_PACKAGE, WORKBENCH_VERSION, workbenchArchive } from './market-source.ts'
 import { WorkbenchRegistryAccess, type AccountSession, type RegistryAuthorization } from './registry-auth.ts'
 
@@ -29,7 +29,7 @@ interface BundleInstaller {
   readonly [symbols.original]?: BundleInstaller
   cancelInstall(requestId: PluginInstallRequestId): Promise<PluginInstallCancellation>
   listVersionExemptions(): { exemptions: Record<string, string[]> }
-  listBundles(): Promise<readonly BundleInfo[]>
+  listBundles(options: { names: readonly string[] }): Promise<readonly BundleInfo[]>
   installBundleWithSource(spec: string, options: {
     enabled: boolean
     saveExact: boolean
@@ -37,7 +37,12 @@ interface BundleInstaller {
     expected: { readonly name: string; readonly version: string }
     authToken: string
     requestId: PluginInstallRequestId
-  }, prior: { readonly name: string; readonly source: string | null; readonly replaceLocal?: true }): Promise<Pick<ChangeResult, 'application' | 'error'>>
+  }, prior: {
+      readonly name: string
+      readonly source: string | null
+      readonly replaceLocal?: true
+      readonly prefetch?: readonly { name: string; version: string }[]
+    }): Promise<Pick<ChangeResult, 'application' | 'error'>>
 }
 
 interface InstallJob {
@@ -45,6 +50,8 @@ interface InstallJob {
   readonly completion: PromiseWithResolvers<WorkbenchInstallResult>
   readonly manager: BundleInstaller
   readonly preflight: AbortController
+  /** Only explicit bulk updates can share the cache fill. Each job still checks its own release before writing. */
+  bulk?: { readonly version: string; prefetched: boolean }
   native: boolean
   cancellation?: Promise<PluginInstallCancellation>
   run(): Promise<WorkbenchInstallResult>
@@ -87,6 +94,8 @@ export interface Config {
   readonly cacheTtlMs: number
   /** Deadline of one catalog read. */
   readonly fetchTimeoutMs: number
+  /** Maximum number of market updates to download together, including the active job. */
+  readonly downloadBatchSize: number
   /** Largest catalog response body the cache accepts. */
   readonly maxResponseBytes: number
 }
@@ -117,6 +126,7 @@ export default class QingClawWorkbench extends TypertRemoteService {
     cacheFile: z.string(),
     cacheTtlMs: z.number().step(1).min(0).max(2_147_483_647).default(5 * 60 * 1000),
     fetchTimeoutMs: z.number().step(1).min(1).max(2_147_483_647).default(8_000),
+    downloadBatchSize: z.number().step(1).min(1).max(16).default(4),
     maxResponseBytes: z.number().step(1).min(1).max(16 * 1024 * 1024).default(1024 * 1024),
   })
 
@@ -164,7 +174,7 @@ export default class QingClawWorkbench extends TypertRemoteService {
   @Remote
   async getWorkbenchReadme(name: string, version: string, language: string): Promise<string | null> {
     this.assertOpen()
-    const entry = await this.listedEntry(name, version)
+    const { entry } = await this.listedEntry(name, version)
     const { token } = await this.registry.authorization(entry.registry)
     return readRegistryReadme(entry, language, this.lifetime.signal, token)
   }
@@ -321,9 +331,11 @@ export default class QingClawWorkbench extends TypertRemoteService {
     for (const notify of this.installListeners) notify()
   }
 
-  private installPhase(job: InstallJob, phase: WorkbenchActiveInstall['phase']): void {
-    if (job.record.phase === phase) return
-    job.record = { ...job.record, phase }
+  private installPhase(job: InstallJob, phase: WorkbenchActiveInstall['phase'], download?: WorkbenchActiveInstall['download']): void {
+    const { download: previous, ...record } = job.record
+    if (record.phase === phase && previous === download) return
+    if (phase === 'running' && (record.phase === 'cancelling' || record.phase === 'applying')) return
+    job.record = { ...record, phase, ...download === undefined ? {} : { download } }
     this.notifyInstalls()
   }
 
@@ -352,13 +364,14 @@ export default class QingClawWorkbench extends TypertRemoteService {
     void completion.promise.catch(() => undefined)
     const preflight = new AbortController()
     const job: InstallJob = { manager, completion, preflight, native: false,
+      ...managedVersion === undefined ? {} : { bulk: { version: managedVersion, prefetched: false } },
       record: { name, version, kind, requestId, phase: waiting ? 'queued' : 'preparing' },
       run: async () => {
         const observed = await selection
         preflight.signal.throwIfAborted()
-        const listed = await this.listedEntry(name, version, preflight.signal)
+        const { entry, entries } = await this.listedEntry(name, version, preflight.signal)
         preflight.signal.throwIfAborted()
-        return this.installListed(listed, job, observed, managedVersion)
+        return this.installListed(entry, entries, job, observed)
       },
     }
     this.finishedInstalls.delete(requestId)
@@ -396,29 +409,52 @@ export default class QingClawWorkbench extends TypertRemoteService {
   }
 
   private async captureSelection(manager: BundleInstaller, name: string): Promise<QueuedSelection> {
-    const [bundles, session] = await Promise.all([manager.listBundles(), this.registry.session()])
+    const [bundles, session] = await Promise.all([manager.listBundles({ names: [name] }), this.registry.session()])
     const selected = bundles.find(bundle => bundle.name === name)
     if (!selected) return { installed: undefined, session }
     return { installed: { ...selected }, session }
   }
 
+  /** Prime only queued, compatible market updates from this online directory. A cache hit grants no install rights. */
+  private queuedDownloads(entries: readonly WorkbenchCatalogEntry[], job: InstallJob): InstallJob[] {
+    if (!job.bulk || job.bulk.prefetched || this.config.downloadBatchSize === 1) return []
+    const releases = new Map(entries.map(item => [item.packageName, item]))
+    const result: InstallJob[] = []
+    const exemptions = job.manager.listVersionExemptions().exemptions
+    for (const next of this.activeInstalls.values()) {
+      if (next === job || !next.bulk || next.bulk.prefetched || next.record.kind !== 'update') continue
+      const release = releases.get(next.record.name)
+      if (!release || release.version !== next.record.version) continue
+      if (release.engines && catalogVersionIssue(release, exemptions, getDshRuntimeVersion())) continue
+      result.push(next)
+      if (result.length + 1 >= this.config.downloadBatchSize) break
+    }
+    return result
+  }
+
   /** Install one listed release for the signed-in account and report the outcome. */
   private async installListed(
-    entry: WorkbenchCatalogEntry, job: InstallJob, observed?: QueuedSelection, managedVersion?: string,
+    entry: WorkbenchCatalogEntry, entries: readonly WorkbenchCatalogEntry[], job: InstallJob, observed?: QueuedSelection,
   ): Promise<WorkbenchInstallResult> {
     const { manager, preflight, record: { kind, requestId } } = job
     if (entry.engines) {
       const incompatible = catalogVersionIssue(entry, manager.listVersionExemptions().exemptions, getDshRuntimeVersion())
       if (incompatible) return { application: 'failed', diagnostic: 'incompatible-version', incompatible }
     }
-    const installed = (await manager.listBundles()).find(bundle => bundle.name === entry.packageName)
-    if (observed && (observed.installed?.source !== installed?.source || observed.installed?.version !== installed?.version
+    const queued = this.queuedDownloads(entries, job)
+    const names = [entry.packageName, ...queued.map(next => next.record.name)]
+    const inventory = new Map((await manager.listBundles({ names })).map(bundle => [bundle.name, bundle]))
+    const installed = inventory.get(entry.packageName)
+    const managedVersion = job.bulk?.version
+    const baseline = (bundle: QueuedSelection['installed']) => managedVersion === undefined
+      ? bundle?.version : updateBaseline(entry.registry, entry.packageName, entry.version, bundle)
+    if (observed && (observed.installed?.source !== installed?.source || baseline(observed.installed) !== baseline(installed)
       || observed.installed?.availability !== installed?.availability || observed.installed?.installed !== installed?.installed
       || observed.installed?.enabled !== installed?.enabled || (kind === 'update' && !installed?.installed && !installed?.enabled))) {
       return { application: 'failed', diagnostic: '排队期间插件安装状态已变化，请刷新后重试。' }
     }
     const source = installed === undefined ? undefined : this.marketBundleSource(installed)
-    if (managedVersion !== undefined && (kind !== 'update' || source === undefined || installed?.version !== managedVersion)) {
+    if (managedVersion !== undefined && (kind !== 'update' || source === undefined || baseline(installed) !== managedVersion)) {
       return { application: 'failed', diagnostic: '插件来源或版本已变化，请刷新后重试。' }
     }
     const replaceLocal = source === undefined && (installed === undefined
@@ -443,9 +479,18 @@ export default class QingClawWorkbench extends TypertRemoteService {
     const options = { enabled, saveExact: true, registry: entry.registry,
       expected: { name: entry.packageName, version: entry.version }, authToken: token, requestId }
     this.assertInstallProfile(manager)
+    const prefetch: { name: string; version: string }[] = []
+    for (const next of queued) {
+      const { name, version } = next.record
+      const bundle = inventory.get(name)
+      if (this.activeInstalls.get(name) !== next || !next.bulk || !bundle || !this.marketBundleSource(bundle)
+        || updateBaseline(entry.registry, name, version, bundle) !== next.bulk.version) continue
+      next.bulk.prefetched = true
+      prefetch.push({ name, version })
+    }
     const prior = replaceLocal
       ? { name: entry.packageName, source: installed?.source ?? null, replaceLocal: true as const }
-      : { name: entry.packageName, source: source ?? null }
+      : { name: entry.packageName, source: source ?? null, ...prefetch.length ? { prefetch } : {} }
     preflight.signal.throwIfAborted()
     job.native = true
     let result = await manager.installBundleWithSource(archive, options, prior)
@@ -453,7 +498,7 @@ export default class QingClawWorkbench extends TypertRemoteService {
     if (!replaceLocal && result.error?.code === 'already-installed' && source !== undefined) {
       if (job.cancellation || job.record.phase === 'cancelling') return { application: 'cancelled' }
       this.assertInstallProfile(manager)
-      result = await manager.installBundleWithSource(archive, options, { name: entry.packageName, source, replaceLocal: true })
+      result = await manager.installBundleWithSource(archive, options, { ...prior, name: entry.packageName, source, replaceLocal: true })
     }
     if (result.application === 'cancelled' && (job.cancellation || job.record.phase === 'cancelling')) return { application: 'cancelled' }
     return workbenchInstallOutcome(result)
@@ -498,13 +543,13 @@ export default class QingClawWorkbench extends TypertRemoteService {
   }
 
   /** The catalog entry that names one exact listed version. */
-  private async listedEntry(name: string, version: string, preflight?: AbortSignal): Promise<WorkbenchCatalogEntry> {
+  private async listedEntry(name: string, version: string, preflight?: AbortSignal) {
     const entries = preflight
       ? await this.directory.forInstall(preflight).catch((cause: unknown) => { throw unavailable('network', cause) })
       : (await this.directory.get(false)).entries
     const entry = entries.find(item => item.packageName === name && item.version === version)
     if (!entry) throw new Error('Unknown workbench version')
-    return entry
+    return { entry, entries }
   }
 
   /** @param ctx - Host context supplying logging and effect ownership. @param config - validated plugin settings. */
@@ -519,7 +564,7 @@ export default class QingClawWorkbench extends TypertRemoteService {
     this.registry = new WorkbenchRegistryAccess(ctx, this.lifetime.signal)
     ctx.on('plugin-manager/install-state', (progress) => {
       const job = this.installByRequest(progress.requestId)
-      if (job?.native) this.installPhase(job, progress.phase === 'installing' ? 'running' : progress.phase)
+      if (job?.native) this.installPhase(job, progress.phase === 'installing' ? 'running' : progress.phase, progress.download)
     })
     if (config.cacheFile !== undefined && !isAbsolute(config.cacheFile)) {
       throw new Error('qingclaw-workbench: cacheFile must be absolute')

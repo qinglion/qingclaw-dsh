@@ -394,11 +394,18 @@ export interface PluginUpdateResult {
   readonly restore?: ChangeResult
 }
 
-/** The Host phase of one installation, before its install call settles; `installing` is announced once per registry asked. */
+/** The Host phase of an installation, including live transfer samples from the bundled package manager. */
 export interface PluginInstallProgress {
   readonly requestId: PluginInstallRequestId
   readonly phase: 'installing' | 'cancelling' | 'applying'
-  /** With `installing`: the registry this attempt asks, its one-based position, and how many the installation may ask. */
+  /** Overlapping archive transfers, from the first response until the last completes. No total without all lengths. */
+  readonly download?: {
+    readonly receivedBytes: number
+    readonly totalBytes?: number
+    /** Mean transfer rate. Zero until the first full sampling interval. */
+    readonly bytesPerSecond: number
+  }
+  /** At the start of an attempt, its registry, one-based position and how many the installation may ask. */
   readonly attempt?: { readonly registry: Registry; readonly index: number; readonly total: number }
 }
 
@@ -495,8 +502,8 @@ declare module '@deepseek-ai/cordis' {
      */
     'plugin-manager/install-log'(chunk: PluginInstallLogChunk): void
     /**
-     * An installation moved between its Host phases. `installing` is announced once per registry the
-     * installation asks, with the attempt's registry and position; `cancelling` and `applying` once.
+     * A registry attempt, transfer sample, or phase change. Each attempt is announced once with its registry
+     * and position. Later samples omit the attempt and clear the download when its transfers finish.
      * @mode emit
      * @param progress - the installation's request id and phase, with the attempt while installing.
      */

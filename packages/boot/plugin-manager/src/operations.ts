@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, open, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { execa } from 'execa'
+import { z } from 'zod'
 import type { EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import {
@@ -15,10 +16,18 @@ import { PROFILE_TEMPLATES, DEFAULT_PROFILE_BUNDLES } from '@deepseek-ai/dsh-off
 import { scrubbedParentEnv } from '@deepseek-ai/dsh-subprocess'
 import { parseInstallSpec } from './install-spec.ts'
 import { preserveLegacyLocalPlugins } from './legacy-local-plugins.ts'
+import { inconsistentPackages, recoverUpgrade, upgradeRecordPath } from './install-recovery.ts'
+import { PluginManagerError } from './error.ts'
 import { awaitTreeGone, leadsOwnGroup, treeAlive, type RunTree } from './run-tree.ts'
 import { incompatiblePlugin } from './failure.ts'
-import type { IncompatiblePlugin, PackageResult, Registry } from './types.ts'
+import type { IncompatiblePlugin, PackageResult, PluginInstallProgress, Registry } from './types.ts'
 export { setProfileVersionExemption, readProfileVersionExemptions } from '@deepseek-ai/dsh-app-boot'
+
+const downloadSample = z.strictObject({
+  download: z.strictObject({
+    receivedBytes: z.int().positive(), totalBytes: z.int().positive().optional(), bytesPerSecond: z.int().nonnegative(),
+  }).nullable(),
+})
 
 /** Profile and invocation locations supplied by the launcher. */
 export interface PackageOperationContext {
@@ -43,10 +52,12 @@ export interface PackageOperationOptions {
   signal?: AbortSignal
   outputBytes: number
   onOutput?: (text: string, stream: 'stdout' | 'stderr') => void
+  /** Archive samples during a bundled pnpm run. Undefined clears the current transfer. */
+  onDownload?: (download: PluginInstallProgress['download']) => void
   activateNewBundles?: boolean
   lockWaitMs?: number
   /**
-   * Terminate the run once its captured output has been silent for this long, in
+   * Terminate the run after this long without captured output or newly received archive bytes, in
    * milliseconds. A run stopped this way reports `timedOut`; without a bound, a
    * child that stops progressing without exiting holds its caller forever. A run
    * with inherited descriptors captures nothing and is never bound.
@@ -191,7 +202,8 @@ async function namedSpecManifest(
     const filename = join(parsed.path, 'package.json')
     return existsSync(filename) ? JSON.parse(readFileSync(filename, 'utf8')) as object : undefined
   }
-  if (parsed.kind !== 'registry') return undefined
+  // A named archive keeps its URL source. pnpm view accepts registry versions, not these URLs.
+  if (parsed.kind !== 'registry' || (options.expected?.name === parsed.name && parsed.range && /^https?:\/\/.+\.tgz$/u.test(parsed.range))) return undefined
   const viewed = await execa(options.command ?? 'pnpm', [
     ...options.args ?? [], 'view', parsed.spec, 'name', 'version', 'engines', 'peerDependencies', '--json',
     ...flags, '--config.fetch-retries=0',
@@ -395,8 +407,39 @@ export async function runProfilePnpm(
   // run is killed: a lifecycle script outlives the pnpm process that started it.
   // The CLI keeps the caller's process group, so an interrupt still reaches it.
   const grouped = leadsOwnGroup(options.execution)
-  const child = execa(options.command ?? 'pnpm', [...options.args ?? [], ...args.map(arg => anchorPathSpec(arg, context.cwd))], {
-    cwd: dir, env: environment, extendEnv: false, reject: false,
+  // Repair legacy drift separately. Only a package whose exact manifest pin and lockfile agree can
+  // become the baseline of an unrelated add. Its compatibility still goes through the normal checks.
+  if (args[0] === 'add' && options.expected !== undefined) {
+    const drift = await inconsistentPackages(dir, before.dependencies ?? {}, options.expected.name, savedFiles[1]?.text, installedBefore)
+    if (drift.size > 0) {
+      const notice = `dsh: restoring previous locked versions before this installation: ${[...drift.keys()].join(', ')}\n`
+      await log.write(notice)
+      options.onOutput?.(notice, 'stderr')
+      await restoreLockedTree(dir, options, registryFlags, options.signal)
+      for (const [name, expectedVersion] of drift) {
+        const packageDir = join(dir, 'node_modules', name)
+        const restored = readProfileManifest('dsh', packageDir)
+        if (restored.name !== name || restored.version !== expectedVersion) {
+          throw new PluginManagerError(`Could not restore ${name}@${expectedVersion}. Check the profile before retrying.`,
+            'PLUGIN_MANAGER_RECOVERY_FAILED')
+        }
+        installedBefore.set(name, optionalFile(join(packageDir, 'package.json')))
+      }
+    }
+  }
+  // The desktop launcher runs its own Node + pnpm entry. Never pass Node flags to a CLI wrapper or lifecycle script.
+  const prefix = [...options.args ?? []]
+  const observe = options.execution === 'service' && (options.onDownload !== undefined || options.idleTimeoutMs !== undefined)
+    && (args[0] === 'add' || (args[0] === 'store' && args[1] === 'add')) && /(?:^|[\\/])pnpm\.mjs$/.test(prefix.at(-1) ?? '')
+  if (observe) {
+    // The bundled manager and the unbundled operations entry share the file emitted beside operations.js.
+    const preload = import.meta.url.endsWith('.ts')
+      ? new URL('./pnpm-download.ts', import.meta.url)
+      : new URL('./pnpm-download.js', import.meta.resolve('@deepseek-ai/dsh-plugin-manager/operations'))
+    prefix.unshift('--import', preload.href)
+  }
+  const child = execa(options.command ?? 'pnpm', [...prefix, ...args.map(arg => anchorPathSpec(arg, context.cwd))], {
+    cwd: dir, env: environment, extendEnv: false, reject: false, ipc: observe,
     stdout: options.execution === 'cli' ? 'inherit' : 'pipe',
     stderr: options.execution === 'cli' ? 'inherit' : 'pipe',
     killDescendants: options.execution === 'service',
@@ -413,7 +456,7 @@ export async function runProfilePnpm(
   /** The first failure a reading hit before that cut, which the run still reports. */
   let failure: Error | undefined
   let idleTimer: NodeJS.Timeout | undefined
-  /** The silence bound: a captured run that stops printing without exiting is terminated, never awaited. */
+  /** Only output or advancing downloads extend the idle deadline. */
   const armIdle = (): void => {
     if (control.settled || options.idleTimeoutMs === undefined) return
     clearTimeout(idleTimer)
@@ -424,15 +467,38 @@ export async function runProfilePnpm(
     }, options.idleTimeoutMs)
   }
   const collect = async (stream: AsyncIterable<Buffer | string>, kind: 'stdout' | 'stderr') => {
-    try {
-      for await (const chunk of stream) {
-        armIdle()
-        const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-        writes = writes.then(async () => { await log.write(bytes) })
-        await writes
-        options.onOutput?.(bytes.toString('utf8'), kind)
-        append(bytes)
+    for await (const chunk of stream) {
+      armIdle()
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      writes = writes.then(async () => { await log.write(bytes) })
+      await writes
+      options.onOutput?.(bytes.toString('utf8'), kind)
+      append(bytes)
+    }
+  }
+  const transfers = async (messages: AsyncIterable<unknown>) => {
+    let received = 0
+    for await (const message of messages) {
+      const sample = downloadSample.safeParse(message)
+      if (!sample.success) continue
+      const download = sample.data.download
+      if (download === null) {
+        if (received) options.onDownload?.(undefined)
+        received = 0
+        continue
       }
+      const { receivedBytes, totalBytes, bytesPerSecond } = download
+      if (receivedBytes <= received || (totalBytes !== undefined && totalBytes < receivedBytes)) continue
+      received = receivedBytes
+      armIdle()
+      options.onDownload?.({ receivedBytes, bytesPerSecond, ...totalBytes === undefined ? {} : { totalBytes } })
+    }
+    // An interrupted cache fill has no final trailer. Never carry its byte count into the fallback install.
+    if (received) options.onDownload?.(undefined)
+  }
+  const guard = async (reading: Promise<void>) => {
+    try {
+      await reading
     } catch (error) {
       // A reading this call cut short is not a failure the run hit, and the run has
       // already exited, so there is nothing left for the cancellation to stop.
@@ -444,8 +510,9 @@ export async function runProfilePnpm(
     }
   }
   const collectors = [
-    ...child.stdout === null ? [] : [collect(child.stdout, 'stdout')],
-    ...child.stderr === null ? [] : [collect(child.stderr, 'stderr')],
+    ...child.stdout === null ? [] : [guard(collect(child.stdout, 'stdout'))],
+    ...child.stderr === null ? [] : [guard(collect(child.stderr, 'stderr'))],
+    ...observe && child.getEachMessage ? [guard(transfers(child.getEachMessage()))] : [],
   ]
   // The drain decides whether a failure surfaces, so each reading is claimed now:
   // an unclaimed rejection would be reported as unhandled while the pipes drain.
@@ -505,7 +572,7 @@ export async function runProfilePnpm(
       output = Buffer.from(diagnostic).subarray(0, options.outputBytes)
     }
     // A terminated run's exit status says nothing about what it wrote, so it never reconciles the selection.
-    if (exitCode === 0 && !control.stalled) {
+    if (exitCode === 0 && !control.stalled && options.signal?.aborted !== true && args[0] !== 'store') {
       const after = readProfileManifest('dsh', dir)
       const { expected } = options
       let seen = false
@@ -524,7 +591,9 @@ export async function runProfilePnpm(
           // The expected package is checked even when the run left it as it was, as adding its saved spec again does.
           if (name === expected?.name) {
             seen = true
-            if (installedAs !== wanted) fail('unexpected-package', `${installedAs} is installed where ${String(wanted)} was expected`)
+            if (installedAs !== wanted || manifest.name !== name) {
+              fail('unexpected-package', `${String(manifest.name)}@${String(manifest.version)} is installed where ${String(wanted)} was expected`)
+            }
             else if (manifest.dsh?.bundle === undefined) fail('not-bundle', `${installedAs} declares no bundle`)
             // The caller loads these patches next; one that cannot load is refused here, while its modules can go back.
             else for (const file of bundlePatchPaths(packageDir, manifest.dsh.bundle)) loadOverlayPatches('dsh', file)
@@ -590,8 +659,9 @@ export async function runProfilePnpm(
   } finally {
     control.settled = true
     clearTimeout(idleTimer)
-    // This process saw the run end, so no successor has to wait for it.
-    await rm(runRecordPath(dir), { force: true })
+    // A cancelled child's descendants can still own package writes. Keep the record in that case.
+    const interrupted = control.stalled || options.signal?.aborted === true || cancellation.signal.aborted
+    if (!interrupted || !treeAlive({ pid: child.pid, grouped })) await rm(runRecordPath(dir), { force: true })
     await log.close()
   }
   return {
@@ -610,16 +680,67 @@ export async function assertProfilePackageIdle(dir: string): Promise<void> {
   if (active !== undefined) throw new Error(active)
 }
 
+type RepairRuntime = Pick<PackageOperationOptions, 'command' | 'args' | 'env' | 'idleTimeoutMs'>
+
+/** Use only the current launcher's command, never an executable or credential from a recovery record. */
+async function restoreLockedTree(
+  dir: string, runtime: RepairRuntime, flags: readonly string[], signal?: AbortSignal,
+): Promise<void> {
+  const command = runtime.command ?? 'pnpm'
+  const child = execa(command, [
+    ...runtime.args ?? [], 'install', '--frozen-lockfile', '--ignore-scripts', '--ignore-pnpmfile', ...flags,
+  ], {
+    cwd: dir, env: { ...scrubbedParentEnv(), ...runtime.env }, extendEnv: false, reject: false,
+    stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', killDescendants: true,
+    ...signal === undefined ? {} : { cancelSignal: signal },
+    timeout: runtime.idleTimeoutMs ?? LOOKUP_TIMEOUT_MS,
+  })
+  try { await recordRun(dir, { pid: child.pid, grouped: leadsOwnGroup('service') }) }
+  catch (cause) {
+    child.kill()
+    await child
+    throw new PluginManagerError('Could not record the recovery process.', 'PLUGIN_MANAGER_RECOVERY_FAILED', { cause })
+  }
+  const result = await child
+  await assertProfilePackageIdle(dir)
+  if (result.exitCode !== 0 || result.failed || signal?.aborted) {
+    throw new PluginManagerError('Could not restore the previous lockfile installation. Check the profile before retrying.',
+      'PLUGIN_MANAGER_RECOVERY_FAILED')
+  }
+}
+
 /**
- * Restore missing profile-patch plugins from a previous package operation before starting Desktop.
+ * Resume an interrupted upgrade with its original profile lock and cached dependencies.
+ * @param dir Profile directory under the package writer lock, with any previous run already stopped.
+ * @param runtime Package manager from the current launcher. Without it, an offline reinstall must wait.
+ * @param access A new authenticated installation can refill missing cached packages from its scoped registry.
+ * Without that access, startup and cancellation stay offline.
+ */
+export async function recoverProfileUpgrade(
+  dir: string, runtime?: RepairRuntime, access?: { flag: string; env: Readonly<Record<string, string>> },
+): Promise<void> {
+  await recoverUpgrade(dir, async () => {
+    if (!runtime) throw new PluginManagerError('Reopen this profile with its package manager to restore dependencies.',
+      'PLUGIN_MANAGER_RECOVERY_FAILED')
+    if (access) {
+      await restoreLockedTree(dir, { ...runtime, env: { ...runtime.env, ...access.env } }, ['--prefer-offline', access.flag])
+    } else await restoreLockedTree(dir, runtime, ['--offline'])
+  })
+}
+
+/**
+ * Restore an interrupted managed upgrade, then missing profile-patch plugins before starting Desktop.
  * @param dir External plugin profile directory.
  * @param installAnchor Application installation manifest used for module resolution.
+ * @param runtime Optional bundled package manager for offline reconciliation of a changed dependency tree.
  * @returns Diagnostics for copies that could not be recovered.
  */
-export async function recoverLocalProfilePlugins(dir: string, installAnchor: string): Promise<string[]> {
-  if (!existsSync(join(dir, 'node_modules', '.ignored')) && !existsSync(join(dir, '.plugin-manager', 'legacy-local-plugins'))) return []
+export async function recoverLocalProfilePlugins(dir: string, installAnchor: string, runtime?: RepairRuntime): Promise<string[]> {
+  if (!existsSync(upgradeRecordPath(dir)) && !existsSync(join(dir, 'node_modules', '.ignored'))
+    && !existsSync(join(dir, '.plugin-manager', 'legacy-local-plugins'))) return []
   return withFileLock(join(dir, 'package.json'), async () => {
     await assertProfilePackageIdle(dir)
+    await recoverProfileUpgrade(dir, runtime)
     const warnings: string[] = []
     const plugins = await preserveLegacyLocalPlugins(dir, installAnchor, {
       missingOnly: true, onWarning: (name, error) => { warnings.push(`${name}: ${String(error)}`) },
@@ -641,6 +762,10 @@ export async function runPluginCommand(
   const dir = context.dir ?? resolveProfileDir(context.profile, context.home)
   await mkdir(dir, { recursive: true })
   return withFileLock(join(dir, 'package.json'), async () => {
+    if (existsSync(upgradeRecordPath(dir))) {
+      await assertProfilePackageIdle(dir)
+      await recoverProfileUpgrade(dir, options)
+    }
     if (!existsSync(join(dir, 'package.json'))) {
       const template = PROFILE_TEMPLATES[context.profile]
       initProfile(dir, template?.bundles ?? DEFAULT_PROFILE_BUNDLES)

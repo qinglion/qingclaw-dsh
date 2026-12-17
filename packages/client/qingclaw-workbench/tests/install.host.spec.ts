@@ -407,6 +407,14 @@ it('broadcasts FIFO stages and shares one install with duplicate clicks and a re
     ])
     ctx.emit('plugin-manager/install-state', { requestId, phase: 'installing' })
     expect((await stream.next()).value).toMatchObject([{ requestId, phase: 'running' }])
+    const download = { receivedBytes: 4096, bytesPerSecond: 2048 }
+    ctx.emit('plugin-manager/install-state', { requestId, phase: 'installing', download })
+    expect((await stream.next()).value).toMatchObject([{ requestId, phase: 'running', download }])
+    expect(await market.getActiveInstalls()).toMatchObject([{ requestId, phase: 'running', download }])
+    ctx.emit('plugin-manager/install-state', { requestId, phase: 'installing' })
+    expect((await stream.next()).value).toEqual([
+      { name: entry.packageName, version: entry.version, kind: 'install', phase: 'running', requestId },
+    ])
     const queued = market.installWorkbench(second.packageName, second.version, secondId)
     const duplicate = market.installWorkbench(second.packageName, second.version, 'another-window' as PluginInstallRequestId)
     const last = market.installWorkbench(third.packageName, third.version, thirdId)
@@ -692,4 +700,33 @@ it('installs nothing the directory does not list, and reports a Host that cannot
       .rejects.toThrow('当前运行环境不支持安装工作台')
   } finally { vi.unstubAllGlobals(); await unsupported.ctx.fiber.dispose() }
   vi.unstubAllGlobals()
+})
+
+it('primes the eligible batch once and keeps a repaired queued package eligible without changing selection', async () => {
+  const old = (candidate: WorkbenchCatalogEntry) => ({
+    name: candidate.packageName, version: '0.9.0', enabled: false, installed: true, availability: 'profile' as const,
+    source: candidate.registry + candidate.packageName + '/-/' + candidate.packageName.slice(candidate.packageName.indexOf('/') + 1) + '-0.9.0.tgz',
+  })
+  const drift = { ...old(second), version: second.version }
+  const local = { ...old(third), source: 'link:/local-copy' }
+  const { ctx, installBundle } = await fixture({
+    entries: [entry, second, third], bundles: [old(entry), drift, local],
+    install: async () => {
+      drift.version = '0.9.0'
+      return { application: 'applied' }
+    },
+  })
+  try {
+    const market = ctx.qingclawWorkbench
+    const jobs = await Promise.all([entry, second, third].map(candidate => market.startWorkbenchInstall(
+      candidate.packageName, candidate.version, 'update', candidate.packageName as PluginInstallRequestId, '0.9.0')))
+    const results = await Promise.all(jobs.map(job => market.waitForWorkbenchInstall(job.requestId)))
+    expect(results.map(result => result?.application)).toEqual(['applied', 'applied', 'failed'])
+    expect(installBundle).toHaveBeenCalledTimes(2)
+    expect(installBundle.mock.calls[0]?.[2]).toMatchObject({
+      prefetch: [{ name: second.packageName, version: second.version }],
+    })
+    expect(installBundle.mock.calls[1]?.[2]).not.toHaveProperty('prefetch')
+    expect(installBundle.mock.calls[1]?.[1]).toMatchObject({ enabled: false })
+  } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
 })

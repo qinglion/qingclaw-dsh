@@ -1057,6 +1057,50 @@ it('restores the manifest and lockfile after a failed package run, classifying t
   expect(install).toHaveBeenCalledTimes(4)
 })
 
+it.each(['cancelled', 'failed', 'committed'])('protects the previous directory across a managed upgrade (%s)', async (outcome) => {
+  const { manager, dir, ctx, profile } = await fixture('startup', false, undefined, { fallbackRegistries: [] }, {
+    command: process.execPath, env: { OUTCOME: outcome }, args: ['-e', `
+      const fs = require('node:fs')
+      const profile = JSON.parse(fs.readFileSync('package.json'))
+      profile.dependencies.extra = '2.0.0'
+      fs.writeFileSync('package.json', JSON.stringify(profile))
+      fs.writeFileSync('pnpm-lock.yaml', 'lock: changed')
+      const path = 'node_modules/extra/'
+      const bundle = JSON.parse(fs.readFileSync(path + 'package.json'))
+      fs.writeFileSync(path + 'package.json', JSON.stringify({ ...bundle, version: '2.0.0' }))
+      fs.writeFileSync(path + 'plugin.mjs', 'export function apply() {}')
+      fs.writeFileSync(path + 'new-file.txt', 'added')
+      console.log('changed files')
+      if (process.env.OUTCOME === 'cancelled') setTimeout(() => process.exit(0), 60000)
+      if (process.env.OUTCOME === 'failed') process.exitCode = 1
+    `],
+  })
+  const requestId = 'c8725b4d-40bb-46b7-8b94-217bdf5010bd' as PluginInstallRequestId
+  const changed = Promise.withResolvers<undefined>()
+  ctx.on('plugin-manager/install-log', (event) => { if (event.text.includes('changed files')) changed.resolve(undefined) })
+  const lock = join(dir, 'pnpm-lock.yaml')
+  const installed = join(dir, 'node_modules', 'extra')
+  const original = readFileSync(join(installed, 'plugin.mjs'), 'utf8')
+  writeFileSync(lock, 'lock: original')
+  const run = manager.installBundle('https://registry.example/extra/-/extra-2.0.0.tgz', {
+    requestId, expected: { name: 'extra', version: '2.0.0' },
+  })
+  if (outcome === 'cancelled') {
+    await Promise.race([changed.promise, run])
+    expect(await manager.cancelInstall(requestId)).toEqual({ status: 'cancelled' })
+  }
+  const result = await run
+  expect(result, JSON.stringify(result)).toMatchObject({ application: outcome === 'committed' ? 'restart-required' : outcome })
+  expect(existsSync(join(dir, '.plugin-manager', 'pending-upgrade.json'))).toBe(false)
+  expect(await operations.recoverLocalProfilePlugins(dir, profile.installAnchor)).toEqual([])
+  const expected = outcome === 'committed' ? '2.0.0' : '1.0.0'
+  expect(readProfileManifest('test', dir).dependencies?.extra).toBe(expected)
+  expect(readProfileManifest('test', installed).version).toBe(expected)
+  expect(readFileSync(lock, 'utf8')).toBe(outcome === 'committed' ? 'lock: changed' : 'lock: original')
+  expect(existsSync(join(installed, 'new-file.txt'))).toBe(outcome === 'committed')
+  if (outcome !== 'committed') expect(readFileSync(join(installed, 'plugin.mjs'), 'utf8')).toBe(original)
+})
+
 it('keeps saved changes after activation failure and allows a corrected configuration to retry', async () => {
   const { manager, dir } = await fixture()
   writeFileSync(join(dir, 'cordis.patch.yml'), '- id: managed\n  disabled: true\n  config: { fail: true }\n')
@@ -1434,6 +1478,35 @@ it('uses a supplied scope token for a private archive without setting the defaul
   expect(run).toHaveBeenCalledWith(expect.anything(), [
     'add', archive, `--config.${scope}:registry=${registry}`,
   ], expect.objectContaining({ env: { 'npm_config_//npm.private.example/:_authToken': token } }))
+})
+
+it('keeps installing the active scoped archive when a queued download fails', async () => {
+  const scope = '@test-private', registry = 'https://npm.private.example/'
+  const name = scope + '/target'
+  const archive = registry + name + '/-/target-1.0.0.tgz'
+  const { manager, dir, bundle } = await fixture('live', false, (ctx) => {
+    ctx.provide('pluginRegistryAccess', { scope, registry, authorization: async () => { throw new Error('unexpected grant') } })
+  })
+  const run = vi.spyOn(operations, 'runProfilePnpm').mockImplementation(async (_context, args) => {
+    if (args[0] === 'store') return { exitCode: 1, output: 'another package failed', truncated: false, logPath: 'cache.log' }
+    bundle(name, [])
+    const manifest = readProfileManifest('test', dir)
+    manifest.dependencies = { ...manifest.dependencies, [name]: archive }
+    writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest))
+    return { exitCode: 0, output: '', truncated: false, logPath: 'pnpm.log' }
+  })
+  onTestFinished(() => { run.mockRestore() })
+
+  const result = await manager.installBundleWithSource(archive, {
+    enabled: false, registry, authToken: 'grant-fixture', expected: { name, version: '1.0.0' }, saveExact: true,
+  }, { name, source: null, prefetch: [{ name: scope + '/other', version: '2.0.0' }, { name: '@different/pkg', version: '2.0.0' }] })
+  expect(result).toMatchObject({ application: 'applied', bundle: name })
+  const route = '--config.' + scope + ':registry=' + registry
+  expect(run.mock.calls.map(call => call[1])).toEqual([
+    ['store', 'add', name + '@' + archive, scope + '/other@' + registry + scope + '/other/-/other-2.0.0.tgz', route, '--config.fetch-retries=0'],
+    ['add', name + '@' + archive, '--save-exact', route],
+  ])
+  for (const call of run.mock.calls) expect(call[2].env).toEqual({ 'npm_config_//npm.private.example/:_authToken': 'grant-fixture' })
 })
 
 it('leaves a running bundle selected when private registry authorization fails before removal', async () => {

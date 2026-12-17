@@ -621,6 +621,11 @@ it('submits distinct clicks immediately while an earlier package runs, even duri
     if (!firstRecord || !secondRecord) throw new Error('Expected both installations')
     await publishQueue([{ ...firstRecord, phase: 'running' }, { ...secondRecord, phase: 'queued' }])
     await vi.waitFor(() => { expect(store.snapshot().map(item => item.pending?.phase)).toEqual(['running', 'queued']) })
+    const download = { receivedBytes: 4096, bytesPerSecond: 2048 }
+    await publishQueue([{ ...firstRecord, phase: 'running', download }, { ...secondRecord, phase: 'queued' }])
+    await vi.waitFor(() => { expect(store.snapshot()[0]?.pending?.download).toEqual(download) })
+    await publishQueue([{ ...firstRecord, phase: 'running' }, { ...secondRecord, phase: 'queued' }])
+    await vi.waitFor(() => { expect(store.snapshot()[0]?.pending?.download).toBeUndefined() })
     first.resolve({ ok: true, value: { application: 'failed', diagnostic: 'Failed to install first package' } })
     await expect(one).rejects.toThrow('Failed to install first package')
     expect(store.snapshot().map(item => item.pending?.phase)).toEqual([undefined, 'queued'])

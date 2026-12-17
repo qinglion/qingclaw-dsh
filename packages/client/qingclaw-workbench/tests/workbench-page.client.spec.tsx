@@ -103,6 +103,30 @@ it('shows a single update by phase and elapsed time, then names the restored ver
   expect(screen.getByRole<HTMLButtonElement>('button', { name: '更新到 0.3.13' }).disabled).toBe(false)
 })
 
+it('shows actual package bytes during a transfer and clears them before activation', async () => {
+  const target = { ...notes, marketManaged: true, installedVersion: '0.3.4', updateAvailable: true }
+  const { store, page, update } = setup([target])
+  store.updateBatch.mockReturnValue({ targets: [target], startedAt: Date.now(), completed: 0, failed: [],
+    restartRequired: false, cancelled: 0 })
+  page()
+  await screen.findByText(zh.checkingVersion)
+  const running = { kind: 'update', phase: 'running' } as const
+  const download = { receivedBytes: 655360, bytesPerSecond: 41984, totalBytes: 5242880 }
+  update(target.id, { pending: { ...running, download } })
+  const header = await screen.findByRole<HTMLProgressElement>('progressbar', { name: zh.downloading })
+  const card = screen.getByRole<HTMLProgressElement>('progressbar', { name: '研究笔记的安装进度' })
+  expect(header.value / header.max).toBe(0.125)
+  expect(card.value / card.max).toBe(0.125)
+  expect(screen.getAllByText('640 KiB / 5 MiB · 41 KiB/s')).toHaveLength(2)
+  update(target.id, { pending: { ...running, download: { receivedBytes: 716800, bytesPerSecond: 0 } } })
+  await waitFor(() => { expect(card.hasAttribute('value')).toBe(false) })
+  expect(header.hasAttribute('value')).toBe(false)
+  expect(screen.getAllByText('700 KiB')).toHaveLength(2)
+  update(target.id, { pending: { kind: 'update', phase: 'applying' } })
+  await screen.findByRole('progressbar', { name: zh.applying })
+  expect(screen.queryByText('700 KiB')).toBeNull()
+})
+
 it('updates across filters, shows completed receipts and keeps individual cancellation available', async () => {
   const targets = [media, notes].map(item => ({ ...item, installed: true, marketManaged: true,
     installedVersion: '0.9.0', updateAvailable: true, installable: false }))

@@ -3941,7 +3941,7 @@ export interface Config {
   githubConnectionTimeoutMs?: number
   /** Maximum duration of each HTTP(S) and SSH access probe of a self-hosted Git repository before installation, in milliseconds. */
   gitTransportTimeoutMs?: number
-  /** Maximum time one captured package run may print nothing before the manager terminates it, in milliseconds. */
+  /** Maximum time without output or new archive bytes before the manager terminates the run, in milliseconds. */
   idleTimeoutMs?: number
   /** The registry lookups and installations ask first, as an http(s) URL; absent, the one pnpm's own configuration names. */
   registry?: string
@@ -6784,6 +6784,8 @@ export interface Config {
   readonly cacheTtlMs: number
   /** Deadline of one catalog read. */
   readonly fetchTimeoutMs: number
+  /** Maximum number of market updates to download together, including the active job. */
+  readonly downloadBatchSize: number
   /** Largest catalog response body the cache accepts. */
   readonly maxResponseBytes: number
 }

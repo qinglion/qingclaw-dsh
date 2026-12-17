@@ -1,4 +1,4 @@
-import type { PluginInstallRequestId } from '@deepseek-ai/dsh-plugin-manager/types'
+import type { PluginInstallProgress, PluginInstallRequestId } from '@deepseek-ai/dsh-plugin-manager/types'
 
 /** One public QingClaw video entry normalized from the official Feed v1 response. */
 export interface WorkbenchVideo {
@@ -107,6 +107,8 @@ export interface WorkbenchPendingOperation {
   readonly kind: 'install' | 'update' | 'uninstall' | 'toggle'
   /** Queue wait, preflight, package installation, or activation on the Host. */
   readonly phase: 'queued' | 'preparing' | 'running' | 'applying' | 'cancelling'
+  /** Current archive downloads, including dependencies shared by a batch. */
+  readonly download?: NonNullable<PluginInstallProgress['download']>
 }
 
 /** One installation the Host still runs, for clients that mount while it is in flight. */
@@ -115,6 +117,7 @@ export interface WorkbenchActiveInstall {
   readonly version: string
   readonly kind: 'install' | 'update'
   readonly phase: WorkbenchPendingOperation['phase']
+  readonly download?: NonNullable<WorkbenchPendingOperation['download']>
   readonly requestId: PluginInstallRequestId
 }
 

@@ -57,6 +57,7 @@ async function service(cacheFile: string | undefined, overrides: Partial<Config>
     cacheTtlMs: 300_000,
     fetchTimeoutMs: 1_000,
     maxResponseBytes: 64 * 1024,
+    downloadBatchSize: 4,
     ...cacheFile === undefined ? {} : { cacheFile },
     ...overrides,
   }

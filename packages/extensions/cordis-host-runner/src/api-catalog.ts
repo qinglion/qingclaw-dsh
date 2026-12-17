@@ -3805,14 +3805,14 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote installBundle(spec: string, options?: InstallBundleOptions): Promise<ChangeResult>',
-        description: 'Install a package using the same pnpm implementation as dsh plugin. GitHub repositories get a connection check bounded by githubConnectionTimeoutMs before pnpm starts; only network failures or timeouts stop installation, and a stop streams the check\'s diagnostic as the installation\'s install-log run under its request id, while pnpm owns authentication and transport fallback. An HTTP(S) Git URL on another host is installed over SSH instead when access probes bounded by gitTransportTimeoutMs find that only SSH can read it. A run that fails, is cancelled, or adds a package without a bundle patch restores `package.json` and `pnpm-lock.yaml` as they were; downloaded files can stay.',
+        description: 'Install a package using the same pnpm implementation as dsh plugin. GitHub repositories get a connection check bounded by githubConnectionTimeoutMs before pnpm starts; only network failures or timeouts stop installation, and a stop streams the check\'s diagnostic as the installation\'s install-log run under its request id, while pnpm owns authentication and transport fallback. An HTTP(S) Git URL on another host is installed over SSH instead when access probes bounded by gitTransportTimeoutMs find that only SSH can read it. A run that fails, is cancelled, or adds a package without a bundle patch restores `package.json` and `pnpm-lock.yaml`. An expected upgrade of a pinned registry package also restores its previous directory. The pnpm store retains downloaded files.',
         parameters: [{ name: 'spec', description: 'One package spec, including local paths relative to the invocation directory.' }, { name: 'options', description: 'Whether to activate the installed bundle (defaults to true), the request id a cancellation names, the pending build scripts to allow, whether to save an exact dependency, the registry asked first, and a short-lived bearer token for that registry\'s reads.' }],
         returns: 'Package-manager diagnostics, the registries asked, and the observed activation outcome.',
       },
       {
-        signature: 'installBundleWithSource(spec: string, options?: InstallBundleOptions, prior?: { readonly name: string; readonly source: string | null; readonly replaceLocal?: true }): Promise<ChangeResult>',
+        signature: 'installBundleWithSource(spec: string, options?: InstallBundleOptions, prior?: { readonly name: string readonly source: string | null readonly replaceLocal?: true readonly prefetch?: readonly NonNullable<InstallBundleOptions[\'expected\']>[] }): Promise<ChangeResult>',
         description: 'Install a bundle while an optional source assertion still holds under the profile writer lock.',
-        parameters: [{ name: 'spec', description: 'Package spec passed to pnpm.' }, { name: 'options', description: 'Installation settings.' }, { name: 'prior', description: 'Expected package and current source. Null requires no managed installation. An explicit replacement allows a validated legacy copy or the exact managed source to be replaced after preserving its installed files.' }],
+        parameters: [{ name: 'spec', description: 'Package spec passed to pnpm.' }, { name: 'options', description: 'Installation settings.' }, { name: 'prior', description: 'Expected package and current source. Null requires no managed installation. An explicit replacement allows a validated legacy copy or the exact managed source to be replaced after preserving its installed files. Optional upcoming releases prime only the pnpm store. Each later install still validates its own source.' }],
         returns: 'Package-manager diagnostics and activation outcome.',
       },
       {
@@ -7245,8 +7245,8 @@ export const EVENT_API: readonly EventApiEntry[] = [
     name: 'plugin-manager/install-state',
     mode: 'emit',
     signature: '\'plugin-manager/install-state\'(progress: PluginInstallProgress): void',
-    summary: 'An installation moved between its Host phases.',
-    description: 'An installation moved between its Host phases. `installing` is announced once per registry the installation asks, with the attempt\'s registry and position; `cancelling` and `applying` once.',
+    summary: 'A registry attempt, transfer sample, or phase change.',
+    description: 'A registry attempt, transfer sample, or phase change. Each attempt is announced once with its registry and position. Later samples omit the attempt and clear the download when its transfers finish.',
     parameters: [{ name: 'progress', description: 'the installation\'s request id and phase, with the attempt while installing.' }],
   },
   {
@@ -11267,7 +11267,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PluginInstallProgress',
-    declaration: 'export interface PluginInstallProgress {\n    readonly requestId: PluginInstallRequestId;\n    readonly phase: \'installing\' | \'cancelling\' | \'applying\';\n    readonly attempt?: {\n        readonly registry: Registry;\n        readonly index: number;\n        readonly total: number;\n    };\n}',
+    declaration: 'export interface PluginInstallProgress {\n    readonly requestId: PluginInstallRequestId;\n    readonly phase: \'installing\' | \'cancelling\' | \'applying\';\n    readonly download?: {\n        readonly receivedBytes: number;\n        readonly totalBytes?: number;\n        readonly bytesPerSecond: number;\n    };\n    readonly attempt?: {\n        readonly registry: Registry;\n        readonly index: number;\n        readonly total: number;\n    };\n}',
   },
   {
     name: 'PluginInstallRequestId',
@@ -14279,7 +14279,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkbenchActiveInstall',
-    declaration: 'export interface WorkbenchActiveInstall {\n    readonly name: string;\n    readonly version: string;\n    readonly kind: \'install\' | \'update\';\n    readonly phase: WorkbenchPendingOperation[\'phase\'];\n    readonly requestId: PluginInstallRequestId;\n}',
+    declaration: 'export interface WorkbenchActiveInstall {\n    readonly name: string;\n    readonly version: string;\n    readonly kind: \'install\' | \'update\';\n    readonly phase: WorkbenchPendingOperation[\'phase\'];\n    readonly download?: NonNullable<WorkbenchPendingOperation[\'download\']>;\n    readonly requestId: PluginInstallRequestId;\n}',
   },
   {
     name: 'WorkbenchCatalogEntry',
@@ -14319,7 +14319,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkbenchPendingOperation',
-    declaration: 'export interface WorkbenchPendingOperation {\n    readonly kind: \'install\' | \'update\' | \'uninstall\' | \'toggle\';\n    readonly phase: \'queued\' | \'preparing\' | \'running\' | \'applying\' | \'cancelling\';\n}',
+    declaration: 'export interface WorkbenchPendingOperation {\n    readonly kind: \'install\' | \'update\' | \'uninstall\' | \'toggle\';\n    readonly phase: \'queued\' | \'preparing\' | \'running\' | \'applying\' | \'cancelling\';\n    readonly download?: NonNullable<PluginInstallProgress[\'download\']>;\n}',
   },
   {
     name: 'WorkbenchVideo',
