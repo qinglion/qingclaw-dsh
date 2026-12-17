@@ -3,19 +3,21 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { readFile, writeFile } from 'node:fs/promises'
+import { cp, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { createConnection } from 'node:net'
 import { Duplex } from 'node:stream'
-import { release } from 'node:os'
+import { release, tmpdir } from 'node:os'
 import { createInterface } from 'node:readline'
 import { once } from 'node:events'
-import { resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const wsl = process.platform === 'linux' && (process.env.WSL_DISTRO_NAME || release().toLowerCase().includes('microsoft'))
 assert(process.platform === 'win32' || wsl, 'Run with native Windows Node or WSL on an interactive Windows desktop')
-const [helperFile, fixtureFile, outputFile] = process.argv.slice(2).map(path => resolve(path))
-assert(helperFile && fixtureFile && outputFile, 'Expected helper, fixture, and evidence file paths')
+const update = process.argv[2] === '--update-lifetime'
+const [helperFile, fixtureFile, outputFile] = process.argv.slice(update ? 3 : 2).map(path => resolve(path))
+if (update) assert(!wsl && helperFile && !fixtureFile, 'Expected --update-lifetime and a private Windows helper build')
+else assert(helperFile && fixtureFile && outputFile, 'Expected helper, fixture, and evidence file paths')
 const resources = []
 const results = []
 
@@ -54,7 +56,73 @@ const deadline = setTimeout(() => {
 }, 90_000)
 let socket
 let bridge
+let scratch
 try {
+  if (update) await updateLifetime()
+  else await desktop()
+} finally {
+  socket?.destroy()
+  for (const resource of resources) {
+    resource.process.stdin.end()
+    if (resource.process.exitCode === null && resource.process.signalCode === null) resource.process.kill()
+  }
+  await Promise.allSettled(resources.map(resource => resource.exit))
+  clearTimeout(deadline)
+  if (scratch) await rm(scratch, { recursive: true, maxRetries: 5 })
+  if (outputFile) await writeFile(outputFile, JSON.stringify({ platform: process.platform, environment: wsl ? 'wsl' : 'windows', results }, null, 2) + '\n')
+}
+
+// Exercise the real service without dispatching desktop operations or touching an installed application.
+async function updateLifetime() {
+  scratch = await mkdtemp(join(tmpdir(), 'cua-update-'))
+  const installation = join(scratch, 'application')
+  await cp(dirname(helperFile), installation, { recursive: true })
+  const executable = join(installation, basename(helperFile))
+  const runtime = createHash('sha256').update(await readFile(executable)).digest('hex')
+  const hosts = [0, 1].map(() => child(process.execPath, ['-e', 'process.stdin.resume()']))
+  const connectors = hosts.map(host => child(executable, [
+    '--serve', '--host-pid', String(host.process.pid), '--instance-id', randomUUID().replaceAll('-', ''),
+    '--runtime-key', runtime, '--connect-timeout-ms', '600000', '--grace-ms', '60000',
+  ]))
+  const [first, second] = await Promise.all(connectors.map(connector => connector.read()))
+  assert.equal(first.runtimeKey, runtime)
+  assert.equal(first.pid, second.pid)
+  assert.equal(first.instanceId, second.instanceId)
+  assert(Number.isSafeInteger(first.pid) && first.pid > 0)
+  // Retain one process handle across both Host exits so a recycled PID cannot satisfy the checks.
+  const observer = child('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `
+    $ErrorActionPreference = 'Stop'
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    $service = Get-Process -Id ${first.pid}
+    $null = $service.Handle
+    [Console]::WriteLine(($service.Path | ConvertTo-Json -Compress))
+    $null = [Console]::ReadLine()
+    [Console]::WriteLine($service.HasExited.ToString().ToLowerInvariant())
+    $null = [Console]::ReadLine()
+    [Console]::WriteLine($service.WaitForExit(5000).ToString().ToLowerInvariant())
+  `])
+  assert.equal(await realpath(await observer.read()), await realpath(executable), 'Use a build with no other active Hosts')
+  for (const connector of connectors) connector.process.stdin.end()
+  for (const connector of connectors) assert.deepEqual(await connector.exit, [0, null])
+  await checked('A second Host keeps the service alive even after both connectors exit', async () => {
+    hosts[0].process.stdin.end()
+    assert.deepEqual(await hosts[0].exit, [0, null])
+    const probe = child(helperFile, ['--retire-idle-server', executable])
+    assert.deepEqual(await probe.exit, [1, null])
+    observer.process.stdin.write('check\n')
+    assert.equal(await observer.read(), false)
+  })
+  await checked('The last Host exit reaps the service before its ten-minute idle timeout', async () => {
+    hosts[1].process.stdin.end()
+    assert.deepEqual(await hosts[1].exit, [0, null])
+    observer.process.stdin.write('wait\n')
+    assert.equal(await observer.read(), true)
+    await rename(installation, join(scratch, 'previous'))
+    assert.deepEqual(await observer.exit, [0, null])
+  })
+}
+
+async function desktop() {
   const fixture = child(fixtureFile)
   const initial = await fixture.read()
   const inspect = async command => { fixture.process.stdin.write(command + '\n'); return await fixture.read() }
@@ -271,13 +339,4 @@ try {
   assert.deepEqual(await fixture.exit, [0, null])
   sentinel.process.stdin.write('close\n')
   assert.deepEqual(await sentinel.exit, [0, null])
-} finally {
-  socket?.destroy()
-  for (const resource of resources) {
-    resource.process.stdin.end()
-    if (resource.process.exitCode === null && resource.process.signalCode === null) resource.process.kill()
-  }
-  await Promise.allSettled(resources.map(resource => resource.exit))
-  clearTimeout(deadline)
-  await writeFile(outputFile, JSON.stringify({ platform: process.platform, environment: wsl ? 'wsl' : 'windows', results }, null, 2) + '\n')
 }
