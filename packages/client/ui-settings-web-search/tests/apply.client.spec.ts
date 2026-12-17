@@ -81,9 +81,14 @@ describe('ui-settings-web-search apply', () => {
   })
 
   it('re-reads the credentials when the Host reports a watched reference changed, and ignores another', async () => {
-    const { ctx, slots, describeCredentials, remote } = await bench()
+    const { ctx, slots, describeCredentials, remote } = await bench(['web'])
     declareRoot(slots)
     await ctx.plugin({ inject: [...inject], apply }).await()
+    await vi.waitFor(() => { expect(slots.entries('plugins.item')).toHaveLength(1) })
+    const open = slots.entries('plugins.item')[0]!.inject as () => Pick<WebSearchCardFace, 'hooks'>
+    remote.emit('credentials/reference-updated', ['DEEPSEEK_API_KEY'])
+    expect(describeCredentials).not.toHaveBeenCalled()
+    open()
     await vi.waitFor(() => { expect(describeCredentials).toHaveBeenCalled() })
     describeCredentials.mockClear()
 
@@ -100,10 +105,17 @@ describe('ui-settings-web-search apply', () => {
   })
 
   it('re-reads the providers when the Host reports a registration change or the connection resets', async () => {
-    const { ctx, slots, listProviders, remote } = await bench()
+    const { ctx, slots, listProviders, remote } = await bench(['web'])
     declareRoot(slots)
     const fiber = ctx.plugin({ inject: [...inject], apply })
     await fiber.await()
+    await vi.waitFor(() => { expect(slots.entries('plugins.item')).toHaveLength(1) })
+    remote.emit('web/providers-changed', [])
+    ctx.emit('connection/reset')
+    expect(listProviders).not.toHaveBeenCalled()
+    const open = slots.entries('plugins.item')[0]!.inject as () => Pick<WebSearchCardFace, 'hooks'>
+    const first = open()
+    expect(open().hooks.webSearchCard).toBe(first.hooks.webSearchCard)
     await vi.waitFor(() => { expect(listProviders).toHaveBeenCalledTimes(1) })
 
     remote.emit('web/providers-changed', [])

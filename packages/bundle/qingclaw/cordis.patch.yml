@@ -76,6 +76,7 @@
 - id: workspace-controller
   config:
     defaultWorkspaceParent: qingclaw
+    documentsDirectory: !!js "ctx.get('profileContext')?.name === 'desktop' && process.platform === 'win32' ? process.env.QINGCLAW_DESKTOP_WINDOWS_DOCUMENTS || undefined : undefined"
 - id: ui-plugin-manager
   config:
     showOfficialEntry: false

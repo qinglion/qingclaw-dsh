@@ -32,6 +32,14 @@ const url = 'http://127.0.0.1:19387/'
 const cookie = 'dsh-auth-fixture=signed'
 
 describe('desktop welcome Web operations', () => {
+  it('starts independent metadata reads together before checking any credential references', async () => {
+    const host = transport()
+    const pending = connectDesktopWelcome(url, cookie, host.send).read()
+    const started = host.send.mock.calls.map(([input]) => new URL(input).pathname)
+    await pending
+    expect(started).toEqual(['/api/settings/describe', '/api/llm/listConfigurableProviders'])
+  })
+
   it.each(['light', 'dark', 'system'] as const)('reads the live %s theme in the existing settings request', async (preference) => {
     const host = transport()
     host.namespaces.push({ ns: 'ui-theme', value: { preference } })

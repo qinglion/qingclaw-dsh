@@ -14,7 +14,9 @@ import { apply as hostApply } from '../src/index.ts'
 
 /** One Host view of a served namespace. */
 function view(ns: string, revision = 0) {
-  return { ns, schema: {}, value: {}, applies: 'live', secrets: [], revision }
+  const schema = { uid: 0, refs: { 0: { type: 'object', dict: {}, meta: { default: {} } } } }
+  const value = ns === 'subagent-model-selection-settings' ? { enabled: false, allowedModels: [] } : {}
+  return { ns, schema, value, applies: 'live', secrets: [], revision }
 }
 
 /** @param served - namespaces the Host describes; omitted answers a failed read. */
@@ -87,9 +89,17 @@ describe('ui-settings-subagent apply', () => {
   it('refreshes the model catalogue after model inputs change or the connection resets', async () => {
     const refresh = vi.spyOn(SubagentModelSelectionCardController.prototype, 'refreshCatalog')
     const reset = vi.spyOn(SubagentModelSelectionCardController.prototype, 'resetConnection')
-    const { ctx, slots, remote } = await bench(['subagent-model-selection-settings'])
+    const { ctx, slots, models, remote } = await bench(['subagent-model-selection-settings'])
     declareRoot(slots)
     await ctx.plugin({ inject: [...inject], apply }).await()
+    await vi.waitFor(() => { expect(slots.entries('plugins.item')).toHaveLength(1) })
+    remote.emit('llm/adapters-updated', [])
+    ctx.emit('connection/reset')
+    expect(models).not.toHaveBeenCalled()
+    const open = slots.entries('plugins.item')[0]!.inject as () => Pick<SubagentCardFace, 'hooks'>
+    const first = open()
+    expect(open().hooks.subagentModelSelectionCard).toBe(first.hooks.subagentModelSelectionCard)
+    await vi.waitFor(() => { expect(models).toHaveBeenCalledTimes(1) })
     refresh.mockClear()
     reset.mockClear()
 

@@ -61,33 +61,34 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-settings-subagent: dictionaries')
   const limits = new SubagentLimitsCardController(ctx.configForms.get(SUBAGENT_NS))
   ctx.effect(() => () => { limits.dispose() }, 'ui-settings-subagent: limits form subscription')
-  const models = new SubagentModelSelectionCardController(
-    ctx.configForms.get(SUBAGENT_MODEL_SELECTION_NS),
-    ctx,
-  )
   const limitsFace = limits.inject()
-  const modelsFace = models.inject()
+  // Fetch the settings-only catalogue on first use, retaining drafts on reopen.
+  let models: SubagentModelSelectionCardController | undefined
+  const open = () => {
+    models ??= new SubagentModelSelectionCardController(ctx.configForms.get(SUBAGENT_MODEL_SELECTION_NS), ctx)
+    return subagentCardFace(limitsFace, models.inject())
+  }
   // The model catalogue is not part of any settings section: adapters come and
   // go, and a document commit elsewhere can change which routes are stored.
   ctx.effect(
-    () => ctx.remote.$on('llm/adapters-updated', () => { models.refreshCatalog() }),
+    () => ctx.remote.$on('llm/adapters-updated', () => { models?.refreshCatalog() }),
     'ui-settings-subagent: adapter invalidations',
   )
   ctx.effect(
-    () => ctx.remote.$on('settings/document-updated', () => { models.refreshCatalog() }),
+    () => ctx.remote.$on('settings/document-updated', () => { models?.refreshCatalog() }),
     'ui-settings-subagent: settings invalidations',
   )
   ctx.effect(
-    () => ctx.on('connection/reset', () => { models.resetConnection() }),
+    () => ctx.on('connection/reset', () => { models?.resetConnection() }),
     'ui-settings-subagent: connection generation',
   )
-  ctx.effect(() => () => { models.dispose() }, 'ui-settings-subagent: model preference')
+  ctx.effect(() => () => { models?.dispose() }, 'ui-settings-subagent: model preference')
   ctx.effect(() => ctx.configForms.whileServed([SUBAGENT_NS, SUBAGENT_MODEL_SELECTION_NS], () => ctx.slots.inject('plugins.item', () => ctx.slots.register({
     name: 'plugins.item',
     id: 'subagent',
     order: 10,
     label: () => t('subagentTitle'),
     locale: NS,
-    inject: () => subagentCardFace(limitsFace, modelsFace),
+    inject: open,
   }, SubagentCard))), 'ui-settings-subagent: page')
 }

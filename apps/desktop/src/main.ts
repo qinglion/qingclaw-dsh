@@ -9,7 +9,7 @@ import type { ProductEventMap, ProductEvent } from '@deepseek-ai/dsh-client-prod
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
 import { readFileSync } from 'node:fs'
 import { access, readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   app,
@@ -431,6 +431,18 @@ async function main(): Promise<void> {
   let hostEnvironment: NodeJS.ProcessEnv = process.env
   const prepareHostEnvironment = async (): Promise<void> => {
     hostEnvironment = { ...await loginShell, ...(sealedDeployment?.environment ?? {}) }
+    if (process.platform === 'win32') {
+      // Only trust Electron's known folder, including redirected Documents. If it
+      // is unavailable the Host will use its normal first-use lookup instead.
+      hostEnvironment = Object.fromEntries(Object.entries(hostEnvironment)
+        .filter(([key]) => key.toUpperCase() !== 'QINGCLAW_DESKTOP_WINDOWS_DOCUMENTS'))
+      try {
+        const directory = app.getPath('documents')
+        if (win32.isAbsolute(directory) && win32.parse(directory).root.length > 1) {
+          hostEnvironment.QINGCLAW_DESKTOP_WINDOWS_DOCUMENTS = directory
+        }
+      } catch { /* Known folder lookup is optional. */ }
+    }
   }
   let quitting = false
   let startup: Promise<void> | undefined

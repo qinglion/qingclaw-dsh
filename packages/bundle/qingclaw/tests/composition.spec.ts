@@ -116,7 +116,12 @@ describe('QingClaw distribution bundle', () => {
     expect(String(systemPrompt?.personaPrefix)).toContain('使用用户当前消息的语言回答')
     expect(composed.find(row => row.id === 'workspace-controller')?.config).toEqual({
       defaultWorkspaceParent: 'qingclaw',
+      documentsDirectory: { __jsExpr: expect.stringContaining('QINGCLAW_DESKTOP_WINDOWS_DOCUMENTS') },
     })
+    const overridden = composeEntries([bundle('base'), bundle('web-app'), bundle('qingclaw'), [
+      { id: 'workspace-controller', config: { documentsDirectory: 'D:\\Custom' } },
+    ]])
+    expect(overridden.find(row => row.id === 'workspace-controller')?.config).toEqual({ documentsDirectory: 'D:\\Custom' })
     const model = composed.find(row => row.id === 'llm-qingclaw-account')
     expect(model?.name).toBe('@qinglion/dsh-llm-qingclaw-account')
     const modelConfig = model?.config as Record<string, unknown> | undefined

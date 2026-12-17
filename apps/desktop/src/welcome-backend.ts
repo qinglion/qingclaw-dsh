@@ -96,8 +96,10 @@ export function connectDesktopWelcome(
     return 'system'
   }
   const read = async (): Promise<WelcomeState> => {
-    const { settings, ref } = await settingsAndReference()
-    const providers = await invoke({ namespace: 'llm', method: 'listConfigurableProviders', args: {} })
+    const [{ settings, ref }, providers] = await Promise.all([
+      settingsAndReference(),
+      invoke({ namespace: 'llm', method: 'listConfigurableProviders', args: {} }),
+    ])
     if (!Array.isArray(providers)) throw new Error('desktop welcome: invalid provider directory')
     const namespaces = settings.namespaces
     const refs = providers.flatMap((provider: unknown) => {

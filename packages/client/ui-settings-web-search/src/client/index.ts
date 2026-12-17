@@ -49,27 +49,33 @@ export const inject = ['slots', 'locale', 'remote', 'remote.credentials', 'remot
 export function apply(ctx: ClientContext): void {
   const t = ctx.locale.bind(NS)
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-settings-web-search: dictionaries')
-  const card = new WebSearchCardController({
-    web: ctx.configForms.get(WEB_NS), api: ctx.configForms.get(WEB_API_NS), legacy: ctx.configForms.get(WEB_SEARCH_NS),
-  }, ctx)
-  ctx.effect(() => () => { card.dispose() }, 'ui-settings-web-search: form subscription')
+  // Opening the page takes a fresh snapshot. Until then no provider or
+  // credential reads are needed, including on the initial connection reset.
+  let card: WebSearchCardController | undefined
+  const open = () => {
+    card ??= new WebSearchCardController({
+      web: ctx.configForms.get(WEB_NS), api: ctx.configForms.get(WEB_API_NS), legacy: ctx.configForms.get(WEB_SEARCH_NS),
+    }, ctx)
+    return card.inject()
+  }
+  ctx.effect(() => () => { card?.dispose() }, 'ui-settings-web-search: form subscription')
   // The credentials the page reports are not part of any settings section, so
   // no scope publishes when one is written. This is the only signal
   // that a key written on another surface reached the Host.
   ctx.effect(
-    () => ctx.remote.$on('credentials/reference-updated', (ref) => { card.refreshCredential(ref) }),
+    () => ctx.remote.$on('credentials/reference-updated', (ref) => { card?.refreshCredential(ref) }),
     'ui-settings-web-search: credential invalidations',
   )
   // Plugins register and retract providers without touching any settings
   // section, and a reconnected Host may hold a different set.
   ctx.effect(() => {
     const disposers = [
-      ctx.remote.$on('web/providers-changed', () => { card.refreshProviders() }),
-      ctx.on('connection/reset', () => { card.refreshProviders() }),
+      ctx.remote.$on('web/providers-changed', () => { card?.refreshProviders() }),
+      ctx.on('connection/reset', () => { card?.refreshProviders() }),
     ]
     return () => { for (const dispose of disposers) dispose() }
   }, 'ui-settings-web-search: provider invalidations')
   ctx.effect(() => ctx.configForms.whileServed([WEB_NS], () => ctx.slots.inject('plugins.item', () => ctx.slots.register({
-    name: 'plugins.item', id: 'web-search', order: 20, label: () => t('title'), locale: NS, inject: () => card.inject(),
+    name: 'plugins.item', id: 'web-search', order: 20, label: () => t('title'), locale: NS, inject: open,
   }, WebSearchCard))), 'ui-settings-web-search: page')
 }

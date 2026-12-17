@@ -3202,6 +3202,28 @@ describe('desktop main startup', () => {
     expect(signal?.aborted).toBe(true)
   })
 
+  it.each([
+    ['D:\\OneDrive\\文档', 'D:\\OneDrive\\文档'],
+    ['\\\\server\\share\\Documents', '\\\\server\\share\\Documents'],
+    ['\\Documents', undefined],
+    [undefined, undefined],
+  ])('passes only a fully qualified Windows Documents folder to the Host (%s)', async (directory, expected) => {
+    vi.stubEnv('QINGCLAW_DESKTOP_WINDOWS_DOCUMENTS', 'E:\\Inherited')
+    const getPath = harness.app.getPath.getMockImplementation()!
+    harness.app.getPath.mockImplementation((name) => {
+      if (name !== 'documents') return getPath(name)
+      if (directory === undefined) throw new Error('Documents unavailable')
+      return directory
+    })
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    expect(harness.hosts[0]!.options.environment?.QINGCLAW_DESKTOP_WINDOWS_DOCUMENTS).toBe(expected)
+    harness.hosts[0]!.ready.resolve()
+    await harness.navigated.promise
+  })
+
   it('prepares recovery offscreen and starts one Host before choosing the first visible window', async () => {
     await import('../src/main.ts')
     await harness.preparing.promise
