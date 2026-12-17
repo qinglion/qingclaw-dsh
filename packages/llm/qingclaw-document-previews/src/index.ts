@@ -17,10 +17,16 @@ function temporaryPath(path: string): string | undefined {
 
 function previewCall(call: ToolCallBlock, reads: boolean): true | string | undefined {
   const render = call.name === 'document_render' || call.name === 'office_render'
-  if (!render && !(reads && call.name === 'read_image')) return
+  if (!render && call.name !== 'read' && !(reads && call.name === 'read_image')) return
   let args: unknown
   try { args = JSON.parse(call.arguments) } catch (_incompleteArguments) { return }
   if (typeof args !== 'object' || !args) return
+  if (call.name === 'read') {
+    if ('visual' in args && args.visual === true && 'file_path' in args && typeof args.file_path === 'string'
+      && /\.docx?$/iu.test(args.file_path) && 'images' in args && Array.isArray(args.images)
+      && args.images.length && args.images.every(id => Number.isSafeInteger(id) && id > 0)) return true
+    return
+  }
   if (render) {
     if ('input' in args && typeof args.input === 'string' && /\.(?:docx?|xlsx?|pptx?|od[stp]|pdf)$/iu.test(args.input)) return true
   } else if ('file_path' in args && typeof args.file_path === 'string') return temporaryPath(args.file_path)

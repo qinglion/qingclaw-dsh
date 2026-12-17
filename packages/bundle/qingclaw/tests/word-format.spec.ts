@@ -81,7 +81,10 @@ it('offers one local formatting call after loading Office and feeds the saved fi
   const receipt: unknown = JSON.parse(content?.type === 'text' ? content.text : '{}')
   const copy = await readFile(join(cwd, output))
   expect(receipt).toEqual({ output: join(cwd, output), paragraphs: 2, runs: 2, sections: 1, bytes: copy.length })
-  expect(JSON.stringify(adapter.requests.at(-1)?.messages)).toContain(output)
+  const history = JSON.stringify(adapter.requests.at(-1)?.messages)
+  expect(history).toContain(output)
+  expect(history).toContain('Markdown 预览')
+  expect(history).toContain('正文 5 字，图片 0 张')
   const xml = strFromU8(unzipSync(copy)['word/document.xml']!)
   for (const part of ['标题', '条款一', '宋体', 'w:val="32"', 'w:val="24"', 'center']) expect(xml).toContain(part)
   expect(await readFile(join(cwd, input))).toEqual(Buffer.from(source))
@@ -118,6 +121,20 @@ it('refuses to overwrite or escape even through an alias and creates a contested
   expect(await readFile(join(cwd, output))).toEqual(saved)
   expect(await readFile(join(cwd, input))).toEqual(Buffer.from(source))
   expect(await readdir(folder)).toEqual(['workspace'])
+})
+
+it('abandons the copy if the source changes during a range read', async () => {
+  const { ctx, cwd, call } = await setup()
+  const read = ctx.fs.readByteRange.bind(ctx.fs)
+  const replacement = Buffer.concat([source, Buffer.from('changed')])
+  vi.spyOn(ctx.fs, 'readByteRange').mockImplementationOnce(async (...params) => {
+    const block = await read(...params)
+    await writeFile(join(cwd, input), replacement)
+    return block
+  })
+  expect((await call(args)).isError).toBe(true)
+  expect(await readdir(cwd)).toEqual([input])
+  expect(await readFile(join(cwd, input))).toEqual(replacement)
 })
 
 it('honors plan mode, read-only policy and tool restrictions before writing', async () => {

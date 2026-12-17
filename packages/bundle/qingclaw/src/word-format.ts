@@ -7,9 +7,10 @@ import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import type { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { formatWord, type WordFormatOptions } from './word-format-engine.ts'
+import { withLegacyWord, wordSourceFor } from './word-legacy.ts'
 
 const ruleProperties = {
-  start: { type: 'integer', description: 'First body paragraph, numbered from 1 as in office_read. Includes tables.' },
+  start: { type: 'integer', description: 'First body paragraph number from read, including tables. Use Word paragraph IDs, not Markdown line numbers.' },
   end: { type: 'integer', description: 'Last body paragraph, inclusive. Defaults to the last in the body.' },
   styleId: { type: 'string', description: 'Match only paragraphs with this exact explicit Word paragraph style ID.' },
   font: { type: 'string', description: 'Font name for East Asian and Western text.' },
@@ -23,7 +24,7 @@ const ruleProperties = {
 } as const
 
 const parameters = {
-  input: { type: 'string', required: true, description: 'Source DOCX path.' },
+  input: { type: 'string', required: true, description: 'Source DOC or DOCX path.' },
   output: { type: 'string', required: true, description: 'New DOCX path inside the workspace. Existing files are never overwritten.' },
   rules: {
     type: 'array', description: 'Up to 32 rules in order. Without a selection, a rule applies to the full body including tables. Later rules override only specified properties.',
@@ -75,7 +76,7 @@ function validate({ rules = [], marginsMm }: WordFormatOptions): void {
 export function installWordFormat(ctx: Context, tools: AgentToolRegistry): void {
   ctx.effect(() => tools.register(defineTool({
     name: 'word_format',
-    description: 'Format a DOCX locally in one batch, keeping the original and its wording. Use office_read for paragraph numbers. '
+    description: 'Format a Word file into a new DOCX, keeping the original and its wording. Use read for Word paragraph numbers. '
       + 'This does not edit wording, create tracked changes or inspect rendered pages. Check affected pages separately when needed.',
     parameters,
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
@@ -87,8 +88,9 @@ export function installWordFormat(ctx: Context, tools: AgentToolRegistry): void 
         throw new ToolContextUnavailableError('Load the office skill in a writable workspace.')
       }
       if (Object.keys(args).some(key => !Object.hasOwn(parameters, key))) throw new ToolArgsError(['Unknown word_format parameter.'])
-      if ([args.input, args.output].some(path => extname(path).toLowerCase() !== '.docx')) {
-        throw new ToolArgsError(['Use DOCX files for both input and output. Convert legacy files first.'])
+      const ext = extname(args.input).toLowerCase()
+      if ((ext !== '.doc' && ext !== '.docx') || extname(args.output).toLowerCase() !== '.docx') {
+        throw new ToolArgsError(['Use a DOC or DOCX input and a new DOCX output.'])
       }
       validate(args)
       const plan = (ctx.get('agentPresets')?.serviceFor(agent, 'planMode') ?? ctx.get('planMode'))?.get(agent)
@@ -103,9 +105,16 @@ export function installWordFormat(ctx: Context, tools: AgentToolRegistry): void 
       if (output.targetKey === input.targetKey || await files.stat(output, signal)) {
         throw new ToolArgsError(['Choose a new output path. Existing files cannot be overwritten.'])
       }
-      const bytes = await files.readBytes(input, signal, 20 * 1024 * 1024)
+      const info = await files.stat(input, signal)
+      if (info?.type !== 'file') throw new ToolArgsError(['Choose an existing Word document.'])
+      const source = await wordSourceFor({ fs: files, info, target: input, signal })
+      const result = ext === '.doc'
+        ? await withLegacyWord(source, signal, docx => formatWord(docx, args, signal))
+        : await formatWord(source, args, signal)
+      if ((await files.stat(input, signal))?.version !== info.version) {
+        throw new ToolArgsError(['The Word source changed during formatting. Read the latest version and try again.'])
+      }
       signal.throwIfAborted()
-      const result = formatWord(bytes, args)
       await files.writeBytes(output, result.bytes, { kind: 'createIfAbsent' }, signal, policy)
       return JSON.stringify({
         output: output.displayPath, bytes: result.bytes.length, paragraphs: result.paragraphs, runs: result.runs, sections: result.sections,

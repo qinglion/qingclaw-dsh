@@ -105,6 +105,25 @@ function finish(acc: WindowAccumulator, request: ReadWindow, displayPath: string
 }
 
 /**
+ * Read only the requested window of a provider's indexed document view.
+ * @param lines - already split logical lines, including the document's own markers.
+ * @param request - the same caps as for plain text.
+ * @param displayPath - source path for out-of-range errors.
+ * @returns the requested lines and total count, without joining the whole document.
+ */
+export function indexedWindow(lines: readonly string[], request: ReadWindow, displayPath: string): WindowResult {
+  const acc = newAccumulator()
+  acc.totalLines = request.offset - 1
+  while (acc.totalLines < lines.length && wantsNextLine(acc, request)) {
+    const line = lines[acc.totalLines]
+    if (line === undefined) break
+    consumeLine(acc, line, request)
+  }
+  acc.totalLines = lines.length
+  return finish(acc, request, displayPath)
+}
+
+/**
  * Build one window from streamed or whole-file chunks, enforcing line and byte caps while still
  * scanning to an exact total line count, and throwing `FS_NOT_FOUND` when the requested offset is
  * past EOF.

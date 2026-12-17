@@ -55,6 +55,15 @@
     },
     {
       "path": "../../session/working-directory"
+    },
+    {
+      "path": "../../fs/tool-fs"
+    },
+    {
+      "path": "../../attachment/attachment"
+    },
+    {
+      "path": "../../llm/llm-qingclaw-account"
     }
   ]
 }

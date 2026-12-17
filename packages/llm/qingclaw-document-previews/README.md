@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The QingClaw account and OpenClacky providers use this library to avoid sending the same document pages with every request. Both providers keep the current images through retries. A later request can refer to the normalized attachment by its read-only path while the session retains the original messages.
+The QingClaw account and OpenClacky providers use this library to avoid sending the same document pages and embedded Word pictures with every request. Both providers keep the current images through retries. A later request can refer to the normalized attachment by its read-only path while the session retains the original messages.
 
 ## Table of Contents
 
@@ -23,7 +23,7 @@ The QingClaw account and OpenClacky providers use this library to avoid sending 
 <a id="use-this-package"></a>
 ## Use this package
 
-Call `projectDocumentPreviews(ctx, messages, tools)` before serializing the request. Omit `tools` to limit replacement to document renders. The function returns the original array when every block stays intact. [OpenClacky Converse](../llm-openclacky/src/converse.ts) also uses `documentRenderResults(messages)` to identify the exact tool results eligible to send rendered images.
+Call `projectDocumentPreviews(ctx, messages, tools)` before serializing the request. Omit `tools` to limit replacement to document renders and Word pictures selected with `read`. The function returns the original array when every block stays intact. [OpenClacky Converse](../llm-openclacky/src/converse.ts) also uses `documentRenderResults(messages)` to identify the exact tool results eligible to send rendered pages and Word pictures.
 
 <a id="model-experience"></a>
 ## Model Experience
@@ -32,7 +32,9 @@ Call `projectDocumentPreviews(ctx, messages, tools)` before serializing the requ
 
 #### What the model sees
 
-A successful `document_render` or `office_render` result for a Word document, spreadsheet, presentation or PDF keeps its images until the assistant sends nonblank text or calls another tool. Later requests can replace each image with its attachment details and read-only path. When the provider passes a tool list containing `read_image`, a direct temporary image read also qualifies if the call and single-image result identify the same file. The model can reread the path to see the pixels again. Uploads and failed or unmatched results stay intact.
+The same rule covers pages rendered by `document_render` or `office_render` from Word documents, spreadsheets, presentations and PDFs, and Word pictures selected with `read`. For example, `read({file_path: "draft.docx", images: [2], visual: true})` selects the second picture. This also works for DOC files.
+
+After a successful call, the next model request and any retries carry the images. Once the assistant sends nonblank text or calls another tool, later requests replace each recoverable image with its attachment details and read-only path. When the provider passes a tool list containing `read_image`, a direct temporary image read also qualifies if the call and single-image result identify the same file. The model can reread the path to see the pixels again. Uploads and failed or unmatched results stay intact.
 
 #### Token effect
 

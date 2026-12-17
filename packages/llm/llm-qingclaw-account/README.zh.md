@@ -65,7 +65,7 @@ kind: "package-reference"
 <a id="document-and-audio-tools"></a>
 ## 文档识别与音频转写
 
-用 `parse_document` 读取不超过 20 MiB 的 PDF 或图片。路径相对于当前会话目录。阅读 Word、Excel 和 PowerPoint 时，先加载 [Office 技能](../../skill/skill-office/README.zh.md)，再调用青狮提供的 `office_read`。
+用 `parse_document` 读取不超过 20 MiB 的 PDF 或图片。路径相对于当前会话目录。在青狮中使用 `read` 阅读 Word。阅读 Excel 和 PowerPoint 时，先加载 [Office 技能](../../skill/skill-office/README.zh.md)，再调用 `office_read`。
 
 | `source` | 处理方式与 OCR 费用 |
 |---|---|
@@ -76,6 +76,8 @@ kind: "package-reference"
 用 `pages` 指定从 1 开始且不重复的 PDF 页码。结果按原文顺序返回，拆页失败时不会上传其他页。核对印章或签名时开启 `inspect_images`。声称已查阅全部图片前，先确认 `unchecked_image_pages` 为空。扫描件即使带有短文字层或长页眉，正文仍可能需要识别。
 
 `processed_pages` 统计本次处理的页数，包括尝试后未读出的页。`displayed_pages` 统计当前预览中展示内容的页数。分别报告未读页、空白页和待复核页。置信度低或识别结果可疑时需要复核。云端页数为 `null` 表示服务未确认处理页数。
+
+对于已获准读取的文件内容，`readLocalDocument` 在本地返回文本和逐页诊断，不上传原件。青狮还使用 `ocrIssue` 检查 Windows OCR 引擎识别出的文本。
 
 同一短标签在至少 64 个连续非空行中重复，且占该页文字的比例超过一半时，本地和云端 OCR 可能将该页标记为 `repeated_text`。此时预览用 `[OCR omitted for review: repeated_text]` 替代该页的 OCR 文本，保留原始页码和已有的 PDF 文字层。识别结果仍保留原文。请按 `review_pages` 回看原页。
 

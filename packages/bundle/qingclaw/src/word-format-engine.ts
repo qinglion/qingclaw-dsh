@@ -1,9 +1,9 @@
-/** Bounded, in-memory formatting of unsigned, revision-free DOCX files. @module */
+/** Bounded, direct formatting of unsigned, revision-free DOCX files. @module */
 import { Buffer } from 'node:buffer'
-import { crc32 } from 'node:zlib'
 import { ToolArgsError } from '@deepseek-ai/dsh-tools'
-import { unzipSync, zipSync, type Unzipped } from 'fflate'
 import { SaxesParser, type SaxesTagNS } from 'saxes'
+import { formatCopy, formatParts, xmlBudget } from './word-format-archive.ts'
+import { openWordArchive, type WordSource } from './word-preview-archive.ts'
 
 /** One inclusive range of body paragraphs, optionally narrowed by an explicit paragraph style ID. */
 export interface WordFormatRule {
@@ -29,8 +29,6 @@ export interface WordFormatOptions {
 const DOC = 'word/document.xml'
 const TYPES = '[Content_Types].xml'
 const RELS = '_rels/.rels'
-const MAX_FILE = 20 * 1024 * 1024
-const MAX_XML = 8 * 1024 * 1024
 const WORD = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 const STRICT = 'http://purl.oclc.org/ooxml/wordprocessingml/main'
 const CT = 'http://schemas.openxmlformats.org/package/2006/content-types'
@@ -40,44 +38,6 @@ const STRICT_OFFICE = 'http://purl.oclc.org/ooxml/officeDocument/relationships/o
 
 function invalid(reason: string): never {
   throw new ToolArgsError([reason])
-}
-
-function bounded(bytes: Uint8Array): Uint8Array {
-  if (bytes.length > MAX_FILE) invalid('DOCX exceeds 20 MiB.')
-  return bytes
-}
-
-// fflate exposes decompressed bytes and sizes but does not check the ZIP checksum.
-// Walk the central directory in its filter order, before allocating each entry.
-function unpack(input: Uint8Array): Unzipped {
-  const bytes = Buffer.from(input.buffer, input.byteOffset, input.byteLength)
-  const end = bytes.lastIndexOf('PK\x05\x06')
-  let cursor = bytes.readUInt32LE(end + 16)
-  const names = new Set<string>()
-  const checksums = new Map<string, number>()
-  let expanded = 0
-  const files = unzipSync(bytes, {
-    filter({ name, size, originalSize }) {
-      const key = name.toLowerCase()
-      if (names.size >= 4096 || names.has(key) || name.length > 512 || name === '__proto__'
-        || /(^|\/)\.{1,2}(\/|$)|^\/|\\|\0/u.test(name)) invalid('Invalid DOCX package entry.')
-      names.add(key)
-      if (/(^|\/)(?:_xmlsignatures\/|vbaproject\.bin$)/u.test(key)) invalid('Signed documents and macros cannot be formatted.')
-      expanded += Math.max(size, originalSize)
-      if (expanded > 64 * 1024 * 1024 || (/\.(xml|rels)$/u.test(key) && originalSize > MAX_XML)) invalid('DOCX contents exceed safe limits.')
-      const local = bytes.readUInt32LE(cursor + 42)
-      if (bytes.readUInt32LE(cursor) !== 0x02014b50 || bytes.readUInt32LE(local) !== 0x04034b50
-        || (bytes.readUInt16LE(cursor + 8) & 1) !== 0) invalid('Damaged or encrypted DOCX package.')
-      checksums.set(name, bytes.readUInt32LE(cursor + 16))
-      cursor += 46 + bytes.readUInt16LE(cursor + 28) + bytes.readUInt16LE(cursor + 30) + bytes.readUInt16LE(cursor + 32)
-      return true
-    },
-  })
-  if (cursor !== end || !files[TYPES] || !files[RELS] || !files[DOC]) invalid('Expected a complete DOCX file.')
-  for (const [name, data] of Object.entries(files)) {
-    if (crc32(data) !== checksums.get(name)) invalid('Damaged DOCX part.')
-  }
-  return files
 }
 
 interface Element {
@@ -105,14 +65,13 @@ function complexity(count: number, depth: number): void {
   if (count > 150_000 || depth > 64) invalid('DOCX is too complex for direct formatting.')
 }
 
-function documentXml(files: Unzipped) {
+function documentXml(files: ReadonlyMap<string, Uint8Array>) {
   let xml = ''
   const roots: Element[] = []
   const found = { contentType: false, relationship: false }
   let count = 0
   let otherNodes = 0
-  for (const [file, data] of Object.entries(files)) {
-    if (file !== TYPES && !file.endsWith('.rels') && !/^word\/.*\.xml$/u.test(file)) continue
+  for (const [file, data] of files) {
     const source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data)
     if (file === DOC) xml = source
     const parser = new SaxesParser({ xmlns: true })
@@ -328,19 +287,22 @@ function margins(patches: Patch[], xml: string, body: Element, values: NonNullab
 
 /**
  * Apply a batch to a DOCX copy, preserving all original parts except direct formatting in the main document.
- * @param bytes - complete original DOCX.
+ * @param source - authorized DOCX snapshot.
  * @param options - validated formatting rules and section margins.
+ * @param signal - cancellation for all archive reads.
  * @returns the new document and unique target counts.
  * @throws ToolArgsError for damaged, protected, oversized or unsupported inputs and unmatched rules.
  */
-export function formatWord(bytes: Uint8Array, options: WordFormatOptions): {
+export async function formatWord(source: WordSource, options: WordFormatOptions, signal: AbortSignal): Promise<{
   bytes: Uint8Array
   paragraphs: number
   runs: number
   sections: number
-} {
+}> {
+  let archive: Awaited<ReturnType<typeof openWordArchive>> | undefined
   try {
-    const files = unpack(bounded(bytes))
+    archive = await openWordArchive(source, signal)
+    const files = await formatParts(archive, signal)
     const { xml, body, otherNodes } = documentXml(files)
     const patches: Patch[] = []
     const counts = applyRules(xml, body, patches, options.rules ?? [])
@@ -353,7 +315,7 @@ export function formatWord(bytes: Uint8Array, options: WordFormatOptions): {
       cursor = end
     }
     fragments.push(xml.slice(cursor))
-    if (fragments.reduce((sum, part) => sum + Buffer.byteLength(part), 0) > MAX_XML) invalid('Formatted document XML exceeds 8 MiB.')
+    if (fragments.reduce((sum, part) => sum + Buffer.byteLength(part), 0) > xmlBudget()) invalid('Formatted document XML exceeds safe limits.')
     // Only document.xml has changed. Validate its new size and structure without
     // retaining another tree or parsing unmodified styles, headers and footers.
     const output = fragments.join('')
@@ -363,11 +325,13 @@ export function formatWord(bytes: Uint8Array, options: WordFormatOptions): {
     parser.on('opentag', () => { complexity(++count, ++depth) })
     parser.on('closetag', () => { depth-- })
     parser.write(output).close()
-    files[DOC] = Buffer.from(output)
-    const result = bounded(zipSync(files, { level: 1 }))
+    const result = await formatCopy(archive, Buffer.from(output), files, signal)
     return { bytes: result, ...counts, sections }
   } catch (error) {
+    signal.throwIfAborted()
     if (error instanceof ToolArgsError) throw error
-    invalid('Unable to parse the DOCX file.')
+    throw new ToolArgsError(['Unable to parse the DOCX file.'])
+  } finally {
+    archive?.zip.close()
   }
 }

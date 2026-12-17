@@ -65,7 +65,7 @@ With `ctx.web` mounted, the plugin also registers the `qingclaw-tools` search an
 <a id="document-and-audio-tools"></a>
 ## Document and audio tools
 
-Use `parse_document` for a PDF or image up to 20 MiB. Paths are relative to the session directory. For Word, Excel and PowerPoint, load the [Office skill](../../skill/skill-office/README.md) and use `office_read` in the QingClaw bundle.
+Use `parse_document` for a PDF or image up to 20 MiB. Paths are relative to the session directory. In QingClaw, use `read` for Word. For Excel and PowerPoint, load the [Office skill](../../skill/skill-office/README.md) and use `office_read`.
 
 | `source` | Processing and OCR charges |
 |---|---|
@@ -76,6 +76,8 @@ Use `parse_document` for a PDF or image up to 20 MiB. Paths are relative to the 
 Use `pages` for distinct one-based PDF page numbers. The tool returns them in original order and never uploads other pages when splitting fails. Set `inspect_images` for seals or signatures. Check `unchecked_image_pages` before claiming coverage of embedded images. A short text layer or a long header over a scan may leave its body unread.
 
 `processed_pages` counts recognized and attempted pages. `displayed_pages` counts pages with content in the current preview. Report unread, blank and review pages separately. A low confidence score or a suspicious transcription calls for review. A cloud count of `null` means the service did not confirm how many pages it processed.
+
+For authorized file bytes, `readLocalDocument` returns local text and page diagnostics without uploading the source. The QingClaw bundle also uses `ocrIssue` to check transcripts from the Windows OCR engine.
 
 Local and cloud OCR can flag `repeated_text` when a short label repeats on at least 64 consecutive nonblank lines and accounts for more than half of the page text. The preview replaces that page’s OCR text with `[OCR omitted for review: repeated_text]` and keeps the original page number and any PDF text layer. The recognition result retains the transcript. Check the original pages listed in `review_pages`.
 

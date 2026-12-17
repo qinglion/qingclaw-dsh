@@ -18,6 +18,7 @@ import { installReadCoverage } from './read-coverage.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
+    'qingclaw-word-preview': { kind: 'qingclaw-word-preview'; form: 'notice'; summary: string }
     'qingclaw-followup': { kind: 'qingclaw-followup'; form: 'instructions' }
     'qingclaw-migration': { kind: 'qingclaw-migration'; form: 'instructions' }
     'qingclaw-script-outcome': { kind: 'qingclaw-script-outcome'; form: 'notice'; summary: string }

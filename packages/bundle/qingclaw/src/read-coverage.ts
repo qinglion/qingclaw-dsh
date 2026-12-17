@@ -51,6 +51,24 @@ function positiveInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 }
 
+/** Remove the actual returned line window from the file version's unread ranges.
+ * @param current - ordered disjoint unread intervals.
+ * @param offset - first delivered line.
+ * @param end - last delivered line, inclusive.
+ * @returns uncovered line intervals.
+ */
+export function remainingLines(current: Range[], offset: number, end: number): Range[] {
+  const gaps: Range[] = []
+  for (const [first, last] of current) {
+    if (last < offset || first > end) gaps.push([first, last])
+    else {
+      if (first < offset) gaps.push([first, offset - 1])
+      if (last > end) gaps.push([end + 1, last])
+    }
+  }
+  return gaps
+}
+
 // Native read returns a contiguous line window. The request's limit can exceed
 // its actual length, especially at the byte cap. Never infer coverage from it.
 function recordRead(task: Task, value: unknown): void {
@@ -71,14 +89,7 @@ function recordRead(task: Task, value: unknown): void {
     task.files.set(path, file)
   }
   const end = offset + lines.length - 1
-  const gaps: Range[] = []
-  for (const [first, last] of file.gaps) {
-    if (last < offset || first > end) gaps.push([first, last])
-    else {
-      if (first < offset) gaps.push([first, offset - 1])
-      if (last > end) gaps.push([end + 1, last])
-    }
-  }
+  const gaps = remainingLines(file.gaps, offset, end)
   // Stop advising on heavily fragmented files instead of guessing about discarded intervals.
   file.gaps = gaps.length > MAX_INTERVALS ? [] : gaps
   task.pending.add(path)

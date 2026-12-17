@@ -11,6 +11,7 @@ import type {} from '@deepseek-ai/dsh-working-directory'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-user-approval'
+export type { DocumentReader } from './read.ts'
 import { applyReadTool, READ_LIMIT, STREAM_MIN_SIZE } from './read.ts'
 import { applyWriteTool } from './write.ts'
 import { applyApplyPatchTool } from './apply-patch.ts'
@@ -30,6 +31,8 @@ export const inject = ['tools', 'fs', 'systemPrompt', 'workingDirectory']
 export interface Config {
   /** Register `read` and its guidance. Defaults to true. */
   read?: boolean
+  /** Advertise document reads from the distribution's document reader. Off by default. */
+  documentPreviews?: boolean
   /** Register `read_image` while an attachment store is mounted. Defaults to true. */
   readImage?: boolean
   /** Register `write` and its guidance. Defaults to true. */
@@ -50,6 +53,7 @@ export interface Config {
 
 export const Config: z<Config> = z.object({
   read: z.boolean().default(true),
+  documentPreviews: z.boolean().default(false),
   readImage: z.boolean().default(true),
   write: z.boolean().default(true),
   edit: z.boolean().default(true),
@@ -89,6 +93,7 @@ export function apply(ctx: Context, config: Config): void {
   const selection = new CallFileSelection(ctx)
   if (resolved.read) {
     applyReadTool(ctx, {
+      documentPreviews: resolved.documentPreviews,
       limit: resolved.readLimit,
       maxLineLength: resolved.readMaxLineLength,
       maxBytes: resolved.readMaxBytes,

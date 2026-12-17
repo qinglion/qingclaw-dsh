@@ -64,10 +64,10 @@ export function sniffImageMediaType(data: Uint8Array): ImageMediaType | undefine
   return undefined
 }
 
-const IMAGE_VALUE_SCHEMA = {
+/** Attachment metadata shared by image and document reads. */
+export const IMAGE_VALUE_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: true,
   properties: {
     attachmentId: { type: 'string', required: true },
     mediaType: { type: 'string', enum: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'], required: true },
@@ -302,7 +302,7 @@ export function applyReadImageTool(ctx: Context, selection: CallFileSelection): 
         additionalProperties: false,
         properties: {
           path: { type: 'string', required: true, description: 'Canonical absolute path in the filesystem execution world.' },
-          image: IMAGE_VALUE_SCHEMA,
+          image: { ...IMAGE_VALUE_SCHEMA, required: true },
         },
       },
       render: (_args, value) => imageReadContent(value),

@@ -204,10 +204,21 @@
     },
     {
       "name": "read",
-      "description": "Read a UTF-8 text file and return line-numbered content.",
+      "description": "Read a UTF-8 text file and return line-numbered content. Read .docx and .doc directly as local Markdown, including tables and [P#] body paragraphs. Use the original path for edits and read it after saving. Read text first without converting to PDF or rendering pages. IMG markers are not image contents. For relevant evidence select images by number (8 OCR or 4 visual at a time). Check every relevant image for a complete review. Use visual for photos, seals or unclear OCR.",
       "parameters": {
         "type": "object",
         "properties": {
+          "images": {
+            "type": "array",
+            "description": "Embedded image numbers from the document index, starting at 1. Returns local OCR by default. Omit to read text.",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "visual": {
+            "type": "boolean",
+            "description": "With images, inspect the selected pictures directly instead of OCR."
+          },
           "file_path": {
             "type": "string",
             "description": "Path to read, resolved by the filesystem backend."
@@ -880,13 +891,13 @@
       },
       {
         "name": "office_read",
-        "description": "Read DOCX, PPTX or XLSX text locally first. Includes Word headers and footers, PowerPoint speaker notes, Excel formulas and saved values. When truncated, use next.start and next.offset with the same input, sheet and end. For Word, verify simple text edits in text or XML. Respect requests to skip visual checks. After layout changes, batch affected pages, including the last page for signatures. For a full visual check, cover every page of the final version. Report exactly which pages you saw. Recheck only affected pages after fixes and stop after two automatic correction passes. Use document_render to inspect images, charts and layout, and document_recalculate for missing or stale values.",
+        "description": "Read PPTX or XLSX text locally first. Includes PowerPoint speaker notes, Excel formulas and saved values. When truncated, use next.start and next.offset with the same input, sheet and end. Use document_render to inspect images, charts and layout, and document_recalculate for missing or stale values.",
         "parameters": {
           "type": "object",
           "properties": {
             "input": {
               "type": "string",
-              "description": "Path to a DOCX, PPTX or XLSX file. Convert older formats first."
+              "description": "Path to a PPTX or XLSX file. For Word, use read directly."
             },
             "sheet": {
               "type": "string",
@@ -894,11 +905,11 @@
             },
             "start": {
               "type": "integer",
-              "description": "First paragraph, slide or worksheet row, starting at 1."
+              "description": "First slide or worksheet row, starting at 1."
             },
             "end": {
               "type": "integer",
-              "description": "Last paragraph, slide or worksheet row, inclusive."
+              "description": "Last slide or worksheet row, inclusive."
             },
             "offset": {
               "type": "integer",
@@ -912,10 +923,21 @@
       },
       {
         "name": "read",
-        "description": "Read a UTF-8 text file and return line-numbered content.",
+        "description": "Read a UTF-8 text file and return line-numbered content. Read .docx and .doc directly as local Markdown, including tables and [P#] body paragraphs. Use the original path for edits and read it after saving. Read text first without converting to PDF or rendering pages. IMG markers are not image contents. For relevant evidence select images by number (8 OCR or 4 visual at a time). Check every relevant image for a complete review. Use visual for photos, seals or unclear OCR.",
         "parameters": {
           "type": "object",
           "properties": {
+            "images": {
+              "type": "array",
+              "description": "Embedded image numbers from the document index, starting at 1. Returns local OCR by default. Omit to read text.",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "visual": {
+              "type": "boolean",
+              "description": "With images, inspect the selected pictures directly instead of OCR."
+            },
             "file_path": {
               "type": "string",
               "description": "Path to read, resolved by the filesystem backend."
@@ -1168,13 +1190,13 @@
       },
       {
         "name": "word_format",
-        "description": "Format a DOCX locally in one batch, keeping the original and its wording. Use office_read for paragraph numbers. This does not edit wording, create tracked changes or inspect rendered pages. Check affected pages separately when needed.",
+        "description": "Format a Word file into a new DOCX, keeping the original and its wording. Use read for Word paragraph numbers. This does not edit wording, create tracked changes or inspect rendered pages. Check affected pages separately when needed.",
         "parameters": {
           "type": "object",
           "properties": {
             "input": {
               "type": "string",
-              "description": "Source DOCX path."
+              "description": "Source DOC or DOCX path."
             },
             "output": {
               "type": "string",
@@ -1189,7 +1211,7 @@
                 "properties": {
                   "start": {
                     "type": "integer",
-                    "description": "First body paragraph, numbered from 1 as in office_read. Includes tables."
+                    "description": "First body paragraph number from read, including tables. Use Word paragraph IDs, not Markdown line numbers."
                   },
                   "end": {
                     "type": "integer",

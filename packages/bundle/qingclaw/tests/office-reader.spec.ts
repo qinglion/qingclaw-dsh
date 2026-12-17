@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import * as ToolFs from '@deepseek-ai/dsh-tool-fs'
 import { Context } from '@deepseek-ai/cordis'
 import { agentEvents } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
@@ -38,6 +39,11 @@ class OfficeRuntime extends PtcRuntime {
   }
   async run(request: PtcRunRequest): Promise<PtcRunResult> {
     const tools = request.bindings[0]!.functions
+    if (request.program.startsWith('read:')) {
+      const result = await tools.read!({ file_path: request.program.slice(5) })
+      const data = result instanceof PtcInspectableValue ? result.value : result
+      return { output: [{ type: 'text', text: JSON.stringify(data) }] }
+    }
     const result = request.program === 'load'
       ? await tools.skill!({ name: 'office' })
       : await tools.office_read!({ input: request.program, start: 3, end: 3 })
@@ -187,7 +193,7 @@ describe('Office text previews', () => {
     const invalidSheet = 'sheet requires a worksheet name in an XLSX file.'
     const invalidRange = 'Use positive, ordered start and end indexes and a nonnegative offset.'
     const cases = [
-      [{ input: 'legacy.doc' }, 'Use document_convert to create a DOCX, PPTX or XLSX first.'],
+      [{ input: 'legacy.ppt' }, 'Use document_convert to create a DOCX, PPTX or XLSX first.'],
       [{ input, pages: [1] }, 'Unknown office_read parameter.'],
       [{ input, sheet: 'Data' }, invalidSheet],
       [{ input: 'book.xlsx', sheet: '' }, invalidSheet],
@@ -205,6 +211,34 @@ describe('Office text previews', () => {
     expect(batch.results.map(({ result }) => result)).toMatchObject(cases.map(([, reason]) => ({
       isError: true, content: [{ type: 'text', text: 'Error: invalid arguments: ' + reason }],
     })))
+  })
+
+  it('reads Word by its original path through PTC without the Office skill', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'qingclaw-word-ptc-'))
+    const input = join(directory, 'sample.docx')
+    const ctx = new Context()
+    onTestFinished(async () => {
+      await ctx.fiber.dispose()
+      await rm(directory, { recursive: true, force: true })
+    })
+    await writeFile(input, letter)
+    await mountAgentLoopTestDependencies(ctx, { workingDirectory: true, tools: { mode: 'ptc' } })
+    await ctx.plugin(OfficeRuntime)
+    await ctx.plugin(AgentLoop, {})
+    await ctx.plugin(Qingclaw)
+    await ctx.plugin(ToolFs, {})
+    const adapter = new MockAdapter([
+      toolCallResponse('inspect', 'run_code', { code: 'read:' + input, description: 'Read Word text' }),
+      textResponse('Done'),
+    ])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const agent = await ctx.agentLoop.create(brandString<SessionId>('word-ptc'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: '只读 sample.docx 正文' }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    const result = agent.session.snapshotEvents().findLast(e => e.type === 'tool/result')?.data.message
+    expect(JSON.stringify(result?.content)).toContain('Markdown')
+    expect(JSON.stringify(result?.content)).toContain('正文')
+    expect(ctx.tools.get('office_read', agent)).toBeUndefined()
   })
 
   it('refuses an unscoped read without a workspace', async () => {

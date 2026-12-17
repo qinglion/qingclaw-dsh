@@ -227,6 +227,18 @@ function spreadsheet(doc: Archive, requested?: string) {
   }
 }
 
+/** Page one cached Word preview for calls recorded before unified document reads.
+ * @param paragraphs - ordered original Word paragraphs with section labels.
+ * @param selection - legacy paragraph and UTF-16 continuation offsets.
+ * @returns the same bounded response as the original office_read tool.
+ */
+export function wordParagraphs(paragraphs: readonly string[], selection: Selection): string {
+  function* items(): Generator<Unit> {
+    for (const [i, value] of paragraphs.entries()) yield { index: i + 1, value }
+  }
+  return preview(items(), { unit: 'paragraph' }, selection)
+}
+
 function preview(units: Generator<Unit>, header: object, selection: Selection): string {
   const { start = 1, end = Number.MAX_SAFE_INTEGER, offset = 0 } = selection
   const first = JSON.stringify(header) + '\n'

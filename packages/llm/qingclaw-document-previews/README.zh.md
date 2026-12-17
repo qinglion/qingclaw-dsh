@@ -9,7 +9,7 @@ kind: "package-library"
 
 ## 概述
 
-青狮账号和 OpenClacky 通过这个库避免每次请求都重复发送同一批文档页面。当前批次的图片在重试时仍然可见。后续请求可以引用规范化附件的只读路径，会话仍保留原始消息。
+青狮账号和 OpenClacky 通过这个库避免每次请求都重复发送同一批文档页面和 Word 配图。当前批次的图片在重试时仍然可见。后续请求可以引用规范化附件的只读路径，会话仍保留原始消息。
 
 ## 目录
 
@@ -23,7 +23,7 @@ kind: "package-library"
 <a id="use-this-package"></a>
 ## 使用方式
 
-序列化请求前调用 `projectDocumentPreviews(ctx, messages, tools)`。省略 `tools` 时只处理文档渲染结果。所有内容块都保持原样时，函数返回原数组。[OpenClacky Converse](../llm-openclacky/src/converse.ts) 还通过 `documentRenderResults(messages)` 确定哪些工具结果可以发送渲染图片。
+序列化请求前调用 `projectDocumentPreviews(ctx, messages, tools)`。省略 `tools` 时只处理文档渲染结果和通过 `read` 选取的 Word 配图。所有内容块都保持原样时，函数返回原数组。[OpenClacky Converse](../llm-openclacky/src/converse.ts) 还通过 `documentRenderResults(messages)` 确定哪些工具结果可以发送页面图片和 Word 配图。
 
 <a id="model-experience"></a>
 ## 模型体验
@@ -32,7 +32,9 @@ kind: "package-library"
 
 #### 模型看到的内容
 
-`document_render` 或 `office_render` 成功渲染 Word 文档、电子表格、演示文稿或 PDF 后，结果中的图片会一直保留到助手发送非空白文本或再次调用工具。后续请求可以用附件信息和只读路径替换各张图片。若提供商传入的工具列表包含 `read_image`，直接读取的临时图片也适用同一规则，前提是调用和单图结果指向同一文件。模型可以重读该路径来查看图片。上传的图片、失败或无法配对的结果都保持原样。
+`document_render` 或 `office_render` 渲染的 Word、电子表格、演示文稿和 PDF 页面，与 `read` 选取的 Word 配图适用同一规则。例如，`read({file_path: "draft.docx", images: [2], visual: true})` 选取第 2 张配图。DOC 文件也支持这种读取方式。
+
+调用成功后，下一次模型请求会携带这些图片，重试时也会保留。助手发送非空白文本或再次调用工具后，后续请求改用可访问的附件信息和只读路径。若提供商传入的工具列表包含 `read_image`，直接读取的临时图片也适用同一规则，前提是调用和单图结果指向同一文件。模型可以重读该路径来查看图片。上传的图片、失败或无法配对的结果都保持原样。
 
 #### Token 影响
 

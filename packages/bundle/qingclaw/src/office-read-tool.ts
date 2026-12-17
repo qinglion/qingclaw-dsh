@@ -7,16 +7,17 @@ import type {} from '@deepseek-ai/dsh-skill'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import type {} from '@deepseek-ai/dsh-working-directory'
-import { readOffice } from './office-reader.ts'
+import { installWordDocuments } from './word-documents.ts'
+import { readOffice, wordParagraphs } from './office-reader.ts'
 import { installWordFormat } from './word-format.ts'
 import { installWordLayoutReview } from './word-layout-review.ts'
 import { isOfficeTool } from './office-tool-compat.ts'
 
 const parameters = {
-  input: { type: 'string', required: true, description: 'Path to a DOCX, PPTX or XLSX file. Convert older formats first.' },
+  input: { type: 'string', required: true, description: 'Path to a PPTX or XLSX file. For Word, use read directly.' },
   sheet: { type: 'string', description: 'Exact worksheet name. Defaults to the first visible sheet. Hidden sheets require an explicit name.' },
-  start: { type: 'integer', description: 'First paragraph, slide or worksheet row, starting at 1.' },
-  end: { type: 'integer', description: 'Last paragraph, slide or worksheet row, inclusive.' },
+  start: { type: 'integer', description: 'First slide or worksheet row, starting at 1.' },
+  end: { type: 'integer', description: 'Last slide or worksheet row, inclusive.' },
   offset: { type: 'integer', description: 'For an oversized item only, repeat the offset returned in next.' },
 } as const
 
@@ -25,14 +26,12 @@ const parameters = {
  * @param ctx - distribution plugin scope owning the tool and its activation listeners.
  */
 export function installOfficeReader(ctx: Context): void {
+  const preview = installWordDocuments(ctx)
   const tools = new AgentToolRegistry()
   ctx.effect(() => tools.register(defineTool({
     name: 'office_read',
-    description: 'Read DOCX, PPTX or XLSX text locally first. Includes Word headers and footers, PowerPoint speaker notes, '
+    description: 'Read PPTX or XLSX text locally first. Includes PowerPoint speaker notes, '
       + 'Excel formulas and saved values. When truncated, use next.start and next.offset with the same input, sheet and end. '
-      + 'For Word, verify simple text edits in text or XML. Respect requests to skip visual checks. After layout changes, batch affected pages, '
-      + 'including the last page for signatures. For a full visual check, cover every page of the final version. Report exactly which pages you saw. '
-      + 'Recheck only affected pages after fixes and stop after two automatic correction passes. '
       + 'Use document_render to inspect images, charts and layout, and document_recalculate for missing or stale values.',
     parameters,
     output: {
@@ -47,7 +46,7 @@ export function installOfficeReader(ctx: Context): void {
         throw new ToolContextUnavailableError('Load the office skill in a session with workspace file access.')
       }
       const ext = extname(args.input).toLowerCase()
-      if (!['.docx', '.pptx', '.xlsx'].includes(ext)) throw new ToolArgsError(['Use document_convert to create a DOCX, PPTX or XLSX first.'])
+      if (!['.doc', '.docx', '.pptx', '.xlsx'].includes(ext)) throw new ToolArgsError(['Use document_convert to create a DOCX, PPTX or XLSX first.'])
       if (Object.keys(args).some(key => !Object.hasOwn(parameters, key))) throw new ToolArgsError(['Unknown office_read parameter.'])
       if (args.sheet !== undefined && (ext !== '.xlsx' || !args.sheet)) throw new ToolArgsError(['sheet requires a worksheet name in an XLSX file.'])
       const { start = 1, end = Number.MAX_SAFE_INTEGER, offset = 0 } = args
@@ -56,6 +55,12 @@ export function installOfficeReader(ctx: Context): void {
       }
       const cwd = await directory.ensure(agent, signal)
       const target = await files.resolve(args.input, { cwd, signal })
+      if (ext === '.doc' || ext === '.docx') {
+        const info = await files.stat(target, signal)
+        if (info?.type !== 'file') throw new ToolArgsError(['Choose an existing Word document.'])
+        const view = await preview({ fs: files, target, info, agent, signal })
+        return wordParagraphs(view.paragraphs, args)
+      }
       const bytes = await files.readBytes(target, signal, 20 * 1024 * 1024)
       signal.throwIfAborted()
       return readOffice(bytes, ext, args)

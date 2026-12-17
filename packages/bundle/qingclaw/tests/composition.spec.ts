@@ -215,7 +215,7 @@ describe('QingClaw distribution bundle', () => {
     }
 
     // Preserve the upstream roster and order except for the deployment persona
-    // and the default Word preview resolution.
+    // and the local Word reader and preview resolution.
     const upstreamStandard = upstream.find(row => row.id === 'preset-standard')?.config as
       { plugins?: { id?: string }[] } | undefined
     const standard = qingclaw.find(row => row.id === 'preset-standard')?.config as
@@ -225,6 +225,7 @@ describe('QingClaw distribution bundle', () => {
       id: 'tool-document', name: '@deepseek-ai/dsh-tool-document',
     })
     expect(standard?.plugins).toEqual(shipped?.map((row) => {
+      if (row.id === 'tool-fs') return { ...row, config: { documentPreviews: true } }
       if (row.id === 'tool-document') return { ...row, config: { wordPreviewDpi: 96 } }
       return row
     }))

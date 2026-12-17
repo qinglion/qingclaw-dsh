@@ -35,7 +35,7 @@ export async function readLocalDocument(
   signal?.throwIfAborted()
   const pdf = extname(path).toLowerCase() === '.pdf'
   if (!pdf && !imageMediaTypeOf(path)) {
-    throw new MediaArgumentError('For a Word or PowerPoint file use the office skill to read it locally. Local document recognition accepts PDF, JPEG, PNG, WebP and BMP. No file was uploaded.')
+    throw new MediaArgumentError('Use read for Word. Load office for spreadsheets or slides. Local document recognition accepts PDF, JPEG, PNG, WebP and BMP. No file was uploaded.')
   }
   const extracted = pdf ? await readPdfText(bytes, signal, options) : [{ text: '', needsOcr: true }]
   const pages = extracted.map((page, offset) => embeddedPage(page, options.indexes?.[offset] ?? offset))

@@ -41,6 +41,25 @@ async function setup() {
 }
 
 describe('document previews in model requests', () => {
+  it('sends selected Word pictures through Converse once without replacing the user upload or an OCR result', async () => {
+    const { ctx, page, ask } = await setup()
+    await ctx.plugin(FsLocal)
+    const calls = [
+      render('visual', 'read', '{"file_path":"证据.DOCX","images":[1],"visual":true}'),
+      render('ocr', 'read', '{"file_path":"证据.DOCX","images":[1]}'),
+      render('other', 'read', '{"file_path":"note.txt","images":[1],"visual":true}'),
+    ]
+    const [selected, ocr, other] = calls.map(call => result(call.id, [label, page]))
+    const active = [ask, createAssistantMessage({ source, content: calls }), selected!, ocr!, other!]
+    expect([...documentRenderResults(active)]).toEqual([selected])
+    expect(projectDocumentPreviews(ctx, active)).toBe(active)
+    const later = projectDocumentPreviews(ctx, [...active, end])
+    expect(later[2]?.content.some(block => block.type === 'image')).toBe(false)
+    expect(later[0]).toBe(ask)
+    expect(later[3]).toBe(ocr)
+    expect(later[4]).toBe(other)
+  })
+
   it('keeps the whole active batch through retries and only replaces reviewed renders with accessible handles', async () => {
     const { ctx, page, ask } = await setup()
     await ctx.plugin(FsLocal)

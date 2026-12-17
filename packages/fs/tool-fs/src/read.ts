@@ -7,10 +7,35 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { ToolArgsError, defineTool } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, ReadResultView, ToolExecution, ToolResult } from '@deepseek-ai/dsh-tools'
-import type { FsInfo, FsTarget } from '@deepseek-ai/dsh-fs'
-import { buildWindow, formatReadOutput, langFromPath, readMetaFromMeta } from './read-render.ts'
+import type { ImageBlock } from '@deepseek-ai/dsh-llm'
+import { IMAGE_VALUE_SCHEMA, assertImageCapableRoute, imageRefFromValue } from './read-image.ts'
+import type { FsInfo, FsTarget, FileSystem } from '@deepseek-ai/dsh-fs'
+import { buildWindow, indexedWindow, formatReadOutput, langFromPath, readMetaFromMeta } from './read-render.ts'
 import { requireRegularReadTarget, resolveRegularReadTarget } from './read-target.ts'
 import type { CallFileSelection, CallFiles } from './exec-host.ts'
+
+/** A distribution may supply a read-only view over documents on the selected filesystem. */
+export interface DocumentReader {
+  readonly description: string
+  accepts(path: string): boolean
+  read(input: {
+    fs: FileSystem
+    target: FsTarget
+    info: FsInfo
+    exec: ToolExecution
+    maxLineLength: number
+    offset: number
+    images?: readonly number[]
+    visual: boolean
+  }): Promise<{ lines: readonly string[]; blocks?: ImageBlock[]; notice?: string }>
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /** First provider in the active distribution supplies the optional document view. */
+    'tool-fs/document-reader'(): DocumentReader | undefined
+  }
+}
 
 /** Default and maximum number of lines returned by one `read` call (the `readLimit` config). */
 export const READ_LIMIT = 2000
@@ -25,6 +50,8 @@ export const STREAM_MIN_SIZE = 10 * 1024 * 1024
 export interface ReadToolCaps {
   /** Default and maximum number of lines returned by one call. */
   limit: number
+  /** Expose the distribution's registered document view alongside text. */
+  documentPreviews?: boolean
   /** Maximum characters returned for a single line. */
   maxLineLength: number
   /** Maximum bytes returned for selected file lines. */
@@ -92,6 +119,9 @@ async function loadReadChunks(
  * @param selection - the plugin's selection of each call's files.
  */
 export function applyReadTool(ctx: Context, caps: ReadToolCaps, selection: CallFileSelection): void {
+  const provider = ctx.bail('tool-fs/document-reader')
+  const enabled = caps.documentPreviews || provider !== undefined
+  const guide = provider?.description ?? 'Read documents as Markdown using the original path. Embedded image markers do not include the pictures.'
   ctx.tools.register(defineTool({
     name: 'read',
     guidance: {
@@ -99,8 +129,12 @@ export function applyReadTool(ctx: Context, caps: ReadToolCaps, selection: CallF
       text: 'Use the read tool — not shell commands like cat, sed, head, or tail — to inspect text files. Use offset and limit to read a line range or continue a large file.',
       retirement: 'The read tool is no longer available. Its guidance no longer applies.',
     },
-    description: 'Read a UTF-8 text file and return line-numbered content.',
+    description: 'Read a UTF-8 text file and return line-numbered content.' + (enabled ? ' ' + guide : ''),
     parameters: {
+      ...enabled && {
+        images: { type: 'array' as const, items: { type: 'integer' as const }, description: 'Embedded image numbers from the document index, starting at 1. Returns local OCR by default. Omit to read text.' },
+        visual: { type: 'boolean' as const, description: 'With images, inspect the selected pictures directly instead of OCR.' },
+      },
       file_path: { type: 'string', required: true, description: 'Path to read, resolved by the filesystem backend.' },
       offset: { type: 'number', description: '1-based first line to return. Defaults to 1.' },
       limit: { type: 'number', description: `Maximum number of lines to return. Defaults to ${caps.limit}.` },
@@ -110,6 +144,10 @@ export function applyReadTool(ctx: Context, caps: ReadToolCaps, selection: CallF
         type: 'object',
         additionalProperties: false,
         properties: {
+          ...enabled && {
+            pictures: { type: 'array' as const, items: IMAGE_VALUE_SCHEMA },
+            notice: { type: 'string' as const },
+          },
           path: { type: 'string', required: true, description: 'Canonical absolute path in the filesystem execution world.' },
           offset: { type: 'integer', required: true },
           lines: {
@@ -132,14 +170,17 @@ export function applyReadTool(ctx: Context, caps: ReadToolCaps, selection: CallF
         const endLine = value.lines.at(-1)?.number ?? Math.max(0, value.offset - 1)
         const truncatedByBytes = value.lines.length < input.limit && endLine < value.totalLines
         return [{
-          type: 'text',
+          type: 'text' as const,
           text: formatReadOutput(value.path, {
             offset: value.offset,
             lines: value.lines,
             totalLines: value.totalLines,
             ...truncatedByBytes ? { truncatedByBytes: true } : {},
           }),
-        }]
+        },
+        ...value.notice ? [{ type: 'text' as const, text: value.notice }] : [],
+        ...(value.pictures ?? []).map(image => ({ type: 'image' as const, attachment: imageRefFromValue(image) })),
+        ]
       },
       // Project the structured window into persisted `meta` so a UI's read card
       // survives replay: the raw canonical output object is not on the wire, only
@@ -161,18 +202,46 @@ export function applyReadTool(ctx: Context, caps: ReadToolCaps, selection: CallF
     async execute(args, exec) {
       const input = parseReadArgs(args, caps.limit)
       const files = await selection.files(exec)
-      const { target, info, chunks } = await loadReadChunks(ctx, files, exec, input.filePath, caps.streamMinSize)
-      const window = await buildWindow(
-        chunks,
-        { offset: input.offset, limit: input.limit, maxLineLength: caps.maxLineLength, maxBytes: caps.maxBytes },
-        target.displayPath,
-      )
+      const reader = enabled ? ctx.bail('tool-fs/document-reader') : undefined
+      const isDocument = reader?.accepts(input.filePath)
+      if (args.images !== undefined || args.visual) {
+        if (!isDocument || !args.images?.length || args.offset !== undefined || args.limit !== undefined) {
+          throw new ToolArgsError(['Select document images with a nonempty images list and no line range.'])
+        }
+        if (args.visual) await assertImageCapableRoute(ctx, exec, input.filePath)
+      }
+      const request = { offset: input.offset, limit: input.limit, maxLineLength: caps.maxLineLength, maxBytes: caps.maxBytes }
+      let notice: string | undefined
+      let pictures: ImageBlock[] | undefined
+      let target: FsTarget
+      let info: FsInfo
+      let window
+      if (reader && isDocument) {
+        if (exec.host !== undefined) throw new ToolArgsError(['Document reading is unavailable on this execution host.'])
+        const local = await resolveRegularReadTarget(ctx, files, exec, input.filePath)
+        target = local.target
+        info = local.info
+        const document = await reader.read({
+          fs: ctx.fs, target, info, exec, maxLineLength: caps.maxLineLength, offset: input.offset,
+          ...args.images && { images: args.images }, visual: args.visual === true,
+        })
+        window = indexedWindow(document.lines, request, target.displayPath)
+        pictures = document.blocks
+        notice = document.notice
+      } else {
+        const file = await loadReadChunks(ctx, files, exec, input.filePath, caps.streamMinSize)
+        target = file.target
+        info = file.info
+        window = await buildWindow(file.chunks, request, target.displayPath)
+      }
 
       const outcome = {
         path: files.fs.processPath(target),
         offset: input.offset,
         lines: window.lines,
         totalLines: window.totalLines,
+        ...notice && { notice },
+        ...pictures?.length && { pictures: pictures.map(block => block.attachment) },
       }
       // Record the present observation (a no-op when no policy plugin listens). The
       // read already succeeded; an fs/observed listener is contractually a

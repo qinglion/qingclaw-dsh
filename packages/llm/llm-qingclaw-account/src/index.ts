@@ -38,6 +38,8 @@ import { QingclawWebTools } from './web-tools.ts'
 import type { WebFetchProvider, WebSearchProvider } from '@deepseek-ai/dsh-web'
 
 export { Config, plainOptions, resolveOptions } from './config.ts'
+export { readLocalDocument } from './local-document.ts'
+export { ocrIssue } from './ocr-quality.ts'
 export const name = 'llm-qingclaw-account'
 export const inject = ['llm', 'deepseekAccount']
 
@@ -498,7 +500,7 @@ export function apply(ctx: Context, config: Config): void {
         }),
         toolRegistry.register({
           name: 'parse_document',
-          description: 'Extract text from PDF or image. Load the office skill for local office_read. Select relevant pages first. Default auto sends unread pages to paid cloud OCR. Report unread, review and unchecked image pages. For full reads follow next_page and next_offset until complete.',
+          description: 'Extract text from PDF or image. Use read for Word. Load office for spreadsheets or slides. Select relevant pages first. Default auto sends unread pages to paid cloud OCR. Report unread, review and unchecked image pages. For full reads follow next_page and next_offset until complete.',
           parameters: {
             type: 'object',
             properties: {
