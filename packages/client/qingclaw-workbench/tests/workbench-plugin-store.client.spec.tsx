@@ -468,6 +468,134 @@ it('does not start a batch while another package is being installed', async () =
   } finally { store.dispose(); root(); await ctx.fiber.dispose() }
 })
 
+it.each(['stale', 'old source', 'rejected', 'stalled'] as const)('publishes a committed version despite a %s local read', async (fault) => {
+  const gate = deferred<undefined>()
+  let committed = false
+  let reads = 0
+  const { ctx, store, root, updateWorkbench } = await mountProgress({
+    ...licensed,
+    bundles: async () => {
+      if (committed && reads++ === 0) {
+        if (fault === 'rejected') throw new Error('disconnected')
+        if (fault === 'old source') return { ok: true, value: [{ ...updateBundle(progressEntry), version: progressEntry.version }] }
+        if (fault === 'stalled') await gate.promise
+        return { ok: true, value: [updateBundle(progressEntry)] }
+      }
+      const version = committed ? progressEntry.version : '0.9.0'
+      return { ok: true, value: [updateBundle(progressEntry, version)] }
+    },
+  })
+  updateWorkbench.mockImplementationOnce(async () => {
+    committed = true
+    return { ok: true, value: { application: 'applied' } }
+  })
+  vi.useFakeTimers()
+  try {
+    await store.load()
+    const running = store.updateAll()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.updateBatch()).toMatchObject({ completed: 1, failed: [] })
+    expect(store.snapshot()[0]).toMatchObject({ installedVersion: progressEntry.version, updateAvailable: false })
+    await running
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(reads).toBe(2)
+    gate.resolve(undefined)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.availableUpdates()).toHaveLength(0)
+    expect(updateWorkbench).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    gate.resolve(undefined)
+    store.dispose()
+    vi.useRealTimers()
+    root()
+    await ctx.fiber.dispose()
+  }
+})
+
+it.each([true, false])('reconciles a missing acknowledgement without resending, accepted=%s', async (accepted) => {
+  const gate = deferred<undefined>()
+  let active: ActiveInstallFixture[] = []
+  let committed = false
+  const { ctx, store, root, startWorkbenchInstall, publishQueue } = await mountProgress({
+    ...licensed,
+    start: async (record) => {
+      if (accepted) active = [{ ...record, phase: 'running' }]
+      await gate.promise
+      return { ok: true, value: record }
+    },
+    active: () => active,
+    wait: async () => committed ? { application: 'applied' } : null,
+    bundles: async () => ({ ok: true, value: [updateBundle(progressEntry, committed ? progressEntry.version : '0.9.0')] }),
+  })
+  vi.useFakeTimers()
+  try {
+    await store.load()
+    const running = store.updateAll()
+    await vi.advanceTimersByTimeAsync(60_000)
+    if (accepted) {
+      expect(store.updateBatch()?.completed).toBe(0)
+      expect(store.snapshot()[0]?.pending?.phase).toBe('running')
+      committed = true
+      active = []
+      await publishQueue(active)
+    }
+    await running
+    expect(store.updateBatch()).toMatchObject({ completed: 1, unconfirmed: !accepted })
+    await store.updateAll()
+    expect(startWorkbenchInstall).toHaveBeenCalledOnce()
+    gate.resolve(undefined)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.snapshot()[0]?.pending).toBeUndefined()
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    gate.resolve(undefined)
+    store.dispose()
+    vi.useRealTimers()
+    root()
+    await ctx.fiber.dispose()
+  }
+})
+
+it('rechecks a lost receipt by id without resubmitting or accepting its late reply', async () => {
+  const gate = deferred<undefined>()
+  const installed = deferred<Answer<WorkbenchInstallResult>>()
+  const { ctx, store, root, startWorkbenchInstall, updateWorkbench, getWorkbenchInstallResult } = await mountProgress({
+    ...licensed, bundles: async () => ({ ok: true, value: [updateBundle(progressEntry)] }),
+  })
+  updateWorkbench.mockImplementationOnce(() => installed.promise)
+  getWorkbenchInstallResult.mockImplementationOnce(async () => {
+    await gate.promise
+    return { ok: true, value: { application: 'cancelled' } }
+  }).mockRejectedValueOnce(new Error('disconnected'))
+  vi.useFakeTimers()
+  try {
+    await store.load()
+    const running = store.updateAll()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.snapshot()[0]?.pending).toBeDefined()
+    installed.resolve({ ok: true, value: { application: 'applied' } })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.updateBatch()?.completed).toBe(0)
+    await vi.advanceTimersByTimeAsync(15_000)
+    await running
+    gate.resolve(undefined)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(startWorkbenchInstall).toHaveBeenCalledOnce()
+    expect(getWorkbenchInstallResult).toHaveBeenCalledTimes(3)
+    const requestId = startWorkbenchInstall.mock.calls[0]?.[3]
+    expect(getWorkbenchInstallResult.mock.calls.every(([id]) => id === requestId)).toBe(true)
+    expect(store.updateBatch()).toMatchObject({ completed: 1, cancelled: 0, failed: [] })
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    gate.resolve(undefined)
+    store.dispose()
+    vi.useRealTimers()
+    root()
+    await ctx.fiber.dispose()
+  }
+})
+
 it('finishes from the local receipt even when an older directory refresh is still blocked', async () => {
   let version = '0.9.0'
   let hold = false
@@ -1265,6 +1393,111 @@ it.each(['late active snapshot', 'late null receipt', 'missing terminal frame'] 
       readActive.mockClear()
       await vi.advanceTimersByTimeAsync(15_000)
       expect(readActive).not.toHaveBeenCalled()
+    } finally {
+      blocked.resolve(undefined)
+      store.dispose()
+      vi.useRealTimers()
+      root()
+      await ctx.fiber.dispose()
+    }
+  },
+)
+
+it.each(['catalog', 'inventory', 'entitlement', 'queue'] as const)(
+  'abandons a stalled %s preflight and submits only the retry, even if the original read returns later', async (stage) => {
+    const blocked = deferred<undefined>()
+    let stalled = false
+    let version = '0.9.0'
+    const delay = (read: typeof stage) => stalled && stage === read ? blocked.promise : Promise.resolve()
+    const { ctx, root, store, setEntitlement, startWorkbenchInstall, updateWorkbench } = await mountProgress({
+      ...licensed,
+      catalog: async () => {
+        await delay('catalog')
+        return { ok: true, value: { entries: [progressEntry], stale: false } }
+      },
+      bundles: async () => {
+        const saved = updateBundle(progressEntry, version)
+        await delay('inventory')
+        return { ok: true, value: [saved] }
+      },
+      get activeDelay() { return delay('queue') },
+    })
+    try {
+      await store.load()
+      vi.useFakeTimers()
+      setEntitlement(async () => { await delay('entitlement'); return licensed.entitlement() })
+      stalled = true
+      const timeout = expect(store.updateAll()).rejects.toMatchObject({ code: 'install-outcome-unknown' })
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(store.updateBatch()).toBeUndefined()
+      await timeout
+      expect(startWorkbenchInstall).not.toHaveBeenCalled()
+
+      stalled = false
+      updateWorkbench.mockImplementationOnce(async () => {
+        version = progressEntry.version
+        return { ok: true, value: { application: 'applied' } }
+      })
+      await store.updateAll()
+      blocked.resolve(undefined)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(startWorkbenchInstall).toHaveBeenCalledOnce()
+      expect(store.updateBatch()).toMatchObject({ completed: 1, failed: [] })
+      expect(store.snapshot()[0]).toMatchObject({ installedVersion: progressEntry.version, updateAvailable: false })
+    } finally {
+      blocked.resolve(undefined)
+      store.dispose()
+      vi.useRealTimers()
+      root()
+      await ctx.fiber.dispose()
+    }
+  },
+)
+
+it.each(['admission', 'older empty frame'] as const)(
+  'keeps an acknowledged update running through an eight-second queue delay after %s', async (stage) => {
+    const blocked = deferred<undefined>()
+    let stalled = false
+    let active: ActiveInstallFixture[] = []
+    let applied = false
+    const { ctx, root, store, startWorkbenchInstall, publishQueue } = await mountProgress({
+      ...licensed,
+      bundles: async () => ({ ok: true, value: [updateBundle(progressEntry, applied ? progressEntry.version : '0.9.0')] }),
+      start: async (record) => {
+        stalled = stage === 'admission'
+        const running = { ...record, phase: 'running' as const }
+        active = [running]
+        return { ok: true, value: running }
+      },
+      active: () => active,
+      get activeDelay() { return stalled ? blocked.promise : Promise.resolve() },
+      wait: async () => applied ? { application: 'applied' } : null,
+    })
+    try {
+      await store.load()
+      vi.useFakeTimers()
+      const updating = store.updateAll()
+      await vi.advanceTimersByTimeAsync(0)
+      if (stage === 'older empty frame') {
+        expect(store.snapshot()[0]?.pending?.phase).toBe('running')
+        stalled = true
+        await publishQueue([])
+      }
+      await vi.advanceTimersByTimeAsync(8000)
+      expect(store.updateBatch()).toMatchObject({ completed: 0, failed: [] })
+      expect(store.snapshot()[0]?.pending?.phase).toBe('running')
+      expect(store.notice()).toBeUndefined()
+
+      stalled = false
+      blocked.resolve(undefined)
+      await publishQueue(active)
+      applied = true
+      active = []
+      await publishQueue(active)
+      await updating
+      expect(store.updateBatch()).toMatchObject({ completed: 1, failed: [] })
+      expect(store.snapshot()[0]?.installedVersion).toBe(progressEntry.version)
+      expect(startWorkbenchInstall).toHaveBeenCalledOnce()
     } finally {
       blocked.resolve(undefined)
       store.dispose()

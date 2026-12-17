@@ -12,6 +12,7 @@ import type {
   ProEntitlement, WorkbenchActiveInstall, WorkbenchCatalogEntry, WorkbenchIncompatibleVersion,
   WorkbenchInstallResult, WorkbenchPendingOperation,
 } from '../types.ts'
+import { workbenchArchive } from '../market-source.ts'
 import type { WorkbenchLocaleKey } from './locales.ts'
 import { workbenchPanelIcon } from './WorkbenchPanelIcon.tsx'
 
@@ -72,9 +73,12 @@ type UpdateTarget = Pick<WorkbenchPluginItem, 'id' | 'title' | 'version' | 'inst
 /** A panel-independent snapshot of a single click, with one receipt per selected package. */
 export interface WorkbenchUpdateBatch {
   readonly targets: readonly UpdateTarget[]
+  /** Monotonic time in this renderer, shared across panel mounts. */
   readonly startedAt: number
   readonly completed: number
   readonly failed: readonly UpdateTarget[]
+  /** At least one installation lacked a definitive Host reply. Refresh before retrying. */
+  readonly unconfirmed?: boolean
   readonly cancelled: number
   readonly restartRequired: boolean
 }
@@ -281,6 +285,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   const completed = new Set<PluginInstallRequestId>()
   let queueRevision = 0
   let queueCheck: ReturnType<typeof setTimeout> | undefined
+  const stopWaiting = new Set<() => void>()
   let reading: Promise<void> | undefined
   let disposed = false
   const isDisposed = (): boolean => disposed
@@ -339,13 +344,30 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     notify()
   }
 
+  // A lost RPC must not block the next check. Only bound the wait for a reply.
+  // Never time out, cancel or resend an installation based on elapsed time.
+  async function localReply<T>(request: Promise<T>, timeoutMs = 5000): Promise<T | undefined> {
+    const deadline = Promise.withResolvers<undefined>()
+    const stop = (): void => { deadline.resolve(undefined) }
+    const timer = setTimeout(stop, timeoutMs)
+    stopWaiting.add(stop)
+    try {
+      return await Promise.race([request, deadline.promise])
+    } catch {
+      return undefined
+    } finally {
+      clearTimeout(timer)
+      stopWaiting.delete(stop)
+    }
+  }
+
   // A stream can lose its last frame without disconnecting. Recheck only the local
   // Host queue while a job is pending, with at most one outstanding check.
   function scheduleQueueCheck(): void {
     if (disposed || queueCheck !== undefined || ![...pending.values()].some(operation => operation.task)) return
     const check = setTimeout(async () => {
       const revision = queueRevision
-      const active = await ctx.remote.qingclawWorkbench.getActiveInstalls().catch(() => undefined)
+      const active = await localReply(ctx.remote.qingclawWorkbench.getActiveInstalls())
       if (check !== queueCheck || disposed) return
       queueCheck = undefined
       if (revision === queueRevision && active?.ok) observeQueue(active.value)
@@ -354,20 +376,46 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     queueCheck = check
   }
 
-  /** Apply one settled installation outcome and refresh the inventory before notifying. */
+  // Managed batch updates pin the exact archive and keep the enabled selection.
+  // Publish that commit immediately. Reconcile metadata separately so a slow
+  // inventory cannot keep the progress bar open or offer the same update twice.
+  async function reconcileUpdate(id: string, version: string | undefined): Promise<void> {
+    const revision = ++inventoryRevision
+    const entry = entries.find(item => item.packageName === id)
+    if (version && entry && managed.has(id)) {
+      const source = workbenchArchive(entry.registry, id, version)
+      applyInventory(inventory.map((bundle) => {
+        if (bundle.name !== id) return bundle
+        const updated = { ...bundle, version, source }
+        delete updated.error
+        return updated
+      }))
+    }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const bundles = await localReply(ctx.remote.pluginManager.listBundles({ names: [id] }))
+      if (disposed || revision !== inventoryRevision || pending.has(id)) return
+      if (!bundles?.ok) continue
+      const current = bundles.value.find(bundle => bundle.name === id)
+      const observed = entry && current ? updateBaseline(entry.registry, id, entry.version, current) : current?.version
+      if (version && (!observed || compareVersions(observed, version) < 0)) continue
+      const next = inventory.filter(bundle => bundle.name !== id)
+      if (current) next.push(current)
+      inventoryRevision++
+      applyInventory(next)
+      notify()
+      return
+    }
+  }
+
+  /** Apply one settled installation outcome and reconcile the corresponding inventory. */
   async function settle(id: string, result: WorkbenchInstallResult, candidateVersion?: string): Promise<void> {
-    // Post-install directory and licence requests can take much longer than the
-    // receipt. Read local versions directly, including after cancellation rollback.
-    const updating = batch && batch.completed < batch.targets.length && batch.targets.some(target => target.id === id)
+    if (disposed) return
+    const updating = batch && batch.completed < batch.targets.length && batch.targets.some(target =>
+      target.id === id && target.version === candidateVersion)
     const cancelledInstall = candidateVersion !== undefined && result.application === 'cancelled'
     if (updating || cancelledInstall) {
-      const revision = ++inventoryRevision
-      const bundles = await ctx.remote.pluginManager.listBundles().catch(() => undefined)
-      if (!disposed && revision === inventoryRevision && bundles?.ok) {
-        inventoryRevision++
-        applyInventory(bundles.value)
-        notify()
-      }
+      const committed = !result.incompatible && (result.application === 'applied' || result.application === 'restart-required')
+      void reconcileUpdate(id, committed ? candidateVersion : undefined)
       if (cancelledInstall) return
     }
     if (result.incompatible !== undefined) {
@@ -400,10 +448,14 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
 
   async function read(refresh: boolean): Promise<void> {
     const before = inventoryRevision
-    const [catalog, bundles, entitlement] = await Promise.all([
+    // Bound the whole directory read, including the entitlement check. Abandon
+    // its snapshot on timeout so a later retry cannot inherit a stuck read.
+    const snapshot = await localReply(Promise.all([
       ctx.remote.qingclawWorkbench.getWorkbenchCatalog(refresh), ctx.remote.pluginManager.listBundles(), readEntitlement(),
-    ])
+    ]), 30_000)
     if (disposed) return
+    if (!snapshot) throw unknownOutcome()
+    const [catalog, bundles, entitlement] = snapshot
     if (!catalog.ok) throw new Error(catalog.error.message)
     if (!bundles.ok) throw new Error(bundles.error.message)
     licence = entitlement
@@ -413,10 +465,14 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     }
     offline = catalog.value.stale
     // A slow directory response may carry an inventory from before the receipt.
-    applyInventory(before === inventoryRevision ? bundles.value : inventory)
+    const fresh = before === inventoryRevision
+    if (fresh) inventoryRevision++
+    applyInventory(fresh ? bundles.value : inventory)
     const revision = queueRevision
-    const active = await ctx.remote.qingclawWorkbench.getActiveInstalls()
-    if (active.ok && revision === queueRevision) observeQueue(active.value)
+    const active = await localReply(ctx.remote.qingclawWorkbench.getActiveInstalls())
+    if (isDisposed() || revision !== queueRevision) return
+    if (!active?.ok) throw unknownOutcome()
+    observeQueue(active.value)
   }
 
   function applyInventory(next: readonly BundleInfo[]): void {
@@ -501,16 +557,13 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
 
   type Receipt = Awaited<ReturnType<typeof ctx.remote.qingclawWorkbench.getWorkbenchInstallResult>>
   async function readReceipt(id: PluginInstallRequestId, known?: Receipt): Promise<WorkbenchInstallResult | null> {
-    let reply = known ?? await ctx.remote.qingclawWorkbench.getWorkbenchInstallResult(id).catch(() => undefined)
-    if (!reply || (!reply.ok && transportFault(reply.error))) {
-      reply = await ctx.remote.qingclawWorkbench.getWorkbenchInstallResult(id).catch(() => undefined)
+    for (let attempt = 0; attempt < 3 && !isDisposed(); attempt++) {
+      const reply = attempt === 0 && known ? known : await localReply(ctx.remote.qingclawWorkbench.getWorkbenchInstallResult(id))
+      if (reply?.ok) return reply.value
+      if (reply && !transportFault(reply.error)) throw remoteFailure(reply.error)
     }
-    if (!reply || (!reply.ok && transportFault(reply.error))) {
-      completed.delete(id)
-      throw unknownOutcome()
-    }
-    if (!reply.ok) throw remoteFailure(reply.error)
-    return reply.value
+    completed.delete(id)
+    throw unknownOutcome()
   }
 
   async function finish(task: InstallTask, confirmed = true, known?: Receipt): Promise<void> {
@@ -525,8 +578,11 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
         // Only the Host can distinguish a still-active job from a receipt lost on restart.
         while (!isDisposed()) {
           const revision = queueRevision
-          const active = await ctx.remote.qingclawWorkbench.getActiveInstalls().catch(() => undefined)
-          const record = active?.ok && active.value.find(item => item.requestId === requestId)
+          const active = await localReply(ctx.remote.qingclawWorkbench.getActiveInstalls())
+          // A missed read is not an empty queue. Keep an acknowledged job
+          // observable until a fresh snapshot or receipt says it ended.
+          const record = active?.ok ? active.value.find(item => item.requestId === requestId) : task.record
+          if (!active?.ok && !confirmed) break
           if (!record || pending.has(name) || isDisposed()) break
           if (revision !== queueRevision) continue
           completed.delete(requestId)
@@ -535,6 +591,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
           return
         }
         // The first receipt may have been captured just before the job finished.
+        if (disposed) throw unknownOutcome()
         result = await readReceipt(requestId)
         if (!result) {
           completed.delete(requestId)
@@ -556,7 +613,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     const revision = queueRevision
     const id = task.record.requestId
     try {
-      const answer = await ctx.remote.qingclawWorkbench.getWorkbenchInstallResult(id).catch(() => undefined)
+      const answer = await localReply(ctx.remote.qingclawWorkbench.getWorkbenchInstallResult(id))
       if (!answer || task.record.requestId !== id) return
       if (answer.ok ? answer.value !== null : !transportFault(answer.error)) await finish(task, true, answer)
     } finally {
@@ -595,9 +652,13 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   // the active and terminal frames reached this client before the admission acknowledgement.
   async function reconcileAdmission(task: InstallTask, canonical: boolean): Promise<void> {
     const revision = queueRevision
-    const active = await ctx.remote.qingclawWorkbench.getActiveInstalls().catch(() => undefined)
+    const active = await localReply(ctx.remote.qingclawWorkbench.getActiveInstalls())
     if (task.finished || task.observed) return
-    if (!active?.ok) throw unknownOutcome()
+    if (!active?.ok) {
+      if (!canonical) throw unknownOutcome()
+      observeRecord(task, task.record)
+      return
+    }
     const found = active.value.find(record => canonical ? record.requestId === task.record.requestId
       : record.name === task.record.name && record.version === task.record.version)
     if (found) {
@@ -610,7 +671,10 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     const { name, version, kind, requestId } = task.record
     try {
       const guard: [] | [string] = managedVersion === undefined ? [] : [managedVersion]
-      const ack = await ctx.remote.qingclawWorkbench.startWorkbenchInstall(name, version, kind, requestId, ...guard).catch(() => undefined)
+      // Admission is a short acknowledgement. A missing reply goes through the
+      // same read-only reconciliation as a disconnected transport.
+      const admission = ctx.remote.qingclawWorkbench.startWorkbenchInstall(name, version, kind, requestId, ...guard)
+      const ack = await localReply(admission, 30_000)
       if (task.finished) return
       if (ack && !ack.ok && !transportFault(ack.error)) throw remoteFailure(ack.error)
       if (ack?.ok) {
@@ -733,13 +797,13 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   }
 
   async function updateAll(): Promise<void> {
-    if (pending.size || (batch && batch.completed < batch.targets.length)) return
+    if (pending.size || batch?.unconfirmed || (batch && batch.completed < batch.targets.length)) return
     // A retry covers only failures from the previous click. Neither attempt may
     // switch a local source or reinstall something removed during the refresh.
     const selected = availableUpdates(batch?.failed)
     if (!selected.length) return
     const revision = accountRevision
-    const initial = { targets: selected, startedAt: Date.now(), completed: 0, failed: [], cancelled: 0,
+    const initial = { targets: selected, startedAt: performance.now(), completed: 0, failed: [], cancelled: 0,
       restartRequired: batch?.restartRequired ?? false }
     batch = initial
     notify()
@@ -765,11 +829,13 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     await Promise.all(targets.map(async (target) => {
       const task = startTask(target.id, target.version, 'update', target.installedVersion)
       let failed = false
+      let unconfirmed = false
       try {
         await task.completion.promise
       } catch (error) {
         failed = true
         const [key, versions] = workbenchFailureNotice(error, 'updateError')
+        unconfirmed = key === 'operationInterrupted'
         if (key !== 'updateError') showNotice(key, versions, target.title)
       }
       if (disposed || !batch) return
@@ -777,6 +843,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
         targets,
         startedAt: initial.startedAt,
         completed: batch.completed + 1,
+        unconfirmed: batch.unconfirmed || unconfirmed,
         failed: failed ? [...batch.failed, target] : batch.failed,
         cancelled: batch.cancelled + Number(task.outcome === 'cancelled'),
         restartRequired: batch.restartRequired || task.outcome === 'restart-required',
@@ -912,6 +979,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       if (disposed) return
       disposed = true
       clearTimeout(queueCheck)
+      for (const stop of stopWaiting) stop()
       for (const { task } of pending.values()) {
         if (!task) continue
         task.finished = true

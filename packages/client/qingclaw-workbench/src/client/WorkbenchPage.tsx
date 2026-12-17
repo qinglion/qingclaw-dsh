@@ -342,14 +342,17 @@ function WorkbenchDetail({ item, t, actions, onBack }: {
 }
 
 /** Keep the clock outside the live region so it doesn't announce every second. */
-function UpdateElapsed({ startedAt }: { startedAt: number }): ReactNode {
-  const [now, setNow] = useState(Date.now)
+function UpdateElapsed({ startedAt, t }: { startedAt: number; t: TranslateNS<typeof NS> }): ReactNode {
+  const [now, setNow] = useState(() => performance.now())
   useEffect(() => {
-    const tick = setInterval(() => { setNow(Date.now()) }, 1000)
+    const tick = setInterval(() => { setNow(performance.now()) }, 1000)
     return () => { clearInterval(tick) }
   }, [])
   const seconds = Math.max(0, Math.floor((now - startedAt) / 1000))
-  return <span role="timer">{String(Math.floor(seconds / 60)).padStart(2, '0')}:{String(seconds % 60).padStart(2, '0')}</span>
+  const parts = [Math.floor(seconds / 60) % 60, seconds % 60]
+  if (seconds >= 3600) parts.unshift(Math.floor(seconds / 3600))
+  const time = parts.map(value => String(value).padStart(2, '0')).join(':')
+  return <span role="timer">{t('updateElapsed', { time })}</span>
 }
 
 /** All installed updates belong to the profile, independent of the current tab and filters. */
@@ -367,7 +370,7 @@ function WorkbenchUpdates({ pluginStore, items, busy, onUpdate, t }: {
   const running = batch && batch.completed < updates.length
   const done = batch && !running
   const failed = batch?.failed ?? []
-  const retryable = done && failed.length > 0 && pluginStore.availableUpdates(failed).length > 0
+  const retryable = done && !batch.unconfirmed && failed.length > 0 && pluginStore.availableUpdates(failed).length > 0
   const names = updates.map(item => item.title).join(' · ')
   const single = updates.length === 1 ? updates[0] : undefined
   const current = single && items.find(item => item.id === single.id)
@@ -382,6 +385,9 @@ function WorkbenchUpdates({ pluginStore, items, busy, onUpdate, t }: {
       const phase = current?.pending?.phase
       heading = t(phase === 'running' ? 'installingUpdate' : phase ?? 'checkingVersion')
     }
+  } else if (batch?.unconfirmed) {
+    heading = t('operationInterrupted')
+    description = failed.map(item => item.title).join(' · ')
   } else if (batch && single) {
     heading = t('updateDone', { count: 1 })
     if (batch.cancelled) heading = t('updateStopped')
@@ -402,20 +408,20 @@ function WorkbenchUpdates({ pluginStore, items, busy, onUpdate, t }: {
     description = details.join(' · ') || names
   }
   if (transfer && single) heading = t('downloading')
+  const downloaded = transfer?.totalBytes === undefined ? undefined : transfer.receivedBytes
   return <div className={css.updateBar} data-partial={done && (failed.length > 0 || batch.cancelled > 0) || undefined}>
     <span className={css.updateIcon} aria-hidden="true">
       {done && !failed.length && !batch.cancelled ? <IconCheckOutlineRegular size={19} /> : <IconRefreshOutlineRegular size={19} />}
     </span>
     <div className={css.updateText} role="status" aria-atomic="true">
       <strong>{heading}</strong>
-      {description && <span title={description}>{description}</span>}
+      {description && <span title={description} data-single={single ? true : undefined}>{description}</span>}
       {transfer && <span className={css.transfer} aria-live="off">{transferStats(transfer, t)}</span>}
     </div>
     {batch && running && <div className={css.updateMeter}>
       {single ? <>
-        <progress aria-label={heading} max={transfer?.totalBytes}
-          value={transfer?.totalBytes === undefined ? undefined : transfer.receivedBytes} />
-        <UpdateElapsed startedAt={batch.startedAt} />
+        <progress aria-label={heading} max={transfer?.totalBytes} value={downloaded} />
+        <UpdateElapsed startedAt={batch.startedAt} t={t} />
       </> : <>
         <progress max={updates.length} value={batch.completed} aria-label={heading} />
         <span>{batch.completed} / {updates.length}</span>
@@ -423,7 +429,7 @@ function WorkbenchUpdates({ pluginStore, items, busy, onUpdate, t }: {
     </div>}
     {(!batch || retryable) && <Button variant="primary" size="sm" disabled={busy} onClick={onUpdate}
       icon={<IconDownloadOutlineRegular size={14} />}>{t(retryable ? 'retryFailed' : 'updateAll')}</Button>}
-    {done && <Button variant="ghost" size="sm" aria-label={t('close')} onClick={dismiss}
+    {done && !batch.unconfirmed && <Button variant="ghost" size="sm" aria-label={t('close')} onClick={dismiss}
       icon={<IconCloseOutlineRegular size={15} />} />}
   </div>
 }
@@ -447,14 +453,16 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, openClientUpd
   const returnTo = useRef<{ button: HTMLButtonElement; scroll: number } | undefined>(undefined)
   const generation = useRef(0)
   const tabsId = useId()
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (manual = false) => {
     const request = ++generation.current
+    const previous = manual && pluginStore.updateBatch()
     setLoading(true)
     setLoadFailed(false)
     try {
       const result = await pluginStore.load(true)
       if (request === generation.current) {
         setItems(result)
+        if (previous && pluginStore.updateBatch() === previous) pluginStore.dismissUpdateBatch()
       }
     } catch {
       if (request === generation.current) setLoadFailed(true)
@@ -464,10 +472,7 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, openClientUpd
   }, [pluginStore])
 
   const refresh = useCallback(() => { void reload() }, [reload])
-  const manualRefresh = useCallback(() => {
-    pluginStore.dismissUpdateBatch()
-    refresh()
-  }, [pluginStore, refresh])
+  const manualRefresh = useCallback(() => { void reload(true) }, [reload])
   const updateAll = useCallback(() => {
     void pluginStore.updateAll().catch(() => { pluginStore.notifyNotice('loadError') })
   }, [pluginStore])
@@ -510,7 +515,8 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, openClientUpd
   }, [detail?.id])
 
   function actions(item: WorkbenchPluginItem): ItemActions {
-    return { item, t, profileBusy, installBlocked,
+    const uncertain = batch?.unconfirmed && batch.failed.some(target => target.id === item.id)
+    return { item, t, profileBusy, installBlocked: installBlocked || uncertain === true,
       onCancel: () => { void act(() => pluginStore.cancel(item.id), 'cancelError', item.title) },
       onInstall: () => { void act(() => pluginStore.install(item.id), 'installError', item.title) },
       // The licence lands on the account, so coming back from its page re-reads it

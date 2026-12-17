@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { WorkbenchPage } from '../src/client/WorkbenchPage.tsx'
@@ -76,17 +76,49 @@ it('keeps project creation out of the market', async () => {
   expect(screen.queryByRole('button', { name: zh.updateAll })).toBeNull()
 })
 
+it('keeps elapsed time through clock changes and panel remounts without finishing the update', async () => {
+  const target = { ...notes, marketManaged: true, installedVersion: '0.3.4', version: '0.3.13', updateAvailable: true }
+  const { store, page, publish } = setup([target])
+  vi.useFakeTimers({ toFake: ['performance', 'Date', 'setInterval', 'clearInterval'] })
+  try {
+    const batch = { targets: [target], startedAt: performance.now(), completed: 0, failed: [], restartRequired: false, cancelled: 0 }
+    store.updateBatch.mockReturnValue(batch)
+    const first = page()
+    expect(screen.getByRole('timer').textContent).toBe('已用时 00:00')
+    await act(async () => { await vi.advanceTimersByTimeAsync(59_000) })
+    expect(screen.getByRole('timer').textContent).toBe('已用时 00:59')
+    vi.setSystemTime(Date.now() + 3_600_000)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(screen.getByRole('timer').textContent).toBe('已用时 01:00')
+    first.unmount()
+    expect(vi.getTimerCount()).toBe(0)
+    vi.setSystemTime(Date.now() - 7_200_000)
+    await vi.advanceTimersByTimeAsync(3_540_000)
+    page()
+    expect(screen.getByRole('timer').textContent).toBe('已用时 01:00:00')
+    expect(screen.queryByText('已升级 1 个插件')).toBeNull()
+    store.updateBatch.mockReturnValue({ ...batch, completed: 1 })
+    await act(async () => { publish([{ ...target, installedVersion: target.version, updateAvailable: false }]) })
+    expect(screen.getByText('已升级 1 个插件')).toBeTruthy()
+    expect(screen.queryByRole('timer')).toBeNull()
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    cleanup()
+    vi.useRealTimers()
+  }
+})
+
 it('shows a single update by phase and elapsed time, then names the restored version after cancellation', async () => {
   const target = { ...notes, marketManaged: true, installedVersion: '0.3.4', version: '0.3.13', updateAvailable: true }
   const { store, page, publish } = setup([target])
-  const batch = { targets: [target], startedAt: Date.now() - 65_000, completed: 0, failed: [], restartRequired: false, cancelled: 0 }
+  const batch = { targets: [target], startedAt: performance.now() - 65_000, completed: 0, failed: [], restartRequired: false, cancelled: 0 }
   store.updateBatch.mockReturnValue(batch)
   page()
   await screen.findByText(zh.checkingVersion)
   publish([{ ...target, pending: { kind: 'update', phase: 'running' } }])
   const meter = await screen.findByRole('progressbar', { name: zh.installingUpdate })
   expect(meter.hasAttribute('value')).toBe(false)
-  expect(screen.getByRole('timer').textContent).toMatch(/^\d{2}:[0-5]\d$/)
+  expect(screen.getByRole('timer').textContent).toMatch(/^已用时 \d{2}:[0-5]\d$/)
   expect(screen.queryByText('0 / 1')).toBeNull()
   expect(screen.getByText('研究笔记 · 0.3.4 → 0.3.13')).toBeTruthy()
   expect(screen.getByText('0.3.4 → 0.3.13')).toBeTruthy()
@@ -106,7 +138,7 @@ it('shows a single update by phase and elapsed time, then names the restored ver
 it('shows actual package bytes during a transfer and clears them before activation', async () => {
   const target = { ...notes, marketManaged: true, installedVersion: '0.3.4', updateAvailable: true }
   const { store, page, update } = setup([target])
-  store.updateBatch.mockReturnValue({ targets: [target], startedAt: Date.now(), completed: 0, failed: [],
+  store.updateBatch.mockReturnValue({ targets: [target], startedAt: performance.now(), completed: 0, failed: [],
     restartRequired: false, cancelled: 0 })
   page()
   await screen.findByText(zh.checkingVersion)
@@ -118,6 +150,10 @@ it('shows actual package bytes during a transfer and clears them before activati
   expect(header.value / header.max).toBe(0.125)
   expect(card.value / card.max).toBe(0.125)
   expect(screen.getAllByText('640 KiB / 5 MiB · 41 KiB/s')).toHaveLength(2)
+  update(target.id, { pending: { ...running, download: { ...download, receivedBytes: download.totalBytes } } })
+  await waitFor(() => { expect(header.value).toBe(header.max) })
+  expect(screen.getByRole('timer').textContent).toContain('已用时')
+  expect(screen.queryByText('已升级 1 个插件')).toBeNull()
   update(target.id, { pending: { ...running, download: { receivedBytes: 716800, bytesPerSecond: 0 } } })
   await waitFor(() => { expect(card.hasAttribute('value')).toBe(false) })
   expect(header.hasAttribute('value')).toBe(false)
@@ -131,7 +167,7 @@ it('updates across filters, shows completed receipts and keeps individual cancel
   const targets = [media, notes].map(item => ({ ...item, installed: true, marketManaged: true,
     installedVersion: '0.9.0', updateAvailable: true, installable: false }))
   const { store, page, publish } = setup(targets)
-  const initial = { targets, startedAt: Date.now(), failed: [], restartRequired: false, cancelled: 0 }
+  const initial = { targets, startedAt: performance.now(), failed: [], restartRequired: false, cancelled: 0 }
   store.updateAll.mockImplementation(async () => {
     store.updateBatch.mockReturnValue({ ...initial, completed: 1 })
     publish([{ ...targets[0]!, updateAvailable: false }, { ...targets[1]!, pending: { kind: 'update', phase: 'running' } }])
@@ -161,10 +197,27 @@ it('updates across filters, shows completed receipts and keeps individual cancel
   expect(store.dismissUpdateBatch).toHaveBeenCalledOnce()
 })
 
+it('offers refresh instead of retry when no authoritative receipt arrived', async () => {
+  const target = { ...notes, marketManaged: true, installedVersion: '0.8.0', updateAvailable: true }
+  const { store, page } = setup([target])
+  store.updateBatch.mockReturnValue({ targets: [target], startedAt: performance.now(), completed: 1,
+    failed: [target], unconfirmed: true, cancelled: 0, restartRequired: false })
+  page()
+  expect(screen.getByText(zh.operationInterrupted)).toBeTruthy()
+  expect(screen.queryByRole('timer')).toBeNull()
+  expect(screen.queryByRole('button', { name: zh.retryFailed })).toBeNull()
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '更新到 1.0.0' }).disabled).toBe(true)
+  const refresh = screen.getByRole<HTMLButtonElement>('button', { name: zh.refresh })
+  await waitFor(() => { expect(refresh.disabled).toBe(false) })
+  fireEvent.click(refresh)
+  await waitFor(() => { expect(store.dismissUpdateBatch).toHaveBeenCalledOnce() })
+  expect(store.updateAll).not.toHaveBeenCalled()
+})
+
 it('shows a named failure and offers retry only for a still eligible release', async () => {
   const failed = { ...notes, marketManaged: true, updateAvailable: true, installedVersion: '0.8.0' }
   const { store, page, publish } = setup([failed])
-  store.updateBatch.mockReturnValue({ targets: [media, failed], startedAt: Date.now(), completed: 2, failed: [failed],
+  store.updateBatch.mockReturnValue({ targets: [media, failed], startedAt: performance.now(), completed: 2, failed: [failed],
     cancelled: 0, restartRequired: false })
   page()
   expect(screen.getByText('已升级 1 个插件')).toBeTruthy()

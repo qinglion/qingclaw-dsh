@@ -488,9 +488,10 @@ export default class QingClawWorkbench extends TypertRemoteService {
       next.bulk.prefetched = true
       prefetch.push({ name, version })
     }
+    const prefetched = prefetch.length ? { prefetch } : {}
     const prior = replaceLocal
       ? { name: entry.packageName, source: installed?.source ?? null, replaceLocal: true as const }
-      : { name: entry.packageName, source: source ?? null, ...prefetch.length ? { prefetch } : {} }
+      : { name: entry.packageName, source: source ?? null, ...prefetched }
     preflight.signal.throwIfAborted()
     job.native = true
     let result = await manager.installBundleWithSource(archive, options, prior)
