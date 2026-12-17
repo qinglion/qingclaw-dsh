@@ -12,7 +12,7 @@
   "scripts": {
     "test:installer": "node scripts/test-windows-installer.mjs",
     "build": "tsc-compat -b && pnpm run bundle",
-    "bundle": "tsdown --config-loader native",
+    "bundle": "tsdown --config-loader native && node scripts/test-bundled-startup.mjs",
     "build:native": "tsx native/shared-texture/scripts/build.ts",
     "dev": "tsx scripts/dev.ts",
     "start": "tsx scripts/dev.ts --skip-build",
@@ -52,6 +52,7 @@
   },
   "dependencies": {
     "electron-updater": "^6.8.9",
+    "execa": "^10.0.1",
     "semver": "^7.8.5",
     "ws": "^8.21.3",
     "@deepseek-ai/dsh-api-gateway": "workspace:*",

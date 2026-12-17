@@ -99,7 +99,9 @@ export default defineConfig([
     dts: false,
     clean: false,
     outputOptions: { codeSplitting: false },
-    deps: { neverBundle: ['electron'] },
+    // Keep the plugin recovery process runner intact. Inlining execa breaks
+    // get-stream's shared Node imports before the main process can start.
+    deps: { neverBundle: ['electron', 'execa'] },
   },
   ...(['preload-app', 'preload-welcome', 'preload-platform-account', 'preload-mandatory', 'preload-update-dialog'] as const).map(name => ({
     // Sandboxed Electron preloads run as CommonJS even though the application package is ESM.
