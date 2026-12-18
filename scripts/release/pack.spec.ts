@@ -93,7 +93,8 @@ function packGate(root: string, args: string[] = [], env: Record<string, string>
     label: 'release pack fixture',
     displayCommand: 'pnpm exec node release pack fixture',
     command: process.execPath,
-    args: [pnpmEntry, '--dir', root, 'exec', process.execPath, '--import', tsxHook, packScript, '--family', 'vendor', '--out', 'packed', ...args],
+    // An automatic install would run every fixture's prepare hook before the pack script starts.
+    args: [pnpmEntry, '--dir', root, '--config.verifyDepsBeforeRun=false', 'exec', process.execPath, '--import', tsxHook, packScript, '--family', 'vendor', '--out', 'packed', ...args],
     env: { npm_execpath: pnpmEntry, DSH_PACK_FIXTURE: root, DSH_CLIENT_COMMIT_HASH: commit, ...env },
   }
 }
