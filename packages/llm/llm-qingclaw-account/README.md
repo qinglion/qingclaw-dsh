@@ -127,7 +127,7 @@ Configure consumer authentication and the desktop consumer group on the gatewayâ
 
 A gateway HTTP 401 invalidates the rejected consumer key. The client obtains another key from the platform on the next request.
 
-When the gateway returns HTTP 402 for a chat or direct media request with `error.code` set to `ACCOUNT_QUOTA_HELD`, running tasks have reserved credits. The client keeps the current gateway key and asks the user to retry manually, even under the `always` retry policy. A balance refusal still triggers a usage refresh and a new key on the next request.
+Chat and direct media requests report temporary holds with HTTP 429 (formerly 402) and `error.code` set to `ACCOUNT_QUOTA_HELD`. Key exchange reports HTTP 429 with `data.reason` set to `quota_held`. The client keeps an existing key and asks the user to retry later. Ordinary rate limits follow the retry policy. Insufficient funds trigger a usage refresh and a new key on the next request.
 
 In normal retry mode, each model step counts the time spent on failed QingClaw account requests with `TIMEOUT`, `TRANSPORT`, `SERVER` or `RATE_LIMIT` errors. Once the sum of their `totalMs` values minus local queue waits reaches five minutes, the client returns the last error without scheduling another automatic retry. This check runs after a failure, so an active request can run longer. Backoff delays do not count. A change of provider or model before this check also stops automatic retries of the old request. A new step or a manual retry in a new turn starts a fresh count. Explicit `always` mode keeps its own policy for these transport failures.
 

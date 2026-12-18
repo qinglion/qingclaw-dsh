@@ -42,7 +42,7 @@ The `/client-metadata` entry provides pure Platform header and cookie helpers fo
 
 `hasRunningAccountTasks()` answers through the reports model routes register with `registerRunningTaskReport()` inside `ctx.effect()`; without a report, nothing is known to be running. The `llm-deepseek-account` route registers one and owns cancelling its running Agents after sign-out.
 
-The profile projection maps `id_profile.picture` to `avatarUrl`, using null when no picture is configured. The optional `quota_held` field maps to `quotaHeld` for credits reserved by running tasks. Missing or invalid values are omitted.
+The profile maps `id_profile.picture` to `avatarUrl`, using null when no picture is configured. `quotaRemaining` uses signed `quota_available` when valid and falls back to `quota_remaining`. The optional `quota_held` field maps to `quotaHeld` for credits reserved by running tasks. Missing or invalid holds are omitted.
 
 Token resolution refuses requests while local sign-out is in progress. Successful local removal publishes `deepseek-account/signed-out`, then aborts the `revoked` signal of the request credentials released for that sign-in, before returning the signed-out snapshot; a rejected token signs out the same way. Remote revocation remains independent.
 

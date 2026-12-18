@@ -42,7 +42,7 @@ getPlatformSession 仅在已存授权的 issuer 与 platformOrigin 一致时导�
 
 `hasRunningAccountTasks()` 通过模型路由在 `ctx.effect()` 内用 `registerRunningTaskReport()` 注册的报告作答；没有报告时视为没有运行中的工作。`llm-deepseek-account` 路由注册一份报告，并负责在退登后取消其运行中的 Agent。
 
-账号资料投影将 `id_profile.picture` 映射为 `avatarUrl`，没有配置头像时返回 null。可选字段 `quota_held` 映射为 `quotaHeld`，表示运行中任务冻结的额度。缺失或无效时省略此字段。
+账号资料将 `id_profile.picture` 映射为 `avatarUrl`，未配置头像时返回 null。`quotaRemaining` 优先使用可为负数的 `quota_available`，该字段缺失或无效时回退到 `quota_remaining`。`quota_held` 映射为 `quotaHeld`，表示运行中任务预留的额度，缺失或无效时省略。
 
 本地退出登录期间拒绝解析 token。本地授权成功删除后，先发布 `deepseek-account/signed-out`，接着中止为该次登录释放的请求凭据的 `revoked` 信号，再返回已退出的状态快照；token 被拒绝时的退登同样如此。远程撤销独立执行。
 
