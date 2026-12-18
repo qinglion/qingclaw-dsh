@@ -31,6 +31,8 @@ kind: "package-bundle"
 
 本地开发与发布验收统一使用 `https://qingclaw.com` 授权账号，通过 `https://api.qingclaw.com` 进行推理。未打包的客户端可以设置 `QINGCLAW_PLATFORM_ORIGIN` 与 `QINGCLAW_INFERENCE_ORIGIN`。打包后的 Desktop 校验清单中的部署环境与来源，在读取登录 shell 后应用清单值。账号模型提供方从本次启动的环境快照读取推理来源。
 
+使用青狮账号时，如果主对话的文字回复达到输出上限，客户端会向同一模型自动请求一次续写，按实际用量计费。续写不能执行工具。用户取消、切换模型、有新消息待处理或截断处含工具调用时，客户端跳过续写。
+
 ### 办公文档的读取和核验
 
 直接用 `read` 读取有权访问的 DOCX 或 DOC 原件，无需加载技能。青狮在本地生成 Markdown 预览，旧版 DOC 先在本地临时转成 DOCX。每条消息最多预处理 8 个可用的 Word 附件，其余按需解析。`word_format` 和 `document_convert` 成功返回可定位的 Word 文件时，青狮也会自动回读。预览提示列出原件路径、字数和图片数。核对正文时仍需 `read` 最终文件，脚本生成的文件也一样。

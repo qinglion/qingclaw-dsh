@@ -1,0 +1,11 @@
+version: 1
+scenario: qingclaw-output-continuation
+profile: headless
+composition: default
+recording: authored
+permission: workspace-write
+header:
+  class: qingclaw-output-continuation
+  pin: true
+  systemPromptSource: web-fetch
+  toolSchemasSource: qingclaw-todo-review

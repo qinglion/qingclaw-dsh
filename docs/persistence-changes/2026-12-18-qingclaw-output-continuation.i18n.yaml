@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2026-12-18-qingclaw-output-continuation.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-18-qingclaw-output-continuation.md
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-18-qingclaw-output-continuation:
+  en: d9c9146b07428a7c
+  zh: 2393e61b987159a7
+/2026-12-18-qingclaw-output-continuation/summary:
+  en: 6c28d6000799dc1f
+  zh: 0f9a93e12aa6573c
+/2026-12-18-qingclaw-output-continuation/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-18-qingclaw-output-continuation/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-18-qingclaw-output-continuation/compatibility:
+  en: b928a0df011ffcee
+  zh: 7984dbe525fad2b0
+/2026-12-18-qingclaw-output-continuation/verification:
+  en: e5d9f6f7be4295a2
+  zh: b92d9c2f2a26a5eb
+/2026-12-18-qingclaw-output-continuation/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

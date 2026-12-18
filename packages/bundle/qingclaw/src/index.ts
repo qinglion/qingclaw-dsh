@@ -8,6 +8,7 @@ import type {} from '@deepseek-ai/dsh-tool-todo'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { RUN_CODE_NAME } from '@deepseek-ai/dsh-tools'
+import { installOutputContinuation } from './output-continuation.ts'
 import { installOfficeReader } from './office-read-tool.ts'
 import { installOfficeToolCompat } from './office-tool-compat.ts'
 import { isPrimaryConversation } from './primary-conversation.ts'
@@ -19,6 +20,7 @@ import { installReadCoverage } from './read-coverage.ts'
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     'qingclaw-word-preview': { kind: 'qingclaw-word-preview'; form: 'notice'; summary: string }
+    'qingclaw-output-continuation': { kind: 'qingclaw-output-continuation'; form: 'instructions' }
     'qingclaw-followup': { kind: 'qingclaw-followup'; form: 'instructions' }
     'qingclaw-migration': { kind: 'qingclaw-migration'; form: 'instructions' }
     'qingclaw-script-outcome': { kind: 'qingclaw-script-outcome'; form: 'notice'; summary: string }
@@ -106,6 +108,7 @@ export function apply(ctx: Context, config?: Config): void {
   installMigrationPolicy(ctx)
   installScriptOutcome(ctx)
   installSessionRename(ctx)
+  const continuing = installOutputContinuation(ctx)
   // The stopping hook also runs for terminal tools and output limits. Only a
   // normal model answer can request a checklist review.
   const answeredTurn = new WeakMap<Session, number>()
@@ -115,7 +118,7 @@ export function apply(ctx: Context, config?: Config): void {
     if (event.type === 'step/end' || event.type === 'turn/end') checklistSteps.delete(session)
     if (event.type !== 'assistant/message') return
     const { message, stream, turn } = event.data
-    if (lastAssistantStreamChunk(stream, 'finish')?.reason.kind === 'stop'
+    if (!continuing.has(session) && lastAssistantStreamChunk(stream, 'finish')?.reason.kind === 'stop'
       && !message.content.some(block => block.type === 'tool-call')) {
       answeredTurn.set(session, turn)
     } else {

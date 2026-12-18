@@ -37,7 +37,7 @@ class ChecklistRuntime extends PtcRuntime {
   }
 }
 
-async function createAgent(adapter: MockAdapter, mode: 'native' | 'ptc' = 'native'): Promise<Agent> {
+async function createAgent(adapter: MockAdapter, mode: 'native' | 'ptc' = 'native', provider = 'mock'): Promise<Agent> {
   const ctx = new Context()
   context = ctx
   await mountAgentLoopTestDependencies(ctx, { tools: { mode }, workingDirectory: mode === 'ptc' })
@@ -45,8 +45,8 @@ async function createAgent(adapter: MockAdapter, mode: 'native' | 'ptc' = 'nativ
   await ctx.plugin(AgentLoop, {})
   await ctx.plugin(ToolTodo, { allowParallelInProgress: true })
   await ctx.plugin(Qingclaw)
-  ctx.llm.registerAdapter(['mock'], adapter)
-  return ctx.agentLoop.create(brandString<SessionId>('todo-review'), { provider: 'mock', model: 'mock' })
+  ctx.llm.registerAdapter([provider], adapter)
+  return ctx.agentLoop.create(brandString<SessionId>('todo-review'), { provider, model: 'mock' })
 }
 
 async function runTurn(agent: Agent, prompt: string, reason: 'completed' | 'max-tokens' = 'completed'): Promise<readonly SessionEvent[]> {
@@ -297,5 +297,138 @@ describe('QingClaw end-of-turn todo review', () => {
     const log = await runTurn(agent, 'thank you')
     expect(reviewMessages(log)).toHaveLength(0)
     expect(adapter.requests).toHaveLength(3)
+  })
+})
+
+describe('QingClaw output limits', () => {
+  it('continues truncated text once and records separate outcomes for both requests', async () => {
+    const adapter = new MockAdapter([maxTokensResponse('Step one.'), textResponse('Step two.')])
+    const agent = await createAgent(adapter, 'native', 'deepseek-account')
+    const events = await runTurn(agent, 'Explain the process.')
+    expect(adapter.requests).toHaveLength(2)
+    expect(events.flatMap((event): string[] => {
+      if (event.type === 'turn/end') return [event.data.reason.kind]
+      if (event.type === 'user/message') return [event.data.source.kind]
+      if (event.type === 'assistant/message') return event.data.message.content.flatMap(b => b.type === 'text' ? [b.text] : [])
+      return []
+    })).toMatchInlineSnapshot(`
+      [
+        "user",
+        "Step one.",
+        "max-tokens",
+        "qingclaw-output-continuation",
+        "Step two.",
+        "completed",
+      ]
+    `)
+  })
+
+  it('stops at the second limit and grants a new user turn its own continuation', async () => {
+    const adapter = new MockAdapter([
+      maxTokensResponse('First'), maxTokensResponse('second'), maxTokensResponse('Third'), textResponse('fourth'),
+    ])
+    const agent = await createAgent(adapter, 'native', 'deepseek-account')
+    await runTurn(agent, 'Tell me a story.', 'max-tokens')
+    expect(adapter.requests).toHaveLength(2)
+    await runTurn(agent, 'Tell another story.')
+    expect(adapter.requests).toHaveLength(4)
+  })
+
+  it('preserves queued user input instead of adding another request', async () => {
+    const adapter = new MockAdapter([() => {
+      agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Change topic.' }] }))
+      return maxTokensResponse('First')
+    }, textResponse('New topic')])
+    const agent = await createAgent(adapter, 'native', 'deepseek-account')
+    const events = await runTurn(agent, 'Tell a story.')
+    expect(events.filter(e => e.type === 'user/message').map(e => e.data.source.kind)).toEqual(['user', 'user'])
+    expect(adapter.requests).toHaveLength(2)
+  })
+
+  it('skips partial tool calls even when the retained reply contains visible text', async () => {
+    const adapter = new MockAdapter([[
+      ...maxTokensResponse('Saving').slice(0, -2),
+      { type: 'block-start', index: 1, blockType: 'tool-call' },
+      ...maxTokensResponse('Saving').slice(-2),
+    ]])
+    const agent = await createAgent(adapter, 'native', 'deepseek-account')
+    await runTurn(agent, 'Save notes.', 'max-tokens')
+    expect(adapter.requests).toHaveLength(1)
+  })
+
+  it('leaves whitespace-only replies alone', async () => {
+    const adapter = new MockAdapter([maxTokensResponse('   ')])
+    const agent = await createAgent(adapter, 'native', 'deepseek-account')
+    await runTurn(agent, 'Give me a summary.', 'max-tokens')
+    expect(adapter.requests).toHaveLength(1)
+  })
+
+  it('removes pending continuation when the user queues a new turn at the limit', async () => {
+    const adapter = new MockAdapter([maxTokensResponse('Partial'), textResponse('New topic')])
+    const agent = await createAgent(adapter, 'native', 'deepseek-account')
+    agent.ctx.on('agent/inbox/inserted', ({ message }) => {
+      if (message.source.kind === 'qingclaw-output-continuation') {
+        agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Change topic.' }] }))
+      }
+    })
+    const log = await runTurn(agent, 'Tell a story.')
+    expect(log.filter(e => e.type === 'user/message').map(e => e.data.source.kind)).toEqual(['user', 'user'])
+    expect(adapter.requests).toHaveLength(2)
+  })
+
+  it('honors cancellation before the extra request starts', async () => {
+    const adapter = new MockAdapter([maxTokensResponse('First')])
+    const agent = await createAgent(adapter, 'native', 'deepseek-account')
+    agent.ctx.on('agent/inbox/inserted', ({ message }) => {
+      if (message.source.kind === 'qingclaw-output-continuation') agent.cancel({ kind: 'user' })
+    })
+    agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Tell a story.' }] }))
+    await agent.whenIdle()
+    expect(agent.session.snapshotEvents().findLast(e => e.type === 'turn/end')?.data.reason.kind).toBe('aborted')
+    expect(agent.inbox.nextTurn).toEqual([])
+    expect(adapter.requests).toHaveLength(1)
+  })
+
+  it('drops the extra request if the selected model changes before admission', async () => {
+    const adapter = new MockAdapter([maxTokensResponse('First')])
+    const agent = await createAgent(adapter, 'native', 'deepseek-account')
+    agent.ctx.on('agent/inbox/inserted', ({ message }) => {
+      if (message.source.kind === 'qingclaw-output-continuation') agent.model.select({ provider: 'deepseek-account', model: 'other' })
+    })
+    await runTurn(agent, 'Tell a story.')
+    expect(adapter.requests).toHaveLength(1)
+  })
+
+  it('never resumes an internal request as user input', async () => {
+    const adapter = new MockAdapter([maxTokensResponse('Title')])
+    const agent = await createAgent(adapter, 'native', 'deepseek-account')
+    agent.followup(createUserMessage({
+      source: { kind: 'qingclaw-todo-review', form: 'instructions' }, content: [{ type: 'text', text: 'Review tasks.' }],
+    }))
+    await agent.whenIdle()
+    expect(adapter.requests).toHaveLength(1)
+  })
+
+  it('discards a restored continuation without a live request and leaves later user input intact', async () => {
+    const adapter = new MockAdapter([textResponse('New response')])
+    const agent = await createAgent(adapter, 'native', 'deepseek-account')
+    agent.followup(createUserMessage({
+      source: { kind: 'qingclaw-output-continuation', form: 'instructions' }, content: [{ type: 'text', text: 'Resume.' }],
+    }))
+    await agent.whenIdle()
+    expect(adapter.requests).toHaveLength(0)
+    await runTurn(agent, 'Start again.')
+    expect(adapter.requests).toHaveLength(1)
+  })
+
+  it('never executes a tool proposed by a continuation', async () => {
+    const adapter = new MockAdapter([maxTokensResponse('The checklist'), toolCallResponse('write', 'todo_write', {
+      todos: [{ content: 'send notes', status: 'pending' }],
+    })])
+    const agent = await createAgent(adapter, 'native', 'deepseek-account')
+    const log = await runTurn(agent, 'Summarize the checklist.')
+    expect(log.filter(event => event.type === 'todo/write')).toHaveLength(0)
+    expect(log.findLast(event => event.type === 'tool/result')?.data.message.isError).toBe(true)
+    expect(adapter.requests).toHaveLength(2)
   })
 })

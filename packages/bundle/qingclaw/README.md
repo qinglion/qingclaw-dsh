@@ -31,6 +31,8 @@ The [Desktop launch overlay](desktop.patch.yml) sets `minVisibleMs` to zero. The
 
 Local development and release verification use `https://qingclaw.com` for account authorization and `https://api.qingclaw.com` for inference. An unpackaged launch can set `QINGCLAW_PLATFORM_ORIGIN` and `QINGCLAW_INFERENCE_ORIGIN`. Packaged Desktop validates the deployment and origins in its manifest and applies them after reading the login shell. The account model provider reads the inference origin from the resulting launch environment snapshot.
 
+When a primary QingClaw account conversation reaches the output limit during a text answer, the client requests one continuation from the same model. Usage is billed normally. The continuation cannot run tools. Cancellation, a model change, pending input or a truncated tool call prevents the extra request.
+
 ### Reading and checking Office documents
 
 Use `read` on an authorized DOCX or DOC path without loading a skill. QingClaw prepares Markdown locally, converting legacy DOC files to temporary DOCX copies first. It previews up to eight available Word attachments per message and parses the rest on demand. It also reopens Word outputs from successful `word_format` and `document_convert` calls when the output path is known. The preview notice gives the source path and text and picture counts. To verify the text, call `read` on the final file, including files created by scripts.
