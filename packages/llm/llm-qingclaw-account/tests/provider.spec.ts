@@ -107,7 +107,9 @@ async function recordedFinish(ctx: Context, options: Partial<GenerateOptions> = 
   return lastAssistantStreamChunk(stream.snapshot(), 'finish')
 }
 
-async function mount(request: typeof fetch, baseURL = 'https://gateway.qingclaw.test/test/v1', recovery?: 'normal' | 'always') {
+async function mount(
+  request: typeof fetch, baseURL = 'https://gateway.qingclaw.test/test/v1', recovery?: 'normal' | 'always', testIdleTimeout = false,
+) {
   const refreshUsage = vi.fn(async (_token: string): Promise<void> => {})
   const rejectToken = vi.fn(async (): Promise<void> => {})
   const session: PlatformSession = {
@@ -136,7 +138,8 @@ async function mount(request: typeof fetch, baseURL = 'https://gateway.qingclaw.
   await ctx.plugin(QingClawAccount, {
     baseURL,
     ...recovery && {
-      streamIdleTimeoutMs: 100,
+      // Only timeout tests need a short watchdog. Other tests deliberately park streams until released.
+      ...testIdleTimeout && { streamIdleTimeoutMs: 100 },
       retryPolicy: { mode: recovery, backoff: { initialDelayMs: 1, maxDelayMs: 1, jitterRatio: 0 } },
     },
   })
@@ -149,7 +152,7 @@ async function recoveryHarness(sequence: (Failure | 'tool' | 'success' | Promise
   let elapsed = 0
   const requests: string[] = []
   const taskClasses: Array<string | null> = []
-  vi.spyOn(performance, 'now').mockImplementation(() => elapsed)
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => elapsed)
   const { ctx } = await mount(async (input, init) => {
     const request = new Request(input, init)
     switch (new URL(request.url).pathname) {
@@ -178,7 +181,7 @@ async function recoveryHarness(sequence: (Failure | 'tool' | 'success' | Promise
       })
     }
     return new Response('upstream unavailable', { status: reply.cause })
-  }, undefined, policy)
+  }, undefined, policy, sequence.some(item => typeof item === 'object' && 'cause' in item && item.cause === 'idle'))
   const loop = await mountAgentLoopTestHarness(ctx)
   const agent = await loop.create(SessionId('account-retry'), { provider: 'deepseek-account', model: 'qwen-plus' })
   const send = async (target = agent) => {
@@ -186,13 +189,13 @@ async function recoveryHarness(sequence: (Failure | 'tool' | 'success' | Promise
     await target.whenIdle()
     return target.session.readEvents()
   }
-  return { ctx, agent, loop, send, requests, taskClasses }
+  return { ctx, agent, loop, send, requests, taskClasses, clock }
 }
 
 describe('QingClaw account recovery', () => {
   it.each(['release', 'switch', 'cancel', 'sign-out'])('queues children across models and lets main chat through on %s', async (mode) => {
     const pending = Array.from({ length: 3 }, () => Promise.withResolvers<Response>())
-    const { ctx, agent, taskClasses } = await recoveryHarness(pending.map(item => item.promise))
+    const { ctx, agent, taskClasses, clock } = await recoveryHarness(pending.map(item => item.promise))
     const acquire = vi.spyOn(SubagentQueue.prototype, 'acquire')
     const children = await Promise.all([1, 2, 3, 4].map(index => ctx.agents.create({
       sessionId: SessionId('waiting-child-' + String(index)),
@@ -200,11 +203,11 @@ describe('QingClaw account recovery', () => {
       meta: { parentSession: agent.id, origin: 'subagent' },
     })))
     const running = children.slice(0, 3).map(child => recordedFinish(ctx, { sessionId: child.agent.id }))
-    await vi.waitFor(() => expect(taskClasses).toHaveLength(3), { interval: 1 })
+    await vi.waitFor(() => { expect(taskClasses).toHaveLength(3) }, { interval: 1 })
     const stop = new AbortController()
     const waiting = recordedFinish(ctx, { sessionId: children[3]!.agent.id, model: 'other', signal: stop.signal })
-    await vi.waitFor(() => expect(acquire).toHaveBeenCalledTimes(4), { interval: 1 })
-    vi.mocked(performance.now).mockReturnValue(41)
+    await vi.waitFor(() => { expect(acquire).toHaveBeenCalledTimes(4) }, { interval: 1 })
+    clock.mockReturnValue(41)
     const main = await recordedFinish(ctx, { sessionId: agent.id })
     expect(main?.reason.kind).toBe('stop')
     expect(main?.requestTiming).not.toHaveProperty('subagentAdmittedMs')
@@ -227,9 +230,9 @@ describe('QingClaw account recovery', () => {
     for (const item of pending.slice(1)) item.resolve(completionStream())
     const outcomes = await Promise.all(running)
     for (const outcome of outcomes) expect(outcome?.requestTiming).not.toHaveProperty('subagentAdmittedMs')
-    expect(outcomes.map(outcome => outcome?.reason)).toContainEqual(expect.objectContaining({
-      kind: 'error', failure: expect.objectContaining({ code: 'ACCOUNT_QUOTA_HELD' }),
-    }))
+    expect(outcomes.find(outcome => outcome?.reason.kind === 'error')?.reason).toMatchObject({
+      kind: 'error', failure: { code: 'ACCOUNT_QUOTA_HELD' },
+    })
     expect(taskClasses).toHaveLength(mode === 'release' ? 5 : 4)
   })
 
@@ -274,6 +277,34 @@ describe('QingClaw account recovery', () => {
     expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'error', error: { code: 'TIMEOUT' } } } })
     expect((await send()).at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
     expect(requests).toHaveLength(delays.length + 2)
+  })
+
+  it('keeps the transport retry budget after waiting more than five minutes for a slot', async () => {
+    const pending = Array.from({ length: 3 }, () => Promise.withResolvers<Response>())
+    const { ctx, agent, taskClasses, send } = await recoveryHarness([
+      ...pending.map(item => item.promise), { cause: 503, elapsed: 301_000 }, { cause: 503, elapsed: 25 }, 'success',
+    ])
+    const children = await Promise.all([1, 2, 3, 4].map(index => ctx.agents.create({
+      sessionId: SessionId('retry-child-' + String(index)),
+      agentOptions: { provider: 'deepseek-account', model: 'qwen-plus' },
+      meta: { parentSession: agent.id, origin: 'subagent' },
+    })))
+    const acquire = vi.spyOn(SubagentQueue.prototype, 'acquire')
+    const running = children.slice(0, 3).map(child => finishOf(ctx, { sessionId: child.agent.id }))
+    await vi.waitFor(() => { expect(taskClasses).toHaveLength(3) }, { interval: 1 })
+    const queued = send(children[3]!.agent)
+    await vi.waitFor(() => { expect(acquire).toHaveBeenCalledTimes(4) }, { interval: 1 })
+    // Advance the shared clock with a foreground call while all three slots are held.
+    await finishOf(ctx, { sessionId: agent.id })
+    for (const item of pending) item.resolve(completionStream())
+    await Promise.all(running)
+    const events = await queued
+    const attempt = events.find(event => event.type === 'assistant/attempt')
+    expect(attempt && lastAssistantStreamChunk(attempt.data.stream, 'finish')?.requestTiming).toMatchObject({
+      credentialReadyMs: 0, subagentAdmittedMs: 301_000, totalMs: 301_025,
+    })
+    expect(events.filter(event => event.type === 'llm/retry')).toHaveLength(1)
+    expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
   })
 
   it('retries short failures through the configured count, even after two failed attempts', async () => {

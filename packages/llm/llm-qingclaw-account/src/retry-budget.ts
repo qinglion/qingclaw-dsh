@@ -22,10 +22,15 @@ export function installRetryBudget(ctx: Context, provider: string): void {
     if (event.type !== 'assistant/attempt' || session.requestContext()?.provider !== provider) return
     const finish = lastAssistantStreamChunk(event.data.stream, 'finish')
     if (finish?.reason.kind !== 'error' || !transportFailures.has(finish.reason.failure.code)) return
-    const duration = finish.requestTiming?.totalMs
-    if (typeof duration === 'number' && Number.isFinite(duration) && duration > 0) {
-      failedMs.set(session, (failedMs.get(session) ?? 0) + duration)
-    }
+    const timing = finish.requestTiming
+    const duration = timing?.totalMs
+    if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) return
+    // A local queue can outlast the entire transport budget before any request is sent.
+    const ready = timing?.credentialReadyMs
+    const admitted = timing?.subagentAdmittedMs
+    const waited = typeof ready === 'number' && typeof admitted === 'number'
+      && ready >= 0 && ready <= admitted && admitted <= duration ? admitted - ready : 0
+    failedMs.set(session, (failedMs.get(session) ?? 0) + duration - waited)
   })
 
   // The loop records the failed attempt before recovery. Decide before llm-retry
