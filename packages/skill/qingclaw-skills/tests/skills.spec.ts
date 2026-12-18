@@ -9,6 +9,7 @@ import { describe, expect, it, onTestFinished } from 'vitest'
 import { parse } from 'yaml'
 import { catalog } from '../src/catalog.ts'
 import * as Skills from '../src/index.ts'
+import { mountSkills } from '../src/provider.ts'
 
 const root = fileURLToPath(new URL('../assets/', import.meta.url))
 
@@ -98,7 +99,7 @@ describe('QingClaw skills', () => {
     await cp(root, temp, { recursive: true })
     await writeFile(join(temp, 'office/verify.py'), 'unreviewed')
     await rm(join(temp, 'qingclaw-skill-creator/create_skill.py'))
-    await Skills.mountSkills(ctx, { pythonEnvironment: 'user' }, temp)
+    await mountSkills(ctx, { pythonEnvironment: 'user' }, temp)
     expect((await ctx.skills.get('office'))?.content).toContain('document_recalculate')
     expect((await ctx.skills.get('office'))?.content).not.toContain('xlsx.md')
     expect(await ctx.skills.get('qingclaw-skill-creator')).toBeUndefined()
