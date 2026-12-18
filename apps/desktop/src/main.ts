@@ -71,7 +71,6 @@ import { readDesktopSettings } from './settings.ts'
 import { readDesktopLocaleCache, writeDesktopLocaleCache } from './locale-cache.ts'
 import { DesktopUpdateDialog, type UpdateDialogOptions } from './update-dialog.ts'
 import { readDesktopRuntime } from './runtime-tree.ts'
-import { DesktopAppBadge } from './app-badge.ts'
 import { DesktopBrowserGuests } from './browser-guests.ts'
 import { installDesktopShortcuts } from './keyboard.ts'
 import { DesktopUpdateOverlays } from './update-overlay.ts'
@@ -554,7 +553,6 @@ async function main(): Promise<void> {
   let hostUrl: string | undefined
   let hostCookie: string | undefined
   const browserGuests = new DesktopBrowserGuests(() => hostUrl)
-  const appBadge = new DesktopAppBadge()
   let injections: readonly unknown[] = []
   let welcomeBackend: DesktopWelcomeBackend | undefined
   let reportedLaunch = false
@@ -1019,8 +1017,13 @@ async function main(): Promise<void> {
     if (source !== 'light' && source !== 'dark' && source !== 'system') return
     nativeTheme.themeSource = source
   })
-  // The distribution's own channels: page capture and the completion badge.
-  installQingclawExtras({ mainWindow: () => mainWindow, assertProductSender, badge: appBadge })
+  const attention = installQingclawExtras({
+    mainWindow: currentMainWindow, assertProductSender,
+    messages: () => currentDesktopLocale().messages,
+    workspaceAvailable: () => enteredWorkspace && !isMandatory() && !quitting,
+    inputBlocked: window => welcomeWindow !== undefined || recovery.active || updateOverlays.input(window).blocked,
+    focusWindow: () => { focusPrimaryWindow() },
+  })
   ipcMain.handle(DESKTOP_IPC.localeBootstrap, async (event) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame
       || new URL(event.senderFrame.url).origin !== new URL(applicationUrl).origin) {
@@ -1418,6 +1421,7 @@ async function main(): Promise<void> {
     devToolsF12Shortcut,
   ]
   const refreshApplicationMenu = (): void => {
+    attention.refresh()
     Menu.setApplicationMenu(Menu.buildFromTemplate(process.platform === 'win32'
       ? windowsDevToolsShortcuts : [{
         label: darwin ? app.name : currentDesktopLocale().messages.application,
@@ -1508,6 +1512,10 @@ async function main(): Promise<void> {
   const createMainWindow = (): BrowserWindow => {
     const window = createWindow(appPreload, false, true, resolvePlatformOrigin())
     mainWindow = window
+    if (process.platform === 'darwin') {
+      // The system's checked Dock item follows the window title, independently of the custom menu.
+      window.on('page-title-updated', (event) => { if (attention.hasWindowTitle()) event.preventDefault() })
+    }
     browserGuests.bind(window, (guest, name) => shortcuts.attachGuest(window, guest, name))
     shortcuts.attach(window)
     window.on('focus', () => {
@@ -1539,7 +1547,7 @@ async function main(): Promise<void> {
       if (mainWindow !== window) return
       mainWindow = undefined
       // The page that reported reminders is gone with its window.
-      appBadge.clear()
+      attention.clear()
       void textures.reset().catch((error: unknown) => { console.error('Shared texture cleanup failed', error) })
     })
     window.webContents.on('console-message', (details) => {
@@ -1557,9 +1565,11 @@ async function main(): Promise<void> {
     // Only a committed cross-document navigation replaces the document; cancelled, intercepted, and same-document
     // navigations keep its textures.
     window.webContents.on('did-navigate', () => {
+      if (mainWindow === window) attention.clear()
       void textures.reset().catch((error: unknown) => { console.error('Shared texture cleanup after navigation failed', error) })
     })
     window.webContents.on('render-process-gone', (_event, details) => {
+      if (mainWindow === window) attention.clear()
       void textures.reset().catch((error: unknown) => { console.error('Shared texture cleanup failed', error) })
       navigation = undefined
       if (!quitting && !window.isDestroyed() && details.reason !== 'clean-exit') {

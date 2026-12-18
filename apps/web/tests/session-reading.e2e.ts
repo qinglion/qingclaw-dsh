@@ -177,3 +177,52 @@ it('preserves manual unread on window focus and clears it after the main view le
   await expect.poll(() => unread(first)).toBe(0)
   await expect.poll(() => unread(second)).toBe(0)
 })
+
+it('opens only the selected Dock Session and clears its reminder across clients, including on reselect', async () => {
+  const page = await newEnglishPage(browser)
+  try {
+    await page.addInitScript(() => {
+      const state = { badge: 0, rows: [] as { id: string; group: string }[] }
+      const attention = {
+        update(count: number) { state.badge = count },
+        dock: {
+          update(rows: typeof state.rows) { state.rows = rows },
+          subscribe(open: (id: string) => void) {
+            const click = (event: Event) => { open((event as CustomEvent<string>).detail) }
+            window.addEventListener('dock-open', click)
+            return () => { window.removeEventListener('dock-open', click) }
+          },
+        },
+      }
+      Object.defineProperty(window, 'dshDesktop', { value: { protocolVersion: 1, attention } })
+      Object.defineProperty(window, 'dockState', { value: state })
+    })
+    const status = () => page.evaluate(() => {
+      const state = (window as Window & {
+        dockState?: { badge: number; rows: { id: string; group: string }[] }
+      }).dockState
+      if (!state) throw new Error('Missing test Dock')
+      return { badge: state.badge, unread: state.rows.filter(row => row.group === 'unread').map(row => row.id).sort() }
+    })
+    const open = async (id: string) => {
+      await page.bringToFront()
+      await page.evaluate(detail => window.dispatchEvent(new CustomEvent('dock-open', { detail })), id)
+      await page.locator(`[data-conversation-content][data-conversation-session="${id}"]`).waitFor()
+    }
+    await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+    await mark(first, 'Mark as unread', sessionId)
+    await mark(first, 'Mark as unread', failedSessionId)
+    await expect.poll(status).toEqual({ badge: 2, unread: [sessionId, failedSessionId].sort() })
+    await open(sessionId)
+    await expect.poll(status).toEqual({ badge: 1, unread: [failedSessionId] })
+    await expect.poll(() => unread(first)).toBe(0)
+    await open(failedSessionId)
+    await expect.poll(status).toEqual({ badge: 0, unread: [] })
+    await mark(first, 'Mark as unread', failedSessionId)
+    await expect.poll(status).toEqual({ badge: 1, unread: [failedSessionId] })
+    await open(failedSessionId)
+    await expect.poll(status).toEqual({ badge: 0, unread: [] })
+  } finally {
+    await page.close()
+  }
+})

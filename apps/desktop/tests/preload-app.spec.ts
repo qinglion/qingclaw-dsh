@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { DesktopFileDrag, FileDragHandle, FileDragRequestId } from '@deepseek-ai/dsh-util-file-drag'
+import type { DesktopDockSession } from '@deepseek-ai/dsh-client-ui-session-status/types'
 import { JSDOM } from 'jsdom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { installMandatoryUpdateOverlay } from '../src/preload-mandatory-overlay.ts'
@@ -73,6 +74,36 @@ it('forwards page capture through the application main-frame bridge', async () =
   const region = { x: 12, y: 20, width: 80, height: 45 }
   await expect(api.capturePageRegion(region)).resolves.toEqual(png)
   expect(electron.ipcRenderer.invoke).toHaveBeenCalledExactlyOnceWith(DESKTOP_IPC.capturePageRegion, region)
+})
+
+it('publishes macOS Dock Sessions and unsubscribes from menu actions without exposing the IPC event', async () => {
+  vi.stubGlobal('process', { ...process, platform: 'darwin' })
+  vi.stubGlobal('location', new URL('dsh-app://app/'))
+  await import('../src/preload-app.ts')
+  const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as DshDesktopProductApi
+  const dock = api.attention.dock!
+  const id = 'office' as DesktopDockSession['id']
+  const rows = [{ id, label: 'Office', group: 'unread' }] as const
+  dock.update(rows)
+  expect(electron.ipcRenderer.send).toHaveBeenCalledWith(DESKTOP_IPC.dockSessions, rows)
+  const listener = vi.fn()
+  const dispose = dock.subscribe(listener)
+  const handler = electron.ipcRenderer.on.mock.calls.find(([channel]) => channel === DESKTOP_IPC.dockOpen)![1] as
+    (event: unknown, action: unknown) => void
+  handler({}, id)
+  expect(listener).toHaveBeenCalledExactlyOnceWith(id)
+  dispose()
+  expect(electron.ipcRenderer.off).toHaveBeenCalledWith(DESKTOP_IPC.dockOpen, handler)
+})
+
+it.each(['win32', 'linux'])('keeps the badge bridge without Dock session access on %s', async (platform) => {
+  vi.stubGlobal('process', { ...process, platform })
+  vi.stubGlobal('location', new URL('dsh-app://app/'))
+  await import('../src/preload-app.ts')
+  const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as DshDesktopProductApi
+  expect(api.attention.dock).toBeUndefined()
+  api.attention.update(2)
+  expect(electron.ipcRenderer.send).toHaveBeenCalledWith(DESKTOP_IPC.attentionBadge, 2)
 })
 
 it('limits product documents to update status and a native confirmation action', async () => {

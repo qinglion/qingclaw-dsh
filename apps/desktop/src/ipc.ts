@@ -10,6 +10,9 @@ import type { DesktopBrowserBridge } from '@deepseek-ai/dsh-client-ui-sidebar-br
 import type { DesktopFileDrag } from '@deepseek-ai/dsh-util-file-drag'
 import type { SharedTextureClientExport } from '@deepseek-ai/dsh-shared-texture/types'
 
+/** Limit the number of native menu objects a single renderer update can allocate. */
+export const MAX_DOCK_SESSIONS = 1024
+
 /** IPC channel names kept private to the desktop application bundle. */
 export const DESKTOP_IPC = {
   fileSave: 'dsh-desktop:file-save',
@@ -36,6 +39,8 @@ export const DESKTOP_IPC = {
   fileDragRelease: 'dsh-desktop:file-drag-release',
   deviceInfo: 'dsh-desktop:device-info',
   attentionBadge: 'dsh-desktop:attention-badge',
+  dockSessions: 'dsh-desktop:dock-sessions',
+  dockOpen: 'dsh-desktop:dock-open',
   localeBootstrap: 'dsh-desktop:locale-bootstrap',
   localeChanged: 'dsh-desktop:locale-changed',
   updatesChannelGet: 'dsh-desktop:updates-channel-get',
@@ -119,7 +124,7 @@ export interface DshDesktopProductApi {
   readonly fileDrag: DesktopFileDrag
   readonly keyboard: DesktopKeyboardApi
   readonly shortcuts: DesktopShortcutsApi
-  /** Application icon badge for Sessions awaiting user attention. */
+  /** Application icon badge and native Session menu. */
   readonly attention: DesktopAttentionBridge
   /**
    * Local machine description for the feedback questionnaire.

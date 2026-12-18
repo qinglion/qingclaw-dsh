@@ -21,6 +21,7 @@ import type { DraftInitializationOptions, SessionInputResolver } from '@deepseek
 import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type { RowToast } from '../src/client/contract/slots.ts'
 import { DirectoryBrowseError, UiWorkspaceService } from '../src/client/navigation.ts'
+import { installDockSessions } from '../src/client/dock-sessions.ts'
 import { en, zh } from '../src/client/locales.ts'
 import { createWorkspaceViewStore, FLAT_SESSION_ORDER_KEY } from '../src/client/stores.ts'
 import { UNGROUPED_KEY } from '../src/client/tree.ts'
@@ -656,6 +657,64 @@ describe('UiWorkspaceService', () => {
     expect(b.selectPanel).toHaveBeenCalledWith(null)
     expect(b.sessions.retain).toHaveBeenCalledWith(sid('target'), { source: 'mainView', facets: { conversation: true } })
     expect(b.sessions.refreshProjections).not.toHaveBeenCalled()
+  })
+
+  it('keeps the Dock in sync across equal-count changes, renames, archiving and disposal', async () => {
+    const a = summary('a', { title: '  项目计划  ', updatedAt: 3 })
+    const b = summary('b', { title: '设计：草稿', updatedAt: 2 })
+    const current = summary('c', { title: '周报', retainedBy: { mainView: 1 } })
+    const sessions = sessionState([
+      current, b, a, summary('empty', { blank: true }), summary('archived'), summary('child', { origin: 'subagent' }),
+    ])
+    const f = bench({ sessions })
+    f.ctx.provide('sessions', f.sessions)
+    f.ctx.provide('workspaces', f.workspaces)
+    f.ctx.locale.setLocale('zh')
+    const update = vi.fn()
+    const stop = vi.fn()
+    const subscribe = vi.fn<(_open: (id: SessionId) => void) => () => void>(() => stop)
+    vi.stubGlobal('window', { dshDesktop: { attention: { dock: { update, subscribe } } } })
+    const unread = { completionUnread: true, running: false, pendingInteraction: undefined, completionFailed: false }
+    f.status.set(new Map([[a.id, unread], [sid('child'), unread], [sid('archived'), unread]]))
+    const open = vi.fn()
+    installDockSessions(f.ctx, open, vi.fn())
+    const click = subscribe.mock.calls[0]![0]
+    expect(update).not.toHaveBeenCalled()
+    f.workspaces.list.set(workspaceState([workspace('示例项目', [a.id]), workspace('设计', [b.id, current.id])], [sid('archived')]))
+    expect(update).toHaveBeenCalledExactlyOnceWith([
+      { id: current.id, label: '周报', group: 'recent', current: true },
+      { id: a.id, label: '项目计划', group: 'unread' },
+      { id: b.id, label: '设计：草稿', group: 'recent' },
+    ])
+    f.status.set(new Map([[b.id, unread]]))
+    expect(update).toHaveBeenLastCalledWith([
+      expect.objectContaining({ id: current.id }), expect.objectContaining({ id: a.id, group: 'recent' }),
+      expect.objectContaining({ id: b.id, group: 'unread' }),
+    ])
+    f.status.set(new Map([[b.id, { ...unread, running: true }]]))
+    expect(update).toHaveBeenCalledTimes(2)
+    f.sessions.list.set(sessionState([current, { ...b, title: '新\n标题 ' + '长'.repeat(50) }]))
+    expect(update).toHaveBeenLastCalledWith([expect.anything(), expect.objectContaining({
+      label: '新 标题 ' + '长'.repeat(50),
+    })])
+    f.sessions.list.set(sessionState([current, { ...b, title: '长'.repeat(254) + '📁尾' }]))
+    expect(update).toHaveBeenLastCalledWith([expect.anything(), expect.objectContaining({ label: '长'.repeat(254) + '…' })])
+    f.sessions.list.set(sessionState([current, { ...b, title: '  ' }]))
+    expect(update).toHaveBeenLastCalledWith([expect.anything(), expect.objectContaining({ label: '未命名' })])
+    f.sessions.list.set(sessionState([current, { ...b, blank: true }]))
+    expect(update).toHaveBeenLastCalledWith([expect.anything(), expect.objectContaining({ label: '新会话' })])
+    f.sessions.list.set(sessionState([current, { ...b, title: '周报' }]))
+    expect(update).toHaveBeenLastCalledWith([
+      expect.objectContaining({ id: current.id, label: '周报' }), expect.objectContaining({ id: b.id, label: '周报' }),
+    ])
+    click(a.id)
+    click(b.id)
+    await f.workspaces.archiveSession(b.id)
+    click(b.id)
+    expect(open).toHaveBeenCalledExactlyOnceWith(b.id)
+    await f.ctx.fiber.dispose()
+    expect(stop).toHaveBeenCalledOnce()
+    expect(update).toHaveBeenLastCalledWith([])
   })
 
   it('keeps a left Session as a recent view until navigation returns to it or disposes', async () => {

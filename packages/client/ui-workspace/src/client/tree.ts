@@ -302,8 +302,10 @@ function sectionMembers(
  * its canonical title never enters search (blank rows are query-excluded)
  * and the renderer localizes its display label. Unnamed history also yields an
  * empty title for localization and does not match a directory-name title search.
+ * @param session - Session in the sidebar or Dock menu.
+ * @returns the trimmed title, or an empty string when the view supplies a localized label.
  */
-function sessionTitle(session: SessionSummary): string {
+export function sessionTitle(session: SessionSummary): string {
   return session.blank ? '' : (session.title?.trim() ?? '')
 }
 

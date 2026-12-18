@@ -12,12 +12,31 @@ export interface SessionReadState {
   readonly manualUnread: boolean
 }
 
+/** One native Dock shortcut, grouped by attention state and addressed by Session id. */
+export interface DesktopDockSession {
+  readonly id: SessionId
+  readonly label: string
+  readonly group: 'unread' | 'pending' | 'recent'
+  /** The system window item uses this row's label while the conversation is visible. */
+  readonly current?: true
+}
+
 /**
- * Desktop shell surface for the application icon badge.
+ * Desktop shell surface for the application icon badge and macOS Dock menu.
  *
  * Only the Desktop application document receives this bridge; browsers and shells without an icon badge omit it.
  */
 export interface DesktopAttentionBridge {
+  /** Only macOS requests Session labels or sends menu actions. */
+  readonly dock?: {
+    /** @param rows - replacement menu contents, newest first. An empty list removes the menu. */
+    update(rows: readonly DesktopDockSession[]): void
+    /**
+     * @param listener - receives clicks on the native menu.
+     * @returns disposer for this subscription.
+     */
+    subscribe(listener: (id: SessionId) => void): () => void
+  }
   /**
    * Report how many Sessions have a pending interaction or an unread completion reminder.
    * @param count - number of Sessions to badge. 0 removes the badge.

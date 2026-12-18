@@ -2,9 +2,10 @@ import type { FileSaveResult } from '@deepseek-ai/dsh-client-ui-file-actions/typ
 /** Origin-scoped boot, native directory selection, host paths of picked files, and update presentation with native confirmation actions. */
 
 import type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-ai/dsh-client-ui-settings-general/types'
+import type { DesktopDockSession } from '@deepseek-ai/dsh-client-ui-session-status/types'
 import type { DesktopShortcutInput, ShortcutConfigSnapshot, ShortcutSaveResult } from '@deepseek-ai/dsh-client-shortcuts/protocol'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import { DESKTOP_IPC, SCHEME, type DshDesktopProductApi, type DesktopUpdatePresentation } from './ipc.ts'
+import { DESKTOP_IPC, MAX_DOCK_SESSIONS, SCHEME, type DshDesktopProductApi, type DesktopUpdatePresentation } from './ipc.ts'
 import { QINGCLAW_DESKTOP_DISTRIBUTION } from './distribution.ts'
 import { PLATFORM_IPC } from './platform-ipc.ts'
 import { markDocumentPlatform, syncWindowFullscreen } from './preload-platform.ts'
@@ -40,6 +41,16 @@ function createProductApi(): DshDesktopProductApi {
     deviceInfo: () => ipcRenderer.invoke(DESKTOP_IPC.deviceInfo) as Promise<string>,
     attention: {
       update: (count) => { ipcRenderer.send(DESKTOP_IPC.attentionBadge, count) },
+      ...process.platform === 'darwin' ? {
+        dock: {
+          update: (rows) => { ipcRenderer.send(DESKTOP_IPC.dockSessions, rows.slice(0, MAX_DOCK_SESSIONS)) },
+          subscribe(listener) {
+            const handle = (_event: Electron.IpcRendererEvent, id: DesktopDockSession['id']): void => { listener(id) }
+            ipcRenderer.on(DESKTOP_IPC.dockOpen, handle)
+            return () => { ipcRenderer.off(DESKTOP_IPC.dockOpen, handle) }
+          },
+        },
+      } : {},
     },
     keyboard: {
       closeWindow: revision => ipcRenderer.invoke(DESKTOP_IPC.shortcutsCloseWindow, revision) as Promise<void>,

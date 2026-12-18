@@ -91,7 +91,7 @@ const harness = await vi.hoisted(async () => {
   const updateDownload = vi.fn(async (_version: string, _revision?: number): Promise<DesktopUpdateState> => updateState)
   const updateInstall = vi.fn(async (_version: string, _revision?: number): Promise<DesktopUpdateState> => updateState)
   const popup = vi.fn<(options: { window: FakeWindow; x?: number; y?: number; callback?: () => void }) => void>()
-  const menuBuilder = vi.fn<(template: MenuItemConstructorOptions[]) => { popup: typeof popup }>(() => ({ popup }))
+  const menuBuilder = vi.fn((items: MenuItemConstructorOptions[]) => ({ items, popup }))
   const menu = Object.assign(menuBuilder, { buildFromTemplate: menuBuilder, setApplicationMenu: vi.fn() })
   class FakeWindow extends EventEmitter {
     destroyed = false
@@ -192,6 +192,7 @@ const harness = await vi.hoisted(async () => {
     ) { hosts.push(this) }
   }
   const app = Object.assign(new EventEmitter(), {
+    dock: { setMenu: vi.fn<(menu: ReturnType<typeof menuBuilder>) => void>(), setBadge: vi.fn() },
     isPackaged: true,
     name: 'Desktop test',
     whenReady: () => Promise.resolve(),
@@ -1580,6 +1581,64 @@ describe('desktop main startup', () => {
     } finally { harness.app.name = originalName }
   })
 
+  it('opens Sessions from the owned macOS Dock menu and retires its actions with the page', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'darwin' })
+    await readyForUpdate()
+    const window = harness.windows[0]!
+    await window.shown.promise
+    const sender = window.webContents
+    const event = { sender, senderFrame: sender.mainFrame }
+    const publish = harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.dockSessions)![1]
+    const { setMenu } = harness.app.dock
+    const rows = [
+      { id: 'a', label: 'Office', group: 'unread' },
+      { id: 'b', label: 'Gateway', group: 'unread' },
+      { id: 'c', label: 'Approval', group: 'pending' },
+      { id: 'd', label: 'Research', group: 'recent', current: true },
+    ]
+    setMenu.mockClear()
+    publish({ ...event, sender: {} }, rows)
+    publish({ ...event, senderFrame: { ...sender.mainFrame } }, rows)
+    publish(event, [{ ...rows[0], group: 'other' }])
+    publish(event, [{ ...rows[0], label: 7 }])
+    publish(event, [{ ...rows[0], label: 'multiple\nlines' }])
+    publish(event, [rows[0], rows[0]])
+    expect(setMenu).not.toHaveBeenCalled()
+
+    publish(event, rows)
+    const menu = () => setMenu.mock.lastCall![0].items
+    expect(menu().map(item => item.label)).toContain(en.dockUnread)
+    expect(window.setTitle).toHaveBeenLastCalledWith('Research')
+    harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.localeChanged)![1](event, 'zh')
+    const action = (label: string) => menu().find(item => item.label === label)!.click as () => void
+    const open = action('Office')
+    expect(menu().map(item => item.label)).toContain(zh.dockUnread)
+
+    window.minimized = true
+    window.visible = false
+    window.show.mockClear()
+    window.focus.mockClear()
+    window.enabled = false
+    open()
+    expect(window.focus).not.toHaveBeenCalled()
+    window.enabled = true
+    publish(event, rows.slice(0, 3))
+    open()
+    expect(window.restore).toHaveBeenCalledOnce()
+    expect(window.show).toHaveBeenCalledOnce()
+    expect(window.focus).toHaveBeenCalledOnce()
+    expect(sender.send).toHaveBeenCalledWith(DESKTOP_IPC.dockOpen, 'a')
+
+    sender.emit('did-navigate', {}, 'dsh-app://app/', 200, 'OK')
+    expect(menu()).toEqual([])
+    open()
+    expect(window.focus).toHaveBeenCalledOnce()
+    publish(event, rows)
+    expect(menu()).not.toEqual([])
+    window.destroy()
+    expect(menu()).toEqual([])
+  })
+
   it.each([
     ['darwin', 'Command+,'],
     ['win32', 'Control+,'],
@@ -1604,6 +1663,17 @@ describe('desktop main startup', () => {
     ])) as { revision: string }
 
     const settingsItem = () => applicationMenuItems().find(item => item.id === 'dsh-settings-open')!
+    const dock = harness.app.dock
+    if (platform === 'darwin') {
+      const sender = mainWindow.webContents
+      const event = { sender, senderFrame: sender.mainFrame }
+      dock.setMenu.mockClear()
+      harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.dockSessions)![1](event, [
+        { id: 'private', label: 'Private Session', group: 'unread' },
+      ])
+      harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.attentionBadge)![1](event, 1)
+      expect(dock.setMenu).not.toHaveBeenCalled()
+    }
     expect(settingsItem()).toMatchObject({ label: en.settingsMenu, enabled: false, accelerator: expectedAccelerator })
     mainWindow.show.mockClear()
     mainWindow.webContents.send.mockClear()
@@ -1613,6 +1683,10 @@ describe('desktop main startup', () => {
 
     await harness.handlers.get(WELCOME_IPC.skip)!({ sender: welcomeWindow.webContents, senderFrame: welcomeWindow.webContents.mainFrame })
     expect(settingsItem()).toMatchObject({ label: en.settingsMenu, enabled: true, accelerator: expectedAccelerator })
+    if (platform === 'darwin') {
+      expect(dock.setMenu.mock.lastCall![0].items.at(-1)?.label).toBe('Private Session')
+      expect(dock.setBadge).toHaveBeenLastCalledWith('1')
+    }
 
     mainWindow.minimized = true
     mainWindow.visible = false
@@ -1633,18 +1707,24 @@ describe('desktop main startup', () => {
     harness.publishAccount({ status: 'credential-stored', attempt: null, links: { usageUrl: '', topUpUrl: '' } })
     harness.publishAccount({ status: 'signed-out', attempt: null, links: { usageUrl: '', topUpUrl: '' } })
     await vi.waitFor(() => { expect(settingsItem().enabled).toBe(false) })
+    if (platform === 'darwin') {
+      expect(dock.setMenu.mock.lastCall![0].items).toEqual([])
+      expect(dock.setBadge).toHaveBeenLastCalledWith('')
+    }
     expect(harness.windows.length).toBeGreaterThanOrEqual(3)
     const reopenedWelcome = harness.windows[2]!
     await harness.handlers.get(WELCOME_IPC.skip)!({
       sender: reopenedWelcome.webContents, senderFrame: reopenedWelcome.webContents.mainFrame,
     })
     expect(settingsItem().enabled).toBe(true)
+    if (platform === 'darwin') expect(dock.setMenu.mock.lastCall![0].items.at(-1)?.label).toBe('Private Session')
 
     policyFetch.mockResolvedValueOnce(Response.json({ code: 40005,
       data: { show_content: { title: 'Update', detail: 'Required' }, desktop_app_link: 'https://downloads.example.com/' } }))
     await invoke(DESKTOP_IPC.updatesOpen, 'app')
     await harness.policyBlocked.promise
     expect(settingsItem().enabled).toBe(false)
+    if (platform === 'darwin') expect(dock.setMenu.mock.lastCall![0].items).toEqual([])
   })
 
   it.each(['http:', 'https:'] as const)('passes the %s Host cookie explicitly and attaches socket credentials only to the owned application origin and window', async (protocol) => {
