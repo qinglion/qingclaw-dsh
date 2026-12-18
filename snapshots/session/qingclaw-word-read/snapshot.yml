@@ -8,3 +8,4 @@ header:
   class: qingclaw-word-read
   pin: true
   systemPromptSource: web-fetch
+  toolSchemasSource: qingclaw-todo-review
