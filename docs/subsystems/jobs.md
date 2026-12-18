@@ -436,7 +436,7 @@ Host service backing the generated `ctx.remote.job` namespace.
 /**
  * Kill one background job on a human's behalf. The request's session is
  * the fenced read's caller, so the job must be one that session can see:
- * the registry's owner fence is the only access rule, and a child session's
+ * batch stops additionally require a workflow owned by that session. A child session's
  * own jobs are killable from its list like any other. The kill records
  * `cancelled by the user` as its reason; it is not one the model requested,
  * so the owning agent still receives the completion notice, and a shell
@@ -522,9 +522,10 @@ abstract readAt(id: JobId, from: number, caller?: SessionId): JobOutputRead
  * @param id - job to cancel.
  * @param caller - killing session checked against the owner.
  * @param reason - cancellation reason forwarded verbatim to the producer.
+ * @param mode - batch stops leave the notice pending without waking the owner.
  * @returns `requested` for live work, otherwise `already-finished`.
  */
-abstract kill(id: JobId, caller?: SessionId, reason?: string): 'requested' | 'already-finished'
+abstract kill(id: JobId, caller?: SessionId, reason?: string, mode?: 'batch'): 'requested' | 'already-finished'
 
 /**
  * Wait for settlement or timeout without cancelling the job. Caller abort

@@ -537,10 +537,12 @@ async sendMessage( sender: Agent, targetId: SessionId, content: ContentBlock[], 
  * Interrupt one live child's current execution under a trusted user
  * operation or an exact live ancestor Agent. Fire-and-return: the cancel
  * signal is issued before this returns, but the target may keep running
- * until it observes the signal. Unclaimed pending inbox work, the Activation,
+ * until it observes the signal. By default, unclaimed inbox work, the Activation,
  * and published descendants are preserved; claimed work is not requeued.
  * Once the interrupted Agent is idle, a waking send resumes the parked FIFO
- * queue. External backends stop their single execution. An absent target
+ * queue. An explicit user batch stop also drops this local child's pending
+ * inputs and suppresses automatic parent delivery until the next input.
+ * External backends stop their single execution. An absent target
  * is an accepted no-op, as is a manager-less composition, which cannot own a
  * live Activation.
  * @param targetSessionId - the durable child session id to interrupt.
@@ -619,11 +621,12 @@ listDescendants(rootSessionId: SessionId, signal?: AbortSignal): Promise<Subagen
  * No catalog, history, persistence, or parent Agent lookup runs.
  * Absent, idle, and already-completed targets are accepted no-ops there.
  * @param childSessionId - durable child session id to interrupt.
+ * @param mode - explicit batch stop also discards this child's pending inputs and avoids waking the parent.
  * @returns acknowledgement that the cancel signal was admitted, not that the target is quiescent.
  * @throws {RemoteError} `gateway/bad-request` for an empty id,
  *   otherwise `gateway/internal`.
  */
-@Remote({ name: 'interruptByUser', resources: { session: childSessionId => childSessionId } }) interruptByUser(childSessionId: SessionId): SubagentInterruptReceipt
+@Remote({ name: 'interruptByUser', resources: { session: childSessionId => childSessionId } }) interruptByUser(childSessionId: SessionId, mode?: 'batch'): SubagentInterruptReceipt
 
 /**
  * Select a local child's model under the caller's target-Session permission.
