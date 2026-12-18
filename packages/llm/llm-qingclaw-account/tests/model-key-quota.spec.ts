@@ -124,3 +124,18 @@ it('ignores an explicit model-key quota refusal from an account that has just si
     expect(refreshUsage).not.toHaveBeenCalled()
   } finally { await cache.dispose() }
 })
+
+it('recovers a temporary gateway key failure without invalidating the account balance', async () => {
+  const { cache, tokens, refreshUsage } = fixture(count => count === 1 ? new Response(null, { status: 502 }) : key())
+  try {
+    vi.useFakeTimers()
+    const pending = Promise.all([cache.resolve(), cache.resolve()])
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(await pending).toEqual(['same-persistent-key', 'same-persistent-key'])
+    expect(tokens).toEqual([first.token, first.token])
+    expect(refreshUsage).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+    await cache.dispose()
+  }
+})

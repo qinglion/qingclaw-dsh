@@ -6,6 +6,7 @@ import { ModelTokenCache } from '../src/model-token.ts'
 const caches: ModelTokenCache[] = []
 afterEach(async () => {
   await Promise.all(caches.splice(0).map(cache => cache.dispose()))
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -160,7 +161,12 @@ it('retries a failed socket before reporting the token service as unreachable', 
   })
   const { cache } = fixture({ now: () => now, request })
 
-  await expect(cache.resolve()).resolves.toBe(jwt(exp))
+  vi.useFakeTimers()
+  const refresh = Promise.all([cache.resolve(), cache.resolve()])
+  await vi.advanceTimersByTimeAsync(999)
+  expect(request).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(6_001)
+  await expect(refresh).resolves.toEqual([jwt(exp), jwt(exp)])
   expect(request).toHaveBeenCalledTimes(3)
 })
 
@@ -168,8 +174,43 @@ it('reports TRANSPORT only after three consecutive transport failures', async ()
   const request: typeof fetch = vi.fn(async () => { throw new TypeError('fetch failed') })
   const { cache } = fixture({ request })
 
-  await expect(cache.resolve()).rejects.toMatchObject({
+  vi.useFakeTimers()
+  const result = expect(cache.resolve()).rejects.toMatchObject({
     code: 'TRANSPORT', message: 'Could not reach the QingClaw model-token service.',
   })
+  await vi.advanceTimersByTimeAsync(7_000)
+  await result
   expect(request).toHaveBeenCalledTimes(3)
+})
+
+it('recovers a 14-minute refresh after a stalled connection and temporary unavailability', async () => {
+  vi.useFakeTimers()
+  const now = 1_800_000_000_000
+  vi.setSystemTime(now)
+  const exp = now / 1_000 + 900
+  const request = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(success(jwt(exp), exp))
+    .mockImplementationOnce(() => new Promise<Response>(() => {}))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(success(jwt(exp + 900), exp + 900))
+  const { cache } = fixture({ request })
+  await expect(cache.resolve()).resolves.toBe(jwt(exp))
+  await vi.advanceTimersByTimeAsync(840_000)
+  const refresh = cache.resolve()
+  await vi.advanceTimersByTimeAsync(14_500)
+  await expect(refresh).resolves.toBe(jwt(exp + 900))
+  expect(request).toHaveBeenCalledTimes(4)
+  expect(request.mock.calls[1]![1]?.signal?.aborted).toBe(true)
+})
+
+it('ends recovery on sign-out without sending the old device credential again', async () => {
+  vi.useFakeTimers()
+  const request = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('offline'))
+  const { cache } = fixture({ request })
+  const finished = expect(cache.resolve()).rejects.toMatchObject({ code: 'ABORTED' })
+  await vi.advanceTimersByTimeAsync(500)
+  cache.clear()
+  await vi.advanceTimersByTimeAsync(10_000)
+  await finished
+  expect(request).toHaveBeenCalledOnce()
 })

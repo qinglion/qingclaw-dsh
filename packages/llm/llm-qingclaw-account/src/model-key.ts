@@ -2,12 +2,11 @@
 import { Buffer } from 'node:buffer'
 import type { DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { attributionHeaders, LlmError } from '@deepseek-ai/dsh-llm'
-import { deadline } from '@deepseek-ai/dsh-timeout'
+import { recoverRequest } from './network-recovery.ts'
 import { z } from 'zod'
 
 const KEY_PATH = '/auth-api/v0/dsh/model_key'
 const RESPONSE_LIMIT_BYTES = 16_384
-const TIMEOUT_CODE = 'QINGCLAW_MODEL_KEY_TIMEOUT'
 
 const responseEnvelope = z.object({
   code: z.literal(0),
@@ -68,7 +67,7 @@ export class ModelKeyCache {
   private readonly account: ModelKeyCacheDependencies['account']
   private readonly timeoutMs: () => number
   private readonly request: typeof fetch
-  private readonly lifetime = new AbortController()
+  private lifetime = new AbortController()
   private readonly pending = new Set<Promise<CachedKey>>()
   private cached: CachedKey | undefined
   private inflight: { readonly sessionKey: string; readonly promise: Promise<CachedKey> } | undefined
@@ -105,7 +104,16 @@ export class ModelKeyCache {
     if (this.cached?.sessionKey === key) return this.cached
     if (this.inflight?.sessionKey === key) return await this.inflight.promise
 
-    const operation = this.exchange(session).then(async (apiKey): Promise<CachedKey> => {
+    const operation: Promise<CachedKey> = recoverRequest('credential', this.timeoutMs(), this.lifetime.signal,
+      async (signal, attempt) => {
+        if (attempt > 0) {
+          const current = await this.account.getPlatformSession()
+          if (!current || sessionKey(current) !== key || this.inflight?.promise !== operation) {
+            throw new LlmError('QingClaw account changed before gateway key retry.', 'ABORTED')
+          }
+        }
+        return this.exchange(session, signal)
+      }).then(async (apiKey): Promise<CachedKey> => {
       const current = await this.account.getPlatformSession()
       if (this.closed || !current || sessionKey(current) !== key || this.inflight?.promise !== operation) {
         throw new LlmError('QingClaw account changed during the model-key exchange.', 'ABORTED')
@@ -157,6 +165,8 @@ export class ModelKeyCache {
   /** Clear all cached keys without changing the device session. */
   clear(): void {
     if (this.cached === undefined && this.inflight === undefined) return
+    this.lifetime.abort(new LlmError('QingClaw account signed out.', 'ABORTED'))
+    this.lifetime = new AbortController()
     this.cached = undefined
     this.inflight = undefined
   }
@@ -165,12 +175,12 @@ export class ModelKeyCache {
   async dispose(): Promise<void> {
     this.closed = true
     this.cached = undefined
-    this.lifetime.abort()
+    this.lifetime.abort(new LlmError('QingClaw model-key cache is disposed.', 'ABORTED'))
     await Promise.allSettled(this.pending)
   }
 
-  private async exchange(session: PlatformSession): Promise<string> {
-    using limit = deadline(this.lifetime.signal, this.timeoutMs(), TIMEOUT_CODE)
+  private async exchange(session: PlatformSession, signal: AbortSignal): Promise<string> {
+    signal.throwIfAborted()
     const headers = new Headers(attributionHeaders())
     for (const [name, value] of Object.entries(session.requestHeaders ?? {})) headers.set(name, value)
     headers.set('accept', 'application/json')
@@ -179,10 +189,12 @@ export class ModelKeyCache {
     const url = new URL(KEY_PATH, session.origin).href
     let response: Response
     try {
-      response = await this.request(url, { method: 'POST', headers, body: '{}', redirect: 'error', signal: limit.signal })
+      response = await this.request(url, { method: 'POST', headers, body: '{}', redirect: 'error', signal })
     } catch (error) {
-      throw new LlmError('QingClaw model-key exchange failed.', 'SERVER', { cause: error })
+      signal.throwIfAborted()
+      throw new LlmError('QingClaw model-key exchange failed.', 'TRANSPORT', { cause: error })
     }
+    signal.throwIfAborted()
     if (!response.ok) {
       if (response.status === 403 || response.status === 429) {
         const denial = deniedResponse.safeParse(await readJson(response).catch(() => undefined)).data?.data
@@ -202,9 +214,18 @@ export class ModelKeyCache {
         }
         throw endpointFailure(403, denial?.message)
       }
+      await response.body?.cancel().catch(() => undefined)
       throw endpointFailure(response.status)
     }
-    const parsed = responseEnvelope.safeParse(await readJson(response))
+    let body: unknown
+    try {
+      body = await readJson(response)
+    } catch (error) {
+      signal.throwIfAborted()
+      if (error instanceof LlmError) throw error
+      throw new LlmError('QingClaw model-key response was interrupted.', 'TRANSPORT', { cause: error })
+    }
+    const parsed = responseEnvelope.safeParse(body)
     if (!parsed.success) throw invalidResponse('has an unexpected envelope', parsed.error)
     return parsed.data.data.biz_data.api_key
   }

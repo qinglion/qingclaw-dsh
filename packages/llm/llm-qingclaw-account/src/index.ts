@@ -30,6 +30,7 @@ import { checkMediaDestination, mediaOutputProperties, mediaReceipt, type MediaO
 import { DEFAULT_MEDIA_OUTPUT_DIRECTORY } from './media-output-path.ts'
 import { ModelKeyCache } from './model-key.ts'
 import { ModelTokenCache } from './model-token.ts'
+import { recoverRequest, waitForRequest } from './network-recovery.ts'
 import { DocumentReader, type DocumentArgs } from './document-reader.ts'
 import { formatOcrPreview, prepareOcrOutput } from './ocr-output.ts'
 import { installTurnUsageRefresh } from './turn-usage.ts'
@@ -171,6 +172,7 @@ export function apply(ctx: Context, config: Config): void {
   const supportedFor = (view: ListingView) => resolveAdapterOptions({
     models: (view.listing?.entries ?? []).map(entry => ({ id: entry.id })),
   }).models
+  const owners = new WeakMap<ModelListing, { url: string; identity: symbol }>()
   const catalog = createModelListingCache(ctx, name, PROVIDER, {
     settings: () => settings().catalog,
     credential: async () => {
@@ -179,7 +181,10 @@ export function apply(ctx: Context, config: Config): void {
     },
     load: async (url, credential, signal) => {
       try {
-        return await requestQingclawListing(url, credential, signal)
+        const listing = await requestQingclawListing(url, credential, signal)
+        const identity = tokens.listingIdentity(credential[MODEL_TOKEN_HEADER])
+        if (identity !== undefined) owners.set(listing, { url, identity })
+        return listing
       } catch (error) {
         if (error instanceof LlmError && error.failure.status === 401) {
           const rejected = credential[MODEL_TOKEN_HEADER]
@@ -189,6 +194,23 @@ export function apply(ctx: Context, config: Config): void {
       }
     },
   })
+  // Listing resolution runs before the agent's transport retry loop. During a
+  // temporary exchange outage keep only known metadata. Inference still needs
+  // its own current gateway key and the usual model admission checks.
+  const accountView = async (signal?: AbortSignal): Promise<ListingView> => {
+    signal?.throwIfAborted()
+    const config = settings().catalog
+    try {
+      return await waitForRequest(catalog.view(config, signal), signal)
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (!(error instanceof LlmError) || !['TRANSPORT', 'SERVER', 'TIMEOUT'].includes(error.code)) throw error
+      const previous = catalog.current()
+      const owner = previous.listing && owners.get(previous.listing)
+      if (owner?.url !== config.url || !await waitForRequest(tokens.ownsListing(owner.identity), signal)) throw error
+      return previous
+    }
+  }
   let loggedListing: ModelListing | undefined
   const connectionOf = (view: ListingView): AccountConnection => {
     const resolved = settings()
@@ -269,18 +291,44 @@ export function apply(ctx: Context, config: Config): void {
       form: FormData,
       signal?: AbortSignal,
     ): Promise<Record<string, unknown>> => {
-      const credential = await tokens.resolveWithOrigin()
+      signal?.throwIfAborted()
+      const end = Date.now() + (path === 'ocr' ? 240_000 : 180_000)
+      const credential = await waitForRequest(tokens.resolveWithOrigin(), signal)
       if (credential === undefined) throw new LlmError('Sign in to QingClaw to use this tool.', 'ACCOUNT_SIGN_IN_REQUIRED')
       const url = new URL(`/auth-api/v0/dsh/tools/${path}`, credential.origin)
-      const response = await fetch(url, {
-        method: 'POST',
-        redirect: 'error',
-        headers: { authorization: `Bearer ${credential.token}` },
-        body: form,
-        ...signal === undefined ? {} : { signal },
+      // The website forwards this ID to the gateway. Never mint a new ID after an ambiguous upload.
+      const requestId = randomUUID()
+      let token = credential.token
+      const { response, text } = await recoverRequest('upload', end - Date.now(), signal, async (attemptSignal, attempt) => {
+        if (attempt > 0) {
+          const current = await tokens.resolveWithOrigin()
+          if (current?.identity !== credential.identity) {
+            throw new LlmError('QingClaw account changed during upload.', 'ABORTED')
+          }
+          token = current.token
+        }
+        attemptSignal.throwIfAborted()
+        try {
+          const result = await fetch(url, {
+            method: 'POST',
+            redirect: 'error',
+            headers: { authorization: `Bearer ${token}`, 'x-qingclaw-request-id': requestId },
+            body: form,
+            signal: attemptSignal,
+          })
+          // Do not turn a known rejection into a resend when its error body is truncated.
+          const text = result.ok ? await result.text() : await result.text().catch(() => '')
+          return { response: result, text }
+        } catch (error) {
+          attemptSignal.throwIfAborted()
+          throw new LlmError('识别连接中断，请检查网络和当前批次的进度。', 'TRANSPORT', { cause: error })
+        }
       })
-      const text = await response.text()
       if (!response.ok) {
+        if (response.status === 401) tokens.reject(token)
+        if (response.status === 409) {
+          throw new LlmError('该批次已提交，请先检查识别进度，避免重复扣费。', 'HTTP_409', { status: 409 })
+        }
         let message = `QingClaw tool request failed: ${response.status}`
         let parsed: { error?: { message?: unknown } } | null | undefined
         try { parsed = JSON.parse(text) as typeof parsed } catch (_invalidToolErrorBody) {
@@ -661,10 +709,10 @@ export function apply(ctx: Context, config: Config): void {
     providerName: 'QingClaw Account',
     maxSubagentStreams,
     options: () => connectionOf(catalog.current()),
-    connect: async signal => activeConnection(await catalog.view(settings().catalog, signal)),
+    connect: async signal => activeConnection(await accountView(signal)),
     admit: (connection, model) => { refuseListedModel(model, connection.catalog.refusals.get(model)) },
     discoverModels: async (provider) => {
-      const view = await catalog.view(settings().catalog)
+      const view = await accountView()
       if (!view.authenticated) return []
       const { offered, badges } = discovered(view).catalog
       return offered.map(model => catalogModelInfo(provider, model, badges.get(model.id)))

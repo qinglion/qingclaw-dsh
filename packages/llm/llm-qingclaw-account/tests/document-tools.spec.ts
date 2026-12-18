@@ -646,3 +646,68 @@ describe('transcribe_audio', () => {
       .rejects.toMatchObject({ code: 'ACCOUNT_QUOTA', message: '额度不足' })
   })
 })
+
+it('continues a 371-page read after batch 37 loses its connection without submitting prior batches again', async () => {
+  const ids: string[] = []
+  const batches: number[] = []
+  const issuedAt = Date.now()
+  let now = issuedAt
+  vi.spyOn(Date, 'now').mockImplementation(() => now)
+  const headers: (string | null)[] = []
+  const pages = Array.from({ length: 371 }, (_, i) => i + 1)
+  const input = textPdf(pages.map(n => 'page' + n))
+  const serveGrant = serve(() => { throw new Error('unexpected grant request') })
+  const request: typeof fetch = async (url, init) => {
+    if (!(init?.body instanceof FormData)) return serveGrant(url, init)
+    const id = new Headers(init.headers).get('x-qingclaw-request-id')
+    if (!id) throw new Error('missing upload id')
+    ids.push(id)
+    headers.push(new Headers(init.headers).get('authorization'))
+    if (ids.length === 37) {
+      now += 2_000
+      throw new TypeError('socket disconnected')
+    }
+    const count = batches.length === 46 ? 3 : 8
+    batches.push(count)
+    return Response.json({ page_count: count, pages: Array.from({ length: count }, (_, index) => ({
+      index, text: 'Document recognition complete', finish_reason: 'stop',
+    })) })
+  }
+  vi.stubGlobal('fetch', request)
+  const { registered } = await mount({ sourceText: input })
+  const parse = tool(registered, 'parse_document')
+  const exec = { agent: {} }
+  const args = { source: 'cloud', path: 'book.pdf' }
+  for (let i = 0; i < pages.length; i += 8) {
+    if (i === 288) now = issuedAt + 838_000
+    const selected = pages.slice(i, i + 8)
+    const preview = String(await parse.execute({ ...args, pages: selected }, exec))
+    expect(JSON.parse(preview.split('\n')[0]!)).toMatchObject({ cloud_ocr_pages: selected.length })
+  }
+  const cached = String(await parse.execute({ ...args, pages: [1, 288, 289, 371] }, exec))
+  expect(JSON.parse(cached.split('\n')[0]!)).toMatchObject({ cloud_ocr_pages: 0, cached_pages: [1, 288, 289, 371] })
+  expect(ids).toHaveLength(48)
+  expect(ids[36]).toBe(ids[37])
+  expect(headers[36]).not.toBe(headers[37])
+  expect(new Set(ids).size).toBe(47)
+  expect(batches.reduce((count, n) => count + n, 0)).toBe(371)
+}, 60_000)
+
+it('stops when the gateway reports that a lost OCR request was already submitted', async () => {
+  const ids: (string | null)[] = []
+  const grant = serve(() => { throw new Error('unexpected grant request') })
+  const request: typeof fetch = async (url, init) => {
+    if (!(init?.body instanceof FormData)) return grant(url, init)
+    ids.push(new Headers(init.headers).get('x-qingclaw-request-id'))
+    if (ids.length === 1) throw new TypeError('lost response')
+    return new Response(null, { status: 409 })
+  }
+  vi.stubGlobal('fetch', request)
+  const { registered, writeText } = await mount({ sourceText: 'broken PDF' })
+  const parse = tool(registered, 'parse_document')
+  await expect(parse.execute({ source: 'cloud', path: 'book.pdf', output_path: 'book.json' }))
+    .rejects.toMatchObject({ code: 'HTTP_409' })
+  expect(ids[0]).toBeTruthy()
+  expect(ids).toEqual([ids[0], ids[0]])
+  expect(writeText).not.toHaveBeenCalled()
+})

@@ -1089,3 +1089,41 @@ describe('QingClaw account provider', () => {
     expect(typeof unwrapped.apply).toBe('function')
   })
 })
+
+it('finishes account inference with the same device catalog when a 14-minute token refresh is offline', async () => {
+  let exchanges = 0
+  const sent: string[] = []
+  const { ctx } = await mount(async (input, init) => {
+    const req = new Request(input, init)
+    switch (new URL(req.url).pathname) {
+      case '/auth-api/v0/dsh/model_token':
+        if (++exchanges > 1) throw new TypeError('offline')
+        return grant(jwt(1))
+      case '/auth-api/v0/dsh/models': return Response.json({ data: [{ id: 'qwen-plus' }] })
+      case '/auth-api/v0/dsh/model_key': return keyGrant(1)
+      case '/auth-api/v0/dsh/model/usage': return new Response('ok')
+      default:
+        sent.push(req.headers.get('authorization') ?? '')
+        return completionStream()
+    }
+  })
+  await expect(finishOf(ctx)).resolves.toMatchObject({ kind: 'stop' })
+  vi.useFakeTimers()
+  try {
+    vi.setSystemTime(Date.now() + 841_000)
+    const result = finishOf(ctx)
+    await vi.advanceTimersByTimeAsync(7_000)
+    await expect(result).resolves.toMatchObject({ kind: 'stop' })
+    expect(exchanges).toBe(4)
+    expect(sent).toEqual(['Bearer gateway-key-1', 'Bearer gateway-key-1'])
+    vi.spyOn(ctx.deepseekAccount, 'getPlatformSession').mockResolvedValue({
+      origin: 'https://qingclaw.com', token: 'different-login', userId: null,
+    })
+    const denied = expect(ctx.llm.listModels('deepseek-account')).rejects.toMatchObject({ code: 'TRANSPORT' })
+    await vi.advanceTimersByTimeAsync(7_000)
+    await denied
+    expect(sent).toHaveLength(2)
+  } finally {
+    vi.useRealTimers()
+  }
+})

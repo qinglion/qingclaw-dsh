@@ -1,4 +1,5 @@
 /** Website media catalog, owner settings bridge and legacy generation receipts. */
+import { waitForRequest } from './network-recovery.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-settings'
@@ -24,7 +25,7 @@ export function websiteMedia(ctx: Context, tokens: ModelTokenCache, namespace: s
   request(path: string, body?: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>>
 } {
   async function list(kind: MediaKind, signal?: AbortSignal): Promise<WebsiteModel[]> {
-    const credential = await tokens.resolveWithOrigin()
+    const credential = await waitForRequest(tokens.resolveWithOrigin(), signal)
     if (!credential) throw new LlmError('请先登录青狮账号。', 'ACCOUNT_SIGN_IN_REQUIRED')
     const url = new URL('/auth-api/v0/dsh/models', credential.origin)
     url.searchParams.set('kind', kind)

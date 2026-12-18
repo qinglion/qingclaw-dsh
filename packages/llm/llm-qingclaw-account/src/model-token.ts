@@ -2,14 +2,13 @@
 import { Buffer } from 'node:buffer'
 import type { DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { attributionHeaders, LlmError } from '@deepseek-ai/dsh-llm'
-import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
+import { recoverRequest } from './network-recovery.ts'
 import { z } from 'zod'
 
 const TOKEN_PATH = '/auth-api/v0/dsh/model_token'
 const TOKEN_LIFETIME_SECONDS = 900
 const TOKEN_REFRESH_MARGIN_MS = 60_000
 const TOKEN_RESPONSE_LIMIT_BYTES = 65_536
-const TOKEN_TIMEOUT_CODE = 'QINGCLAW_MODEL_TOKEN_TIMEOUT'
 
 const responseEnvelope = z.object({
   code: z.literal(0),
@@ -31,6 +30,7 @@ interface ModelGrant {
 }
 
 interface CachedGrant extends ModelGrant {
+  readonly identity: symbol
   readonly sessionKey: string
 }
 
@@ -112,7 +112,7 @@ export class ModelTokenCache {
   private readonly timeoutMs: () => number
   private readonly now: () => number
   private readonly request: typeof fetch
-  private readonly lifetime = new AbortController()
+  private lifetime = new AbortController()
   private readonly pending = new Set<Promise<ModelGrant>>()
   private cached: CachedGrant | undefined
   private inflight: { readonly sessionKey: string; readonly promise: Promise<ModelGrant> } | undefined
@@ -141,14 +141,30 @@ export class ModelTokenCache {
    * Resolve a JWT and the website that issued it from a single account session.
    * @returns the short-lived credential and website origin, or undefined while signed out.
    */
-  async resolveWithOrigin(): Promise<{ origin: string; token: string } | undefined> {
+  async resolveWithOrigin(): Promise<{ origin: string; token: string; identity: symbol } | undefined> {
     if (this.closed) throw new LlmError('QingClaw model-token cache is disposed.', 'ABORTED')
     const session = await this.account.getPlatformSession()
     if (session === null) {
       this.clear()
       return undefined
     }
-    return { origin: session.origin, token: await this.tokenFor(session) }
+    const token = await this.tokenFor(session)
+    const owner = this.cached
+    if (owner?.sessionKey !== sessionKey(session) || owner.token !== token) {
+      throw new LlmError('QingClaw account changed during credential exchange.', 'ABORTED')
+    }
+    return { origin: session.origin, token, identity: owner.identity }
+  }
+
+  /** Bind model metadata to a device session without retaining its bearer token. */
+  listingIdentity(header: string | undefined): symbol | undefined {
+    if (this.cached && header === `Bearer ${this.cached.token}`) return this.cached.identity
+  }
+
+  /** Only the same device session can reuse its last listing during an outage. */
+  async ownsListing(identity: symbol): Promise<boolean> {
+    const session = await this.account.getPlatformSession()
+    return session !== null && this.cached?.identity === identity && this.cached.sessionKey === sessionKey(session)
   }
 
   private async tokenFor(session: PlatformSession): Promise<string> {
@@ -157,11 +173,22 @@ export class ModelTokenCache {
     if (this.inflight?.sessionKey === key) return (await this.inflight.promise).token
 
     const generation = this.generation
-    const operation: Promise<ModelGrant> = this.exchange(session, key).then((grant) => {
+    const operation: Promise<ModelGrant> = recoverRequest('credential', this.timeoutMs(), this.lifetime.signal,
+      async (signal, attempt) => {
+        if (attempt > 0) {
+          const current = await this.account.getPlatformSession()
+          if (!current || sessionKey(current) !== key || this.inflight?.promise !== operation) {
+            throw new LlmError('QingClaw account changed before credential retry.', 'ABORTED')
+          }
+        }
+        return this.exchange(session, key, signal)
+      }).then((grant) => {
       if (this.generation !== generation || this.inflight?.promise !== operation) {
         throw new LlmError('QingClaw model-token exchange was invalidated.', 'ABORTED')
       }
-      this.cached = { ...grant, sessionKey: key }
+      // A routine JWT refresh keeps the device identity. Signing out or switching devices does not.
+      const identity = this.cached?.sessionKey === key ? this.cached.identity : Symbol()
+      this.cached = { ...grant, sessionKey: key, identity }
       return grant
     }).finally(() => {
       this.pending.delete(operation)
@@ -185,6 +212,8 @@ export class ModelTokenCache {
   /** Clear all short-token state without changing the long-lived device session. */
   clear(): void {
     if (this.cached === undefined && this.inflight === undefined) return
+    this.lifetime.abort(new LlmError('QingClaw account signed out.', 'ABORTED'))
+    this.lifetime = new AbortController()
     this.cached = undefined
     this.inflight = undefined
     this.generation += 1
@@ -195,22 +224,8 @@ export class ModelTokenCache {
     this.closed = true
     this.generation += 1
     this.cached = undefined
-    this.lifetime.abort()
+    this.lifetime.abort(new LlmError('QingClaw model-token cache is disposed.', 'ABORTED'))
     await Promise.allSettled(this.pending)
-  }
-
-  /** Three immediate attempts; a failed pooled socket is replaced on the next call. */
-  private async requestWithRetry(url: string, init: RequestInit, signal: AbortSignal): Promise<Response> {
-    let lastError: unknown
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        return await this.request(url, init)
-      } catch (error) {
-        if (signal.aborted) throw error
-        lastError = error
-      }
-    }
-    throw lastError
   }
 
   private invalidateSession(key: string): void {
@@ -226,8 +241,8 @@ export class ModelTokenCache {
     await credential?.reject()
   }
 
-  private async exchange(session: PlatformSession, key: string): Promise<ModelGrant> {
-    using limit = deadline(this.lifetime.signal, this.timeoutMs(), TOKEN_TIMEOUT_CODE)
+  private async exchange(session: PlatformSession, key: string, signal: AbortSignal): Promise<ModelGrant> {
+    signal.throwIfAborted()
     const headers = new Headers(attributionHeaders())
     for (const [name, value] of Object.entries(session.requestHeaders ?? {})) headers.set(name, value)
     headers.set('accept', 'application/json')
@@ -236,22 +251,19 @@ export class ModelTokenCache {
     const url = new URL(TOKEN_PATH, session.origin).href
     let response: Response
     try {
-      // A token exchange may coincide with a sleep/wake or a deployment blip.
-      // The POST is idempotent, so retry a failed socket on a fresh connection
-      // before reporting the service as unreachable.
-      response = await this.requestWithRetry(url, {
-        method: 'POST', headers, body: '{}', redirect: 'error', signal: limit.signal,
-      }, limit.signal)
+      response = await this.request(url, { method: 'POST', headers, body: '{}', redirect: 'error', signal })
     } catch (error) {
-      const expired = timeoutOf(limit.signal, TOKEN_TIMEOUT_CODE)
-      if (expired !== undefined) {
-        throw new LlmError(`QingClaw model-token exchange timed out after ${expired.timeoutMs} ms.`, 'TIMEOUT', { cause: error })
-      }
-      if (limit.signal.aborted) throw new LlmError('QingClaw model-token exchange was aborted.', 'ABORTED', { cause: error })
+      signal.throwIfAborted()
       throw new LlmError('Could not reach the QingClaw model-token service.', 'TRANSPORT', { cause: error })
     }
+    signal.throwIfAborted()
     if (response.status === 401) {
       await response.body?.cancel().catch(() => undefined)
+      const current = await this.account.getPlatformSession()
+      signal.throwIfAborted()
+      if (!current || sessionKey(current) !== key || this.inflight?.sessionKey !== key) {
+        throw new LlmError('QingClaw account changed during credential exchange.', 'ABORTED')
+      }
       this.invalidateSession(key)
       try {
         await this.rejectDeviceGrant(session.origin)
@@ -268,13 +280,9 @@ export class ModelTokenCache {
     try {
       body = await readJson(response)
     } catch (error) {
-      const expired = timeoutOf(limit.signal, TOKEN_TIMEOUT_CODE)
-      if (expired !== undefined) {
-        throw new LlmError(`QingClaw model-token exchange timed out after ${expired.timeoutMs} ms.`, 'TIMEOUT', { cause: error })
-      }
-      if (limit.signal.aborted) throw new LlmError('QingClaw model-token exchange was aborted.', 'ABORTED', { cause: error })
+      signal.throwIfAborted()
       if (error instanceof LlmError) throw error
-      throw invalidResponse('could not be read', error)
+      throw new LlmError('QingClaw model-token response was interrupted.', 'TRANSPORT', { cause: error })
     }
     const parsed = responseEnvelope.safeParse(body)
     if (!parsed.success) throw invalidResponse('does not match the success protocol', parsed.error)

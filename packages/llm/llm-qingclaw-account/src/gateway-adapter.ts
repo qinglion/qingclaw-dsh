@@ -1,4 +1,5 @@
 /** OpenAI-compatible chat for the signed-in QingClaw account. */
+import { waitForRequest } from './network-recovery.ts'
 import type {} from '@deepseek-ai/dsh-settings'
 import type { Context } from '@deepseek-ai/cordis'
 import { deepEqual } from '@deepseek-ai/cosmokit'
@@ -197,13 +198,13 @@ async function * accountChunks(
 ): AsyncGenerator<StreamChunk> {
   options.signal?.throwIfAborted()
   const { keys, images } = route
-  const binding = await keys.resolveBound()
+  const binding = await waitForRequest(keys.resolveBound(), options.signal)
   if (!binding) throw new LlmError('Sign in to QingClaw to use the account provider.', 'ACCOUNT_SIGN_IN_REQUIRED')
   timing.mark('credentialReadyMs')
   using slot = isSubagent(route.ctx, options) ? await route.subagents.acquire(binding.sessionKey, options.signal) : undefined
   if (slot?.waited) {
     timing.mark('subagentAdmittedMs')
-    if (await keys.resolveBound() !== binding) {
+    if (await waitForRequest(keys.resolveBound(), options.signal) !== binding) {
       throw new LlmError('QingClaw account changed while the subagent request was queued.', 'ABORTED')
     }
   }

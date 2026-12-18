@@ -1,4 +1,5 @@
 /** QingClaw web retrieval providers backed by the website's paid tool routes. */
+import { waitForRequest } from './network-recovery.ts'
 import { randomUUID } from 'node:crypto'
 import { WebError } from '@deepseek-ai/dsh-web'
 import type {
@@ -98,7 +99,7 @@ export class QingclawWebTools implements WebSearchProvider, WebFetchProvider {
   }
 
   private async post(path: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
-    const token = await this.deps.token()
+    const token = await waitForRequest(this.deps.token(), signal)
     if (token === undefined) {
       throw new WebError('Sign in to QingClaw to use web retrieval.', 'WEB_PROVIDER_CREDENTIAL_MISSING')
     }
