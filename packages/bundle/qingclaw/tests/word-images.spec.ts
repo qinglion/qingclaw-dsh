@@ -113,7 +113,7 @@ it.runIf(process.platform === 'darwin')('reads a real Word picture locally and r
 
 it.runIf(process.platform !== 'win32')('keeps uncertain amounts and truncated OCR out of the completed pictures', async () => {
   const { signal, read } = await setup()
-  const account = await import('@qinglion/dsh-llm-qingclaw-account')
+  const account = await import('@qinglion/dsh-llm-qingclaw-account/document')
   const ocr = vi.spyOn(account, 'readLocalDocument')
   onTestFinished(() => { ocr.mockRestore() })
   const counts = { text_layer_pages: 0, local_ocr_pages: 1, cloud_ocr_pages: 0, unresolved_pages: [] }
@@ -147,7 +147,7 @@ it.runIf(process.platform !== 'win32')('keeps uncertain amounts and truncated OC
 
 it.runIf(process.platform !== 'win32')('preserves whole transcripts and points to the first unread selection on overflow', async () => {
   const { signal, read } = await setup()
-  const account = await import('@qinglion/dsh-llm-qingclaw-account')
+  const account = await import('@qinglion/dsh-llm-qingclaw-account/document')
   const ocr = vi.spyOn(account, 'readLocalDocument')
   onTestFinished(() => { ocr.mockRestore() })
   ocr.mockResolvedValue({

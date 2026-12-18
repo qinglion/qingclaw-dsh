@@ -133,7 +133,7 @@ export function resolveOptions(options: Options, environment?: LaunchEnvironment
     throw new Error(`llm-qingclaw-account: modelTokenTimeoutMs must be a positive finite number no greater than ${MAX_TIMER_DELAY_MS}`)
   }
   if (!Number.isSafeInteger(maxSubagentStreams) || maxSubagentStreams < 1) {
-    throw new Error('llm-qingclaw-account: maxSubagentStreams must be a positive safe integer')
+    throw /* plain-error: The stream limit must already satisfy the plugin schema. */ new Error('llm-qingclaw-account: maxSubagentStreams must be a positive safe integer')
   }
   const timing = resolveListingTiming(options, 'llm-qingclaw-account')
   const origin = environment?.get('QINGCLAW_INFERENCE_ORIGIN')?.value

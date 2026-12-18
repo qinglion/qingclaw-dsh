@@ -39,8 +39,6 @@ import { QingclawWebTools } from './web-tools.ts'
 import type { WebFetchProvider, WebSearchProvider } from '@deepseek-ai/dsh-web'
 
 export { Config, plainOptions, resolveOptions } from './config.ts'
-export { readLocalDocument } from './local-document.ts'
-export { ocrIssue } from './ocr-quality.ts'
 export const name = 'llm-qingclaw-account'
 export const inject = ['llm', 'deepseekAccount']
 

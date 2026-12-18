@@ -122,7 +122,7 @@ export async function withLegacyWord<T>(
         async read(offset, length) {
           signal.throwIfAborted()
           if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 0 || offset + length > size) {
-            throw new RangeError('Invalid converted Word byte range.')
+            throw /* plain-error: A local reader must receive an in-bounds byte range. */ new RangeError('Invalid converted Word byte range.')
           }
           const bytes = Buffer.alloc(length)
           for (let at = 0; at < length;) {

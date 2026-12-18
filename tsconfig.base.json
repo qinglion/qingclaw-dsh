@@ -551,6 +551,7 @@
       "@deepseek-ai/dsh-qingclaw-bundle": ["./packages/bundle/qingclaw/src"],
       "@qinglion/dsh-llm-openclacky": ["./packages/llm/llm-openclacky/src"],
       "@qinglion/dsh-llm-openclacky/client": ["./packages/llm/llm-openclacky/src/client/index.ts"],
+      "@qinglion/dsh-llm-qingclaw-account/document": ["./packages/llm/llm-qingclaw-account/src/document.ts"],
       "@qinglion/dsh-llm-qingclaw-account": ["./packages/llm/llm-qingclaw-account/src"],
       "@qinglion/dsh-qingclaw-document-previews": ["./packages/llm/qingclaw-document-previews/src"],
       "@qinglion/dsh-qingclaw-entitlement": ["./packages/account/qingclaw-entitlement/src"],

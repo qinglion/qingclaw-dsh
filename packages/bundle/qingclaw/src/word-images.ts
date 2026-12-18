@@ -44,7 +44,7 @@ function mediaType(part: string): ImageMediaType | 'image/bmp' | undefined {
 }
 
 async function localText(bytes: Uint8Array, part: string, signal: AbortSignal): Promise<Finding> {
-  const { readLocalDocument, ocrIssue } = await import('@qinglion/dsh-llm-qingclaw-account')
+  const { readLocalDocument, ocrIssue } = await import('@qinglion/dsh-llm-qingclaw-account/document')
   signal.throwIfAborted()
   let text: string
   let warning: string | undefined
