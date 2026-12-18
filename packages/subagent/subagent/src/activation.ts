@@ -82,6 +82,8 @@ export type ActivationResource =
   | {
     readonly kind: 'local'
     readonly handle: AgentHandle
+    /** A user stopped this batch. Its cancellation must not start another turn on the parent. */
+    batchStopped?: boolean
     /** Fold of every child event committed since this epoch began. */
     readonly output: AssistantOutputFold
     /** {@link foldConsumedWorkForEvent} state over the same events; `undefined` before the first. */

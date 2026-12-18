@@ -1,0 +1,32 @@
+/* Match the resident composer card's outer gutters. */
+.bar {
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: calc(var(--dsh-composer-card-max-width, 100%) - 26px);
+  margin: 0 auto 8px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 38%, transparent);
+  border-radius: var(--dsw-radius-md);
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 10%, var(--dsw-alias-card-fill));
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.bar > span {
+  flex: 1 1 140px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bar > button {
+  margin-inline-start: auto;
+  max-width: 100%;
+  height: auto;
+  min-height: 28px;
+  overflow-wrap: anywhere;
+}

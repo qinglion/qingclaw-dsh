@@ -5,6 +5,9 @@ import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ComposerChainProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { IconAgentsOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { JobView } from '@deepseek-ai/dsh-api-job-controller/client'
+import type {} from '@deepseek-ai/dsh-api-remotes/client'
+import { BackgroundTasks, type BackgroundTasksInjected } from './BackgroundTasks.tsx'
 import { SubagentHeaderLineage } from './SubagentHeaderLineage.tsx'
 import { subagentActivities, type SubagentCatalogInjected } from './SubagentCatalog.tsx'
 import { SubagentRowActions, type SubagentRowActionsInjected } from './SubagentRowActions.tsx'
@@ -114,6 +117,29 @@ export function apply(ctx: ClientContext): void {
         }
       },
     }), 'ui-subagent: activity')
+  })
+  ctx.inject(['jobs', 'remote', 'remote.subagents'], (scope) => {
+    const { jobs } = scope
+    const { subagents } = scope.remote
+    const empty: readonly JobView[] = []
+    scope.slots.inject('conversation.input.dock', () => scope.slots.register({
+      name: 'conversation.input.dock', id: 'subagent-background', order: 10, locale: NS,
+      inject: (sessionId: SessionId): BackgroundTasksInjected => ({
+        hooks: {
+          jobs: {
+            getSnapshot: () => jobs.state.getSnapshot().rows[sessionId] ?? empty,
+            subscribe: (listener) => {
+              const unsubscribe = jobs.state.subscribe(listener)
+              const unwatch = jobs.watchRows(sessionId)
+              return () => { unsubscribe(); unwatch() }
+            },
+          },
+        },
+        stop: async target => target.kind === 'workflow'
+          ? (await jobs.kill(sessionId, target.id, 'batch')).ok
+          : (await subagents.interruptByUser(target.id, 'batch')).ok,
+      }),
+    }, BackgroundTasks))
   })
   ctx.inject(['resources', 'sidebarRightTabs'], (scope) => {
     registerSidebarChat(scope, ctx.locale.bind(NS))

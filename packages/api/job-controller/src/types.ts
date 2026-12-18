@@ -28,6 +28,8 @@ export interface JobListFrame {
 
 /** Human-initiated cancellation of one background job visible to a session. */
 export interface JobKillRequest {
+  /** Batch stops apply only to workflows owned by this session and never wake the owner. */
+  readonly mode?: 'batch'
   /** Session whose job list carries the job; the fenced lookup reads as it. */
   readonly sessionId: SessionId
   readonly jobId: JobId

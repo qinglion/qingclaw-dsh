@@ -6,12 +6,14 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import type {
   SessionListState, SessionSnapshot, SessionSummary, SessionProjectionSnapshot,
 } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { JobView } from '@deepseek-ai/dsh-api-job-controller/client'
 import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ComposerChainProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionPanelActivities } from '@deepseek-ai/dsh-client-ui-session-panel/client'
 import { apply as applyLocale, inject as localeInject } from '@deepseek-ai/dsh-client-locale/client'
+import { BackgroundTasks, type BackgroundTasksInjected } from '../src/client/BackgroundTasks.tsx'
 import { SubagentHeaderLineage } from '../src/client/SubagentHeaderLineage.tsx'
 import type { SubagentCatalogInjected } from '../src/client/SubagentCatalog.tsx'
 import { SubagentRowActions, type SubagentRowActionsInjected } from '../src/client/SubagentRowActions.tsx'
@@ -81,6 +83,7 @@ async function provideSlotFaces(ctx: Context): Promise<void> {
       'conversation.session.panel.activity.item.actions': { kind: 'keyed', scope: 'session', inline: true },
       'conversation.session.panel.section': { kind: 'list', scope: 'session' },
       'conversation.session.panel.section.actions': { kind: 'keyed', scope: 'session' },
+      'conversation.input.dock': { kind: 'list', scope: 'session' },
       'conversation.composer': { kind: 'chain', scope: 'session' },
     },
   } as never, () => null)
@@ -101,7 +104,13 @@ async function fullBench(sessions: SessionSummary[]) {
       face.actionCalls.push({ method: 'openResource', args: [address, options] })
     },
   } as never)
-  ctx.provide('remote', { $on: () => () => {} } as never)
+  const interruptByUser = vi.fn().mockResolvedValue({ ok: true })
+  const subagents = { interruptByUser }
+  ctx.provide('remote', { $on: () => () => {}, subagents } as never)
+  ctx.provide('remote.subagents', subagents as never)
+  const kill = vi.fn().mockResolvedValue({ ok: false })
+  const unwatch = vi.fn()
+  ctx.provide('jobs', { state: createSnapshotStore({ rows: {} }), watchRows: () => unwatch, kill } as never)
   const statuses = createSnapshotStore(new Map())
   ctx.provide('uiSession', { sessionStatus: statuses } as never)
   ctx.provide('uiSession.sessionStatus', statuses as never)
@@ -110,7 +119,7 @@ async function fullBench(sessions: SessionSummary[]) {
   await ctx.plugin({ inject: localeInject, apply: applyLocale }).await()
   const plugin = ctx.plugin({ inject: [...inject], apply })
   await plugin.await()
-  return { face, ctx, statuses, plugin }
+  return { face, ctx, statuses, plugin, interruptByUser, kill, unwatch }
 }
 
 const FAMILY: SessionSummary[] = [
@@ -126,6 +135,23 @@ const FAMILY: SessionSummary[] = [
 describe('apply', () => {
   it('declares the services it binds', () => {
     expect(inject).toEqual(['sessions', 'uiWorkspace', 'slots', 'locale', 'sidebarRight', 'uiSession', 'uiSession.sessionStatus'])
+  })
+
+  it('mounts the idle-task notice with scoped workflow and subagent batch controls', async () => {
+    const { ctx, plugin, kill, interruptByUser, unwatch } = await fullBench(FAMILY)
+    onTestFinished(() => ctx.fiber.dispose())
+    const entries = () => ctx.slots.entries('conversation.input.dock')
+    expect(entries().map(row => row.component)).toEqual([BackgroundTasks])
+    const face = (entries()[0]!.inject as (id: SessionId) => BackgroundTasksInjected)(sid('parent'))
+    expect(face.hooks.jobs.getSnapshot()).toEqual([])
+    face.hooks.jobs.subscribe(() => {})()
+    expect(unwatch).toHaveBeenCalledOnce()
+    expect(await face.stop({ kind: 'workflow', id: 'flow' as JobView['id'] })).toBe(false)
+    expect(kill).toHaveBeenCalledWith(sid('parent'), 'flow', 'batch')
+    expect(await face.stop({ kind: 'child', id: sid('active') })).toBe(true)
+    expect(interruptByUser).toHaveBeenCalledWith(sid('active'), 'batch')
+    await plugin.dispose()
+    expect(entries()).toHaveLength(0)
   })
 
   it('keeps the root catalog extension available when optional Sidebar services arrive', async () => {

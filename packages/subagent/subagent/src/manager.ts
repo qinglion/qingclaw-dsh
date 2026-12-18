@@ -245,7 +245,9 @@ export class SubagentManager {
     if (activation.closing !== undefined) return
     const kind = authority.kind === 'user' ? 'user' : 'parent'
     if (activation.kind === 'local') {
-      activation.handle.agent.cancel({ kind }, { keepInbox: true })
+      const batch = authority.kind === 'user' && authority.stopBatch === true
+      if (batch) activation.batchStopped = true
+      activation.handle.agent.cancel({ kind }, { keepInbox: !batch })
     } else {
       activation.controller.abort({ kind })
       // The settlement observer reports teardown failures.
@@ -826,6 +828,8 @@ export class SubagentManager {
     if (local.structured?.acceptsInput() === false) {
       throw new SubagentError('subagent is submitting or has submitted its structured result; the message was not accepted', 'INPUT_CLOSED')
     }
+    // A subsequent delivery to the same resident child is new work.
+    local.batchStopped = false
     if (delivery === 'steer') local.handle.agent.steer(message)
     else local.handle.agent.followup(message)
   }
@@ -1322,6 +1326,9 @@ export class SubagentManager {
   /** Deliver the captured execution result to the durable direct parent after cleanup. */
   private notifySettlement(activation: Activation, terminal: SubagentResult): void {
     if (!activation.accepted || activation.delivery === 'caller') return
+    // A batch stop already reports status to the user. Waking the parent here
+    // would start a billable turn and could immediately create new children.
+    if (activation.kind === 'local' && activation.batchStopped) return
     try {
       const parentId = activation.ancestors.at(-1) as SessionId
       const parent = this.ctx.agents.get(parentId)

@@ -159,9 +159,10 @@ export abstract class JobRegistry extends Service {
    * @param id - job to cancel.
    * @param caller - killing session checked against the owner.
    * @param reason - cancellation reason forwarded verbatim to the producer.
+   * @param mode - batch stops leave the notice pending without waking the owner.
    * @returns `requested` for live work, otherwise `already-finished`.
    */
-  abstract kill(id: JobId, caller?: SessionId, reason?: string): 'requested' | 'already-finished'
+  abstract kill(id: JobId, caller?: SessionId, reason?: string, mode?: 'batch'): 'requested' | 'already-finished'
 
   /**
    * Wait for settlement or timeout without cancelling the job. Caller abort

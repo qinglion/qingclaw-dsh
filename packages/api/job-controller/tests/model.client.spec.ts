@@ -286,7 +286,8 @@ describe('ClientJobs roster streams', () => {
   it('forwards a kill to the job namespace and returns the Remote verdict', async () => {
     const { jobs, killCalls } = bench()
     await expect(jobs.kill(S1, ID)).resolves.toMatchObject({ ok: false })
-    expect(killCalls).toEqual([{ sessionId: 'alice', jobId: ID }])
+    await expect(jobs.kill(S1, ID, 'batch')).resolves.toMatchObject({ ok: false })
+    expect(killCalls).toEqual([{ sessionId: 'alice', jobId: ID }, { sessionId: 'alice', jobId: ID, mode: 'batch' }])
   })
 
   it('shares one roster stream per session and drops the rows after the last release', async () => {

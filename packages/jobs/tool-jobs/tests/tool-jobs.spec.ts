@@ -839,6 +839,20 @@ describe('completion notice delivery', () => {
     )
   })
 
+  it.each(['batch', undefined] as const)('only a batch stop leaves the idle owner asleep (mode %s)', async (mode) => {
+    const { ctx } = await setup()
+    const inject = vi.fn()
+    const followup = vi.fn()
+    const owner = await fakeAgent(ctx, 'sess-1', { inject, followup, status: 'idle' })
+    const p = producer({ owner: owner.id })
+    const id = ctx.jobs.start(p.spec)
+    ctx.jobs.kill(id, owner.id, 'cancelled by the user', mode)
+    p.settle({ status: 'killed' })
+    await tick()
+    expect(followup).toHaveBeenCalledTimes(mode === 'batch' ? 0 : 1)
+    expect(inject).toHaveBeenCalledTimes(mode === 'batch' ? 1 : 0)
+  })
+
   it('never wakes an idle owner under quiet delivery', async () => {
     const { ctx } = await setup({ completionDelivery: 'quiet' })
     const inject = vi.fn()

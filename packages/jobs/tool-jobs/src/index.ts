@@ -397,7 +397,9 @@ export function apply(ctx: Context, config: Config): void {
     pending.set(event.job.id, {
       owner: event.job.owner, messageId: message.id, inline: inline !== undefined, ...held === undefined ? {} : { held },
     })
-    if (delivery === 'wakeup' && owner.status === 'idle') {
+    // A user ending a background workflow must not trigger a new paid turn.
+    // Keep the notice for the next prompt, including the cancellation reason.
+    if (!event.batchStopped && delivery === 'wakeup' && owner.status === 'idle') {
       if (wakeBudget === undefined) {
         owner.followup(message)
         return

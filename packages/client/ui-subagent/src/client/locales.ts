@@ -6,6 +6,10 @@ export const NS = 'subagent'
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
   'section.title': '子智能体',
+  'background.notice': '本轮已结束，后台子任务或工作流仍可能消耗额度。',
+  'background.stop': '全部停止（含排队）',
+  'background.stopping': '正在停止…',
+  'background.failed': '部分后台任务未能停止。',
   'duration.seconds': '{seconds}秒',
   'duration.minutes': '{minutes}分{seconds}秒',
   'duration.hours': '{hours}小时{minutes}分{seconds}秒',
@@ -48,6 +52,10 @@ export const zh = {
 /** English dictionary, key-identical to the Chinese source of truth. */
 export const en: Record<SubagentKey, string> = {
   'section.title': 'Subagents',
+  'background.notice': 'Background subagents or workflows may still use credits after this turn.',
+  'background.stop': 'Stop all, including queued tasks',
+  'background.stopping': 'Stopping…',
+  'background.failed': 'Some background tasks could not be stopped.',
   'duration.seconds': '{seconds}s',
   'duration.minutes': '{minutes}m {seconds}s',
   'duration.hours': '{hours}h {minutes}m {seconds}s',
@@ -93,6 +101,10 @@ export type SubagentKey = keyof typeof zh
 /** Japanese copy, checked against the English keys. */
 export const ja = {
   'section.title': 'サブエージェント',
+  'background.notice': 'このターンの終了後もバックグラウンドタスクがクレジットを消費する場合があります。',
+  'background.stop': '待機中も含めすべて停止',
+  'background.stopping': '停止中…',
+  'background.failed': '一部のタスクを停止できませんでした。',
   'duration.seconds': '{seconds}秒',
   'duration.minutes': '{minutes}分{seconds}秒',
   'duration.hours': '{hours}時間{minutes}分{seconds}秒',
@@ -135,6 +147,10 @@ export const ja = {
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
   'section.title': 'Subagentes',
+  'background.notice': 'Las tareas en segundo plano aún pueden consumir créditos.',
+  'background.stop': 'Detener todo, incluida la cola',
+  'background.stopping': 'Deteniendo…',
+  'background.failed': 'No se pudieron detener algunas tareas.',
   'duration.seconds': '{seconds}s',
   'duration.minutes': '{minutes}m {seconds}s',
   'duration.hours': '{hours}h {minutes}m {seconds}s',
@@ -177,6 +193,10 @@ export const es = {
 /** French dictionary, checked against the English keys. */
 export const fr = {
   'section.title': 'Sous-agents',
+  'background.notice': 'Les tâches en arrière-plan peuvent encore consommer des crédits.',
+  'background.stop': 'Tout arrêter, file comprise',
+  'background.stopping': 'Arrêt…',
+  'background.failed': 'Certaines tâches n’ont pas pu être arrêtées.',
   'duration.seconds': '{seconds}s',
   'duration.minutes': '{minutes}m {seconds}s',
   'duration.hours': '{hours}h {minutes}m {seconds}s',
@@ -219,6 +239,10 @@ export const fr = {
 /** German dictionary, checked against the English keys. */
 export const de = {
   'section.title': 'Subagenten',
+  'background.notice': 'Hintergrundaufgaben können weiterhin Guthaben verbrauchen.',
+  'background.stop': 'Alle inkl. Warteschlange stoppen',
+  'background.stopping': 'Wird gestoppt…',
+  'background.failed': 'Einige Aufgaben konnten nicht gestoppt werden.',
   'duration.seconds': '{seconds}s',
   'duration.minutes': '{minutes}m {seconds}s',
   'duration.hours': '{hours}h {minutes}m {seconds}s',
@@ -261,6 +285,10 @@ export const de = {
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
   'section.title': 'Субагенты',
+  'background.notice': 'Фоновые задачи могут продолжать расходовать кредиты.',
+  'background.stop': 'Остановить все, включая очередь',
+  'background.stopping': 'Остановка…',
+  'background.failed': 'Некоторые задачи остановить не удалось.',
   'duration.seconds': '{seconds}s',
   'duration.minutes': '{minutes}m {seconds}s',
   'duration.hours': '{hours}h {minutes}m {seconds}s',
@@ -303,6 +331,10 @@ export const ru = {
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
   'section.title': 'Subagentes',
+  'background.notice': 'As tarefas em segundo plano ainda podem consumir créditos.',
+  'background.stop': 'Parar tudo, incluindo a fila',
+  'background.stopping': 'Parando…',
+  'background.failed': 'Não foi possível parar algumas tarefas.',
   'duration.seconds': '{seconds}s',
   'duration.minutes': '{minutes}m {seconds}s',
   'duration.hours': '{hours}h {minutes}m {seconds}s',

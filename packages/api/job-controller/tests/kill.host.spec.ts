@@ -17,6 +17,12 @@ import { callResources } from '../../gateway/src/access.ts'
 import { resolveSessionResource } from '../../session-controller/src/session-resource.ts'
 import { JobController } from '../src/index.ts'
 
+declare module '@deepseek-ai/dsh-jobs' {
+  interface JobKindMap {
+    workflow: 'workflow'
+  }
+}
+
 /** The Typert registry {@link callResources} resolves against. */
 type Typert = Parameters<typeof callResources>[0]
 
@@ -182,6 +188,24 @@ describe('JobController.kill', () => {
     // lives in tool-jobs, which never learns of this kill, so the completion
     // notice stays due.
     expect(ctx.jobs.get(id, agent.id)).toMatchObject({ status: 'stopping' })
+  })
+
+  it('admits batch stops only for the specified Session’s own workflows', async () => {
+    const { ctx, session, controller } = await harness()
+    const workflow = producer()
+    const shell = producer()
+    const unowned = producer()
+    const owned = ctx.jobs.start({ ...workflow.spec, kind: 'workflow', owner: session.id })
+    const unrelated = ctx.jobs.start({ ...shell.spec, owner: session.id })
+    const shared = ctx.jobs.start({ ...unowned.spec, kind: 'workflow' })
+    const stop = (jobId: JobId) => controller.kill({ sessionId: session.id, jobId, mode: 'batch' })
+    expect(failureCode(() => stop(unrelated))).toBe('job/not-found')
+    expect(failureCode(() => stop(shared))).toBe('job/not-found')
+    expect(stop(owned)).toEqual({ outcome: 'requested' })
+    expect(workflow.cancels).toEqual(['cancelled by the user'])
+    expect(shell.cancels).toEqual([])
+    expect(unowned.cancels).toEqual([])
+    for (const task of [workflow, shell, unowned]) task.settle({ status: 'killed' })
   })
 
   it('reports an already-finished job instead of failing', async () => {

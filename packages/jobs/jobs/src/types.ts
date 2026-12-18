@@ -268,6 +268,8 @@ export type JobEvent =
     readonly type: 'settled'
     readonly job: JobView
     readonly cause: JobSettleCause
+    /** A batch stop must not wake the owner. This hint is local to this notification. */
+    readonly batchStopped?: true
     /**
      * Whether this settlement released a live {@link JobRegistry.wait}. That
      * waiter's caller receives the terminal projection as its own result, so

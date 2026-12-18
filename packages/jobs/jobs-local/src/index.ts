@@ -101,6 +101,8 @@ interface TrackedJob {
   finishedAt: number | undefined
   /** Reason recorded by {@link JobRegistry.kill}, merged into a `killed` settlement's detail. */
   killReason: string | undefined
+  /** Keep this job's completion notice for the next prompt after a batch stop. */
+  batchStopped?: true
   /** Set once a kill or teardown cancel ran; settlement reports it as the cause. */
   settleCause: JobSettleCause | undefined
   /** Resolves once the terminal record is committed and announced. */
@@ -344,8 +346,8 @@ export class LocalJobRegistry extends JobRegistry {
     return job.ring.readFrom(from)
   }
 
-  kill(id: JobId, caller?: SessionId, reason?: string): 'requested' | 'already-finished' {
-    return this.killJob(this.expect(id, caller), reason)
+  kill(id: JobId, caller?: SessionId, reason?: string, mode?: 'batch'): 'requested' | 'already-finished' {
+    return this.killJob(this.expect(id, caller), reason, mode)
   }
 
   async wait(id: JobId, timeoutMs: number, caller?: SessionId, signal?: AbortSignal): Promise<JobView> {
@@ -497,13 +499,14 @@ export class LocalJobRegistry extends JobRegistry {
     }
   }
 
-  private killJob(job: TrackedJob, reason?: string): 'requested' | 'already-finished' {
+  private killJob(job: TrackedJob, reason?: string, mode?: 'batch'): 'requested' | 'already-finished' {
     if (isTerminal(job.status)) return 'already-finished'
     // Cancel first so a throw leaves lifecycle state unchanged.
     job.cancel(reason)
     job.status = 'stopping'
     // Last writer wins on purpose: the detail reports the latest kill intent.
     if (reason !== undefined) job.killReason = reason
+    if (mode === 'batch') job.batchStopped = true
     job.settleCause = 'kill'
     this.emit({ type: 'stopping', job: this.view(job) }, job.owner)
     return 'requested'
@@ -647,7 +650,10 @@ export class LocalJobRegistry extends JobRegistry {
     job.waitResolvers.clear()
     for (const resolveWait of waitResolvers) resolveWait()
     job.markSettled()
-    this.emit({ type: 'settled', job: this.view(job), cause, awaited: waitResolvers.length > 0 }, job.owner)
+    this.emit({
+      type: 'settled', job: this.view(job), cause, awaited: waitResolvers.length > 0,
+      ...(job.batchStopped ? { batchStopped: true } : {}),
+    }, job.owner)
     // The ring's stream ends with settlement; the signal follows the committed
     // settlement so an observer that wakes on it reads the terminal state.
     this.emitOutput(job)

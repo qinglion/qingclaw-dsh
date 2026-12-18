@@ -70,9 +70,10 @@ export interface IJobs {
    * job-list control) owns error presentation.
    * @param sessionId - session whose job list carries the job.
    * @param id - the job row's registry id.
+   * @param mode - stop an owned workflow as part of a batch, without waking its owner.
    * @returns the registry's admission, or the business/transport failure.
    */
-  kill(sessionId: SessionId, id: JobId): Promise<RemoteResult<JobKillValue>>
+  kill(sessionId: SessionId, id: JobId, mode?: 'batch'): Promise<RemoteResult<JobKillValue>>
 }
 
 /** One reference-counted stream. */
@@ -120,8 +121,8 @@ export class ClientJobs extends Service implements IJobs {
     }, 'job-controller.client.streams')
   }
 
-  kill(sessionId: SessionId, id: JobId): Promise<RemoteResult<JobKillValue>> {
-    return this.remote.job.kill({ sessionId, jobId: id })
+  kill(sessionId: SessionId, id: JobId, mode?: 'batch'): Promise<RemoteResult<JobKillValue>> {
+    return this.remote.job.kill({ sessionId, jobId: id, ...(mode === 'batch' ? { mode } : {}) })
   }
 
   watchRows(sessionId: SessionId): () => void {

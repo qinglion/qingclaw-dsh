@@ -5055,6 +5055,32 @@ describe('SubagentRuntime.interrupt', () => {
     await waitNoActivation(ctx, started.childId)
   })
 
+  it.each([false, true])('a batch stop clears child input without waking the parent (parked %s)', async (parked) => {
+    const hold = Promise.withResolvers<undefined>()
+    const adapter = new GatedAdapter([{ chunks: textResponse('working'), gate: hold.promise }])
+    const { ctx, parent } = await setupWith(adapter)
+    const started = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
+    const child = ctx.agents.get(started.childId)!
+    await humanPrompt(ctx, started.childId, 'later', 'queue')
+    await humanPrompt(ctx, started.childId, 'soon', 'steer')
+    const wake = vi.spyOn(parent, 'followup')
+    if (parked) {
+      ctx.subagents.interruptByUser(started.childId)
+      hold.resolve(undefined)
+      await child.whenIdle()
+      expect(child.inbox.nextTurn).toHaveLength(1)
+      expect(child.inbox.nextStep).toHaveLength(1)
+    }
+    expect(ctx.subagents.interruptByUser(started.childId, 'batch')).toEqual({ accepted: true })
+    expect(child.inbox.nextTurn).toHaveLength(0)
+    expect(child.inbox.nextStep).toHaveLength(0)
+    hold.resolve(undefined)
+    await waitNoActivation(ctx, started.childId)
+    expect(wake).not.toHaveBeenCalled()
+    expect(adapter.requests).toHaveLength(1)
+  })
+
   it('lets a deep exact live ancestor interrupt its descendant with the parent cause', async () => {
     const releaseChild = Promise.withResolvers<undefined>()
     const releaseGrandchild = Promise.withResolvers<undefined>()
