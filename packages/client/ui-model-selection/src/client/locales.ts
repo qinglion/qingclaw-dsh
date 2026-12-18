@@ -12,6 +12,8 @@
 export const zh = {
   'rate.value': '{value}x',
   'rate.aria': '成本倍率 {value}',
+  'rate.increase': '相对费率 {from} → {to}，按实际用量计费。',
+  'rate.increaseHistory': '相对费率 {from} → {to}。继续长对话时，历史内容可能重新计费。',
   'provider.account': 'DeepSeek 账号',
   'command.label': '模型',
   'command.description': '选择本会话使用的模型',
@@ -44,6 +46,8 @@ export type ModelKey = keyof typeof zh
 export const en = {
   'rate.value': '{value}x',
   'rate.aria': 'Cost multiple {value}',
+  'rate.increase': 'Relative rate {from} → {to}. Charges depend on usage.',
+  'rate.increaseHistory': 'Relative rate {from} → {to}. Continuing a long chat may incur new charges for its history.',
   'provider.account': 'DeepSeek Account',
   'command.label': 'Model',
   'command.description': 'Select the model for this conversation',
@@ -73,6 +77,8 @@ export const en = {
 export const ja = {
   'rate.value': '{value}x',
   'rate.aria': 'コスト倍率 {value}',
+  'rate.increase': '相対料金 {from} → {to}。利用量に応じて課金されます。',
+  'rate.increaseHistory': '相対料金 {from} → {to}。長い会話を続けると、履歴に再び料金がかかる場合があります。',
   'provider.account': 'DeepSeek アカウント',
   'command.label': 'モデル',
   'command.description': 'この会話で使用するモデルを選択',
@@ -102,6 +108,8 @@ export const ja = {
 export const es = {
   'rate.value': '{value}x',
   'rate.aria': 'Multiplicador de coste {value}',
+  'rate.increase': 'Tarifa relativa {from} → {to}. El coste depende del uso.',
+  'rate.increaseHistory': 'Tarifa relativa {from} → {to}. Al continuar un chat largo, el historial podría volver a facturarse.',
   'provider.account': 'Cuenta DeepSeek',
   'command.label': 'modelo',
   'command.description': 'Selecciona el modelo para esta conversación',
@@ -131,6 +139,8 @@ export const es = {
 export const fr = {
   'rate.value': '{value}x',
   'rate.aria': 'Multiplicateur de coût {value}',
+  'rate.increase': 'Tarif relatif {from} → {to}. Le coût dépend de l’usage.',
+  'rate.increaseHistory': 'Tarif relatif {from} → {to}. Poursuivre une longue conversation peut entraîner une nouvelle facturation de l’historique.',
   'provider.account': 'Compte DeepSeek',
   'command.label': 'Modèle',
   'command.description': 'Sélectionnez le modèle pour cette conversation',
@@ -160,6 +170,8 @@ export const fr = {
 export const de = {
   'rate.value': '{value}x',
   'rate.aria': 'Kostenfaktor {value}',
+  'rate.increase': 'Relativer Tarif {from} → {to}. Die Kosten hängen von der Nutzung ab.',
+  'rate.increaseHistory': 'Relativer Tarif {from} → {to}. Beim Fortsetzen eines langen Chats kann der Verlauf erneut berechnet werden.',
   'provider.account': 'DeepSeek-Konto',
   'command.label': 'Modell',
   'command.description': 'Wählen Sie das Modell für dieses Gespräch aus',
@@ -189,6 +201,8 @@ export const de = {
 export const ru = {
   'rate.value': '{value}x',
   'rate.aria': 'Кратность стоимости {value}',
+  'rate.increase': 'Относительный тариф {from} → {to}. Стоимость зависит от объёма использования.',
+  'rate.increaseHistory': 'Относительный тариф {from} → {to}. При продолжении длинного чата за историю может снова взиматься плата.',
   'provider.account': 'DeepSeek Аккаунт',
   'command.label': 'Модель',
   'command.description': 'Выберите модель для этого разговора',
@@ -218,6 +232,8 @@ export const ru = {
 export const pt = {
   'rate.value': '{value}x',
   'rate.aria': 'Multiplicador de custo {value}',
+  'rate.increase': 'Tarifa relativa {from} → {to}. O custo depende do uso.',
+  'rate.increaseHistory': 'Tarifa relativa {from} → {to}. Ao continuar uma conversa longa, o histórico poderá ser cobrado novamente.',
   'provider.account': 'DeepSeek Conta',
   'command.label': 'Modelo',
   'command.description': 'Selecione o modelo para esta conversa',

@@ -238,6 +238,54 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
 const projection = (id: string) => ({ sessionId: sid(id) })
 
 describe('ui-model-selection dual entry', () => {
+  it.each([true, false])('reports an accepted QingClaw rate increase from either entry (blank %s)', async (blank) => {
+    const b = await bench()
+    const provider = 'deepseek-account'
+    const low = { provider, model: 'deepseek-v4-flash' }
+    const high = { provider, model: 'deepseek-v4-pro' }
+    b.setGroups(GROUPS.map((group, i) => ({
+      ...group, id: i === 0 ? provider : group.id,
+      models: group.models.map((model, j) => ({ ...model, rate: j === 0 ? 1 : 4.09 })),
+    })))
+    b.setHostCurrent(low)
+    b.mint('priced', blank)
+    const input = projection('priced')
+    const options = await b.popup().options(input, new AbortController().signal)
+    const face = b.seat().inject!(input.sessionId)
+    const notice = () => face.directory.getSnapshot().rateIncrease
+    expect(notice()).toBeUndefined()
+    await b.popup().onSelect(options[1]!, input)
+    expect(notice()).toMatchObject({ from: 1, to: 4.09, history: !blank })
+    await face.select(low)
+    expect(notice()).toBeUndefined()
+    await face.select(high)
+    expect(notice()).toMatchObject({ from: 1, to: 4.09, history: !blank })
+    await face.select(high)
+    expect(notice()).toBeUndefined()
+    await face.select({ provider: 'external', model: low.model })
+    await face.select(high)
+    expect(notice()).toBeUndefined()
+    await face.select(low)
+    b.rejectSelection()
+    await face.select(high)
+    expect(notice()).toBeUndefined()
+  })
+
+  it.each([[undefined, 2], [1, undefined], [1, 1], [1, 1.001]])('skips unknown or identical displayed rates (%s → %s)', async (from, to) => {
+    const b = await bench()
+    const provider = 'deepseek-account'
+    b.setGroups(GROUPS.map((group, i) => ({
+      ...group, id: i === 0 ? provider : group.id,
+      models: group.models.map((model, j) => ({ ...model, rate: j === 0 ? from : to })),
+    })))
+    b.setHostCurrent({ provider, model: 'deepseek-v4-flash' })
+    b.mint('priced')
+    const input = projection('priced')
+    const options = await b.popup().options(input, new AbortController().signal)
+    await b.popup().onSelect(options[1]!, input)
+    expect(b.seat().inject!(input.sessionId).directory.getSnapshot().rateIncrease).toBeUndefined()
+  })
+
   it('carries writer contention to the model seat and localizes the command failure', async () => {
     const b = await bench()
     b.mint('owned')

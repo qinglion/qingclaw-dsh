@@ -35,6 +35,8 @@ export interface ModelDirectoryState {
   pending: ModelSelection | null
   /** Whole-request or selection failure text; null when none. */
   error: string | null
+  /** Relative catalog prices for the latest successful upward switch from either entry. */
+  rateIncrease?: { seq: number; model: string; from: number; to: number; history: boolean }
 }
 
 /**
@@ -109,7 +111,7 @@ export class ModelDirectory {
     const previousEffort = previous?.reasoningEffort ?? (previous === null ? undefined : this.catalog.reasoningFor(previous)?.defaultEffort)
     const nextEffort = selection.reasoningEffort ?? this.catalog.reasoningFor(selection)?.defaultEffort
     const generation = ++this.generation
-    this.store.update((s) => { s.status = 'selecting'; s.pending = selection; s.error = null })
+    this.store.update((s) => { s.status = 'selecting'; s.pending = selection; s.error = null; delete s.rateIncrease })
     const result = await this.selectModel(selection)
     if (this.disposed || generation !== this.generation) {
       return result.ok ? { ok: true, value: undefined } : result
@@ -132,6 +134,19 @@ export class ModelDirectory {
     }
     this.store.update((s) => { s.status = 'ready'; s.pending = null; s.error = null })
     this.syncInputs()
+    const saved = result.value.selected
+    const state = this.store.getSnapshot()
+    if (state.status === 'ready' && previous?.provider === 'deepseek-account'
+      && saved.provider === previous.provider && saved.model !== previous.model) {
+      const models = state.groups.find(group => group.id === saved.provider)?.models
+      const from = models?.find(model => model.id === previous.model)?.rate
+      const to = models?.find(model => model.id === saved.model)?.rate
+      // Compare one provider's rates at the same precision the menu displays.
+      if (from !== undefined && to !== undefined && to > from && to.toFixed(2) !== from.toFixed(2)) {
+        const increase = { seq: generation, model: saved.model, from, to, history: !this.isBlank() }
+        this.store.update((s) => { s.rateIncrease = increase })
+      }
+    }
     return { ok: true, value: undefined }
   }
 
@@ -188,10 +203,12 @@ export class ModelDirectory {
       return
     }
     const selection = projected.next ?? defaultSelection
+    const increase = this.store.getSnapshot().rateIncrease
     const routable = selection !== undefined && catalog.value.groups.some(group => group.id === selection.provider
       && group.models.some(model => model.id === selection.model))
     this.store.set({
       current: selection ?? null,
+      ...increase && selection?.provider === 'deepseek-account' && selection.model === increase.model && { rateIncrease: increase },
       ...retainedEffort === undefined ? {} : { retainedEffort },
       routable,
       groups: catalog.value.groups,

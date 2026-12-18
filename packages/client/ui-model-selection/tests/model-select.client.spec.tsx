@@ -224,6 +224,23 @@ describe('ModelSelect cost multiple', () => {
     }],
   })
 
+  it.each([true, false])('announces relative prices after a switch, with history advice only for ongoing chats (%s)', async (history) => {
+    const directory = createSnapshotStore(priced())
+    const seat = <ModelSelect {...responsiveHooks()} renderSlot={renderLabel} locked={false} available directory={directory}
+      load={vi.fn()} resolveText={resolveText} select={vi.fn()} t={t} />
+    const view = render(seat)
+    const current = { provider: 'deepseek-account', model: 'qwen4-max' }
+    act(() => directory.set({ ...priced(), current, rateIncrease: { from: 1, to: 4.0909, model: current.model, seq: 1, history } }))
+    const notice = await screen.findByRole('alert')
+    expect(notice.textContent).toBe(history
+      ? '相对费率 1.00x → 4.09x。继续长对话时，历史内容可能重新计费。'
+      : '相对费率 1.00x → 4.09x，按实际用量计费。')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    view.unmount()
+    render(seat)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('shows each advertised multiple beside its name and leaves unpriced models blank', () => {
     render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} locked={false} available directory={createSnapshotStore(priced())}
       load={vi.fn()} resolveText={resolveText} select={vi.fn()} t={t} />)

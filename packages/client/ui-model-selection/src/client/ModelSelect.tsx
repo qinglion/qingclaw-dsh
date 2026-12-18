@@ -103,6 +103,9 @@ export function ModelSelect(
   // action was a load.
   const lastActionRef = useRef<'load' | 'select'>('load')
   const [toast, setToast] = useState<{ seq: number; text: string } | null>(null)
+  // A remounted composer must not announce a switch made before it opened.
+  const increase = state.rateIncrease
+  const [seenIncrease, setSeenIncrease] = useState(increase?.seq)
   const toastSeq = useRef(0)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
@@ -270,6 +273,7 @@ export function ModelSelect(
     changeQuery(event.target.value)
   }, [changeQuery])
   const dismissToast = useCallback((): void => { setToast(null) }, [])
+  const dismissIncrease = useCallback(() => { setSeenIncrease(increase?.seq) }, [increase?.seq])
 
   if (!available) return null
 
@@ -432,6 +436,7 @@ export function ModelSelect(
 
   const submit = (selection: ModelSelection): void => {
     lastActionRef.current = 'select'
+    setToast(null)
     // Disabled option rows cannot retain focus while a selection is pending.
     setSelectionFocus(true)
     triggerRef.current?.focus()
@@ -746,6 +751,16 @@ export function ModelSelect(
           )}
         </MenuSurface>
       </Portal>}
+      {toast === null && increase && increase.seq !== seenIncrease && state.current?.model === increase.model && (
+        <Toast
+          key={increase.seq}
+          text={t(increase.history ? 'rate.increaseHistory' : 'rate.increase', {
+            from: rateLabel(increase.from), to: rateLabel(increase.to),
+          })}
+          anchor={rootRef.current?.closest<HTMLElement>('[data-composer-card]') ?? null}
+          onDone={dismissIncrease}
+        />
+      )}
       {toast !== null && (
         <Toast
           key={toast.seq}
