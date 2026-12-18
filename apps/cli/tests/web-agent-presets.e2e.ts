@@ -346,6 +346,9 @@ describe('the shipped Web composition', () => {
   })
 
   it('composes the full agent from `standard`', async () => {
+    // The complete catalog needs a configured search route. This test never calls the provider.
+    vi.stubEnv('DEEPSEEK_API_KEY', 'fixture-web-search-readiness-only')
+    onTestFinished(() => { vi.unstubAllEnvs() })
     const handle = await ctx.agents.create({
       sessionId: brandString<SessionId>('preset-standard'),
       setup: agentCtx => ctx.agentPresets.mount(agentCtx, 'standard').then(() => undefined),
