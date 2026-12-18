@@ -117,7 +117,7 @@ Local image paths are read through the session filesystem service and sent as `d
 <a id="security-and-failure-boundaries"></a>
 ## Security and failure boundaries
 
-The client sends its device credential only to the signed-in website. Model discovery sends `X-DSH-Auth-Token: Bearer <catalog JWT>` to the catalog endpoint. Chat completions and direct media requests send `Authorization: Bearer <user gateway key>` to the inference gateway. If the website declines to issue a gateway key because the balance is exhausted, the client can send the catalog JWT in `X-QingClaw-Receipt-Token` to read its own gateway receipts and video content. This header cannot submit a generation. Download requests to external hosts carry neither credential.
+The client sends its device credential only to the signed-in website. Model discovery sends `X-DSH-Auth-Token: Bearer <catalog JWT>` to the catalog endpoint. Chat completions and direct media requests send `Authorization: Bearer <user gateway key>` to the inference gateway. If the website declines to issue a gateway key because credits are exhausted or reserved, the client can send the catalog JWT in `X-QingClaw-Receipt-Token` to read its own gateway receipts and video content. This header cannot submit a generation. Download requests to external hosts carry neither credential.
 
 The client adds `X-QC-Task-Class: background` to chat requests to the inference gateway when the live Session identifies a subagent. Main conversations, side conversations, rewinds and requests without a matching live Session omit this header.
 
@@ -127,7 +127,7 @@ Configure consumer authentication and the desktop consumer group on the gatewayâ
 
 A gateway HTTP 401 invalidates the rejected consumer key. The client obtains another key from the platform on the next request.
 
-When the chat gateway returns HTTP 402 with `error.code` set to `ACCOUNT_QUOTA_HELD`, running tasks have reserved credits. The client keeps the current gateway key and asks the user to retry manually, even under the `always` retry policy. A balance refusal still triggers a usage refresh and a new key on the next request.
+When the gateway returns HTTP 402 for a chat or direct media request with `error.code` set to `ACCOUNT_QUOTA_HELD`, running tasks have reserved credits. The client keeps the current gateway key and asks the user to retry manually, even under the `always` retry policy. A balance refusal still triggers a usage refresh and a new key on the next request.
 
 In normal retry mode, each model step counts the time spent on failed QingClaw account requests with `TIMEOUT`, `TRANSPORT`, `SERVER` or `RATE_LIMIT` errors. Once the sum of their `totalMs` values minus local queue waits reaches five minutes, the client returns the last error without scheduling another automatic retry. This check runs after a failure, so an active request can run longer. Backoff delays do not count. A change of provider or model before this check also stops automatic retries of the old request. A new step or a manual retry in a new turn starts a fresh count. Explicit `always` mode keeps its own policy for these transport failures.
 

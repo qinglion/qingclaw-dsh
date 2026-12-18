@@ -125,7 +125,8 @@ function mediaRoutes(
   const token = 'header.' + Buffer.from(JSON.stringify({ exp })).toString('base64url') + '.sig'
   const calls: Request[] = []
   let key: string | undefined = 'gateway-key'
-  const exhaustBalance = () => { key = undefined }
+  let held: number | undefined
+  const exhaustBalance = (reserved?: number) => { key = undefined; held = reserved }
   const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const request = new Request(input, init)
     calls.push(request)
@@ -189,7 +190,7 @@ function mediaRoutes(
       expect(request.method).toBe('POST')
       expect(await request.json()).toEqual({})
       if (key === undefined) {
-        return Response.json({ code: 40300, data: { reason: 'no_quota', remaining_tokens: 0 } }, { status: 403 })
+        return Response.json({ code: 40300, data: { reason: 'no_quota', remaining_tokens: 0, quota_held: held } }, { status: 403 })
       }
       key = grant === 'other-device-session' ? 'other-key' : 'gateway-key'
       return payload({ api_key: key })
@@ -498,14 +499,17 @@ describe('direct media generation', () => {
     ])
   })
 
-  it('recovers a paid video after restart with zero balance and never uses the receipt token to generate', async () => {
+  it.each([
+    { held: undefined, code: 'ACCOUNT_QUOTA' },
+    { held: 60, code: 'ACCOUNT_QUOTA_HELD' },
+  ])('recovers a paid video after restart under $code without generating on the receipt token', async ({ held, code }) => {
     const { calls, exhaustBalance } = mediaRoutes((request) => {
       if (request.method === 'POST') return gatewayReceipt(request, 'video', 'queued')
       return gatewayReceipt(request, 'video', 'completed', { data: [{ url: 'https://cdn.test/last.mp4' }] })
     })
     const first = await mount()
     const { id } = savedReceipt(await first.video.execute({ prompt: 'river', output_path: 'last.mp4' }))
-    exhaustBalance()
+    exhaustBalance(held)
     const restart = calls.length
     const second = await mount({ root: first.root })
     const get = second.registered.find(tool => tool.name === 'media_get')!
@@ -515,7 +519,7 @@ describe('direct media generation', () => {
     const paths = calls.slice(restart).map(r => new URL(r.url).pathname)
     expect(paths).toContain('/auth-api/v0/dsh/model_key')
     expect(paths).toContain('/auth-api/v0/dsh/model_token')
-    await expect(second.video.execute({ prompt: 'new video' })).rejects.toMatchObject({ code: 'ACCOUNT_QUOTA' })
+    await expect(second.video.execute({ prompt: 'new video' })).rejects.toMatchObject({ code })
     expect(calls.filter(r => r.url.includes('/media/')).map(r => [r.method, r.url])).toEqual([
       ['POST', gatewayURL], ['GET', gatewayURL + '/' + id],
     ])
@@ -552,6 +556,19 @@ describe('direct media generation', () => {
       type: 'first_frame',
       url: 'data:image/jpeg;base64,' + Buffer.from(bytes).toString('base64'),
     }])
+  })
+
+  it('preserves the gateway key without resubmitting when running tasks reserve the balance', async () => {
+    const { calls } = mediaRoutes(() => Response.json({ error: { code: 'ACCOUNT_QUOTA_HELD' } }, { status: 402 }))
+    const { video, refreshUsage } = await mount()
+    const generate = () => video.execute({ prompt: 'a whale', seconds: 5 })
+    await expect(generate()).rejects.toMatchObject({
+      code: 'ACCOUNT_QUOTA_HELD', failure: { status: 402 }, message: expect.stringContaining('占用'),
+    })
+    expect(calls.filter(r => r.url.includes('/media/')).map(r => r.url)).toEqual([gatewayURL])
+    await expect(generate()).rejects.toMatchObject({ code: 'ACCOUNT_QUOTA_HELD' })
+    expect(calls.filter(r => r.url.endsWith('/model_key'))).toHaveLength(1)
+    expect(refreshUsage).not.toHaveBeenCalled()
   })
 
   it('refreshes the account on gateway quota rejection without a second submission', async () => {

@@ -59,13 +59,13 @@ async function readBody(response: Response, max: number): Promise<unknown> {
  * Keep one account and inference origin for a batch or a polling operation.
  * @param keys - Session-bound account credentials, never the website service key.
  * @param baseURL - Inference route from the active QingClaw provider.
- * @param readTokens - Only receipt reads may use a short token after the last credits are spent.
+ * @param readTokens - Only receipt reads may use a short token when credits are exhausted or reserved.
  * @returns A client that sends no device cookies or session headers to the gateway.
  */
 export async function gatewayMedia(keys: ModelKeyCache, baseURL: string, readTokens?: ModelTokenCache) {
   const origin = new URL(baseURL).origin
   const key = await keys.resolveBound().catch((error: unknown) => {
-    if (readTokens && error instanceof LlmError && error.code === 'ACCOUNT_QUOTA') return null
+    if (readTokens && error instanceof LlmError && (error.code === 'ACCOUNT_QUOTA' || error.code === 'ACCOUNT_QUOTA_HELD')) return null
     throw error
   })
   const token = key === null ? await readTokens?.resolve() : undefined
@@ -116,6 +116,9 @@ export async function gatewayMedia(keys: ModelKeyCache, baseURL: string, readTok
         throw new LlmError('媒体凭证已失效，请重新登录。', 'ACCOUNT_TOKEN_INVALID', { status })
       }
       if (status === 402) {
+        if (code === 'ACCOUNT_QUOTA_HELD') {
+          throw LlmError.fromFailure({ code, status, message: '额度暂被进行中的任务占用，请稍后重试。' })
+        }
         if (key) await keys.reconcileQuota(key)
         throw new LlmError('青狮账号额度不足，无法生成。请充值后重试。', 'ACCOUNT_QUOTA', { status })
       }
