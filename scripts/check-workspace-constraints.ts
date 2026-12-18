@@ -373,6 +373,8 @@ export function expectedDshPackageFiles(manifest: PackageManifest, detailFiles: 
     ...[...localeFiles].sort(),
     ...detailFiles,
     'lib/index.js',
+    // The Word reader imports its Windows OCR adapter on demand.
+    ...manifest.name === '@deepseek-ai/dsh-qingclaw-bundle' ? ['lib/word-images-windows-*.js'] : [],
     ...manifest.bin ? ['lib/bin.js'] : [],
     // Worker-thread packages ship a CJS worker entry; the browser worker
     // bundle is an ES module a page loads with `new Worker(type: 'module')`.
