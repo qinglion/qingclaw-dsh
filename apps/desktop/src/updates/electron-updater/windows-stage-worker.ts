@@ -5,7 +5,7 @@ import { parentPort, workerData } from 'node:worker_threads'
 
 const port = parentPort
 const path: unknown = workerData
-if (!port || typeof path !== 'string') throw new Error('desktop update: missing installer worker input')
+if (!port || typeof path !== 'string') throw /* plain-error: Only the desktop worker launcher supplies this port and path. */ new Error('desktop update: missing installer worker input')
 const child = spawn(path, ['--updated', '/S', '--force-run', '/DSH_STAGE_V1'], {
   cwd: dirname(path), detached: true, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
 })

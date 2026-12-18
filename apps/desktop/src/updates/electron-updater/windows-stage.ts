@@ -1,4 +1,5 @@
 /** Background extraction and explicit restart handoff for per-user Windows installers. */
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { createHash } from 'node:crypto'
 import { open } from 'node:fs/promises'
 import { extname, isAbsolute } from 'node:path'
@@ -41,7 +42,7 @@ export async function prepareWindowsStage(
   const helper = nsis.downloadedUpdateHelper
   const target = helper?.downloadedFileInfo
   if (!target || target.isAdminRightsRequired) return
-  if (helper.file !== path) throw new Error('desktop update: unexpected installer path')
+  if (helper.file !== path) throw new HarnessError('desktop update: unexpected installer path', 'DESKTOP_UPDATE_STAGE_FAILED')
   const { publisherName } = await nsis.configOnDisk.value
   if (!publisherName?.length) return
   signal.throwIfAborted()
@@ -54,7 +55,7 @@ export async function prepareWindowsStage(
     await pipeline(file.createReadStream({ start: 0 }), hash, { signal })
     const checked = Array.isArray(info.files) && info.files.some(candidate => candidate.sha512 === target.sha512)
     if (!checked || hash.digest('base64') !== target.sha512) {
-      throw new Error('desktop update: staged installer checksum mismatch')
+      throw new HarnessError('desktop update: staged installer checksum mismatch', 'DESKTOP_UPDATE_STAGE_FAILED')
     }
   } finally {
     await file.close()
@@ -62,7 +63,7 @@ export async function prepareWindowsStage(
   signal.throwIfAborted()
   const publishers = Array.isArray(publisherName) ? publisherName : [publisherName]
   if (await nsis.verifyUpdateCodeSignature(publishers, path) !== null) {
-    throw new Error('desktop update: staged installer publisher mismatch')
+    throw new HarnessError('desktop update: staged installer publisher mismatch', 'DESKTOP_UPDATE_STAGE_FAILED')
   }
   signal.throwIfAborted()
   return startInstaller(path, signal)
@@ -77,7 +78,7 @@ function startInstaller(path: string, signal: AbortSignal): Promise<WindowsUpdat
   let failure: Error | undefined
   let ready = false
   let committed = false
-  let timer = setTimeout(() => { stop(new Error('desktop update: installer preparation timed out')) }, 10 * 60_000)
+  let timer = setTimeout(() => { stop(new HarnessError('desktop update: installer preparation timed out', 'DESKTOP_UPDATE_STAGE_FAILED')) }, 10 * 60_000)
 
   function stop(error: Error): void {
     if (committed || failure) return
@@ -88,14 +89,14 @@ function startInstaller(path: string, signal: AbortSignal): Promise<WindowsUpdat
   }
 
   function cancel(): void {
-    if (!accepted) stop(new Error('desktop update: installer preparation cancelled'))
+    if (!accepted) stop(new HarnessError('desktop update: installer preparation cancelled', 'DESKTOP_UPDATE_STAGE_FAILED'))
   }
 
   function commit(): Promise<void> {
     if (failure) return Promise.reject(failure)
     if (accepted) return accepted.promise
     accepted = Promise.withResolvers<void>()
-    timer = setTimeout(() => { stop(new Error('desktop update: installer did not acknowledge restart')) }, 10_000)
+    timer = setTimeout(() => { stop(new HarnessError('desktop update: installer did not acknowledge restart', 'DESKTOP_UPDATE_STAGE_FAILED')) }, 10_000)
     worker.postMessage('commit')
     return accepted.promise
   }
@@ -114,14 +115,14 @@ function startInstaller(path: string, signal: AbortSignal): Promise<WindowsUpdat
       worker.unref()
       accepted.resolve()
     } else {
-      stop(new Error('desktop update: unexpected installer reply'))
+      stop(new HarnessError('desktop update: unexpected installer reply', 'DESKTOP_UPDATE_STAGE_FAILED'))
     }
   })
   worker.once('exit', (code) => {
     signal.removeEventListener('abort', cancel)
     clearTimeout(timer)
     if (committed) return
-    failure ??= new Error('desktop update: installer exited before restart (code ' + String(code) + ')')
+    failure ??= new HarnessError('desktop update: installer exited before restart (code ' + String(code) + ')', 'DESKTOP_UPDATE_STAGE_FAILED')
     closed.resolve(failure)
     if (!ready) prepared.reject(failure)
     accepted?.reject(failure)

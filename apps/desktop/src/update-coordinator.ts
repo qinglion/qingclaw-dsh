@@ -1,5 +1,6 @@
 /** User-authorized downloads and separate installation of one version-bound Desktop release. */
 
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { app } from 'electron'
@@ -271,7 +272,7 @@ export class DesktopUpdateCoordinator {
     const release = this.release
     const assertPrepared = (): void => {
       this.assertLive()
-      if (this.release !== release) throw new Error('desktop update: prepared installer exited')
+      if (this.release !== release) throw new HarnessError('desktop update: prepared installer exited', 'DESKTOP_UPDATE_STAGE_FAILED')
     }
     this.installOperation ??= Promise.resolve().then(async () => {
       this.setState({ phase: 'installing', version })

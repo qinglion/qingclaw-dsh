@@ -435,12 +435,13 @@ async function main(): Promise<void> {
       // is unavailable the Host will use its normal first-use lookup instead.
       hostEnvironment = Object.fromEntries(Object.entries(hostEnvironment)
         .filter(([key]) => key.toUpperCase() !== 'QINGCLAW_DESKTOP_WINDOWS_DOCUMENTS'))
+      let directory: string | undefined
       try {
-        const directory = app.getPath('documents')
-        if (win32.isAbsolute(directory) && win32.parse(directory).root.length > 1) {
-          hostEnvironment.QINGCLAW_DESKTOP_WINDOWS_DOCUMENTS = directory
-        }
-      } catch { /* Known folder lookup is optional. */ }
+        directory = app.getPath('documents')
+      } catch (_error) { /* The host can look up Documents on first use. */ }
+      if (directory && win32.isAbsolute(directory) && win32.parse(directory).root.length > 1) {
+        hostEnvironment.QINGCLAW_DESKTOP_WINDOWS_DOCUMENTS = directory
+      }
     }
   }
   let quitting = false
