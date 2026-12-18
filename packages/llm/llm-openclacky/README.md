@@ -36,7 +36,7 @@ The split follows OpenClacky's own client: Claude aliases are served only over C
 <a id="configuration"></a>
 ## Configuration
 
-In Settings → Models, select **Get API key** on the built-in OpenClacky card to open the provider's [API key page](https://www.openclacky.com/llm_keys) in your browser. Select **Edit** to enter the key.
+In **Settings → Models → Add model provider**, choose **OpenClacky**. Select **Get API key** to open the provider's [API key page](https://www.openclacky.com/llm_keys), then enter the key and select **Apply**. OpenClacky appears in the Models list once you save a key or set `OPENCLACKY_API_KEY`.
 
 | Field | Default | Meaning |
 |---|---|---|

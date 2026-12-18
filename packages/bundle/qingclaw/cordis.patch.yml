@@ -112,8 +112,8 @@
 
 - insert:
     # OpenClacky: one provider route over the gateway's OpenAI and Bedrock
-    # Converse protocols. It stays inert until a key is stored under
-    # OPENCLACKY_API_KEY; the Models page shows the route and its key state.
+    # Converse protocols. Until OPENCLACKY_API_KEY is configured, the Models
+    # page offers this route under Add model provider.
     - id: llm-openclacky
       name: '@qinglion/dsh-llm-openclacky'
       config:

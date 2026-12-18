@@ -103,6 +103,11 @@ interface EditorTarget extends ProviderIdentity {
   nativeAuth?: LlmNativeAuth
 }
 
+/** A user-defined route can share the name, but lives in a different settings namespace. */
+function isBuiltInOpenClacky(target: EditorTarget): boolean {
+  return target.provider === 'openclacky' && target.settingsNs === 'llm-openclacky' && target.settingsPath.length === 0
+}
+
 /** A dormant directory row the add card can adopt, with its registered namespace. */
 interface AddableRow {
   row: ProviderRow
@@ -163,9 +168,12 @@ function DraftProviderEditor({ draft, credentialChecks, schema, operations, t, r
   readonly onBusyChange: (busy: boolean) => void
 }) {
   const close = useCallback((changed: boolean): void => { onClose(changed, draft.target) }, [draft.target, onClose])
+  const keyOnly = isBuiltInOpenClacky(draft.target)
   return (
     <ProviderEditor
       provider={draft.target.provider}
+      credentialOnly={keyOnly}
+      credentialRequired={keyOnly}
       displayName={draft.target.displayName}
       hideTitle
       namespace={draft.namespace}
@@ -295,8 +303,12 @@ export function ModelsSection(props: ModelsSectionProps): ReactNode {
 function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderSlot: ModelsRenderSlot }): ReactNode {
   const { controller, operations, schema, t } = injected
   const snapshot = injected.useSnapshot(value => value)
-  const state = { ...snapshot, rows: snapshot.rows.map(row => row.entry.provider === 'deepseek-account'
-    ? { ...row, entry: { ...row.entry, displayName: t('deepSeekAccount') } } : row) }
+  const state = { ...snapshot, rows: snapshot.rows.map((row) => {
+    if (row.entry.provider === 'deepseek-account') return { ...row, entry: { ...row.entry, displayName: t('deepSeekAccount') } }
+    // This optional adapter ships a profile even before the user adds a key. Only change its placement on this page.
+    if (isBuiltInOpenClacky(row.entry) && row.credential?.configured === false) return { ...row, configured: false }
+    return row
+  }) }
   /** A new or failed surface waits for a current snapshot; background refreshes preserve its drafts. */
   const [hasReadySnapshot, setHasReadySnapshot] = useState(state.status === 'ready')
   if (state.status === 'ready' && !hasReadySnapshot) setHasReadySnapshot(true)
@@ -394,6 +406,8 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
   const savedRow = savedTarget === undefined
     ? undefined
     : state.rows.find(row => row.entry.provider === savedTarget.provider)
+  // Clearing the only key also removes the built-in row. A saved-provider notice would contradict that.
+  const clearedOpenClacky = savedRow !== undefined && isBuiltInOpenClacky(savedRow.entry) && !savedRow.configured
   const savedIdentity = savedRow === undefined
     ? savedTarget
     : { provider: savedRow.entry.provider, displayName: savedRow.entry.displayName }
@@ -475,7 +489,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
         <p className={styles['intro']}>{t('intro')}</p>
       </div>
       {!state.writable && state.status === 'ready' ? <p className={styles['notice']}>{t('readOnly')}</p> : null}
-      {savedIdentity === undefined
+      {savedIdentity === undefined || clearedOpenClacky
         ? null
         : (
           <p className={styles['savedNotice']} role="status" aria-live="polite">

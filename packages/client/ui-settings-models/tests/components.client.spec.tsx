@@ -269,6 +269,24 @@ function scriptedFace(overrides: {
   return { face, update, mutate, set, unset }
 }
 
+function openClackyFace() {
+  const scripted = scriptedFace()
+  const { face } = scripted
+  face.llm.listProviders.mockResolvedValue(remoteOk([{ id: 'openclacky', name: 'OpenClacky' }]))
+  face.llm.listConfigurableProviders.mockResolvedValue(remoteOk([
+    { provider: 'openclacky', displayName: 'OpenClacky', settingsNs: 'llm-openclacky', settingsPath: [] },
+  ]))
+  const config = { apiKeyEnv: 'OPENCLACKY_API_KEY' }
+  face.settings.describe.mockResolvedValue(remoteOk({
+    writable: true, hasDocument: false, namespaces: [{
+      ns: 'llm-openclacky',
+      schema: JSON.parse(JSON.stringify(Schema.object({ apiKeyEnv: Schema.string().role('credential-ref') }).toJSON())) as JsonValue,
+      value: config, base: config, user: {}, autoGenerate: false, applies: 'live', secrets: [], revision: 0,
+    }],
+  }))
+  return scripted
+}
+
 type PageContext = ConstructorParameters<typeof ModelsSettingsStore>[0]
 
 /**
@@ -887,6 +905,69 @@ describe('ModelsSection', () => {
     expect(screen.queryByText('Active')).toBeNull()
     expect(screen.queryByText('Inactive')).toBeNull()
     expect(screen.getByText(en.add)).toBeTruthy()
+  })
+
+  it('offers the built-in OpenClacky only through Add until its key is saved', async () => {
+    const scripted = openClackyFace()
+    const { face, renderSlot, set, unset, mutate } = await mountFace(scripted)
+    const target = { provider: 'openclacky', displayName: 'OpenClacky' }
+    expect(screen.queryByText(target.displayName)).toBeNull()
+    expect(screen.queryByText(en.credentialMissing)).toBeNull()
+    expect(screen.queryByLabelText(en.keyInput)).toBeNull()
+    expect(cardSeatCalls(renderSlot)).toEqual([])
+
+    fireEvent.click(screen.getByRole('button', { name: en.add }))
+    expect(screen.getByRole('option', { name: target.displayName })).toBeTruthy()
+    expect(cardSeatCalls(renderSlot)).toContainEqual(['openclacky', false, false, 'llm-openclacky'])
+    expect(screen.getByText<HTMLButtonElement>(en.apply).disabled).toBe(true)
+    fireEvent.click(screen.getByText(en.cancel))
+    expect(screen.queryByText(target.displayName)).toBeNull()
+    expect(set).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: en.add }))
+    fireEvent.change(screen.getByLabelText(en.keyInput), { target: { value: '  sample-key  ' } })
+    face.credentials.describe.mockResolvedValue(remoteOk({
+      OPENCLACKY_API_KEY: { configured: true, writable: true, source: 'file', masked: '••••••••' },
+    }))
+    fireEvent.click(screen.getByText(en.apply))
+    const edit = await screen.findByRole('button', { name: providerCopy(en.editProvider, target) })
+    expect(await screen.findByText(providerCopy(en.savedProvider, target))).toBeTruthy()
+    expect(set).toHaveBeenCalledWith('OPENCLACKY_API_KEY', 'sample-key')
+    expect(mutate).not.toHaveBeenCalled()
+    expect(screen.getByRole('img', { name: en.credentialConfigured })).toBeTruthy()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: en.add }).disabled).toBe(true)
+
+    fireEvent.click(edit)
+    fireEvent.click(screen.getByRole('button', { name: en.keyClear }))
+    face.credentials.describe.mockResolvedValue(remoteOk({ OPENCLACKY_API_KEY: { configured: false, writable: true } }))
+    fireEvent.click(screen.getByText(en.apply))
+    await waitFor(() => { expect(screen.queryByText(target.displayName)).toBeNull() })
+    expect(screen.queryByText(providerCopy(en.savedProvider, target))).toBeNull()
+    expect(unset).toHaveBeenCalledWith('OPENCLACKY_API_KEY')
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: en.add }).disabled).toBe(false)
+  })
+
+  it('keeps an environment-configured OpenClacky on the page without adding it twice', async () => {
+    const scripted = openClackyFace()
+    scripted.face.credentials.describe.mockResolvedValue(remoteOk({
+      OPENCLACKY_API_KEY: { configured: true, writable: false, source: 'env' },
+    }))
+    const { renderSlot } = await mountFace(scripted)
+    expect(screen.getByText('OpenClacky')).toBeTruthy()
+    expect(cardSeatCalls(renderSlot)).toContainEqual(['openclacky', true, true, 'llm-openclacky'])
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: en.add }).disabled).toBe(true)
+  })
+
+  it('keeps a user-defined OpenClacky route editable when its key is missing', async () => {
+    const scripted = openClackyFace()
+    scripted.face.llm.listConfigurableProviders.mockResolvedValue(remoteOk([
+      { provider: 'openclacky', displayName: 'OpenClacky', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'openclacky'] },
+    ]))
+    scripted.face.settings.describe.mockResolvedValue(remoteOk({
+      writable: true, hasDocument: false, namespaces: [piAiNamespaceWith('openclacky', { apiKeyEnv: 'MY_KEY' })],
+    }))
+    await mountFace(scripted)
+    expect(screen.getByText(en.credentialMissing).closest('li')?.textContent).toContain('OpenClacky')
   })
 
   it('leaves the unkeyed provider a plain row once another provider is usable', async () => {

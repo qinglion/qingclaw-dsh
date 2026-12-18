@@ -36,7 +36,7 @@ kind: "package-reference"
 <a id="configuration"></a>
 ## 配置
 
-在「设置 → 模型」的内置 OpenClacky 卡片中，点击「获取 API Key」可在浏览器打开供应商的[API 密钥页面](https://www.openclacky.com/llm_keys)。点击「编辑」可填写密钥。
+在「设置 → 模型 → 添加模型提供商」中选择 OpenClacky。点击「获取 API Key」打开供应商的[密钥页面](https://www.openclacky.com/llm_keys)，填入密钥后点击「保存」。保存密钥或设置 `OPENCLACKY_API_KEY` 环境变量后，OpenClacky 会显示在模型列表中。
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
