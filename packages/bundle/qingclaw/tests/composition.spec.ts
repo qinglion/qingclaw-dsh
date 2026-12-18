@@ -38,6 +38,8 @@ describe('QingClaw distribution bundle', () => {
     expect(manifest.dependencies?.['@qinglion/dsh-client-ui-qingclaw-admin']).toBe('workspace:*')
     expect(manifest.dependencies?.['@qinglion/dsh-client-ui-qingclaw-feedback']).toBe('workspace:*')
     expect(manifest.dependencies?.['@qinglion/dsh-qingclaw-creator']).toBe('workspace:*')
+    expect(manifest.dependencies?.['@deepseek-ai/dsh-tool-registry-native']).toBe('workspace:*')
+    expect(manifest.dependencies?.['@deepseek-ai/dsh-working-directory-context']).toBe('workspace:*')
     expect(manifest.dependencies?.['@deepseek-ai/dsh-plugin-market']).toBe('workspace:*')
     expect(manifest.dependencies?.['@deepseek-ai/dsh-client-ui-plugin-market']).toBe('workspace:*')
     expect(manifest.dependencies?.['@deepseek-ai/dsh-client-ui-brand-official']).toBe('workspace:*')
@@ -286,9 +288,9 @@ describe('QingClaw distribution bundle', () => {
     if (!upstreamPersona?.config || !persona?.config?.prefix) throw new Error('Missing Chat persona')
     upstreamPersona.config.prefix = persona.config.prefix
     expect(current.plugins).toContainEqual({
-      id: 'qingclaw-chat-tools', name: '@deepseek-ai/dsh-qingclaw-bundle', config: { chatToolsOnly: true },
+      id: 'tool-registry-native', name: '@deepseek-ai/dsh-tool-registry-native', config: { allow: ['web_search', 'web_fetch'] },
     })
-    expect({ ...current, plugins: current.plugins.filter(row => row.id !== 'qingclaw-chat-tools') }).toEqual(original)
+    expect(current).toEqual(original)
     expect(entries.find(row => row.id === 'agent-preset-registry')?.config).toEqual({ default: 'standard' })
     const chatImport = entries.find(row => row.id === 'deepseek-chat-import')
     expect(chatImport).toMatchObject({ isolate: { deepseekAccount: true } })

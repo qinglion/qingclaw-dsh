@@ -156,12 +156,20 @@ export class ModelTokenCache {
     return { origin: session.origin, token, identity: owner.identity }
   }
 
-  /** Bind model metadata to a device session without retaining its bearer token. */
+  /**
+   * Bind model metadata to a device session without retaining its bearer token.
+   * @param header - Authorization header used to fetch the model list.
+   * @returns The cached identity if its token matches the header, otherwise undefined.
+   */
   listingIdentity(header: string | undefined): symbol | undefined {
     if (this.cached && header === `Bearer ${this.cached.token}`) return this.cached.identity
   }
 
-  /** Only the same device session can reuse its last listing during an outage. */
+  /**
+   * Only the same device session can reuse its last listing during an outage.
+   * @param identity - Identity captured when the model list was fetched.
+   * @returns Whether the current device session still owns that listing.
+   */
   async ownsListing(identity: symbol): Promise<boolean> {
     const session = await this.account.getPlatformSession()
     return session !== null && this.cached?.identity === identity && this.cached.sessionKey === sessionKey(session)

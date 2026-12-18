@@ -2,7 +2,12 @@
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { deadline } from '@deepseek-ai/dsh-timeout'
 
-/** Stop a single caller waiting without cancelling a shared credential refresh. */
+/**
+ * Stop a single caller waiting without cancelling a shared credential refresh.
+ * @param work - Operation shared by one or more callers.
+ * @param signal - Optional cancellation signal for this caller.
+ * @returns The operation result, rejecting with the abort reason if cancellation wins.
+ */
 export async function waitForRequest<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return work
   const cancelled = Promise.withResolvers<never>()

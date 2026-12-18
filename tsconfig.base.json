@@ -574,6 +574,7 @@
       "@qinglion/dsh-client-ui-qingclaw-plugin-hub/client": ["./packages/client/qingclaw-plugin-hub/src/client/index.ts"],
       "@deepseek-ai/dsh-permission-presets/types": ["./packages/interaction/permission-presets/src/types.ts"],
       "@deepseek-ai/dsh-web/types": ["./packages/web/web/src/types.ts"],
+      "@deepseek-ai/dsh-cua-animations/client": ["./packages/computer-use/cua-animations/src/client/index.ts"],
       "@deepseek-ai/dsh-app-cast/client": ["./packages/computer-use/app-cast/src/client/index.ts"],
       // BEGIN generated package aliases — pnpm run gen-tsconfig-paths
       "@deepseek-ai/dsh-acp": ["./packages/acp/acp/src"],

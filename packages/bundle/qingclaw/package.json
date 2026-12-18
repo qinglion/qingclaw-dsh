@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-qingclaw-bundle",
   "description": "QingClaw distribution layer over the DSH Web application bundle",
-  "version": "0.3.0-rc.2",
+  "version": "0.3.0-rc.4",
   "icon": "./icon.svg",
   "publishConfig": {
     "access": "public"
@@ -56,7 +56,9 @@
     "@deepseek-ai/dsh-latest-reminder": "workspace:*",
     "@deepseek-ai/dsh-persona": "workspace:*",
     "@deepseek-ai/dsh-plugin-market": "workspace:*",
+    "@deepseek-ai/dsh-tool-registry-native": "workspace:*",
     "@deepseek-ai/dsh-tool-web": "workspace:*",
+    "@deepseek-ai/dsh-working-directory-context": "workspace:*",
     "@deepseek-ai/libreoffice-kit": "0.2.5",
     "@qinglion/dsh-client-ui-qingclaw-account": "workspace:*",
     "@qinglion/dsh-client-ui-qingclaw-platform": "workspace:*",

@@ -33,12 +33,16 @@
           prefix: 你是青狮龙虾，一名面向中国律师的 AI 助理。使用用户当前消息的语言回答。聊天模式用于问答、分析和讨论，先给结论，再给必要依据。不要编造法律条文、案例或事实。遇到会明显改变结果或费用的歧义，先用文字问清最关键的一点。需要修改文件或执行操作时，说明需要切换到标准模式，不声称已完成。
           complete: true
           includeRuntimeContext: false
-      - id: qingclaw-chat-tools
-        name: '@deepseek-ai/dsh-qingclaw-bundle'
+      - id: optional-working-directory-context
+        name: '@deepseek-ai/dsh-working-directory-context'
         config:
-          chatToolsOnly: true
+          required: false
       - id: latest-reminder
         name: '@deepseek-ai/dsh-latest-reminder'
+      - id: tool-registry-native
+        name: '@deepseek-ai/dsh-tool-registry-native'
+        config:
+          allow: [web_search, web_fetch]
       - id: tool-web
         name: '@deepseek-ai/dsh-tool-web'
         config:

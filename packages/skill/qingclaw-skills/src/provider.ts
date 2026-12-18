@@ -2,40 +2,14 @@
 import { hash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import { BUNDLED_SKILL_RANK, isModelInvocable, type SkillCandidate } from '@deepseek-ai/dsh-skill'
 import * as Office from '@deepseek-ai/dsh-skill-office'
-import z from '@deepseek-ai/schemastery'
 import { catalog } from './catalog.ts'
+import type { ResolvedConfig } from './index.ts'
 
 /** Cordis plugin identity. QingClaw mounts the original Office provider once under this plugin. */
 export const name = 'qingclaw-skills'
-/** Shared registry used by the Office and QingClaw providers. */
-export const inject = ['skills']
-
-/** Options in addition to the original Office provider configuration. */
-export interface Config extends Office.Config {
-  /** Use the original Office assets for office and omit other listed skills. */
-  disabledSkills?: string[]
-}
-
-/** Resolved options retain the upstream provider's Python selection. */
-export interface ResolvedConfig extends Config {
-  /** Interpreter guidance appended when office loads. */
-  pythonEnvironment: Office.PythonEnvironment
-}
-
-/** Preserve the profile's Python policy and any explicit Office resource override. */
-export const Config: z<Config, ResolvedConfig> = z.intersect([
-  Office.Config, z.object({ disabledSkills: z.array(z.string()) }),
-])
-
-/** Return the physical directory that both Electron and external Python can read. */
-function packagedRoot(): string {
-  return fileURLToPath(new URL('../assets/', import.meta.url))
-    .replace(`${sep}app.asar${sep}`, `${sep}app.asar.unpacked${sep}`)
-}
 
 /**
  * Check packaged files as a unit before referring the model to scripts on disk.
@@ -109,13 +83,4 @@ export async function mountSkills(ctx: Context, config: ResolvedConfig, root: st
       return { ...summary, content }
     },
   }))
-}
-
-/**
- * Load local skills without writing to project or user skill directories.
- * @param ctx - Cordis scope with the host skill registry.
- * @param config - Office settings and optional disabled skill names.
- */
-export async function apply(ctx: Context, config: ResolvedConfig): Promise<void> {
-  await mountSkills(ctx, config, packagedRoot())
 }

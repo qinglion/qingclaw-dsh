@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { bindScopeParent, createScope, type Scope } from '@deepseek-ai/dsh-scope'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { apply as applyNativeRegistry } from '@deepseek-ai/dsh-tool-registry-native'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { apply, applyQingclawWebPolicy, qingclawSearchAvailable, restrictQingClawWebSearch } from '../src/index.ts'
 
@@ -53,7 +54,7 @@ async function presetAgent(ctx: Context, withWeb: boolean): Promise<{ agent: Sco
 }
 
 describe('QingClaw Web policy', () => {
-  it('keeps Chat Web tools and isolates inherited media and workspace tools even after late registration', async () => {
+  it.each(['native', 'saved'])('isolates Chat tools after late registration (%s preset)', async (presetType) => {
     const ctx = await runtime()
     const presetKey = {}
     const preset = await scoped(ctx, presetKey)
@@ -61,7 +62,8 @@ describe('QingClaw Web policy', () => {
     bindScopeParent(key, presetKey)
     const { key: standard } = await presetAgent(ctx, true)
     ctx.tools.register(tool('rename_current_session'))
-    apply(preset.ctx, { chatToolsOnly: true })
+    if (presetType === 'native') applyNativeRegistry(preset.ctx, { allow: ['web_search', 'web_fetch'] })
+    else apply(preset.ctx, { chatToolsOnly: true })
     preset.ctx.tools.register(tool('web_search'))
     preset.ctx.tools.register(tool('web_fetch'))
     const agent = await scoped(ctx, key)
@@ -70,6 +72,14 @@ describe('QingClaw Web policy', () => {
     ]) ctx.tools.register(tool(name))
     expect(ctx.tools.getAll(key).map(schema => schema.name).sort()).toEqual(['web_fetch', 'web_search'])
     expect(ctx.tools.getAll(standard).map(schema => schema.name)).toHaveLength(10)
+    if (presetType === 'native') {
+      ctx.tools.register(tool('third_party_tool'))
+      agent.ctx.tools.register(tool('agent_local_tool'))
+      expect(ctx.tools.get('third_party_tool', standard)).toBeDefined()
+      expect(ctx.tools.get('third_party_tool', key)).toBeUndefined()
+      expect(ctx.tools.get('agent_local_tool', key)).toBeUndefined()
+      expect(ctx.tools.getAll(key).map(schema => schema.name).sort()).toEqual(['web_fetch', 'web_search'])
+    }
     const restore = restrictQingClawWebSearch(agent.ctx)
     expect(ctx.tools.getAll(key).map(schema => schema.name)).toEqual(['web_fetch'])
     restore()

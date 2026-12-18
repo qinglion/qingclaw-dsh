@@ -42,12 +42,11 @@ const SHARED_EXTERNAL_PACKAGE = 'zod'
 export const MAX_RESOLUTION_WORK_UNITS = 1_762_475
 
 /**
- * QingClaw 0.3.0-rc.2 includes ten bundled plugins and their shared document previews.
- * The dual-release layout has 392 packages per release and 3900 internal edges,
- * including six direct chat preset dependencies per release in the QingClaw bundle.
+ * QingClaw 0.3.0-rc.4 adds the Computer Use animator and two Chat preset dependencies.
+ * The measured dual-release layout has 393 packages per release and 3924 internal edges.
  * Keep the distribution at its measured size, subject to the upstream ceiling.
  */
-export const QINGCLAW_RESOLUTION_WORK_UNITS = Math.min(392 * 3900, MAX_RESOLUTION_WORK_UNITS)
+export const QINGCLAW_RESOLUTION_WORK_UNITS = Math.min(393 * 3924, MAX_RESOLUTION_WORK_UNITS)
 
 /**
  * Measured npm seconds per resolution work unit on the reference host: 180.66 s
