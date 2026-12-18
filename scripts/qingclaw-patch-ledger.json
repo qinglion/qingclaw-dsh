@@ -445,6 +445,30 @@
       "kind": "test-adaptation",
       "intent": "验证成功及重试失败各自的终态诊断信息可以导出",
       "exit": "上游归档测试覆盖等价的逐次诊断后删除"
+    },
+    {
+      "glob": "packages/jobs/jobs/src/**",
+      "kind": "feature",
+      "intent": "为作业停止接口和完成通知增加批量停止标记",
+      "exit": "上游区分单项和批量停止时删除"
+    },
+    {
+      "glob": "packages/jobs/jobs-local/src/index.ts",
+      "kind": "feature",
+      "intent": "本地作业把批量停止标记传给完成通知",
+      "exit": "上游本地作业支持批量停止标记后删除"
+    },
+    {
+      "glob": "packages/jobs/tool-jobs/**",
+      "kind": "feature",
+      "intent": "全部停止后保留作业完成通知，等用户下次输入时投递",
+      "exit": "上游工具能在批量停止后阻止自动唤醒时删除"
+    },
+    {
+      "glob": "packages/subagent/subagent/**",
+      "kind": "feature",
+      "intent": "批量停止时清空子任务排队消息，避免完成通知再次唤醒父会话",
+      "exit": "上游提供不唤醒父会话的批量中断后删除"
     }
   ]
 }
