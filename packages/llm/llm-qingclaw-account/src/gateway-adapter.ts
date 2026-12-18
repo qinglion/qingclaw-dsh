@@ -18,6 +18,7 @@ import { AccountImageTransport } from './png-transport.ts'
 import type { ModelKeyCache } from './model-key.ts'
 import { AccountRequestTiming } from './request-timing.ts'
 import { installSearchRecall, projectSearchHistory } from './search-history.ts'
+import { SubagentQueue } from './subagent-queue.ts'
 
 const heldQuota = z.object({ error: z.object({ code: z.literal('ACCOUNT_QUOTA_HELD') }) })
 
@@ -28,6 +29,7 @@ function isSubagent(ctx: Context, request: Pick<GenerateOptions<string>, 'sessio
 interface AccountTransport {
   ctx: Context
   keys: ModelKeyCache
+  subagents: SubagentQueue
   vision: boolean
   images?: WeakMap<object, AccountImageTransport>
 }
@@ -53,11 +55,14 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
 ): void {
   ctx.inject(['settings'], (child) => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
   installSearchRecall(ctx, provider)
+  const subagents = new SubagentQueue()
+  ctx.on('deepseek-account/signed-out', () => subagents.cancelPending())
+  ctx.effect(() => () => subagents.cancelPending(), 'llm-qingclaw-account: queued subagent requests')
   const images = new WeakMap<object, AccountImageTransport>()
   const transport = (connection: C, model: string): AccountTransport => {
     const vision = connection.models.find(item => item.id === model)?.inputModalities?.includes('image') === true
-    if (model === 'deepseek-flash' && connection.baseURL === DEFAULT_BASE_URL) return { ctx, keys, vision, images }
-    return { ctx, keys, vision }
+    if (model === 'deepseek-flash' && connection.baseURL === DEFAULT_BASE_URL) return { ctx, keys, subagents, vision, images }
+    return { ctx, keys, subagents, vision }
   }
   let last: { profile: PiAiProviderProfile; adapter: PiAiAdapter } | undefined
   let userId: ReturnType<typeof getOrCreateAnonymousUserId> | undefined
@@ -194,6 +199,11 @@ async function * accountChunks(
   const binding = await keys.resolveBound()
   if (!binding) throw new LlmError('Sign in to QingClaw to use the account provider.', 'ACCOUNT_SIGN_IN_REQUIRED')
   timing.mark('credentialReadyMs')
+  using slot = isSubagent(route.ctx, options) ? await route.subagents.acquire(binding.sessionKey, options.signal) : undefined
+  if (slot?.waited && await keys.resolveBound() !== binding) {
+    throw new LlmError('QingClaw account changed while the subagent request was queued.', 'ABORTED')
+  }
+  options.signal?.throwIfAborted()
   const { stop, ...request } = options
   const messages = accountHistory(route, request)
   timing.mark('historyReadyMs')

@@ -7,7 +7,7 @@ const FAILED_REQUEST_LIMIT_MS = 300_000
 const transportFailures = new Set(['TIMEOUT', 'TRANSPORT', 'SERVER', 'RATE_LIMIT'])
 
 /**
- * Stop normal transport recovery at the next decision after five minutes of failed requests.
+ * Require manual retry for reserved credits and stop normal transport recovery after five minutes of failed requests.
  * The current request finishes normally. Its failure and timing stay in the session log.
  * @param ctx - account adapter plugin lifetime.
  * @param provider - registered QingClaw account route.
@@ -31,7 +31,9 @@ export function installRetryBudget(ctx: Context, provider: string): void {
   // The loop records the failed attempt before recovery. Decide before llm-retry
   // schedules its wait, leaving image offload and context recovery to their owners.
   ctx.on('agent/request-error', ({ agent, provider: route, retryPolicy, failure }, next) => {
-    if (route !== provider || retryPolicy?.mode !== 'normal' || !transportFailures.has(failure.code)) return next()
+    if (route !== provider) return next()
+    if (failure.code === 'ACCOUNT_QUOTA_HELD') return Promise.resolve(undefined)
+    if (retryPolicy?.mode !== 'normal' || !transportFailures.has(failure.code)) return next()
     const selected = agent.model.current()
     if ((failedMs.get(agent.session) ?? 0) >= FAILED_REQUEST_LIMIT_MS
       || selected?.provider !== route || selected.model !== agent.session.requestContext()?.model) {

@@ -19,6 +19,7 @@ import LocalAttachments from '../../../attachment/attachment-local/src/index.ts'
 import * as Retry from '../../llm-retry/src/index.ts'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import * as QingClawAccount from '../src/index.ts'
+import { SubagentQueue } from '../src/subagent-queue.ts'
 
 const contexts: Context[] = []
 
@@ -144,7 +145,7 @@ async function mount(request: typeof fetch, baseURL = 'https://gateway.qingclaw.
 
 type Failure = { elapsed: number; cause: 'idle' | 'network' | 503 | 429 | 401 }
 
-async function recoveryHarness(sequence: (Failure | 'tool' | 'success')[], policy: 'normal' | 'always' = 'normal') {
+async function recoveryHarness(sequence: (Failure | 'tool' | 'success' | Promise<Response>)[], policy: 'normal' | 'always' = 'normal') {
   let elapsed = 0
   const requests: string[] = []
   const taskClasses: Array<string | null> = []
@@ -163,6 +164,7 @@ async function recoveryHarness(sequence: (Failure | 'tool' | 'success')[], polic
     requests.push(model)
     taskClasses.push(request.headers.get('X-QC-Task-Class'))
     const reply = sequence.shift()
+    if (reply instanceof Promise) return reply
     if (!reply || reply === 'success') return completionStream(undefined, 'stop', model)
     if (reply === 'tool') {
       return completionStream([{ tool_calls: [{ index: 0, id: 'echo', type: 'function',
@@ -188,6 +190,50 @@ async function recoveryHarness(sequence: (Failure | 'tool' | 'success')[], polic
 }
 
 describe('QingClaw account recovery', () => {
+  it.each(['release', 'switch', 'cancel', 'sign-out'])('queues children across models and lets main chat through on %s', async (mode) => {
+    const pending = Array.from({ length: 3 }, () => Promise.withResolvers<Response>())
+    const { ctx, agent, taskClasses } = await recoveryHarness(pending.map(item => item.promise))
+    const acquire = vi.spyOn(SubagentQueue.prototype, 'acquire')
+    const children = await Promise.all([1, 2, 3, 4].map(index => ctx.agents.create({
+      sessionId: SessionId('waiting-child-' + String(index)),
+      agentOptions: { provider: 'deepseek-account', model: 'qwen-plus' },
+      meta: { parentSession: agent.id, origin: 'subagent' },
+    })))
+    const running = children.slice(0, 3).map(child => finishOf(ctx, { sessionId: child.agent.id }))
+    await vi.waitFor(() => expect(taskClasses).toHaveLength(3), { interval: 1 })
+    const stop = new AbortController()
+    const waiting = finishOf(ctx, { sessionId: children[3]!.agent.id, model: 'other', signal: stop.signal })
+    await vi.waitFor(() => expect(acquire).toHaveBeenCalledTimes(4), { interval: 1 })
+    await expect(finishOf(ctx, { sessionId: agent.id })).resolves.toMatchObject({ kind: 'stop' })
+    expect(taskClasses).toEqual(['background', 'background', 'background', null])
+    if (mode === 'switch') {
+      vi.spyOn(ctx.deepseekAccount, 'getPlatformSession').mockResolvedValue({
+        origin: 'https://beta.qingclaw.test', token: 'second-login', userId: null,
+      })
+    } else if (mode === 'cancel' || mode === 'sign-out') {
+      if (mode === 'cancel') stop.abort()
+      else ctx.emit('deepseek-account/signed-out')
+      await expect(waiting).resolves.toMatchObject({ kind: 'aborted' })
+    }
+    pending[0]!.resolve(Response.json({ error: { code: 'ACCOUNT_QUOTA_HELD' } }, { status: 402 }))
+    await expect(waiting).resolves.toMatchObject({ kind: mode === 'release' ? 'stop' : 'aborted' })
+    for (const item of pending.slice(1)) item.resolve(completionStream())
+    const outcomes = await Promise.all(running)
+    expect(outcomes).toContainEqual(expect.objectContaining({
+      kind: 'error', failure: expect.objectContaining({ code: 'ACCOUNT_QUOTA_HELD' }),
+    }))
+    expect(taskClasses).toHaveLength(mode === 'release' ? 5 : 4)
+  })
+
+  it.each(['normal', 'always'] as const)('does not resend a reserved-credit refusal under %s policy', async (policy) => {
+    const { requests, send } = await recoveryHarness([
+      Promise.resolve(Response.json({ error: { code: 'ACCOUNT_QUOTA_HELD' } }, { status: 402 })),
+    ], policy)
+    const events = await send()
+    expect(requests).toHaveLength(1)
+    expect(events.some(event => event.type === 'llm/retry')).toBe(false)
+  })
+
   it('marks only requests from live subagent sessions as background work', async () => {
     const { ctx, agent, send, taskClasses } = await recoveryHarness([])
     await send()
