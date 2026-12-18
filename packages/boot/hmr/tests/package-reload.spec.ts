@@ -131,10 +131,11 @@ async function fixture(bundles = ['addon', 'other'], before?: (home: string, dir
     name: 'test', dir, patchPath: join(dir, 'cordis.patch.yml'), home, cwd: home,
     installAnchor: join(home, 'package.json'), startedBundles: bundles, overlayPaths: [], telemetryDisabledEnv: undefined,
   }
-  writeFileSync(profile.patchPath, JSON.stringify([{ insert: [
+  const rows = [
     { id: 'timer', name: 'cordis:timer' },
     { id: 'hmr', name: 'cordis:hmr', config: { root: [] } },
-  ] }]))
+  ]
+  writeFileSync(profile.patchPath, JSON.stringify([{ insert: rows }]))
   const trace: string[] = []
   let commit: (() => void) | undefined
   const firstWatcher = watchers.length
@@ -156,6 +157,8 @@ async function fixture(bundles = ['addon', 'other'], before?: (home: string, dir
   }
   /** Deliver a change of the profile patch file to HMR's own watch and wait for its recomposition. */
   const editPatch = async () => {
+    // The first watch event skips the boot configuration. Change the patch without starting another plugin.
+    writeFileSync(profile.patchPath, JSON.stringify([{ insert: [...rows, { id: 'idle', name: 'other', disabled: true }] }]))
     // Each configuration watch ignores paths other than its own file.
     for (const watcher of watchers.slice(firstWatcher)) watcher.emit('change', profile.patchPath)
     await vi.waitFor(async () => { await ctx.hmr.runExclusive(async () => {}) })
