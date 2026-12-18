@@ -1261,8 +1261,10 @@ it.each(['another-feature', 'cua-app-access'])('rejects %s through its registere
     intent: { kind: 'approval', approve: 'Allow', reject: 'Deny' },
   }] })
   resources.waiting = Promise.allSettled([result])
-  const question = page.locator(id === 'cua-app-access' ? '[data-approval-key]' : '[data-question-key]')
-  if (id === 'cua-app-access') {
+  // The shipped Web bundle only registers the Computer Use composer on macOS and Windows.
+  const registered = id === 'cua-app-access' && (process.platform === 'darwin' || process.platform === 'win32')
+  const question = page.locator(registered ? '[data-approval-key]' : '[data-question-key]')
+  if (registered) {
     await question.getByRole('button', { name: 'Risks', exact: true }).waitFor()
     await question.getByRole('button', { name: 'Reject', exact: true }).click()
   } else {
