@@ -230,7 +230,9 @@ describe('ModelSelect cost multiple', () => {
       load={vi.fn()} resolveText={resolveText} select={vi.fn()} t={t} />
     const view = render(seat)
     const current = { provider: 'deepseek-account', model: 'qwen4-max' }
-    act(() => directory.set({ ...priced(), current, rateIncrease: { from: 1, to: 4.0909, model: current.model, seq: 1, history } }))
+    act(() => {
+      directory.set({ ...priced(), current, rateIncrease: { from: 1, to: 4.0909, model: current.model, seq: 1, history } })
+    })
     const notice = await screen.findByRole('alert')
     expect(notice.textContent).toBe(history
       ? '相对费率 1.00x → 4.09x。继续长对话时，历史内容可能重新计费。'
