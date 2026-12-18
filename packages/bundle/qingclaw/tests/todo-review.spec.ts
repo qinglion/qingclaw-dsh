@@ -1,7 +1,7 @@
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import type { SessionId, SessionEvent } from '@deepseek-ai/dsh-session'
+import { buildSessionHeader, type SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -419,6 +419,28 @@ describe('QingClaw output limits', () => {
     expect(adapter.requests).toHaveLength(0)
     await runTurn(agent, 'Start again.')
     expect(adapter.requests).toHaveLength(1)
+  })
+
+  it('handles the first user turn behind a restored continuation without another wakeup', async () => {
+    const adapter = new MockAdapter([textResponse('New response')])
+    const agent = await createAgent(adapter, 'native', 'deepseek-account')
+    agent.inbox.append('next-turn', createUserMessage({
+      source: { kind: 'qingclaw-output-continuation', form: 'instructions' }, content: [{ type: 'text', text: 'Resume.' }],
+    }))
+    const data = await agent.ctx.sessionData.create(buildSessionHeader(brandString<SessionId>('restored')), {
+      seed: agent.session.snapshotEvents(),
+    })
+    const restored = await agent.ctx.agents.createFromData(data, {
+      mode: 'restore', agentOptions: { provider: 'deepseek-account', model: 'mock' },
+    })
+    try {
+      const events = await runTurn(restored.agent, 'Start again.')
+      expect(events.flatMap(event => event.type === 'user/message' ? [event.data.source.kind] : [])).toEqual(['user'])
+      expect(adapter.requests).toHaveLength(1)
+      expect(restored.agent.inbox.nextTurn).toEqual([])
+    } finally {
+      await restored.dispose()
+    }
   })
 
   it('never executes a tool proposed by a continuation', async () => {

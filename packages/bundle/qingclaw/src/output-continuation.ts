@@ -56,6 +56,13 @@ export function installOutputContinuation(ctx: Context): WeakSet<Session> {
     agent.followup(message)
   })
 
+  ctx.on('agent/created', ({ agent }) => {
+    // A restored instruction has no live model choice. Remove it before it can consume the user's wakeup.
+    for (const message of [...agent.inbox.nextTurn]) {
+      if (message.source.kind === 'qingclaw-output-continuation') agent.inbox.remove(message.id)
+    }
+  })
+
   ctx.on('agent/inbox/inserted', ({ agent, message }) => {
     const pending = queued.get(agent.session)
     if (pending && message.source.kind === 'user' && agent.inbox.remove(pending.id)) queued.delete(agent.session)
