@@ -1,0 +1,159 @@
+/** Account-bound media submissions and delivery receipts on the inference gateway. */
+import { Buffer } from 'node:buffer'
+import { LlmError } from '@deepseek-ai/dsh-llm'
+import { z } from 'zod'
+import type { MediaKind } from './media.ts'
+import type { ModelTokenCache } from './model-token.ts'
+import type { ModelKeyCache } from './model-key.ts'
+
+const path = '/v1/media/generations'
+const maxReceiptBytes = 48 * 1024 * 1024
+const receipt = z.object({
+  id: z.string(),
+  model: z.string().min(1).max(256),
+  error: z.string().max(512).optional(),
+  status: z.enum(['queued', 'in_progress', 'completed', 'failed']),
+  billing: z.object({
+    kind: z.enum(['image', 'video', 'audio']),
+    status: z.enum(['authorized', 'charged', 'refunded']),
+    amount: z.number().nonnegative(),
+    net_amount: z.number().nonnegative(),
+  }),
+  data: z.array(z.object({
+    url: z.string().optional(), content_type: z.string().optional(),
+    b64_json: z.string().optional(), audio_base64: z.string().optional(),
+    video_task_id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u).optional(),
+  })).max(4).optional(),
+})
+
+function unconfirmed(id: string, cause?: unknown) {
+  return new LlmError('暂时无法确认生成结果，请用 media_get 查询 ' + id + '，请勿重新生成。', 'INVALID_RESPONSE', { cause })
+}
+
+async function readBody(response: Response, max: number): Promise<unknown> {
+  if (!response.body) return
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  try {
+    if (Number(response.headers.get('content-length')) > max) return
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > max) return
+      chunks.push(value)
+    }
+  } finally {
+    await reader.cancel().catch(() => { /* No further reads are needed after a terminal response. */ })
+  }
+  // A parse exception can include fragments of the private response.
+  try {
+    return JSON.parse(Buffer.concat(chunks, size).toString())
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Keep one account and inference origin for a batch or a polling operation.
+ * @param keys - Session-bound account credentials, never the website service key.
+ * @param baseURL - Inference route from the active QingClaw provider.
+ * @param readTokens - Only receipt reads may use a short token after the last credits are spent.
+ * @returns A client that sends no device cookies or session headers to the gateway.
+ */
+export async function gatewayMedia(keys: ModelKeyCache, baseURL: string, readTokens?: ModelTokenCache) {
+  const origin = new URL(baseURL).origin
+  const key = await keys.resolveBound().catch((error: unknown) => {
+    if (readTokens && error instanceof LlmError && error.code === 'ACCOUNT_QUOTA') return null
+    throw error
+  })
+  const token = key === null ? await readTokens?.resolve() : undefined
+  const auth = new Headers()
+  if (key) auth.set('authorization', 'Bearer ' + key.key)
+  else if (token) auth.set('x-qingclaw-receipt-token', token)
+  else throw new LlmError('请先登录青狮账号。', 'ACCOUNT_SIGN_IN_REQUIRED')
+  const current = async () => {
+    const same = key ? await keys.resolveBound() === key : await readTokens?.resolve() === token
+    if (!same) throw new LlmError('账号已切换，已停止当前媒体任务。', 'ABORTED')
+  }
+  function reject() {
+    if (key) keys.reject(key)
+    else if (token) readTokens?.reject(token)
+  }
+
+  async function request(
+    id: string, signal?: AbortSignal,
+    submit?: { kind: MediaKind; model: string; parameters: Record<string, unknown> },
+  ) {
+    if (!/^gm_[a-f0-9]{64}$/u.test(id)) throw new LlmError('媒体任务编号无效。', 'INVALID_RESPONSE')
+    await current()
+    signal?.throwIfAborted()
+    const options: RequestInit = { redirect: 'error', credentials: 'omit', signal: signal ?? null, headers: auth }
+    if (submit) {
+      if (!key || readTokens) throw new LlmError('查询凭证不能用于生成素材。', 'HTTP_403')
+      options.method = 'POST'
+      const headers = new Headers(auth)
+      headers.set('content-type', 'application/json')
+      headers.set('idempotency-key', id.slice(3))
+      options.headers = headers
+      options.body = JSON.stringify({ kind: submit.kind, model: submit.model, ...submit.parameters })
+    }
+    let response: Response
+    let result: unknown
+    try {
+      response = await fetch(new URL(submit ? path : path + '/' + id, origin), options)
+      result = response.ok ? await readBody(response, maxReceiptBytes) : await readBody(response, 16_384).catch(() => undefined)
+    } catch (cause) {
+      signal?.throwIfAborted()
+      throw unconfirmed(id, cause)
+    }
+    if (!response.ok) {
+      const { status } = response
+      const code = z.object({ error: z.object({ code: z.string() }) }).safeParse(result).data?.error.code
+      if (status === 401) {
+        reject()
+        throw new LlmError('媒体凭证已失效，请重新登录。', 'ACCOUNT_TOKEN_INVALID', { status })
+      }
+      if (status === 402) {
+        if (key) await keys.reconcileQuota(key)
+        throw new LlmError('青狮账号额度不足，无法生成。请充值后重试。', 'ACCOUNT_QUOTA', { status })
+      }
+      if (status === 429) throw new LlmError('媒体服务繁忙，请稍后重试。', 'RATE_LIMIT', { status })
+      if (code === 'billing_pending') throw unconfirmed(id)
+      if (code === 'idempotency_conflict') {
+        throw new LlmError('此任务已提交，请用原回执编号查询，避免重复生成。', 'INVALID_RESPONSE', { status })
+      }
+      if (!submit && status === 404 && code === 'not_found') {
+        throw new LlmError('未找到该媒体任务，请核对登录账号和原回执编号。', 'UNKNOWN', { status })
+      }
+      if (code === 'media_unavailable' || (status === 404 && code === 'gateway_rejected')) {
+        throw new LlmError('媒体直连服务暂不可用，请稍后再试。', 'UNKNOWN', { status })
+      }
+      if (code === 'provider_rejected') throw new LlmError('供应商拒绝了本次生成，未扣费。请检查模型和参数。', 'UNKNOWN', { status })
+      if (status === 410) throw new LlmError('回执已过期，请查看原工作区中的素材。', 'UNKNOWN', { status })
+      if (status === 400 || status === 413) throw new LlmError('请检查媒体模型、生成参数或参考文件大小。', 'UNKNOWN', { status })
+      if (status === 403) throw new LlmError('当前账号无法使用媒体服务，请检查账号状态。', 'HTTP_403', { status })
+      throw unconfirmed(id)
+    }
+    await current()
+    const parsed = receipt.safeParse(result)
+    if (!parsed.success || parsed.data.id !== id
+      || (submit && (parsed.data.model !== submit.model || parsed.data.billing.kind !== submit.kind))) {
+      throw unconfirmed(id)
+    }
+    return parsed.data
+  }
+
+  async function videoContent(task: string, signal?: AbortSignal) {
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u.test(task)) throw new LlmError('视频编号无效。', 'INVALID_RESPONSE')
+    await current()
+    const response = await fetch(new URL('/v1/videos/' + task + '/content', origin), {
+      headers: auth, signal: signal ?? null, redirect: 'manual', credentials: 'omit',
+    })
+    if (response.status === 401) reject()
+    return response
+  }
+
+  return { request, videoContent }
+}

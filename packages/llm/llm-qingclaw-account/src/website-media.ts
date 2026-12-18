@@ -1,4 +1,4 @@
-/** Website media catalog, owner settings bridge and provider-independent generation receipts. */
+/** Website media catalog, owner settings bridge and legacy generation receipts. */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-settings'
@@ -7,12 +7,12 @@ import type { ModelTokenCache } from './model-token.ts'
 import type { MediaKind } from './media.ts'
 
 const kinds = ['image', 'video', 'audio'] as const
-/** Signed-in account endpoint for media generation requests and their receipts. */
+/** Read receipts issued by the website to older clients. */
 export const generationsPath = '/auth-api/v0/dsh/media/generations'
 interface WebsiteModel { id: string; display_name?: string; provider?: string; default?: boolean; resolutions?: string[] }
 
 /**
- * Serve model settings and resolve generation requests against the account's website.
+ * Resolve the website model catalog and support receipts from older clients.
  * @param ctx - Host context for account sessions, settings and the local HTTP route.
  * @param tokens - short-lived credentials for listing media models.
  * @param namespace - settings namespace that stores the chosen model.
@@ -32,10 +32,10 @@ export function websiteMedia(ctx: Context, tokens: ModelTokenCache, namespace: s
       'x-dsh-auth-token': 'Bearer ' + credential.token, accept: 'application/json',
     } })
     if (response.status === 401) tokens.reject(credential.token)
-    if (!response.ok) throw new Error('读取官网媒体目录失败（HTTP ' + response.status + '）')
-    const payload = await response.json() as { data?: (WebsiteModel & { kind?: string })[] }
+    if (!response.ok) throw new Error('读取官网媒体目录失败（HTTP ' + String(response.status) + '）')
+    const payload = await response.json() as { data?: ((WebsiteModel & { kind?: string }) | null)[] }
     if (!Array.isArray(payload.data)) throw new Error('官网媒体目录响应格式异常。')
-    return payload.data.filter(item => item?.kind === kind && typeof item.id === 'string' && item.id.length > 0)
+    return payload.data.filter((item): item is WebsiteModel => item?.kind === kind && typeof item.id === 'string' && item.id.length > 0)
   }
 
   async function model(kind: MediaKind, signal?: AbortSignal): Promise<WebsiteModel> {
@@ -94,7 +94,7 @@ export function websiteMedia(ctx: Context, tokens: ModelTokenCache, namespace: s
       throw new LlmError(typeof message === 'string' ? message : '额度不足，请升级专业版或购买更多额度。', 'ACCOUNT_QUOTA', { status: 402 })
     }
     if (!response.ok || data?.biz_code !== 0 || !data.biz_data) {
-      throw new LlmError(data?.biz_msg || ('官网媒体请求失败（HTTP ' + response.status + '）'), 'UNKNOWN', { status: response.status })
+      throw new LlmError(data?.biz_msg || ('官网媒体请求失败（HTTP ' + String(response.status) + '）'), 'UNKNOWN', { status: response.status })
     }
     return data.biz_data
   }
