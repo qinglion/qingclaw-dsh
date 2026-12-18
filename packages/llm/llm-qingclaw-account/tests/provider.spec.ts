@@ -326,6 +326,7 @@ describe('QingClaw account provider', () => {
       const response = completionStream([{ reasoning_content: 'private reasoning' }, { content: 'answer' }])
       response.headers.set('x-request-id', id)
       response.headers.set('x-acs-request-id', 'private header')
+      response.headers.set('x-qc-request-id', 'private header')
       response.headers.set('req-cost-time', '45')
       response.headers.set('x-envoy-upstream-service-time', '123junk')
       return response
@@ -902,7 +903,10 @@ describe('QingClaw account provider', () => {
     expect(rejectToken).not.toHaveBeenCalled()
   })
 
-  it('refreshes after a structured gateway balance refusal and obtains a fresh key on the next request', async () => {
+  it.each([
+    { code: 'insufficient_balance', expected: 'ACCOUNT_QUOTA', keys: [1, 2] },
+    { code: 'ACCOUNT_QUOTA_HELD', expected: 'ACCOUNT_QUOTA_HELD', keys: [1, 1] },
+  ])('classifies HTTP 402 with error.code $code and refreshes credentials only for exhaustion', async ({ code, expected, keys }) => {
     let issued = 0
     const sent: Array<string | null> = []
     const { ctx, refreshUsage } = await mount(async (input, init) => {
@@ -914,16 +918,24 @@ describe('QingClaw account provider', () => {
       if (path === '/test/v1/chat/completions') {
         sent.push(request.headers.get('authorization'))
         return sent.length === 1
-          ? Response.json({ error: { code: 'insufficient_balance', message: 'Insufficient balance' } }, { status: 402 })
+          ? Response.json({ error: { code, message: 'Insufficient balance' } }, {
+            status: 402, headers: { 'X-QC-Request-ID': 'test:abc-123_0.4@5' },
+          })
           : completionStream()
       }
       throw new Error('unexpected path ' + path)
     })
-    await expect(finishOf(ctx)).resolves.toMatchObject({ kind: 'error', failure: { code: 'ACCOUNT_QUOTA', status: 402 } })
+    const finish = await recordedFinish(ctx)
+    expect(finish?.reason).toMatchObject({
+      kind: 'error', failure: { code: expected, status: 402,
+        ...(expected === 'ACCOUNT_QUOTA_HELD' && { message: '额度暂被进行中的任务占用，请稍后重试。' }),
+      },
+    })
+    expect(finish?.requestTiming).toMatchObject({ qcRequestId: 'test:abc-123_0.4@5' })
     expect(sent).toEqual(['Bearer gateway-key-1'])
-    expect(refreshUsage.mock.calls).toEqual([['long-lived-device-session']])
+    expect(refreshUsage.mock.calls).toEqual(expected === 'ACCOUNT_QUOTA' ? [['long-lived-device-session']] : [])
     await expect(finishOf(ctx)).resolves.toMatchObject({ kind: 'stop' })
-    expect(sent).toEqual(['Bearer gateway-key-1', 'Bearer gateway-key-2'])
+    expect(sent).toEqual(keys.map(n => 'Bearer gateway-key-' + String(n)))
   })
 
   it('drops only a gateway-rejected API key and exchanges a new one without signing out the device', async () => {

@@ -68,6 +68,8 @@ export class AccountRequestTiming {
     }
     this.mark('responseHeadersMs')
     this.fields.httpStatus = response.status
+    const qcRequestId = response.headers.get('x-qc-request-id')
+    if (qcRequestId && /^[a-zA-Z0-9_.:@-]{1,128}$/.test(qcRequestId)) this.fields.qcRequestId = qcRequestId
     for (const [header, key] of [['x-request-id', 'requestId'], ['x-acs-request-id', 'acsRequestId']] as const) {
       const value = response.headers.get(header)
       if (value && uuid.test(value)) this.fields[key] = value

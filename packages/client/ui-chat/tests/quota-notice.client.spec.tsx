@@ -168,8 +168,10 @@ describe('frame-wide quota notices', () => {
     expect(notice.getSnapshot()).toBe(published)
     await b.runtime.sessions.appendEvent(SID, quotaEntry(3, 'AUTH'))
     expect(notice.getSnapshot()).toBe(published)
+    await b.runtime.sessions.appendEvent(SID, quotaEntry(4, 'ACCOUNT_QUOTA_HELD'))
+    expect(notice.getSnapshot()).toBe(published)
     await b.runtime.sessions.appendEvent(SID, { type: 'event', event: {
-      type: 'turn/end', seq: 4 as SessionSeq, time: 4, data: { turn: 0, reason: { kind: 'completed' } },
+      type: 'turn/end', seq: 5 as SessionSeq, time: 5, data: { turn: 0, reason: { kind: 'completed' } },
     } })
     expect(notice.getSnapshot()).toBe(published)
   })

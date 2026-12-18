@@ -2822,7 +2822,7 @@ describe('ChatView', () => {
   it('renders every terminal failure inline with neutral quota copy and no transient notice', () => {
     const h = makeHarness({ nodes: [
       user(1, 'try'), turnError(2, 'AUTH'), turnError(3), turnError(4, 'QUOTA'), turnError(5, 'ACCOUNT_QUOTA'),
-      turnError(6, 'INTERRUPTED'), turnError(7, 'ACCOUNT_SIGN_IN_REQUIRED'),
+      turnError(6, 'INTERRUPTED'), turnError(7, 'ACCOUNT_SIGN_IN_REQUIRED'), turnError(8, 'ACCOUNT_QUOTA_HELD'),
     ] })
     const view = render(<h.ChatView {...h.props} />)
     const statuses = view.getAllByRole('status')
@@ -2833,6 +2833,7 @@ describe('ChatView', () => {
       '本轮运行失败额度不足。请前往对应模型提供商的充值页，然后重新发送。ACCOUNT_QUOTA',
       '任务已停止DSH 进程在本轮完成前退出（例如被强制结束、崩溃或关闭超时），重新启动后本轮已中止。未完成的工具调用结果未知。',
       '本轮运行失败登录状态已失效。请重新登录青狮账号，然后重新发送。ACCOUNT_SIGN_IN_REQUIRED',
+      '本轮运行失败额度暂被进行中的任务占用，请稍后重试。ACCOUNT_QUOTA_HELD',
     ])
     // The transient notice is the frame-wide host's job; the failure row keeps
     // neither a recharge affordance nor a toast of its own.

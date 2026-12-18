@@ -12,11 +12,14 @@ import type { ResolvedDeepSeekOptions } from '@deepseek-ai/dsh-llm-deepseek'
 import { createPiAiAdapterForProfile } from '@deepseek-ai/dsh-llm-pi-ai'
 import type { PiAiAdapter, PiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
 import { projectDocumentPreviews } from '@qinglion/dsh-qingclaw-document-previews'
+import { z } from 'zod'
 import { DEFAULT_BASE_URL } from './config.ts'
 import { AccountImageTransport } from './png-transport.ts'
 import type { ModelKeyCache } from './model-key.ts'
 import { AccountRequestTiming } from './request-timing.ts'
 import { installSearchRecall, projectSearchHistory } from './search-history.ts'
+
+const heldQuota = z.object({ error: z.object({ code: z.literal('ACCOUNT_QUOTA_HELD') }) })
 
 interface AccountTransport {
   ctx: Context
@@ -216,7 +219,12 @@ async function * accountChunks(
           response.status, response.headers)
         const plainQuota = error.code === 'RATE_LIMIT' && error.failure.providerRetryAfterMs === undefined && text.trim() === 'quota exceeded'
         failure = error
-        if (plainQuota || error.code === QUOTA_EXCEEDED_CODE) {
+        const held = response.status === 402 && heldQuota.safeParse(body)
+        if (held && held.success) {
+          failure = LlmError.fromFailure({
+            ...error.failure, code: held.data.error.code, message: '额度暂被进行中的任务占用，请稍后重试。',
+          }, { cause: error })
+        } else if (plainQuota || error.code === QUOTA_EXCEEDED_CODE) {
           await keys.reconcileQuota(binding)
           failure = new LlmError(plainQuota ? '网关返回额度不足，请刷新用量。' : error.message,
             ACCOUNT_QUOTA_EXCEEDED_CODE, { ...error.failure, cause: error })

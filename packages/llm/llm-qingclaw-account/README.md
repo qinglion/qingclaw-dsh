@@ -119,11 +119,13 @@ Configure consumer authentication and the desktop consumer group on the gatewayâ
 
 A gateway HTTP 401 invalidates the rejected consumer key. The client obtains another key from the platform on the next request.
 
+When the chat gateway returns HTTP 402 with `error.code` set to `ACCOUNT_QUOTA_HELD`, running tasks have reserved credits. The client keeps the current gateway key and asks the user to retry later. A balance refusal still triggers a usage refresh and a new key on the next request.
+
 In normal retry mode, each model step counts the time spent on failed QingClaw account requests with `TIMEOUT`, `TRANSPORT`, `SERVER` or `RATE_LIMIT` errors. Once their recorded `totalMs` values add up to five minutes, the client returns the last error without scheduling another automatic retry. This check runs after a failure, so an active request can run longer. Backoff delays do not count. A change of provider or model before this check also stops automatic retries of the old request. A new step or a manual retry in a new turn starts a fresh count. Explicit `always` mode keeps its own retry policy.
 
 In the session log, the terminal `finish.requestTiming` in each `assistant/attempt` or `assistant/message` describes one QingClaw account call. `startedAt` is Unix time in milliseconds at adapter entry. Milestones are millisecond offsets from that start for credential resolution, history projection, payload preparation, fetch dispatch, header send, local body send completion, response headers, first body chunk, first content block, first nonempty text and completion. Subtract adjacent offsets to measure an interval. Reasoning or a tool call can precede text. Unsupported transport milestones and unreached phases are absent. A caller that stops early can leave no terminal chunk.
 
-Request size counts UTF-8 bytes. Other optional facts include the image count, HTTP status, UUID request identifiers and independent header durations `gatewayCostMs` and `upstreamServiceMs`. Local send completion cannot establish when the gateway received the body. Timing records exclude message content, credentials and raw headers.
+Request size counts UTF-8 bytes. Other optional facts include the image count, HTTP status, UUID request identifiers, the validated gateway request ID from `X-QC-Request-ID` in `qcRequestId` and independent header durations `gatewayCostMs` and `upstreamServiceMs`. Local send completion cannot establish when the gateway received the body. Timing records exclude message content, credentials and raw headers.
 
 <a id="dev-note"></a>
 ## Dev Note
