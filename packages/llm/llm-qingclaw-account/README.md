@@ -115,6 +115,8 @@ Local image paths are read through the session filesystem service and sent as `d
 
 The client sends its device credential only to the signed-in website. Model discovery sends `X-DSH-Auth-Token: Bearer <catalog JWT>` to the catalog endpoint. Chat completions send `Authorization: Bearer <user gateway key>` to the inference gateway.
 
+The client adds `X-QC-Task-Class: background` to chat requests to the inference gateway when the live Session identifies a subagent. Main conversations, side conversations, rewinds and requests without a matching live Session omit this header.
+
 Configure consumer authentication and the desktop consumer group on the gateway’s Chat Completions route so usage is attributed to the signed-in account.
 
 A gateway HTTP 401 invalidates the rejected consumer key. The client obtains another key from the platform on the next request.

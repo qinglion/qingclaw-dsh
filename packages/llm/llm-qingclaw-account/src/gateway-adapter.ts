@@ -21,6 +21,10 @@ import { installSearchRecall, projectSearchHistory } from './search-history.ts'
 
 const heldQuota = z.object({ error: z.object({ code: z.literal('ACCOUNT_QUOTA_HELD') }) })
 
+function isSubagent(ctx: Context, request: Pick<GenerateOptions<string>, 'sessionId'>): boolean {
+  return request.sessionId !== undefined && ctx.get('sessions')?.get(request.sessionId)?.header.origin === 'subagent'
+}
+
 interface AccountTransport {
   ctx: Context
   keys: ModelKeyCache
@@ -95,6 +99,7 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
       prepareHeaders: (request, headers) => {
         headers.set('x-deepseek-harness-user-id', userId ??= getOrCreateAnonymousUserId())
         if (request.sessionId !== undefined) headers.set('x-deepseek-harness-session-id', String(request.sessionId))
+        if (isSubagent(ctx, request)) headers.set('X-QC-Task-Class', 'background')
         if (request.purpose === 'compaction') headers.set('x-deepseek-harness-compact', '1')
         return headers
       },

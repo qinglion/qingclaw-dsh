@@ -115,6 +115,8 @@ kind: "package-reference"
 
 设备凭据仅发往当前登录的官网。请求模型目录时使用 `X-DSH-Auth-Token: Bearer <目录 JWT>`，请求聊天推理网关时使用 `Authorization: Bearer <用户网关密钥>`。
 
+客户端仅在当前会话标记为子智能体时，向推理网关的聊天请求添加 `X-QC-Task-Class: background`。主对话、旁聊、回退和找不到对应活跃会话的请求均省略此请求头。
+
 网关的 Chat Completions 路由需要启用消费者认证并授权桌面消费者组，才能将用量计入登录账号。
 
 网关返回 HTTP 401 时，客户端清理被拒绝的消费者密钥，在下一次请求时重新向官网获取。

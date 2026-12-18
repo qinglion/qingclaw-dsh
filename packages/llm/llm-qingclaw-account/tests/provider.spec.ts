@@ -147,6 +147,7 @@ type Failure = { elapsed: number; cause: 'idle' | 'network' | 503 | 429 | 401 }
 async function recoveryHarness(sequence: (Failure | 'tool' | 'success')[], policy: 'normal' | 'always' = 'normal') {
   let elapsed = 0
   const requests: string[] = []
+  const taskClasses: Array<string | null> = []
   vi.spyOn(performance, 'now').mockImplementation(() => elapsed)
   const { ctx } = await mount(async (input, init) => {
     const request = new Request(input, init)
@@ -160,6 +161,7 @@ async function recoveryHarness(sequence: (Failure | 'tool' | 'success')[], polic
     }
     const { model } = await request.json() as { model: string }
     requests.push(model)
+    taskClasses.push(request.headers.get('X-QC-Task-Class'))
     const reply = sequence.shift()
     if (!reply || reply === 'success') return completionStream(undefined, 'stop', model)
     if (reply === 'tool') {
@@ -182,10 +184,26 @@ async function recoveryHarness(sequence: (Failure | 'tool' | 'success')[], polic
     await target.whenIdle()
     return target.session.readEvents()
   }
-  return { ctx, agent, loop, send, requests }
+  return { ctx, agent, loop, send, requests, taskClasses }
 }
 
 describe('QingClaw account recovery', () => {
+  it('marks only requests from live subagent sessions as background work', async () => {
+    const { ctx, agent, send, taskClasses } = await recoveryHarness([])
+    await send()
+    for (const origin of ['subagent', 'side', 'rewind'] as const) {
+      const child = await ctx.agents.create({
+        sessionId: SessionId('test-' + origin),
+        agentOptions: { provider: 'deepseek-account', model: 'qwen-plus' },
+        meta: { parentSession: agent.id, origin },
+      })
+      await send(child.agent)
+    }
+    await send()
+    await finishOf(ctx, { sessionId: SessionId('unknown') })
+    expect(taskClasses).toEqual([null, 'background', null, null, null, null])
+  })
+
   it.each([
     { delays: [300_000] },
     { delays: [120_000, 180_000] },
