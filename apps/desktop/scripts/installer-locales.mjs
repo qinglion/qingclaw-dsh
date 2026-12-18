@@ -10,6 +10,9 @@ const defaultDirectory = fileURLToPath(new URL('../installer/locales/', import.m
  * @returns {{id: string, nsisLanguage: string, strings: Record<string, string>, uninstaller: Record<string, string>}[]} Complete language resources.
  */
 export function readInstallerLocales(directory = defaultDirectory) {
+  // QingClaw's Windows updater adds a busy-helper message to the upstream dictionaries.
+  /** @type {Record<string, unknown>} */
+  const helperBusy = JSON.parse(readFileSync(new URL('../installer/qingclaw-helper-busy.json', import.meta.url), 'utf8'))
   const locales = readdirSync(directory).filter(name => name.endsWith('.json')).sort((a, b) =>
     a === 'en_US.json' ? -1 : b === 'en_US.json' ? 1 : a.localeCompare(b)).map(name => {
     if (!/^[a-z]{2}_[A-Z]{2}\.json$/u.test(name)) throw new Error(`${name}: invalid installer language filename`)
@@ -31,7 +34,10 @@ export function readInstallerLocales(directory = defaultDirectory) {
       }
       return result
     }
-    const strings = dictionary('strings' in resource ? resource.strings : undefined)
+    const strings = {
+      ...dictionary({ INSTALLER_HELPER_BUSY: helperBusy[name.slice(0, -5)] }),
+      ...dictionary('strings' in resource ? resource.strings : undefined),
+    }
     if (Object.keys(strings).some(key => !/^INSTALLER_[A-Z_]+$/u.test(key))) throw new Error(`${name}: invalid installer string key`)
     return { id: name.slice(0, -5), nsisLanguage: resource.nsisLanguage, strings,
       uninstaller: dictionary('uninstaller' in resource ? resource.uninstaller : undefined) }

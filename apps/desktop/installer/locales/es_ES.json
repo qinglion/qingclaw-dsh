@@ -1,7 +1,6 @@
 {
   "nsisLanguage": "SPANISHINTERNATIONAL",
   "strings": {
-    "INSTALLER_HELPER_BUSY": "Cierra las demás ventanas o sesiones que controlan el equipo y vuelve a intentar la actualización.",
     "INSTALLER_UPDATE_WAIT": "Instalando la actualización. La aplicación se reiniciará automáticamente al terminar.",
     "INSTALLER_INSTALL": "Instalar ahora",
     "INSTALLER_FINISH": "Finalizar",
