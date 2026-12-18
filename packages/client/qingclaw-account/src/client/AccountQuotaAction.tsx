@@ -2,7 +2,7 @@
 import { useCallback, useState } from 'react'
 import { Menu, MenuItemButton, QINGCLAW_MARK_INK, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { formatCredits } from './formatCredits.ts'
+import { QuotaMetrics } from './QuotaMetrics.tsx'
 import type { QuotaState } from './quota-store.ts'
 import css from './AccountQuotaAction.module.css'
 
@@ -41,9 +41,9 @@ function quotaPercent(remaining: number | null | undefined, total: number | null
 }
 
 function QuotaMenu({ profile, wide, t, refresh, openUsage }:
-  Pick<AccountQuotaActionProps, 'wide' | 't'> & { profile: QuotaState['profile']; refresh: () => Promise<void>; openUsage: () => void }) {
+  Pick<AccountQuotaActionProps, 'wide' | 't'> & { profile: NonNullable<QuotaState['profile']>; refresh: () => Promise<void>; openUsage: () => void }) {
   const [open, setOpen] = useState(false)
-  const percent = quotaPercent(profile?.quotaRemaining, profile?.quotaTotal)
+  const percent = quotaPercent(profile.quotaRemaining, profile.quotaTotal)
   const unknown = t('quotaUnknown')
   const label = `${t('quotaRemaining')} · ${percent === undefined ? unknown : `${percent}%`}`
   const close = useCallback(() => { setOpen(false) }, [])
@@ -72,8 +72,7 @@ function QuotaMenu({ profile, wide, t, refresh, openUsage }:
     <div className={css.summary}>
       <p className={css.heading}>{t('quotaHeading')}</p>
       <dl className={css.metrics}>
-        <div><dt>{t('quotaTotal')}</dt><dd>{profile?.quotaTotal == null ? unknown : formatCredits(profile.quotaTotal)}</dd></div>
-        <div><dt>{t('quotaRemaining')}</dt><dd>{profile?.quotaRemaining == null ? unknown : formatCredits(profile.quotaRemaining)}</dd></div>
+        <QuotaMetrics profile={profile} t={t} />
       </dl>
     </div>
     <MenuItemButton separatorBefore onSelect={showUsage}>{t('quotaManage')}</MenuItemButton>

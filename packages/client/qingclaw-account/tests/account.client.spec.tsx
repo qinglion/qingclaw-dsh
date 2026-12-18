@@ -8,6 +8,7 @@ import type { InputZone } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { QuotaNoticeOwnerProps } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { QuotaState } from '../src/client/quota-store.ts'
 import { AccountOnboardingPrompt } from '../src/client/AccountOnboardingPrompt.tsx'
+import { AccountQuotaAction } from '../src/client/AccountQuotaAction.tsx'
 import { AccountUsageAction } from '../src/client/AccountUsageAction.tsx'
 import { AccountQuotaBanner, AccountQuotaNotice } from '../src/client/AccountQuotaBanner.tsx'
 import { zh } from '../src/client/locales.ts'
@@ -105,7 +106,7 @@ it('dismisses account quota notices without an overlay and leaves other provider
   const c = await start()
   const [first] = c.ctx.slots.entries('shell.quota-notice')
   expect(first?.component).toBe(AccountQuotaNotice)
-  expect(first?.inject?.()).toEqual({ refresh: expect.any(Function) })
+  expect(first?.inject?.()).toHaveProperty('refresh', expect.any(Function))
   const select = first!.select! as (owner: QuotaNoticeOwnerProps) => (() => void) | null
   const dismiss = vi.fn()
   const notice: QuotaNoticeOwnerProps = { code: 'ACCOUNT_QUOTA', message: 'balance', dismiss, keepOpen: vi.fn() }
@@ -194,6 +195,37 @@ const inDays = (days: number): string => new Date(Date.now() + days * DAY_MS).to
 const planProfile = (overrides: Partial<NonNullable<QuotaState['profile']>>): QuotaState['profile'] => ({
   ...(signedIn.profile as NonNullable<QuotaState['profile']>),
   ...overrides,
+})
+
+it('shows available, reserved and total credits once in each account view while tasks hold credits', () => {
+  const state = { ...signedIn, profile: planProfile({ quotaRemaining: -0.25, quotaHeld: 12.500001 }) }
+  const checkDetails = () => {
+    expect(screen.getByText('quotaRemaining').nextElementSibling?.textContent).toBe('-0.25')
+    expect(screen.getByText('quotaHeld').nextElementSibling?.textContent).toBe('12.500001')
+    expect(screen.getByText('quotaBalance').nextElementSibling?.textContent).toBe('12.250001')
+    expect(screen.queryByText('quotaTotal')).toBeNull()
+  }
+  const settings = render(<AccountSettingsSection {...props(state)} />)
+  checkDetails()
+  settings.unmount()
+
+  const menu = render(<AccountQuotaAction {...props(state)} />)
+  fireEvent.click(screen.getByRole('button', { name: /quotaRemaining/ }))
+  checkDetails()
+  menu.rerender(<AccountQuotaAction {...props({ ...signedIn, profile: planProfile({ quotaHeld: 0 }) })} />)
+  expect(screen.queryByText('quotaHeld')).toBeNull()
+  expect(screen.queryByText('quotaBalance')).toBeNull()
+  expect(screen.getByText('quotaTotal').nextElementSibling?.textContent).toBe('5,000')
+})
+
+it('does not show a recharge banner for credits that are temporarily reserved', () => {
+  const view = render(<AccountQuotaBanner {...props({
+    ...signedIn, profile: planProfile({ quotaRemaining: 0, quotaHeld: 0.000001 }),
+  })} />)
+  expect(screen.queryByRole('status')).toBeNull()
+  expect(screen.queryByRole('button')).toBeNull()
+  view.rerender(<AccountQuotaBanner {...props({ ...signedIn, profile: planProfile({ quotaRemaining: 0, quotaHeld: 0 }) })} />)
+  expect(screen.getByRole('button', { name: 'quotaBannerAction' })).toBeTruthy()
 })
 
 it('shows the plan tier in the New Session row and opens pricing', () => {
@@ -291,7 +323,10 @@ it('saves a media choice independently and reads it back when settings reopens',
   const send = vi.fn(async (url: URL, init: RequestInit) => {
     expect(url.pathname).toBe('/api/qingclaw-media/models')
     const kind = url.searchParams.get('kind')!
-    if (init.method === 'POST') preferences.set(kind, JSON.parse(String(init.body)).id)
+    if (init.method === 'POST') {
+      const body = JSON.parse(init.body as string) as { id: string }
+      preferences.set(kind, body.id)
+    }
     return Response.json({ selected: preferences.get(kind) ?? '', models: [
       { id: kind + '-a', default: true }, { id: kind + '-b' },
     ] })
@@ -304,6 +339,6 @@ it('saves a media choice independently and reads it back when settings reopens',
   first.unmount()
   render(<MediaSettingsSection {...props(signedIn)} />)
   await screen.findByRole('option', { name: 'video-b' })
-  expect((screen.getByLabelText('video') as HTMLSelectElement).value).toBe('video-b')
-  expect((screen.getByLabelText('image') as HTMLSelectElement).value).toBe('')
+  expect(screen.getByLabelText<HTMLSelectElement>('video').value).toBe('video-b')
+  expect(screen.getByLabelText<HTMLSelectElement>('image').value).toBe('')
 })

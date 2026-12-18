@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { formatCredits } from './formatCredits.ts'
+import { QuotaMetrics } from './QuotaMetrics.tsx'
 import type { QuotaState } from './quota-store.ts'
 import css from './AccountSettingsSection.module.css'
 
@@ -80,7 +81,6 @@ export function AccountSettingsSection({
   const endsAt = tier !== undefined && tier !== 'free' && profile.subscriptionEndsAt
     ? profile.subscriptionEndsAt.slice(0, 10)
     : undefined
-  const unknown = t('quotaUnknown')
   return <section className={css.page}>
     <header className={css.identity}>
       {profile.avatarUrl ? <img className={css.avatar} src={profile.avatarUrl} alt="" /> : null}
@@ -92,8 +92,7 @@ export function AccountSettingsSection({
       </div>
     </header>
     <dl className={css.metrics}>
-      <div><dt>{t('quotaRemaining')}</dt><dd>{profile.quotaRemaining == null ? unknown : formatCredits(profile.quotaRemaining)}</dd></div>
-      <div><dt>{t('quotaTotal')}</dt><dd>{profile.quotaTotal == null ? unknown : formatCredits(profile.quotaTotal)}</dd></div>
+      <QuotaMetrics profile={profile} t={t} />
     </dl>
     {profile.trialTokens || profile.topupTokens
       ? <dl className={css.details}>

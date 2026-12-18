@@ -23,9 +23,11 @@ A banner above the composer warns when credits run low or a professional licence
 
 **Settings → Media models** lists the enabled website models for image, video and speech generation. Each selector saves its own preference. Choose **Website default** to follow the catalog automatically.
 
-The plugin reads the signed-in account from the account service: `accountUi` publishes the grant state and the Platform links, and the `deepseek-account` remote supplies the profile that carries `quotaRemaining`, `quotaTotal`, `trialTokens`, and `topupTokens`. It re-reads after every `account-ui/change` frame and whenever the ring menu opens; a failed read keeps the previous facts.
+The plugin reads the signed-in account from the account service: `accountUi` publishes the grant state and the Platform links, and the `deepseek-account` remote supplies the profile that carries `quotaRemaining`, optional `quotaHeld`, `quotaTotal`, `trialTokens`, and `topupTokens`. It re-reads after every `account-ui/change` frame and whenever the ring menu opens; a failed read keeps the previous facts.
 
-When a turn ends with `ACCOUNT_QUOTA`, the failure stays in the conversation and the client refreshes the balance. The banner appears while the balance is empty or at 5% of the credits granted since the last recharge, and its action opens the Platform top-up page. The ring shows the remaining share and opens a menu headed Credits with the total, the remaining amount, and the usage page; the offer shortcut opens that page in one click and uses the `offerEntry` label. Both footer controls appear only while a grant is stored. Copy comes from the `qingclaw.account` dictionary; Japanese, Spanish, French, German, Russian, and Portuguese fall back to English.
+When tasks reserve credits, Settings and the sidebar credit menu show the available credits, task reservations and current balance (available plus reserved). Without a reservation, both show available credits and the total granted since the last recharge. The ring shows the available share of this grant. The menu and the offer shortcut open the usage page. Both footer controls require a stored account grant.
+
+When a turn ends with `ACCOUNT_QUOTA`, the client refreshes the balance. The composer offers a top-up for an empty balance or at 5% or less of the recharge total. This warning stays hidden while tasks reserve credits and the current balance is positive.
 
 The plan chip reads `plan`, `subscriptionEndsAt`, and `subscriptionActive` from the same profile: a free account shows the upgrade entry, a team account a plain label, and an unknown or missing plan renders nothing. A professional term reads as Pro until ten days remain, then counts down; an ended or inactive term reads as expired. Both plan surfaces open the Platform pricing page and re-read the account when the viewer returns. The licence notice reuses the credit bar and is suppressed while that warning shows, so the composer never stacks two bars.
 
@@ -42,7 +44,7 @@ No model request prefix changes.
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- The credit facts come from the profile read, so a gateway that reports fractional credits is rounded for display here while the gateway keeps exact amounts.
+- Balances with task reservations show up to six decimal places. Other credit amounts display as whole credits.
 - The composer banner does not know when a native Platform page covers the composer; the account package's own banner tracked that claim internally.
 - The countdown derives from the profile snapshot at render, so a window left idle across midnight keeps the previous day's number until the next account frame or render.
 

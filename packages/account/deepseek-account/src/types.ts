@@ -71,6 +71,8 @@ export interface AccountProfile {
   readonly subscriptionEndsAt?: string | null
   /** Remaining usable QingClaw credits across trial, plan grants, and top-ups. */
   readonly quotaRemaining?: number | null
+  /** Credits temporarily reserved by running tasks, excluded from the available credits. */
+  readonly quotaHeld?: number | null
   /**
    * Credits granted since the last recharge; the quota ring denominator.
    * A recharge adds its credits to the remaining balance and resets this total.

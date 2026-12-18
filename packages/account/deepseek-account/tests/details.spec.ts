@@ -36,3 +36,15 @@ it('projects QingClaw role and market capabilities without leaking other user fi
     role: 'admin', capabilities: { publishPlugins: true, managePluginMarket: true, manageUsers: true },
   })
 })
+
+it('keeps task reservations separate from spendable credits and the recharge baseline', () => {
+  expect(profile({ email: '', quota_remaining: -0.25, quota_held: 0.250001, quota_total: 100 }))
+    .toMatchObject({ quotaRemaining: -0.25, quotaHeld: 0.250001, quotaTotal: 100 })
+  expect(profile({ email: '', quota_held: 0 }).quotaHeld).toBe(0)
+})
+
+it.each([undefined, null, -1, '1', NaN, Infinity, Number.MAX_VALUE])('ignores missing or invalid task reservations (%s)', (held) => {
+  const account = profile({ email: '', quota_remaining: 50, quota_held: held })
+  expect(account.quotaHeld).toBeUndefined()
+  expect(account.quotaRemaining).toBe(50)
+})
