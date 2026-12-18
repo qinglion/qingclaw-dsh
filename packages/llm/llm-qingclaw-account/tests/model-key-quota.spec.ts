@@ -71,6 +71,14 @@ it('retires a rejected key even if refreshing the account fails', async () => {
 
 it.each([
   { data: { reason: 'no_quota' }, expected: 'ACCOUNT_QUOTA' },
+  { data: { reason: 'no_quota', remaining_tokens: 0, quota_held: 0.000001 }, expected: 'ACCOUNT_QUOTA_HELD' },
+  { data: { reason: 'free_quota_exhausted', remaining_tokens: -3, quota_held: 12.5 }, expected: 'ACCOUNT_QUOTA_HELD' },
+  { data: { reason: 'subscription_expired', remaining_tokens: 0, quota_held: 1 }, expected: 'ACCOUNT_QUOTA_HELD' },
+  { data: { reason: 'no_quota', remaining_tokens: -3, quota_held: 3 }, expected: 'ACCOUNT_QUOTA' },
+  { data: { reason: 'no_quota', remaining_tokens: 0, quota_held: '3' }, expected: 'ACCOUNT_QUOTA' },
+  { data: { reason: 'no_quota', quota_held: 3 }, expected: 'ACCOUNT_QUOTA' },
+  { data: { reason: 'no_access', remaining_tokens: 0, quota_held: 3 }, expected: 'HTTP_403' },
+  { data: { reason: 'subscription_expired', remaining_tokens: 1, quota_held: 3 }, expected: 'HTTP_403' },
   { data: { reason: 'free_quota_exhausted', remaining_tokens: 0 }, expected: 'ACCOUNT_QUOTA' },
   { data: { reason: 'subscription_expired', remaining_tokens: 0 }, expected: 'ACCOUNT_QUOTA' },
   { data: { reason: 'subscription_expired', remaining_tokens: 100 }, expected: 'HTTP_403' },

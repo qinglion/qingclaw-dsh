@@ -18,7 +18,10 @@ const responseEnvelope = z.object({
 })
 
 const deniedResponse = z.object({
-  data: z.object({ reason: z.string().optional(), message: z.string().optional(), remaining_tokens: z.number().optional() }),
+  data: z.object({
+    reason: z.string().optional(), message: z.string().optional(), remaining_tokens: z.number().optional(),
+    quota_held: z.number().nonnegative().max(Number.MAX_SAFE_INTEGER).nullish().catch(undefined),
+  }),
 })
 
 interface CachedKey {
@@ -182,6 +185,11 @@ export class ModelKeyCache {
     if (!response.ok) {
       if (response.status === 403) {
         const denial = deniedResponse.safeParse(await readJson(response).catch(() => undefined)).data?.data
+        if (denial?.remaining_tokens !== undefined && denial.remaining_tokens <= 0
+            && denial.quota_held != null && denial.quota_held + denial.remaining_tokens > 0
+            && (denial.reason === 'no_quota' || denial.reason === 'free_quota_exhausted' || denial.reason === 'subscription_expired')) {
+          throw LlmError.fromFailure({ code: 'ACCOUNT_QUOTA_HELD', status: 403, message: '额度暂被进行中的任务占用，请稍后重试。' })
+        }
         // The website only labels an expired subscription a quota refusal when its remaining balance is zero.
         if (denial?.reason === 'no_quota' || denial?.reason === 'free_quota_exhausted'
             || (denial?.reason === 'subscription_expired' && denial.remaining_tokens === 0)) {
