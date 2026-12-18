@@ -28,6 +28,7 @@
     "icon.svg",
     "locale/*.json",
     "lib/index.js",
+    "lib/word-images-windows-*.js",
     "cordis.patch.yml",
     "presets/standard.patch.yml",
     "desktop.patch.yml",
