@@ -409,11 +409,10 @@ class Hmr extends Service {
         if (firstRefresh) {
           // A failed reconciliation can leave a partially updated Include. Retries must run in full.
           firstRefresh = false
-          const root = this.ownerContext[Context.root]
-          const include = root.loader.store.include
+          const include = this.ownerContext.loader.store.include
           if (bundles === lastBundles && include?.options.name === 'cordis:include') {
             const config = include.options.config as Include.Config
-            const patches = prepareProfilePatches(root, readProfilePatches('dsh', profile), new URL('.', config.path).href)
+            const patches = prepareProfilePatches(this.ownerContext, readProfilePatches('dsh', profile), new URL('.', config.path).href)
             if (isDeepStrictEqual(patches, config.patches ?? [])) {
               lastInputs = inputs
               return
