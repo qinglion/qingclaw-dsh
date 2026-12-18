@@ -118,27 +118,43 @@ export function apply(ctx: ClientContext): void {
       },
     }), 'ui-subagent: activity')
   })
-  ctx.inject(['jobs', 'remote', 'remote.subagents'], (scope) => {
+  ctx.inject(['jobs', 'remote', 'remote.subagents', 'uiConversation'], (scope) => {
     const { jobs } = scope
     const { subagents } = scope.remote
     const empty: readonly JobView[] = []
     scope.slots.inject('conversation.input.dock', () => scope.slots.register({
       name: 'conversation.input.dock', id: 'subagent-background', order: 10, locale: NS,
-      inject: (sessionId: SessionId): BackgroundTasksInjected => ({
-        hooks: {
-          jobs: {
-            getSnapshot: () => jobs.state.getSnapshot().rows[sessionId] ?? empty,
-            subscribe: (listener) => {
-              const unsubscribe = jobs.state.subscribe(listener)
-              const unwatch = jobs.watchRows(sessionId)
-              return () => { unsubscribe(); unwatch() }
+      inject: (sessionId: SessionId): BackgroundTasksInjected => {
+        const binding = ctx.sessions.binding(sessionId)
+        if (binding === undefined) throw new Error('subagent background control requires an active Session')
+        const { openTurn } = scope.uiConversation.binding(binding)
+        return {
+          hooks: {
+            openTurn,
+            jobs: {
+              getSnapshot: () => jobs.state.getSnapshot().rows[sessionId] ?? empty,
+              subscribe: (listener) => {
+                const unsubscribe = jobs.state.subscribe(listener)
+                const unwatch = jobs.watchRows(sessionId)
+                return () => { unsubscribe(); unwatch() }
+              },
             },
           },
-        },
-        stop: async target => target.kind === 'workflow'
-          ? (await jobs.kill(sessionId, target.id, 'batch')).ok
-          : (await subagents.interruptByUser(target.id, 'batch')).ok,
-      }),
+          stop: async (target) => {
+            if (target.kind === 'turn') {
+              if (target.id !== sessionId || ctx.sessions.binding(sessionId) !== binding) return false
+              const current = binding.session.getSnapshot()
+              if (current.subagent !== null || current.removed || current.openState !== 'open') return false
+              if (!current.running) return true
+              if (openTurn.getSnapshot() !== target.turn) return false
+              return (await binding.session.cancel()).ok
+            }
+            return target.kind === 'workflow'
+              ? (await jobs.kill(sessionId, target.id, 'batch')).ok
+              : (await subagents.interruptByUser(target.id, 'batch')).ok
+          },
+        }
+      },
     }, BackgroundTasks))
   })
   ctx.inject(['resources', 'sidebarRightTabs'], (scope) => {

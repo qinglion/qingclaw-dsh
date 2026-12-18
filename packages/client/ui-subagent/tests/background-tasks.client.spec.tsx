@@ -39,6 +39,7 @@ const list: SessionListState = {
 function mount(start: Partial<SessionSnapshot> = {}, rows: JobView[] = []) {
   const sessions = createSnapshotStore(list)
   const jobs = createSnapshotStore<readonly JobView[]>(rows)
+  const openTurn = createSnapshotStore<number | undefined>(3)
   const status = createSnapshotStore<SessionStatusSnapshot>(new Map([active, id('ci'), id('elsewhere')].map(key => [
     key, { running: true, pendingInteraction: undefined, completionUnread: false, completionFailed: false },
   ])))
@@ -47,18 +48,19 @@ function mount(start: Partial<SessionSnapshot> = {}, rows: JobView[] = []) {
     const session = { sessionId: root, running: false, openState: 'open', subagent: null, ...over } as SessionSnapshot
     const props = {
       session, useSessions: bindSnapshotSelector(sessions), useSessionStatus: bindSnapshotSelector(status),
-      useJobs: bindSnapshotSelector(jobs), t: makeTranslate(en), stop,
+      useJobs: bindSnapshotSelector(jobs), useOpenTurn: bindSnapshotSelector(openTurn), t: makeTranslate(en), stop,
     } as BackgroundTasksProps
     return <BackgroundTasks {...props} />
   }
   const view = render(element(start))
-  return { stop, status, jobs, sessions, show: (next: Partial<SessionSnapshot>) => { view.rerender(element(next)) } }
+  return { stop, status, jobs, sessions, openTurn, show: (next: Partial<SessionSnapshot>) => { view.rerender(element(next)) } }
 }
 
 describe('BackgroundTasks', () => {
-  it('only warns after the main turn, never auto-stops and follows pending prompts and live status', () => {
+  it('warns during and after the turn without auto-stopping, and follows queued work', () => {
     const { stop, show, sessions, status } = mount({ running: true })
-    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByRole('status').textContent).toBe(en['background.children'].replace('{count}', '2'))
+    expect(screen.getByRole('button', { name: en['background.stopTurn'] })).toBeTruthy()
     show({ subagent: { address: { mode: 'continuable', parentSessionId: id('other'), childSessionId: root } } })
     expect(screen.queryByRole('status')).toBeNull()
     show({})
@@ -74,6 +76,45 @@ describe('BackgroundTasks', () => {
     } }) })
     expect(screen.getByRole('status')).toBeTruthy()
     expect(stop).not.toHaveBeenCalled()
+  })
+
+  it('hides the action during ordinary turns without background work or with only unrelated jobs', () => {
+    const { stop, sessions } = mount({ running: true }, [workflow({ kind: 'bash' }), workflow({ owner: id('other') })])
+    act(() => { sessions.set({ ...list, projectionsBySession: {} }) })
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(stop).not.toHaveBeenCalled()
+  })
+
+  it('only on click, cancels the turn before its workflow, then its children, across the idle transition', async () => {
+    const { stop, show } = mount({ running: true }, [workflow()])
+    expect(screen.getByRole('status').textContent).toBe(en['background.workflows'])
+    const cancel = Promise.withResolvers<boolean>()
+    const kill = Promise.withResolvers<boolean>()
+    stop.mockReturnValueOnce(cancel.promise).mockReturnValueOnce(kill.promise)
+    expect(stop).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: en['background.stopTurn'] }))
+    expect(stop.mock.calls).toEqual([[{ kind: 'turn', id: root, turn: 3 }]])
+    show({})
+    expect(screen.getByRole('button').hasAttribute('disabled')).toBe(true)
+    await act(async () => { cancel.resolve(true) })
+    expect(stop.mock.calls.slice(1)).toEqual([[{ kind: 'workflow', id: 'flow' }]])
+    await act(async () => { kill.resolve(true) })
+    expect(stop.mock.calls.slice(2)).toEqual([[{ kind: 'child', id: active }], [{ kind: 'child', id: parked }]])
+  })
+
+  it('defers all background stops after turn cancellation fails and retries only the original turn', async () => {
+    const { stop, openTurn } = mount({ running: true }, [workflow()])
+    stop.mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('disconnected'))
+    await act(async () => { fireEvent.click(screen.getByRole('button')) })
+    expect(stop.mock.calls).toEqual([[{ kind: 'turn', id: root, turn: 3 }]])
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.retry })) })
+    expect(stop.mock.calls.slice(1)).toEqual([[{ kind: 'turn', id: root, turn: 3 }]])
+    act(() => { openTurn.set(4) })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.retry })) })
+    expect(stop.mock.calls.slice(2)).toEqual([
+      [{ kind: 'workflow', id: 'flow' }], [{ kind: 'child', id: active }], [{ kind: 'child', id: parked }],
+    ])
   })
 
   it('stops the owned workflow first, then only this root’s live and parked children once each', async () => {

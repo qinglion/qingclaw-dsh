@@ -49,7 +49,16 @@ function sessionsWith(sessions: SessionSummary[]) {
     childSessionId: sid('c1'),
     mode: 'continuable',
   }
+  const cancel = vi.fn().mockResolvedValue({ ok: true })
+  const parent = {
+    session: {
+      getSnapshot: () => ({ running: true, openState: 'open', subagent: null, removed: false }),
+      cancel,
+    },
+  }
   return {
+    binding: (id: SessionId) => id === address.parentSessionId ? parent : undefined,
+    cancel,
     list: {
       getSnapshot: () => snapshot,
       subscribe: (listener: () => void) => {
@@ -111,6 +120,8 @@ async function fullBench(sessions: SessionSummary[]) {
   const kill = vi.fn().mockResolvedValue({ ok: false })
   const unwatch = vi.fn()
   ctx.provide('jobs', { state: createSnapshotStore({ rows: {} }), watchRows: () => unwatch, kill } as never)
+  const openTurn = createSnapshotStore(3)
+  ctx.provide('uiConversation', { binding: () => ({ openTurn }) } as never)
   const statuses = createSnapshotStore(new Map())
   ctx.provide('uiSession', { sessionStatus: statuses } as never)
   ctx.provide('uiSession.sessionStatus', statuses as never)
@@ -119,7 +130,7 @@ async function fullBench(sessions: SessionSummary[]) {
   await ctx.plugin({ inject: localeInject, apply: applyLocale }).await()
   const plugin = ctx.plugin({ inject: [...inject], apply })
   await plugin.await()
-  return { face, ctx, statuses, plugin, interruptByUser, kill, unwatch }
+  return { face, ctx, statuses, plugin, interruptByUser, kill, unwatch, openTurn }
 }
 
 const FAMILY: SessionSummary[] = [
@@ -137,8 +148,8 @@ describe('apply', () => {
     expect(inject).toEqual(['sessions', 'uiWorkspace', 'slots', 'locale', 'sidebarRight', 'uiSession', 'uiSession.sessionStatus'])
   })
 
-  it('mounts the idle-task notice with scoped workflow and subagent batch controls', async () => {
-    const { ctx, plugin, kill, interruptByUser, unwatch } = await fullBench(FAMILY)
+  it('only cancels the displayed main turn and uses scoped workflow and subagent batch controls', async () => {
+    const { ctx, plugin, kill, interruptByUser, unwatch, face: sessions, openTurn } = await fullBench(FAMILY)
     onTestFinished(() => ctx.fiber.dispose())
     const entries = () => ctx.slots.entries('conversation.input.dock')
     expect(entries().map(row => row.component)).toEqual([BackgroundTasks])
@@ -146,6 +157,13 @@ describe('apply', () => {
     expect(face.hooks.jobs.getSnapshot()).toEqual([])
     face.hooks.jobs.subscribe(() => {})()
     expect(unwatch).toHaveBeenCalledOnce()
+    const turn = { kind: 'turn' as const, id: sid('parent'), turn: 3 }
+    expect(await face.stop({ ...turn, id: sid('other') })).toBe(false)
+    expect(sessions.cancel).not.toHaveBeenCalled()
+    expect(await face.stop(turn)).toBe(true)
+    openTurn.set(4)
+    expect(await face.stop(turn)).toBe(false)
+    expect(sessions.cancel).toHaveBeenCalledOnce()
     expect(await face.stop({ kind: 'workflow', id: 'flow' as JobView['id'] })).toBe(false)
     expect(kill).toHaveBeenCalledWith(sid('parent'), 'flow', 'batch')
     expect(await face.stop({ kind: 'child', id: sid('active') })).toBe(true)

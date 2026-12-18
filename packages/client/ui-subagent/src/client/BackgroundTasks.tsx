@@ -1,4 +1,4 @@
-/** Show still-active descendants when an ordinary conversation returns to idle. */
+/** Expose background work both during a turn and after it finishes. */
 import { useCallback, useState } from 'react'
 import type { JobView } from '@deepseek-ai/dsh-api-job-controller/client'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
@@ -9,16 +9,22 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { NS } from './locales.ts'
 import css from './BackgroundTasks.module.css'
 
-type Target = { kind: 'child'; id: SessionId } | { kind: 'workflow'; id: JobView['id'] }
+type Target =
+  | { kind: 'turn'; id: SessionId; turn: number | undefined }
+  | { kind: 'workflow'; id: JobView['id'] }
+  | { kind: 'child'; id: SessionId }
 
 /** Scoped job roster and user-initiated stop for one owned target. */
 export type BackgroundTasksInjected = {
-  readonly hooks: { readonly jobs: HostObservable<readonly JobView[]> }
-  /** Request cancellation, including pending work. False means the request failed. */
+  readonly hooks: {
+    readonly jobs: HostObservable<readonly JobView[]>
+    readonly openTurn: HostObservable<number | undefined>
+  }
+  /** Cancel the current turn or a background target. Only child queues are cleared. */
   readonly stop: (target: Target) => Promise<boolean>
 }
 
-/** Full props for the idle conversation's background work notice. */
+/** Full props for the conversation's background work notice. */
 export type BackgroundTasksProps = PropsRuntime<'conversation.input.dock'>
   & InjectFace<BackgroundTasksInjected> & PropsLocale<typeof NS>
 
@@ -51,19 +57,20 @@ function sameIds(a: readonly SessionId[], b: readonly SessionId[]): boolean {
 }
 
 /**
- * Mount controls only for an open, idle main conversation. Key the in-flight
+ * Mount controls only for an open main conversation. Key the in-flight
  * request to the Session so a late failure cannot affect another conversation.
  * @param props - composer owner state, list hooks, stop action and copy.
  * @returns the background work notice or null.
  */
 export function BackgroundTasks(props: BackgroundTasksProps) {
   const { session } = props
-  if (session.running || session.subagent !== null || session.removed || session.openState !== 'open') return null
-  return <IdleTasks key={session.sessionId} {...props} />
+  if (session.subagent !== null || session.removed || session.openState !== 'open') return null
+  return <SessionTasks key={session.sessionId} {...props} />
 }
 
-function IdleTasks({ session, useSessions, useSessionStatus, useJobs, stop, t }: BackgroundTasksProps) {
+function SessionTasks({ session, useSessions, useSessionStatus, useJobs, useOpenTurn, stop, t }: BackgroundTasksProps) {
   const root = session.sessionId
+  const turn = useOpenTurn(value => value)
   const statuses = useSessionStatus(value => value)
   const children = useSessions(list => localTasks(list, statuses, root), sameIds)
   const jobs = useJobs(value => value)
@@ -75,16 +82,25 @@ function IdleTasks({ session, useSessions, useSessionStatus, useJobs, stop, t }:
   }
   for (const id of children) targets.push({ kind: 'child', id })
   if (targets.length === 0) return null
-  return <StopBatch targets={targets} stop={stop} t={t} />
+  // Workflows can own some of the visible children. Only count a plain child roster.
+  const notice = !session.running ? t('background.notice')
+    : children.length === targets.length ? t('background.children', { count: String(children.length) })
+      : t('background.workflows')
+  if (session.running) targets.unshift({ kind: 'turn', id: root, turn })
+  return <StopBatch targets={targets} notice={notice} stop={stop} t={t} />
 }
 
 async function stopBatch(targets: Target[], stop: BackgroundTasksInjected['stop']): Promise<Target[]> {
   const failed: Target[] = []
-  for (const kind of ['workflow', 'child'] as const) {
+  for (const kind of ['turn', 'workflow', 'child'] as const) {
     const group = targets.filter(target => target.kind === kind)
-    // If a scheduler is still running, interrupting a child can admit the next
-    // queued call. Retry that scheduler before interrupting any remaining children.
-    if (failed.length > 0) return [...failed, ...group]
+    if (group.length === 0) continue
+    // Stop producers before children, otherwise a freed slot can start another
+    // queued call. Carry deferred targets into Retry without repeating successes.
+    if (failed.length > 0) {
+      failed.push(...group)
+      continue
+    }
     const results = await Promise.allSettled(group.map(async target => stop(target)))
     for (const [index, target] of group.entries()) {
       const result = results[index]
@@ -94,11 +110,20 @@ async function stopBatch(targets: Target[], stop: BackgroundTasksInjected['stop'
   return failed
 }
 
-function StopBatch({ targets, stop, t }: Pick<BackgroundTasksProps, 'stop' | 't'> & { targets: Target[] }) {
+function sameTarget(left: Target, right: Target): boolean {
+  return left.kind === right.kind && left.id === right.id
+    && (left.kind !== 'turn' || (right.kind === 'turn' && left.turn === right.turn))
+}
+
+function StopBatch({ targets, notice, stop, t }: Pick<BackgroundTasksProps, 'stop' | 't'> & {
+  targets: Target[]
+  notice: string
+}) {
   const [busy, setBusy] = useState(false)
   const [failures, setFailures] = useState<Target[]>([])
-  const retry = targets.filter(target => failures.some(failed => failed.kind === target.kind && failed.id === target.id))
+  const retry = targets.filter(target => failures.some(failed => sameTarget(target, failed)))
   const batch = retry.length > 0 ? retry : targets
+  const action = batch[0]?.kind === 'turn' ? 'background.stopTurn' : 'background.stop'
   const requestStop = useCallback(() => {
     setBusy(true)
     void stopBatch(batch, stop).then((failed) => {
@@ -109,9 +134,9 @@ function StopBatch({ targets, stop, t }: Pick<BackgroundTasksProps, 'stop' | 't'
   return (
     <div className={css.bar}>
       <IconAgentsOutlineRegular size={16} />
-      <span role="status">{t(retry.length > 0 ? 'background.failed' : 'background.notice')}</span>
+      <span role="status">{retry.length > 0 ? t('background.failed') : notice}</span>
       <Button variant="outline" size="sm" disabled={busy} onClick={requestStop}>
-        {t(busy ? 'background.stopping' : retry.length > 0 ? 'retry' : 'background.stop')}
+        {t(busy ? 'background.stopping' : retry.length > 0 ? 'retry' : action)}
       </Button>
     </div>
   )
