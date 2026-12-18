@@ -71,6 +71,7 @@ it('retires a rejected key even if refreshing the account fails', async () => {
 
 it.each([
   { data: { reason: 'no_quota' }, expected: 'ACCOUNT_QUOTA' },
+  { data: { reason: 'free_quota_exhausted', remaining_tokens: 0, quota_available: -3, quota_held: 2.99 }, expected: 'ACCOUNT_QUOTA' },
   { data: { reason: 'no_quota', remaining_tokens: 0, quota_held: 0.000001 }, expected: 'ACCOUNT_QUOTA_HELD' },
   { data: { reason: 'free_quota_exhausted', remaining_tokens: -3, quota_held: 12.5 }, expected: 'ACCOUNT_QUOTA_HELD' },
   { data: { reason: 'subscription_expired', remaining_tokens: 0, quota_held: 1 }, expected: 'ACCOUNT_QUOTA_HELD' },
@@ -92,6 +93,18 @@ it.each([
     }))
     expect(tokens).toEqual([first.token])
     expect(refreshUsage.mock.calls).toEqual(expected === 'ACCOUNT_QUOTA' ? [[first.token]] : [])
+  } finally { await cache.dispose() }
+})
+
+it.each([
+  { reason: 'quota_held', expected: 'ACCOUNT_QUOTA_HELD' },
+  { reason: 'gateway_busy', expected: 'RATE_LIMIT' },
+])('keeps a temporary 429 $reason out of quota reconciliation', async ({ reason, expected }) => {
+  const { cache, refreshUsage, tokens } = fixture(() => Response.json({ code: 42900, data: { reason } }, { status: 429 }))
+  try {
+    await expect(cache.resolveBound()).rejects.toMatchObject({ code: expected, failure: { status: 429 } })
+    expect(tokens).toEqual([first.token])
+    expect(refreshUsage).not.toHaveBeenCalled()
   } finally { await cache.dispose() }
 })
 

@@ -1011,9 +1011,10 @@ describe('QingClaw account provider', () => {
   })
 
   it.each([
-    { code: 'insufficient_balance', expected: 'ACCOUNT_QUOTA', keys: [1, 2] },
-    { code: 'ACCOUNT_QUOTA_HELD', expected: 'ACCOUNT_QUOTA_HELD', keys: [1, 1] },
-  ])('classifies HTTP 402 with error.code $code and refreshes credentials only for exhaustion', async ({ code, expected, keys }) => {
+    { status: 402, code: 'insufficient_balance', expected: 'ACCOUNT_QUOTA', keys: [1, 2] },
+    { status: 402, code: 'ACCOUNT_QUOTA_HELD', expected: 'ACCOUNT_QUOTA_HELD', keys: [1, 1] },
+    { status: 429, code: 'ACCOUNT_QUOTA_HELD', expected: 'ACCOUNT_QUOTA_HELD', keys: [1, 1] },
+  ])('classifies HTTP $status with error.code $code and refreshes credentials only for exhaustion', async ({ status, code, expected, keys }) => {
     let issued = 0
     const sent: Array<string | null> = []
     const { ctx, refreshUsage } = await mount(async (input, init) => {
@@ -1026,7 +1027,7 @@ describe('QingClaw account provider', () => {
         sent.push(request.headers.get('authorization'))
         return sent.length === 1
           ? Response.json({ error: { code, message: 'Insufficient balance' } }, {
-            status: 402, headers: { 'X-QC-Request-ID': 'test:abc-123_0.4@5' },
+            status, headers: { 'X-QC-Request-ID': 'test:abc-123_0.4@5' },
           })
           : completionStream()
       }
@@ -1034,7 +1035,7 @@ describe('QingClaw account provider', () => {
     })
     const finish = await recordedFinish(ctx)
     expect(finish?.reason).toMatchObject({
-      kind: 'error', failure: { code: expected, status: 402,
+      kind: 'error', failure: { code: expected, status,
         ...(expected === 'ACCOUNT_QUOTA_HELD' && { message: '额度暂被进行中的任务占用，请稍后重试。' }),
       },
     })

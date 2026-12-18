@@ -20,6 +20,7 @@ const responseEnvelope = z.object({
 const deniedResponse = z.object({
   data: z.object({
     reason: z.string().optional(), message: z.string().optional(), remaining_tokens: z.number().optional(),
+    quota_available: z.number().nullish().catch(undefined),
     quota_held: z.number().nonnegative().max(Number.MAX_SAFE_INTEGER).nullish().catch(undefined),
   }),
 })
@@ -183,13 +184,16 @@ export class ModelKeyCache {
       throw new LlmError('QingClaw model-key exchange failed.', 'SERVER', { cause: error })
     }
     if (!response.ok) {
-      if (response.status === 403) {
+      if (response.status === 403 || response.status === 429) {
         const denial = deniedResponse.safeParse(await readJson(response).catch(() => undefined)).data?.data
-        if (denial?.remaining_tokens !== undefined && denial.remaining_tokens <= 0
-            && denial.quota_held != null && denial.quota_held + denial.remaining_tokens > 0
-            && (denial.reason === 'no_quota' || denial.reason === 'free_quota_exhausted' || denial.reason === 'subscription_expired')) {
-          throw LlmError.fromFailure({ code: 'ACCOUNT_QUOTA_HELD', status: 403, message: '额度暂被进行中的任务占用，请稍后重试。' })
+        const available = denial?.quota_available ?? denial?.remaining_tokens
+        const legacyHold = response.status === 403 && available !== undefined && available <= 0
+          && denial?.quota_held != null && denial.quota_held + available > 0
+          && (denial.reason === 'no_quota' || denial.reason === 'free_quota_exhausted' || denial.reason === 'subscription_expired')
+        if (legacyHold || (response.status === 429 && denial?.reason === 'quota_held')) {
+          throw LlmError.fromFailure({ code: 'ACCOUNT_QUOTA_HELD', status: response.status, message: '额度暂被进行中的任务占用，请稍后重试。' })
         }
+        if (response.status === 429) throw endpointFailure(response.status)
         // The website only labels an expired subscription a quota refusal when its remaining balance is zero.
         if (denial?.reason === 'no_quota' || denial?.reason === 'free_quota_exhausted'
             || (denial?.reason === 'subscription_expired' && denial.remaining_tokens === 0)) {

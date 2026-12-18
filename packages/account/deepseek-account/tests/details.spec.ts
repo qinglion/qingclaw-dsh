@@ -43,6 +43,13 @@ it('keeps task reservations separate from spendable credits and the recharge bas
   expect(profile({ email: '', quota_held: 0 }).quotaHeld).toBe(0)
 })
 
+it('prefers signed availability over legacy quota projections and tolerates older responses', () => {
+  expect(profile({ email: '', quota_remaining: null, quota_available: -3, quota_held: 12.5 }))
+    .toMatchObject({ quotaRemaining: -3, quotaHeld: 12.5 })
+  expect(profile({ email: '', quota_remaining: 0, quota_available: -3 }).quotaRemaining).toBe(-3)
+  expect(profile({ email: '', quota_remaining: 8, quota_available: 'invalid' }).quotaRemaining).toBe(8)
+})
+
 it.each([undefined, null, -1, '1', NaN, Infinity, Number.MAX_VALUE])('ignores missing or invalid task reservations (%s)', (held) => {
   const account = profile({ email: '', quota_remaining: 50, quota_held: held })
   expect(account.quotaHeld).toBeUndefined()

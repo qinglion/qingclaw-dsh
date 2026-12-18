@@ -16,6 +16,7 @@ const user = z.object({
   plan: z.string().nullish(),
   subscription_ends_at: z.string().nullish(),
   quota_remaining: z.number().nullish(),
+  quota_available: z.number().nullish().catch(undefined),
   quota_held: z.number().nonnegative().max(Number.MAX_SAFE_INTEGER).nullish().catch(undefined),
   quota_total: z.number().nullish(),
   topup_tokens: z.number().nullish(),
@@ -41,6 +42,7 @@ export function profile(value: unknown): AccountProfile {
 }
 
 function projectProfile(value: z.infer<typeof user>): AccountProfile {
+  const available = value.quota_available ?? value.quota_remaining
   const { email, mobile, mobile_number: mobileNumber, id_profile: identity } = value
   return {
     id: value.id == null ? null : value.id as AccountUserId,
@@ -54,7 +56,7 @@ function projectProfile(value: z.infer<typeof user>): AccountProfile {
     } }),
     ...(value.plan == null ? {} : { plan: value.plan }),
     ...(value.subscription_ends_at == null ? {} : { subscriptionEndsAt: value.subscription_ends_at }),
-    ...(value.quota_remaining == null ? {} : { quotaRemaining: value.quota_remaining }),
+    ...(available == null ? {} : { quotaRemaining: available }),
     ...(value.quota_held == null ? {} : { quotaHeld: value.quota_held }),
     ...(value.quota_total == null ? {} : { quotaTotal: value.quota_total }),
     ...(value.topup_tokens == null ? {} : { topupTokens: value.topup_tokens }),

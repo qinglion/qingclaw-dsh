@@ -119,10 +119,10 @@ export async function gatewayMedia(keys: ModelKeyCache, baseURL: string, readTok
         reject()
         throw new LlmError('媒体凭证已失效，请重新登录。', 'ACCOUNT_TOKEN_INVALID', { status })
       }
+      if ((status === 402 || status === 429) && code === 'ACCOUNT_QUOTA_HELD') {
+        throw LlmError.fromFailure({ code, status, message: '额度暂被进行中的任务占用，请稍后重试。' })
+      }
       if (status === 402) {
-        if (code === 'ACCOUNT_QUOTA_HELD') {
-          throw LlmError.fromFailure({ code, status, message: '额度暂被进行中的任务占用，请稍后重试。' })
-        }
         if (key) await keys.reconcileQuota(key)
         throw new LlmError('青狮账号额度不足，无法生成。请充值后重试。', 'ACCOUNT_QUOTA', { status })
       }

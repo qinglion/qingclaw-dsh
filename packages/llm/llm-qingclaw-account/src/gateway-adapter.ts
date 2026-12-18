@@ -238,7 +238,7 @@ async function * accountChunks(
           response.status, response.headers)
         const plainQuota = error.code === 'RATE_LIMIT' && error.failure.providerRetryAfterMs === undefined && text.trim() === 'quota exceeded'
         failure = error
-        const held = response.status === 402 && heldQuota.safeParse(body)
+        const held = (response.status === 402 || response.status === 429) && heldQuota.safeParse(body)
         if (held && held.success) {
           failure = LlmError.fromFailure({
             ...error.failure, code: held.data.error.code, message: '额度暂被进行中的任务占用，请稍后重试。',

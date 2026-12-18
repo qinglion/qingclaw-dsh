@@ -558,12 +558,12 @@ describe('direct media generation', () => {
     }])
   })
 
-  it('preserves the gateway key without resubmitting when running tasks reserve the balance', async () => {
-    const { calls } = mediaRoutes(() => Response.json({ error: { code: 'ACCOUNT_QUOTA_HELD' } }, { status: 402 }))
+  it.each([402, 429])('on HTTP %i preserves the gateway key without resubmitting when running tasks reserve the balance', async (status) => {
+    const { calls } = mediaRoutes(() => Response.json({ error: { code: 'ACCOUNT_QUOTA_HELD' } }, { status }))
     const { video, refreshUsage } = await mount()
     const generate = () => video.execute({ prompt: 'a whale', seconds: 5 })
     await expect(generate()).rejects.toMatchObject({
-      code: 'ACCOUNT_QUOTA_HELD', failure: { status: 402 }, message: expect.stringContaining('占用'),
+      code: 'ACCOUNT_QUOTA_HELD', failure: { status }, message: expect.stringContaining('占用'),
     })
     expect(calls.filter(r => r.url.includes('/media/')).map(r => r.url)).toEqual([gatewayURL])
     await expect(generate()).rejects.toMatchObject({ code: 'ACCOUNT_QUOTA_HELD' })
