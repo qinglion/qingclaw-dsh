@@ -26,6 +26,13 @@ const receipt = z.object({
   })).max(4).optional(),
 })
 
+type Submission = { kind: MediaKind; model: string; parameters: Record<string, unknown> }
+
+interface GatewayMedia {
+  request(id: string, signal?: AbortSignal, submit?: Submission): Promise<z.infer<typeof receipt>>
+  videoContent(task: string, signal?: AbortSignal): Promise<Response>
+}
+
 function unconfirmed(id: string, cause?: unknown) {
   return new LlmError('暂时无法确认生成结果，请用 media_get 查询 ' + id + '，请勿重新生成。', 'INVALID_RESPONSE', { cause })
 }
@@ -62,7 +69,7 @@ async function readBody(response: Response, max: number): Promise<unknown> {
  * @param readTokens - Only receipt reads may use a short token when credits are exhausted or reserved.
  * @returns A client that sends no device cookies or session headers to the gateway.
  */
-export async function gatewayMedia(keys: ModelKeyCache, baseURL: string, readTokens?: ModelTokenCache) {
+export async function gatewayMedia(keys: ModelKeyCache, baseURL: string, readTokens?: ModelTokenCache): Promise<GatewayMedia> {
   const origin = new URL(baseURL).origin
   const key = await keys.resolveBound().catch((error: unknown) => {
     if (readTokens && error instanceof LlmError && (error.code === 'ACCOUNT_QUOTA' || error.code === 'ACCOUNT_QUOTA_HELD')) return null
@@ -82,10 +89,7 @@ export async function gatewayMedia(keys: ModelKeyCache, baseURL: string, readTok
     else if (token) readTokens?.reject(token)
   }
 
-  async function request(
-    id: string, signal?: AbortSignal,
-    submit?: { kind: MediaKind; model: string; parameters: Record<string, unknown> },
-  ) {
+  async function request(id: string, signal?: AbortSignal, submit?: Submission) {
     if (!/^gm_[a-f0-9]{64}$/u.test(id)) throw new LlmError('媒体任务编号无效。', 'INVALID_RESPONSE')
     await current()
     signal?.throwIfAborted()

@@ -218,7 +218,7 @@ interface SubagentSendMessageOptions {
  * invoking it. `ancestor` carries an exact live Agent in the target's creation ancestry.
  */
 type SubagentInterruptAuthority =
-  | { readonly kind: 'user' }
+  | { readonly kind: 'user'; readonly stopBatch?: true }
   | { readonly kind: 'ancestor'; readonly agent: Agent }
 ```
 
