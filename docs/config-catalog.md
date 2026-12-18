@@ -6732,6 +6732,8 @@ export interface Config extends Omit<ProtocolConfig, 'models'>, ModelListingConf
   modelOverrides: Volatile<Record<string, ModelOverride>>
   /** Maximum duration of one device-session-to-model-token exchange. */
   modelTokenTimeoutMs: Volatile<number>
+  /** Concurrent background chat streams per login, fixed for the lifetime of this plugin instance. */
+  maxSubagentStreams: number
   /** Website-managed model catalog URL; empty derives it from the inference origin. */
   catalogURL: Volatile<string>
   /** Default image-generation model. */

@@ -17,6 +17,7 @@ import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 export const DEFAULT_BASE_URL = 'https://api.qingclaw.com/v1'
 /** Default deadline for exchanging the device session for one model JWT. */
 export const DEFAULT_MODEL_TOKEN_TIMEOUT_MS = 30_000
+const DEFAULT_SUBAGENT_STREAMS = 3
 
 /** QingClaw account route configuration; authentication comes from the account service. */
 export interface Config extends Omit<ProtocolConfig, 'models'>, ModelListingConfig {
@@ -24,6 +25,8 @@ export interface Config extends Omit<ProtocolConfig, 'models'>, ModelListingConf
   modelOverrides: Volatile<Record<string, ModelOverride>>
   /** Maximum duration of one device-session-to-model-token exchange. */
   modelTokenTimeoutMs: Volatile<number>
+  /** Concurrent background chat streams per login, fixed for the lifetime of this plugin instance. */
+  maxSubagentStreams: number
   /** Website-managed model catalog URL; empty derives it from the inference origin. */
   catalogURL: Volatile<string>
   /** Default image-generation model. */
@@ -46,6 +49,7 @@ export const Config = z.object({
   modelOverrides: z.dict(modelOverride).default({}).volatile(),
   modelTokenTimeoutMs: z.number().min(Number.MIN_VALUE).max(MAX_TIMER_DELAY_MS)
     .default(DEFAULT_MODEL_TOKEN_TIMEOUT_MS).volatile(),
+  maxSubagentStreams: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_SUBAGENT_STREAMS),
   catalogURL: z.string().default('').volatile(),
   imageModel: z.string().default('').volatile(),
   videoModel: z.string().default('').volatile(),
@@ -56,6 +60,7 @@ export const Config = z.object({
 export type Options = Omit<ProtocolOptions, 'models'> & ModelListingOptions & {
   modelOverrides?: Record<string, ModelOverride>
   modelTokenTimeoutMs?: number
+  maxSubagentStreams?: number
   catalogURL?: string
   imageModel?: string
   videoModel?: string
@@ -72,6 +77,8 @@ export interface ResolvedOptions {
   readonly modelOverrides: Readonly<Record<string, ModelOverride>>
   /** Deadline for one short-token exchange. */
   readonly modelTokenTimeoutMs: number
+  /** Concurrent background chat streams per login across all models. */
+  readonly maxSubagentStreams: number
   /** Default image-generation model. */
   readonly imageModel: string
   /** Default video-generation model. */
@@ -120,10 +127,13 @@ export function resolveOptions(options: Options, environment?: LaunchEnvironment
   const {
     modelsTimeoutMs: _timeout, modelsMaxAgeMs: _maxAge, modelOverrides = {},
     modelTokenTimeoutMs = DEFAULT_MODEL_TOKEN_TIMEOUT_MS, catalogURL = '',
-    imageModel = '', videoModel = '', audioModel = '', ...protocolOptions
+    maxSubagentStreams = DEFAULT_SUBAGENT_STREAMS, imageModel = '', videoModel = '', audioModel = '', ...protocolOptions
   } = options
   if (!Number.isFinite(modelTokenTimeoutMs) || modelTokenTimeoutMs <= 0 || modelTokenTimeoutMs > MAX_TIMER_DELAY_MS) {
     throw new Error(`llm-qingclaw-account: modelTokenTimeoutMs must be a positive finite number no greater than ${MAX_TIMER_DELAY_MS}`)
+  }
+  if (!Number.isSafeInteger(maxSubagentStreams) || maxSubagentStreams < 1) {
+    throw new Error('llm-qingclaw-account: maxSubagentStreams must be a positive safe integer')
   }
   const timing = resolveListingTiming(options, 'llm-qingclaw-account')
   const origin = environment?.get('QINGCLAW_INFERENCE_ORIGIN')?.value
@@ -144,6 +154,7 @@ export function resolveOptions(options: Options, environment?: LaunchEnvironment
     },
     modelOverrides: Object.fromEntries(Object.entries(modelOverrides).map(([id, override]) => [id, resolveOverride(id, override)])),
     modelTokenTimeoutMs,
+    maxSubagentStreams,
     imageModel,
     videoModel,
     audioModel,

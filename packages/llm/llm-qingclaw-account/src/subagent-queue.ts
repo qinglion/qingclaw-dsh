@@ -6,9 +6,6 @@ interface SessionQueue {
   waiting: Set<PromiseWithResolvers<void>>
 }
 
-// Bound simultaneous background reservations independently of the number of agents or models.
-const MAX_SUBAGENT_STREAMS = 3
-
 function cancelled(): LlmError {
   return new LlmError('QingClaw subagent request cancelled before dispatch.', 'ABORTED')
 }
@@ -16,6 +13,9 @@ function cancelled(): LlmError {
 /** Owns only the queued requests. The caller keeps its permit until the model stream closes. */
 export class SubagentQueue {
   private readonly sessions = new Map<string, SessionQueue>()
+
+  /** @param limit - maximum concurrent streams for each independent login. */
+  constructor(private readonly limit: number) {}
 
   /**
    * Reserve one stream. A released permit passes directly to the oldest remaining waiter.
@@ -31,7 +31,7 @@ export class SubagentQueue {
       this.sessions.set(sessionKey, session)
     }
     const { waiting } = session
-    const waited = session.active >= MAX_SUBAGENT_STREAMS
+    const waited = session.active >= this.limit
     if (waited) {
       const entry = Promise.withResolvers<void>()
       waiting.add(entry)

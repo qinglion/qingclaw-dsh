@@ -36,6 +36,7 @@ interface AccountTransport {
 
 interface AccountDirectory<C extends ResolvedDeepSeekOptions> {
   providerName: string
+  maxSubagentStreams: number
   options(): C
   connect(signal?: AbortSignal): Promise<C>
   admit(connection: C, model: string): void
@@ -55,9 +56,9 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
 ): void {
   ctx.inject(['settings'], (child) => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
   installSearchRecall(ctx, provider)
-  const subagents = new SubagentQueue()
-  ctx.on('deepseek-account/signed-out', () => subagents.cancelPending())
-  ctx.effect(() => () => subagents.cancelPending(), 'llm-qingclaw-account: queued subagent requests')
+  const subagents = new SubagentQueue(directory.maxSubagentStreams)
+  ctx.on('deepseek-account/signed-out', () => { subagents.cancelPending() })
+  ctx.effect(() => () => { subagents.cancelPending() }, 'llm-qingclaw-account: queued subagent requests')
   const images = new WeakMap<object, AccountImageTransport>()
   const transport = (connection: C, model: string): AccountTransport => {
     const vision = connection.models.find(item => item.id === model)?.inputModalities?.includes('image') === true
