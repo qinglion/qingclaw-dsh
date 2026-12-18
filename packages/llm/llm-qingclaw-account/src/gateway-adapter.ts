@@ -200,8 +200,11 @@ async function * accountChunks(
   if (!binding) throw new LlmError('Sign in to QingClaw to use the account provider.', 'ACCOUNT_SIGN_IN_REQUIRED')
   timing.mark('credentialReadyMs')
   using slot = isSubagent(route.ctx, options) ? await route.subagents.acquire(binding.sessionKey, options.signal) : undefined
-  if (slot?.waited && await keys.resolveBound() !== binding) {
-    throw new LlmError('QingClaw account changed while the subagent request was queued.', 'ABORTED')
+  if (slot?.waited) {
+    timing.mark('subagentAdmittedMs')
+    if (await keys.resolveBound() !== binding) {
+      throw new LlmError('QingClaw account changed while the subagent request was queued.', 'ABORTED')
+    }
   }
   options.signal?.throwIfAborted()
   const { stop, ...request } = options

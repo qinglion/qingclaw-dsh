@@ -13,6 +13,12 @@ function requestOf(event: unknown): unknown {
   return isObject(event) ? event.request : undefined
 }
 
+function tokenLimit(value: string | null): number | undefined {
+  if (!value || !/^[1-9]\d{0,15}$/.test(value)) return
+  const limit = Number(value)
+  return Number.isSafeInteger(limit) ? limit : undefined
+}
+
 /** Offsets use one monotonic clock. Only startedAt is a Unix timestamp in milliseconds. */
 export class AccountRequestTiming {
   private readonly start = performance.now()
@@ -23,7 +29,7 @@ export class AccountRequestTiming {
    * Record only the first observation of each milestone.
    * @param phase - elapsed time field for this event.
    */
-  mark(phase: 'credentialReadyMs' | 'historyReadyMs' | 'payloadReadyMs' | 'fetchStartMs' | 'responseHeadersMs'
+  mark(phase: 'credentialReadyMs' | 'subagentAdmittedMs' | 'historyReadyMs' | 'payloadReadyMs' | 'fetchStartMs' | 'responseHeadersMs'
     | 'sendHeadersMs' | 'bodySentMs' | 'firstBodyChunkMs' | 'firstBlockMs' | 'firstTextMs' | 'totalMs'): void {
     this.fields[phase] ??= Math.round(performance.now() - this.start)
   }
@@ -68,6 +74,14 @@ export class AccountRequestTiming {
     }
     this.mark('responseHeadersMs')
     this.fields.httpStatus = response.status
+    if (response.ok) {
+      const requested = tokenLimit(response.headers.get('x-qc-requested-max-tokens'))
+      const effective = tokenLimit(response.headers.get('x-qc-effective-max-tokens'))
+      if (requested !== undefined && effective !== undefined && effective <= requested) {
+        this.fields.requestedMaxTokens = requested
+        this.fields.effectiveMaxTokens = effective
+      }
+    }
     const qcRequestId = response.headers.get('x-qc-request-id')
     if (qcRequestId && /^[a-zA-Z0-9_.:@-]{1,128}$/.test(qcRequestId)) this.fields.qcRequestId = qcRequestId
     for (const [header, key] of [['x-request-id', 'requestId'], ['x-acs-request-id', 'acsRequestId']] as const) {

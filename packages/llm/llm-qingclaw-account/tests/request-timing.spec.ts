@@ -1,7 +1,7 @@
 /** Local transport checks for concurrent requests and observer cleanup. */
 import { channel } from 'node:diagnostics_channel'
 import { createServer } from 'node:http'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { AccountRequestTiming } from '../src/request-timing.ts'
 
 function finish(timing: AccountRequestTiming) {
@@ -11,6 +11,38 @@ function finish(timing: AccountRequestTiming) {
 }
 
 describe('QingClaw transport milestones', () => {
+  it.each([
+    [200, '256', '256', true],
+    [200, '4096', '1', true],
+    [402, '4096', '256', false],
+    [200, null, '256', false],
+    [200, '4096', null, false],
+    [200, '256', '257', false],
+    [200, '4096', '0', false],
+    [200, '-1', '1', false],
+    [200, '4096', '1.5', false],
+    [200, '4096', '2e2', false],
+    [200, '4096', '256, 256', false],
+    [200, '9007199254740992', '1', false],
+    [200, '4096', '256 private', false],
+  ] as const)('records only valid paired token limits for HTTP %i (%s to %s)', async (status, requested, effective, valid) => {
+    const headers = new Headers()
+    if (requested !== null) headers.set('X-QC-Requested-Max-Tokens', requested)
+    if (effective !== null) headers.set('X-QC-Effective-Max-Tokens', effective)
+    using fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status, headers }))
+    const timing = new AccountRequestTiming()
+    await timing.fetch('https://gateway.qingclaw.test/test', {})
+    const fields = finish(timing)
+    expect(fetchSpy).toHaveBeenCalledOnce()
+    if (valid) {
+      expect(fields).toMatchObject({ requestedMaxTokens: Number(requested), effectiveMaxTokens: Number(effective) })
+    } else {
+      expect(fields).not.toHaveProperty('requestedMaxTokens')
+      expect(fields).not.toHaveProperty('effectiveMaxTokens')
+    }
+    expect(JSON.stringify(fields)).not.toContain('private')
+  })
+
   it('correlates overlapping calls and cleans observers on early termination', async () => {
     const sent = channel('undici:request:bodySent')
     const received = channel('undici:request:bodyChunkReceived')

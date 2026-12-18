@@ -199,12 +199,15 @@ describe('QingClaw account recovery', () => {
       agentOptions: { provider: 'deepseek-account', model: 'qwen-plus' },
       meta: { parentSession: agent.id, origin: 'subagent' },
     })))
-    const running = children.slice(0, 3).map(child => finishOf(ctx, { sessionId: child.agent.id }))
+    const running = children.slice(0, 3).map(child => recordedFinish(ctx, { sessionId: child.agent.id }))
     await vi.waitFor(() => expect(taskClasses).toHaveLength(3), { interval: 1 })
     const stop = new AbortController()
-    const waiting = finishOf(ctx, { sessionId: children[3]!.agent.id, model: 'other', signal: stop.signal })
+    const waiting = recordedFinish(ctx, { sessionId: children[3]!.agent.id, model: 'other', signal: stop.signal })
     await vi.waitFor(() => expect(acquire).toHaveBeenCalledTimes(4), { interval: 1 })
-    await expect(finishOf(ctx, { sessionId: agent.id })).resolves.toMatchObject({ kind: 'stop' })
+    vi.mocked(performance.now).mockReturnValue(41)
+    const main = await recordedFinish(ctx, { sessionId: agent.id })
+    expect(main?.reason.kind).toBe('stop')
+    expect(main?.requestTiming).not.toHaveProperty('subagentAdmittedMs')
     expect(taskClasses).toEqual(['background', 'background', 'background', null])
     if (mode === 'switch') {
       vi.spyOn(ctx.deepseekAccount, 'getPlatformSession').mockResolvedValue({
@@ -213,13 +216,18 @@ describe('QingClaw account recovery', () => {
     } else if (mode === 'cancel' || mode === 'sign-out') {
       if (mode === 'cancel') stop.abort()
       else ctx.emit('deepseek-account/signed-out')
-      await expect(waiting).resolves.toMatchObject({ kind: 'aborted' })
+      await expect(waiting).resolves.toMatchObject({ reason: { kind: 'aborted' } })
     }
     pending[0]!.resolve(Response.json({ error: { code: 'ACCOUNT_QUOTA_HELD' } }, { status: 402 }))
-    await expect(waiting).resolves.toMatchObject({ kind: mode === 'release' ? 'stop' : 'aborted' })
+    const queued = await waiting
+    expect(queued?.reason.kind).toBe(mode === 'release' ? 'stop' : 'aborted')
+    if (mode === 'release' || mode === 'switch') {
+      expect(queued?.requestTiming).toMatchObject({ credentialReadyMs: 0, subagentAdmittedMs: 41 })
+    } else expect(queued?.requestTiming).not.toHaveProperty('subagentAdmittedMs')
     for (const item of pending.slice(1)) item.resolve(completionStream())
     const outcomes = await Promise.all(running)
-    expect(outcomes).toContainEqual(expect.objectContaining({
+    for (const outcome of outcomes) expect(outcome?.requestTiming).not.toHaveProperty('subagentAdmittedMs')
+    expect(outcomes.map(outcome => outcome?.reason)).toContainEqual(expect.objectContaining({
       kind: 'error', failure: expect.objectContaining({ code: 'ACCOUNT_QUOTA_HELD' }),
     }))
     expect(taskClasses).toHaveLength(mode === 'release' ? 5 : 4)
@@ -391,6 +399,8 @@ describe('QingClaw account provider', () => {
       response.headers.set('x-request-id', id)
       response.headers.set('x-acs-request-id', 'private header')
       response.headers.set('x-qc-request-id', 'private header')
+      response.headers.set('X-QC-Requested-Max-Tokens', '8192')
+      response.headers.set('X-QC-Effective-Max-Tokens', '4096')
       response.headers.set('req-cost-time', '45')
       response.headers.set('x-envoy-upstream-service-time', '123junk')
       return response
@@ -405,9 +415,11 @@ describe('QingClaw account provider', () => {
       'firstBlockMs', 'firstTextMs', 'totalMs']
     expect(timing).toMatchObject({
       firstBlockType: 'reasoning', requestId: id, requestBytes: bytes, httpStatus: 200, imageCount: 0, gatewayCostMs: 45,
+      requestedMaxTokens: 8192, effectiveMaxTokens: 4096,
     })
     expect(Object.keys(timing ?? {}).sort()).toEqual([
       ...phases, 'startedAt', 'firstBlockType', 'requestId', 'requestBytes', 'httpStatus', 'imageCount', 'gatewayCostMs',
+      'requestedMaxTokens', 'effectiveMaxTokens',
     ].sort())
     expect(timing?.startedAt).toBeGreaterThan(0)
     const offsets = phases.map(key => timing?.[key])
