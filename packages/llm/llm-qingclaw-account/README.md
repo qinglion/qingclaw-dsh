@@ -90,9 +90,13 @@ Within a session the tool rechecks file access, hashes the bytes, and reuses suc
 <a id="media-tools"></a>
 ## Media tools
 
-The account plugin registers `image_generate`, `audio_generate`, `video_generate` and `video_get`. In **Settings → Media models**, select a model for each tool or follow the website default. Each selection applies immediately across conversations. The website lists available models at `/auth-api/v0/dsh/models?kind=image|video|audio`.
+The account plugin registers `image_generate`, `audio_generate`, `video_generate`, `video_get` and `media_get`. In **Settings → Media models**, select a model for each tool or follow the website default. Each selection applies immediately across conversations. The website lists available models at `/auth-api/v0/dsh/models?kind=image|video|audio`.
 
-New requests use the device session at `/auth-api/v0/dsh/media/generations`. The website chooses the upstream protocol, charges and settles the request, and returns a generation receipt. Poll the returned video ID with `video_get`. Completed media is saved to the session workspace. The tool returns local paths, Markdown previews or links, and its billing receipt. The default folder is `生成素材` with image, video and audio subfolders. Per-call `output_dir` can select a workspace folder, and `output_path` names a single result. Use `media_get` with the existing charge ID to retry a download. Queued videos remember the original output folder across restarts. Older video task IDs still use their original gateway status endpoint.
+By default, when you generate images, video or speech, the client sends the selected model, prompt or speech text, generation options and any reference media to the configured inference gateway (`https://api.qingclaw.com/v1/media/generations` in production). The gateway selects the upstream protocol and handles billing. The website supplies credentials and the catalog. To avoid these generation requests, skip the media tools. Chat and catalog refreshes work independently.
+
+Each submission uses the account gateway key and an `Idempotency-Key` derived from the session ID, tool call ID and output index, or a random UUID when those IDs are unavailable. Use `video_get` to check a video and `media_get` to retry a download with the original receipt ID. The client queries the gateway for `gm_` receipts and the website for older `mc_` receipts. An uncertain submission never triggers a second submission through the website. Download links can expire.
+
+Completed media is saved to the session workspace. The tool returns local paths, Markdown previews or links, and its billing receipt. The default folder is `生成素材` with image, video and audio subfolders. Per-call `output_dir` can select a workspace folder, and `output_path` names a single result. Queued videos remember the original output folder across restarts. Older video task IDs still use their original gateway status endpoint. The workspace stores save locations in `.dsh/qingclaw/media-output/`. Delete the files and their index entries to remove local copies and saved destinations.
 
 | Field | Meaning |
 |---|---|
@@ -108,12 +112,12 @@ New requests use the device session at `/auth-api/v0/dsh/media/generations`. The
 
 Frame animation and reference composition are exclusive: one call sends either `firstFrame`/`lastFrame` or `images`/`videos`/`audios`, because the gateway refuses to mix task types.
 
-Local image paths are read through the session filesystem service and sent as `data:` URLs, so the bytes never enter the conversation. Images accept `jpg`, `jpeg`, `png`, `webp`, and `bmp` up to 20 MB. Reference videos and audio are fetched by the gateway, so they need an `https` or `oss://` URL.
+Local image paths are read through the session filesystem service and sent as `data:` URLs, so the bytes never enter the conversation. Images accept `jpg`, `jpeg`, `png`, `webp`, and `bmp` up to 20 MB. Reference videos and audio require an `https` or `oss://` URL. Each request can contain up to 32 MiB of JSON, including base64-encoded images.
 
 <a id="security-and-failure-boundaries"></a>
 ## Security and failure boundaries
 
-The client sends its device credential only to the signed-in website. Model discovery sends `X-DSH-Auth-Token: Bearer <catalog JWT>` to the catalog endpoint. Chat completions send `Authorization: Bearer <user gateway key>` to the inference gateway.
+The client sends its device credential only to the signed-in website. Model discovery sends `X-DSH-Auth-Token: Bearer <catalog JWT>` to the catalog endpoint. Chat completions and direct media requests send `Authorization: Bearer <user gateway key>` to the inference gateway. If the website declines to issue a gateway key because the balance is exhausted, the client can send the catalog JWT in `X-QingClaw-Receipt-Token` to read its own gateway receipts and video content. This header cannot submit a generation. Download requests to external hosts carry neither credential.
 
 Configure consumer authentication and the desktop consumer group on the gateway’s Chat Completions route so usage is attributed to the signed-in account.
 

@@ -24,6 +24,7 @@ import {
   MediaArgumentError, readVideoArgs, SMART_DURATION,
 } from './media.ts'
 import type { MediaItem, MediaKind, MediaType, VideoArgs } from './media.ts'
+import { gatewayMedia } from './gateway-media.ts'
 import { generationsPath, websiteMedia } from './website-media.ts'
 import { checkMediaDestination, mediaOutputProperties, mediaReceipt, type MediaOutput, type MediaWorkspace } from './media-save.ts'
 import { DEFAULT_MEDIA_OUTPUT_DIRECTORY } from './media-output-path.ts'
@@ -54,11 +55,11 @@ interface AccountConnection extends ResolvedDeepSeekOptions {
 
 type FileToolExecution = Pick<ToolExecution, 'agent' | 'signal'> & Partial<Pick<ToolExecution, 'callId'>>
 
-/** Give a replayed tool call the same website billing key, including each image in a batch. */
+/** Give a replayed tool call the same gateway billing key, including each image in a batch. */
 function mediaRequestId(exec: FileToolExecution | undefined, index = 0): string {
   return exec?.agent && exec.callId
     ? createHash('sha256').update(JSON.stringify([exec.agent.session.id, exec.callId, index])).digest('hex')
-    : randomUUID()
+    : createHash('sha256').update(randomUUID()).digest('hex')
 }
 
 /** A whole positive token count the catalog declares; anything else declares nothing. */
@@ -320,15 +321,16 @@ export function apply(ctx: Context, config: Config): void {
       }
       return { files, cwd: options.cwd, sessionId: String(exec.agent.session.id), signal: exec.signal, ...(policy ? { policy } : {}) }
     }
-    const generate = async (kind: MediaKind, model: string, parameters: Record<string, unknown>,
+    const connectMedia = () => gatewayMedia(keys, settings().protocol.baseURL)
+    const generate = async (
+      gateway: Awaited<ReturnType<typeof gatewayMedia>>, kind: MediaKind, model: string, parameters: Record<string, unknown>,
       output: MediaOutput, exec?: FileToolExecution, index = 0): Promise<string> => {
       const work = await mediaWorkspace(exec)
       const preferred = DEFAULT_MEDIA_OUTPUT_DIRECTORY
       await checkMediaDestination(work, output, preferred, kind)
-      const result = await website.request(generationsPath, {
-        request_id: mediaRequestId(exec, index), kind, model, ...parameters,
-      }, exec?.signal)
-      return mediaReceipt(work, result, kind, output, preferred, parameters.prompt ?? parameters.input)
+      const result = await gateway.request('gm_' + mediaRequestId(exec, index), exec?.signal, { kind, model, parameters })
+      const destination = { ...work, videoContent: gateway.videoContent }
+      return mediaReceipt(destination, result, kind, output, preferred, parameters.prompt ?? parameters.input)
     }
     const fileNameOf = (path: string): string => path.split(/[\\/]/u).pop() || 'upload'
     /**
@@ -339,7 +341,13 @@ export function apply(ctx: Context, config: Config): void {
      * @returns the value to send in the request body.
      */
     const mediaReference = async (value: string, type: MediaType, exec?: FileToolExecution): Promise<string> => {
-      if (isHostedReference(value)) return value
+      if (isHostedReference(value)) {
+        if (/^http:/iu.test(value)) throw new MediaArgumentError('参考素材请使用 HTTPS 或 oss:// 地址。')
+        if (/^data:/iu.test(value) && (mediaKindOf(type) !== 'image' || !/^data:image\/(?:png|jpeg|webp|bmp);base64,/u.test(value))) {
+          throw new MediaArgumentError('仅图片参考素材支持 data URL，请使用 JPEG、PNG、WebP 或 BMP 图片。')
+        }
+        return value
+      }
       if (mediaKindOf(type) !== 'image') {
         throw new MediaArgumentError(type + ' must be an https or oss:// URL; only images are read from local files')
       }
@@ -372,6 +380,7 @@ export function apply(ctx: Context, config: Config): void {
     const generateVideo = async (args: MediaOutput, exec?: FileToolExecution): Promise<string> => {
       const call = readVideoArgs(args)
       const media = await collectMedia(call, exec)
+      const gateway = await connectMedia()
       const model = await website.model('video', exec?.signal)
       const seconds = call.seconds === SMART_DURATION ? DEFAULT_VIDEO_SECONDS : call.seconds
       const explicitSize = 'size' in args && args.size
@@ -379,7 +388,7 @@ export function apply(ctx: Context, config: Config): void {
       if (model.resolutions?.length && !model.resolutions.includes(resolution)) {
         throw new MediaArgumentError('该模型支持的分辨率为 ' + model.resolutions.join('、'))
       }
-      return generate('video', model.id, { prompt: call.prompt, seconds, resolution, ratio: call.ratio, sound: call.sound, media }, args, exec)
+      return generate(gateway, 'video', model.id, { prompt: call.prompt, seconds, resolution, ratio: call.ratio, sound: call.sound, media }, args, exec)
     }
     const textOutput = {
       schema: { type: 'string' as const },
@@ -405,11 +414,12 @@ export function apply(ctx: Context, config: Config): void {
             const count = args.n ?? 1
             if (!Number.isInteger(count) || count < 1 || count > 4) throw new MediaArgumentError('n must be 1 to 4')
             if (count > 1 && args.output_path !== undefined) throw new MediaArgumentError('生成多张图片时请使用 output_dir。')
+            const gateway = await connectMedia()
             const model = await website.model('image', exec?.signal)
             const results: Record<string, unknown>[] = []
             for (let index = 0; index < count; index++) {
               try {
-                const receipt = await generate('image', model.id, { prompt: args.prompt, size: args.size, n: 1 }, args, exec, index)
+                const receipt = await generate(gateway, 'image', model.id, { prompt: args.prompt, size: args.size, n: 1 }, args, exec, index)
                 if (count === 1) return receipt
                 results.push(JSON.parse(receipt) as Record<string, unknown>)
               } catch (error) {
@@ -494,8 +504,9 @@ export function apply(ctx: Context, config: Config): void {
           output: textOutput,
           timeoutMs: 120_000,
           execute: async (args: MediaOutput & { text: string; voice?: string }, exec?: FileToolExecution) => {
+            const gateway = await connectMedia()
             const model = await website.model('audio', exec?.signal)
-            return generate('audio', model.id, { input: args.text, voice: args.voice }, args, exec)
+            return generate(gateway, 'audio', model.id, { input: args.text, voice: args.voice }, args, exec)
           },
         }),
         toolRegistry.register({
@@ -590,19 +601,23 @@ export function apply(ctx: Context, config: Config): void {
           timeoutMs: 180_000,
           execute: async (args: MediaOutput & { id: string }, exec?: FileToolExecution) => {
             const work = await mediaWorkspace(exec)
-            if (args.id.startsWith('mc_')) {
-              const path = generationsPath + '/' + encodeURIComponent(args.id)
+            if (args.id.startsWith('mc_') || args.id.startsWith('gm_')) {
+              const gateway = args.id.startsWith('gm_') ? await gatewayMedia(keys, settings().protocol.baseURL, tokens) : undefined
+              const read = () => gateway
+                ? gateway.request(args.id, exec?.signal)
+                : website.request(generationsPath + '/' + encodeURIComponent(args.id), undefined, exec?.signal)
               const until = Date.now() + 45_000
-              let result = await website.request(path, undefined, exec?.signal)
+              let result = await read()
               while ((result.status === 'queued' || result.status === 'in_progress') && Date.now() < until) {
                 await pause(Math.min(4_000, until - Date.now()), undefined, { signal: exec?.signal })
-                result = await website.request(path, undefined, exec?.signal)
+                result = await read()
               }
               const billingKind: unknown = typeof result.billing === 'object' && result.billing !== null ? Reflect.get(result.billing, 'kind') : undefined
               const kind = billingKind === 'image' || billingKind === 'audio' ? billingKind : 'video'
-              return mediaReceipt(work, result, kind, args, DEFAULT_MEDIA_OUTPUT_DIRECTORY)
+              const destination = gateway ? { ...work, videoContent: gateway.videoContent } : work
+              return mediaReceipt(destination, result, kind, args, DEFAULT_MEDIA_OUTPUT_DIRECTORY)
             }
-            if (name === 'media_get') throw new MediaArgumentError('请提供以 mc_ 开头的青狮任务编号。')
+            if (name === 'media_get') throw new MediaArgumentError('请提供完整的青狮媒体任务编号。')
             // Finish videos submitted by clients that returned the upstream DashScope task ID.
             const apiKey = await keys.resolve()
             if (apiKey === undefined) throw new LlmError('Sign in to QingClaw to read media.', 'ACCOUNT_SIGN_IN_REQUIRED')

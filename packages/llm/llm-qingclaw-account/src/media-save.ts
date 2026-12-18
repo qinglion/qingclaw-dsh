@@ -1,4 +1,4 @@
-/** Durable, owner-scoped delivery of paid website media to the calling workspace. */
+/** Durable, owner-scoped delivery of paid media to the calling workspace. */
 import { Buffer } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
 import { isIP } from 'node:net'
@@ -30,6 +30,7 @@ export interface MediaWorkspace {
   sessionId: string
   signal: AbortSignal
   policy?: WritePolicy
+  videoContent?: (task: string, signal?: AbortSignal) => Promise<Response>
 }
 
 /** Optional per-call output override, relative to the current workspace. */
@@ -115,14 +116,14 @@ function urlFor(source: string, base?: URL): URL {
   const host = url.hostname.replace(/^\[|\]$/gu, '').replace(/\.$/u, '')
   if (url.protocol !== 'https:' || url.username || url.password || !host.includes('.') || isIP(host)
     || /(?:^|\.)(?:localhost|local|internal|localdomain|home\.arpa)$/iu.test(host)) {
-    throw new Error('官网未返回有效的 HTTPS 素材地址。')
+    throw new Error('媒体服务未返回有效的 HTTPS 素材地址。')
   }
   return url
 }
 async function download(
   item: Record<string, unknown>,
   kind: MediaKind,
-  signal?: AbortSignal,
+  work: MediaWorkspace,
 ): Promise<{ bytes: Uint8Array; type: string }> {
   const max = limit(kind)
   let type = typeof item.content_type === 'string' ? item.content_type : ''
@@ -133,10 +134,20 @@ async function download(
     if (!bytes.length || bytes.length > max || bytes.toString('base64').replace(/=+$/u, '') !== encoded.replace(/=+$/u, '')) throw new Error('素材的编码或大小无效。')
     return { bytes, type: type || (kind === 'audio' ? 'audio/mpeg' : 'image/png') }
   }
-  if (typeof item.url !== 'string') throw new Error('官网未返回素材文件。')
-  let url = urlFor(item.url)
+  const { signal } = work
+  const task = item.video_task_id
+  let url = typeof item.url === 'string' ? urlFor(item.url) : undefined
   for (let hop = 0; hop < 6; hop++) {
-    const response = await fetch(url, { signal: signal ?? null, redirect: 'manual', credentials: 'omit', referrerPolicy: 'no-referrer' })
+    let response: Response
+    if (url) {
+      response = await fetch(url, { signal, redirect: 'manual', credentials: 'omit', referrerPolicy: 'no-referrer' })
+    } else if (kind === 'video' && typeof task === 'string' && work.videoContent) {
+      // Only the fixed gateway route receives credentials. Redirects use the public download path.
+      response = await work.videoContent(task, signal)
+      type = 'video/mp4'
+    } else {
+      throw new Error('媒体服务未返回素材文件。')
+    }
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       const location = response.headers.get('location')
       await response.body?.cancel()
@@ -146,11 +157,11 @@ async function download(
     }
     if (response.status !== 200 || !response.body) {
       await response.body?.cancel()
-      throw new Error('素材下载失败（HTTP ' + response.status + '）。')
+      throw new Error('素材下载失败（HTTP ' + String(response.status) + '）。')
     }
     const advertised = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
     if (advertised && advertised !== 'application/octet-stream') type = advertised
-    if (!type) {
+    if (!type && url) {
       const ext = posix.extname(url.pathname).slice(1).toLowerCase()
       type = Object.keys(types).find(key => key.startsWith(kind + '/') && types[key] === ext) ?? ''
     }
@@ -199,13 +210,13 @@ async function saveItem(
       if (stat?.type === 'file' && stat.version === cached.version) return published(path, file, cached.type)
     }
   }
-  const { bytes, type } = await download(item, kind, work.signal)
+  const { bytes, type } = await download(item, kind, work)
   if (!type.startsWith(kind + '/') || !types[type]) throw new Error('返回的素材类型与生成任务不匹配。')
   const ext = '.' + types[type]
   const basename = plan.file ? posix.basename(plan.file) : (plan.title ?? labels[kind]) + '-' + id
   const inputExt = plan.file ? posix.extname(basename) : ''
   const stem = inputExt ? basename.slice(0, -inputExt.length) : basename
-  const name = stem + (index === 0 ? '' : '-' + (index + 1))
+  const name = stem + (index === 0 ? '' : '-' + String(index + 1))
   const sha = digest(bytes)
   for (const filename of [name + ext, name + '-' + sha.slice(0, 12) + ext]) {
     const path = posix.join(plan.directory, filename)
@@ -243,9 +254,9 @@ export async function mediaReceipt(
   hint?: unknown,
 ): Promise<string> {
   const id = result.id
-  if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/u.test(id)) throw new Error('官网未返回有效的素材任务编号。')
+  if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/u.test(id)) throw new Error('媒体服务未返回有效的素材任务编号。')
   if (result.status === 'failed') throw new LlmError(id + '：' + (typeof result.error === 'string' ? result.error : '媒体生成失败。'), 'UNKNOWN')
-  if (!['queued', 'in_progress', 'completed'].includes(String(result.status))) throw new Error('官网返回未识别的素材任务状态。')
+  if (!['queued', 'in_progress', 'completed'].includes(String(result.status))) throw new Error('媒体服务返回未识别的素材任务状态。')
   const saved = []
   try {
     const planPath = indexPath(work, id)
@@ -261,14 +272,14 @@ export async function mediaReceipt(
     await createIndex(work, planPath, plan)
     const receipt = { id, model: result.model, status: result.status, billing: result.billing }
     if (result.status !== 'completed') return JSON.stringify(receipt)
-    if (!Array.isArray(result.data) || !result.data.length) throw new Error('官网未返回生成文件。')
+    if (!Array.isArray(result.data) || !result.data.length) throw new Error('媒体服务未返回生成文件。')
     for (const [index, item] of result.data.entries()) {
-      if (!record(item)) throw new Error('官网返回了无效的素材文件。')
+      if (!record(item)) throw new Error('媒体服务返回了无效的素材文件。')
       saved.push(await saveItem(work, id, kind, plan, item, index))
     }
     return JSON.stringify({ ...receipt, data: saved })
   } catch (error) {
     const partial = saved.length ? ' 已保存：' + saved.map(file => file.path).join('、') + '。' : ''
-    throw new Error('官网任务 ' + id + ' 的素材尚未全部保存。' + failed(error) + partial + ' 请使用 media_get 查询同一编号并重试保存，无需重新生成。')
+    throw new Error('媒体任务 ' + id + ' 的素材尚未全部保存。' + failed(error) + partial + ' 请使用 media_get 查询同一编号并重试保存，无需重新生成。')
   }
 }

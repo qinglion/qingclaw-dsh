@@ -92,7 +92,11 @@ kind: "package-reference"
 
 在 **设置 → 媒体模型** 可分别选择图片、视频和语音模型，也可跟随官网默认模型。保存后各会话的 `image_generate`、`video_generate` 和 `audio_generate` 会使用新选择。插件通过 `/auth-api/v0/dsh/models?kind=image|video|audio` 读取各类型已上架的目录。
 
-生成请求携带设备会话凭据发往官网 `/auth-api/v0/dsh/media/generations`。官网选择上游协议、计费并返回任务结果。`video_get` 通过返回的任务 ID 查询进度，兼容旧版任务 ID。生成结果自动保存到当前会话工作区。默认按类型放入「生成素材」下的「图片」「视频」「语音」目录，文件名含短标题和任务编号。可在当前请求中传入 `output_dir` 或单文件 `output_path`。回执包含本地文件路径、可点击的 Markdown 和账单信息。下载失败时用 `media_get` 查询原编号可免重复扣费；视频跨重启查询时仍沿用提交时的保存位置。
+生成图片、视频或语音时，客户端默认将模型、提示词或朗读文本、生成参数和参考素材直接发往推理网关（正式环境为 `https://api.qingclaw.com/v1/media/generations`）。网关选择供应商协议并计费。官网提供账号凭据和模型目录。不调用媒体工具就不会发送这些生成请求，聊天和模型目录刷新仍可使用。
+
+生成请求使用账号网关密钥。`Idempotency-Key` 由会话编号、工具调用编号和同批次的输出序号计算得出，缺少编号时使用随机 UUID 计算。用 `video_get` 查询视频进度，下载失败时用 `media_get` 和原编号重试。客户端向网关查询 `gm_` 回执，向官网查询旧版 `mc_` 回执。提交结果未确认时，客户端不会通过官网重新提交。素材下载链接可能过期。
+
+生成结果自动保存到当前会话工作区。默认按类型放入「生成素材」下的「图片」「视频」「语音」目录，文件名含短标题和任务编号。可在当前请求中传入 `output_dir` 或单文件 `output_path`。回执包含本地文件路径、可点击的 Markdown 和账单信息。视频跨重启查询时仍沿用提交时的保存位置。工作区的 `.dsh/qingclaw/media-output/` 存有保存位置索引。删除素材文件及对应索引即可清除本地副本和保存位置。更早版本的供应商视频任务编号仍可通过原网关接口查询。
 
 | 字段 | 含义 |
 |---|---|
@@ -108,12 +112,12 @@ kind: "package-reference"
 
 首尾帧与参考素材互斥：一次调用只发送 `firstFrame`/`lastFrame`，或只发送 `images`/`videos`/`audios`，因为网关拒绝混用任务类型。
 
-本地图片路径通过会话文件系统服务读取，并以 `data:` URL 发送，字节不进入对话；图片支持 `jpg`、`jpeg`、`png`、`webp`、`bmp`，单张不超过 20 MB。参考视频和音频由网关拉取，因此必须是 `https` 或 `oss://` URL。
+本地图片路径通过会话文件系统服务读取，并以 `data:` URL 发送，字节不进入对话；图片支持 `jpg`、`jpeg`、`png`、`webp`、`bmp`，单张不超过 20 MB。参考视频和音频须使用 `https` 或 `oss://` 地址。单次请求的 JSON 总大小上限为 32 MiB，包含图片经 Base64 编码后的内容。
 
 <a id="security-and-failure-boundaries"></a>
 ## 安全与失败边界
 
-设备凭据仅发往当前登录的官网。请求模型目录时使用 `X-DSH-Auth-Token: Bearer <目录 JWT>`，请求聊天推理网关时使用 `Authorization: Bearer <用户网关密钥>`。
+设备凭据仅发往当前登录的官网。请求模型目录时使用 `X-DSH-Auth-Token: Bearer <目录 JWT>`，请求聊天推理或直连媒体网关时使用 `Authorization: Bearer <用户网关密钥>`。若余额用完导致官网无法发放网关密钥，客户端可用 `X-QingClaw-Receipt-Token` 携带目录 JWT，向网关查询本人回执或下载视频。该凭证不能提交生成任务。向外部站点下载时不会携带这两种凭证。
 
 网关的 Chat Completions 路由需要启用消费者认证并授权桌面消费者组，才能将用量计入登录账号。
 
