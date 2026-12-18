@@ -3789,7 +3789,7 @@ it.skipIf(MODE === 'record')('writes a left and a right comment at once, each in
 })
 
 it.skipIf(MODE === 'record')('opens the local changes of a clean checkout and shows other branches: a worktree\'s with every scope, another\'s from its commits', async () => {
-  const { scaffold, page, project, root, tripwire } = await launchPanel('web-e2e-forge-head-picker')
+  const { scaffold, page, project, tripwire } = await launchPanel('web-e2e-forge-head-picker')
   await git(project, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
   await git(project, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
   await git(project, 'checkout', '--quiet', '-b', 'topic')
@@ -3798,7 +3798,8 @@ it.skipIf(MODE === 'record')('opens the local changes of a clean checkout and sh
   await git(project, 'commit', '--quiet', '-m', 'topic')
   await git(project, 'checkout', '--quiet', 'main')
   // A worktree of the repository holds `cache` with one committed, one modified, and one untracked file.
-  const cache = join(root, 'cache-tree')
+  // Git in the Linux test sandbox must see both checkouts or it marks the sibling as prunable.
+  const cache = join(scaffold.workspaceCwd, 'cache-tree')
   await git(project, 'worktree', 'add', '--quiet', '-b', 'cache', cache)
   await writeFile(join(cache, 'cache.md'), 'cache\n')
   await git(cache, 'add', 'cache.md')
