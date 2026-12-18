@@ -12,10 +12,13 @@ function cancelled(): LlmError {
 
 /** Owns only the queued requests. The caller keeps its permit until the model stream closes. */
 export class SubagentQueue {
+  private readonly limit: number
   private readonly sessions = new Map<string, SessionQueue>()
 
   /** @param limit - maximum concurrent streams for each independent login. */
-  constructor(private readonly limit: number) {}
+  constructor(limit: number) {
+    this.limit = limit
+  }
 
   /**
    * Reserve one stream. A released permit passes directly to the oldest remaining waiter.
