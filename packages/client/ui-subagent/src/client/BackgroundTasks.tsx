@@ -83,9 +83,10 @@ function SessionTasks({ session, useSessions, useSessionStatus, useJobs, useOpen
   for (const id of children) targets.push({ kind: 'child', id })
   if (targets.length === 0) return null
   // Workflows can own some of the visible children. Only count a plain child roster.
-  const notice = !session.running ? t('background.notice')
-    : children.length === targets.length ? t('background.children', { count: String(children.length) })
-      : t('background.workflows')
+  let notice: string
+  if (!session.running) notice = t('background.notice')
+  else if (children.length === targets.length) notice = t('background.children', { count: String(children.length) })
+  else notice = t('background.workflows')
   if (session.running) targets.unshift({ kind: 'turn', id: root, turn })
   return <StopBatch targets={targets} notice={notice} stop={stop} t={t} />
 }
@@ -124,6 +125,7 @@ function StopBatch({ targets, notice, stop, t }: Pick<BackgroundTasksProps, 'sto
   const retry = targets.filter(target => failures.some(failed => sameTarget(target, failed)))
   const batch = retry.length > 0 ? retry : targets
   const action = batch[0]?.kind === 'turn' ? 'background.stopTurn' : 'background.stop'
+  const label = retry.length > 0 ? t('retry') : t(action)
   const requestStop = useCallback(() => {
     setBusy(true)
     void stopBatch(batch, stop).then((failed) => {
@@ -136,7 +138,7 @@ function StopBatch({ targets, notice, stop, t }: Pick<BackgroundTasksProps, 'sto
       <IconAgentsOutlineRegular size={16} />
       <span role="status">{retry.length > 0 ? t('background.failed') : notice}</span>
       <Button variant="outline" size="sm" disabled={busy} onClick={requestStop}>
-        {t(busy ? 'background.stopping' : retry.length > 0 ? 'retry' : action)}
+        {busy ? t('background.stopping') : label}
       </Button>
     </div>
   )

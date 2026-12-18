@@ -112,15 +112,19 @@ export class JobController extends TypertRemoteService {
   @Remote('kill')
   kill(request: JobKillRequest): JobKillValue {
     const jobs = this.ctx.jobs
+    let job
     try {
-      const job = jobs.get(request.jobId, request.sessionId)
-      if (request.mode === 'batch' && (job.owner !== request.sessionId || job.kind !== 'workflow')) {
-        throw new Error('batch stop requires a workflow owned by this session')
-      }
+      job = jobs.get(request.jobId, request.sessionId)
     } catch (error) {
       // `unknown job` and `belongs to another session` both mean this session's
       // list no longer carries a killable row; the client renders one story.
       throw new RemoteError('job/not-found', String(error), {
+        sessionId: request.sessionId,
+        jobId: request.jobId,
+      })
+    }
+    if (request.mode === 'batch' && (job.owner !== request.sessionId || job.kind !== 'workflow')) {
+      throw new RemoteError('job/not-found', 'batch stop requires a workflow owned by this session', {
         sessionId: request.sessionId,
         jobId: request.jobId,
       })

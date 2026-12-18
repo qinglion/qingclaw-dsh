@@ -126,7 +126,7 @@ export function apply(ctx: ClientContext): void {
       name: 'conversation.input.dock', id: 'subagent-background', order: 10, locale: NS,
       inject: (sessionId: SessionId): BackgroundTasksInjected => {
         const binding = ctx.sessions.binding(sessionId)
-        if (binding === undefined) throw new Error('subagent background control requires an active Session')
+        if (binding === undefined) throw /* plain-error: A mounted stop control must have a Session binding. */ new Error('subagent background control requires an active Session')
         const { openTurn } = scope.uiConversation.binding(binding)
         return {
           hooks: {
