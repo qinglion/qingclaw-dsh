@@ -17,7 +17,7 @@ import { AccountUsageAction, type AccountUsageActionInjected } from './AccountUs
 import { MediaSettingsSection } from './MediaSettingsSection.tsx'
 import { PlanChip, type PlanChipInjected } from './PlanChip.tsx'
 import { PlanExpiryBanner, type PlanExpiryBannerInjected } from './PlanExpiryBanner.tsx'
-import { de, en, es, fr, ja, pt, ru, zh, type AccountKey } from './locales.ts'
+import { chatCreditMessages, de, en, es, fr, ja, pt, ru, zh, type AccountKey } from './locales.ts'
 import { createQuotaStore } from './quota-store.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -34,6 +34,7 @@ export const inject = ['slots', 'locale', 'accountUi', 'remote', 'remote.account
  */
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { en, zh, ja, es, fr, de, ru, pt }), 'qingclaw-account: dictionaries')
+  ctx.effect(() => ctx.locale.override('chat', chatCreditMessages), 'qingclaw-account: chat credit messages')
   const t = ctx.locale.bind(NS)
   const quota = createQuotaStore(ctx)
   const hooks = {

@@ -1,4 +1,43 @@
 /** QingClaw account and subscription messages. */
+import type { ChatKey } from '@deepseek-ai/dsh-client-ui-chat/client'
+
+type CreditKey = Extract<ChatKey, 'message.failure.accountQuota' | 'message.failure.quotaHeld'>
+
+/** Only the account route reserves QingClaw credits. API-key providers keep Chat's own quota advice. */
+export const chatCreditMessages = {
+  zh: {
+    'message.failure.accountQuota': '本次请求需要预留的额度超过青狮账号的可用额度。预留额度不代表实际消耗。请缩短消息、分批处理材料，或在本案中新建对话后重试。',
+    'message.failure.quotaHeld': '任务暂时占用了青狮额度，取消任务后也可能需要等待。请稍后到「设置 → 青狮账号」刷新，待额度释放后重试。',
+  },
+  en: {
+    'message.failure.accountQuota': 'Your available QingClaw credits cannot cover the reservation for this request. Actual usage may differ. Shorten your message, split the materials into batches or start a new chat for this case.',
+    'message.failure.quotaHeld': 'Tasks are holding QingClaw credits. Release can take time after cancellation. Refresh Settings → QingClaw account and retry when credits are available.',
+  },
+  ja: {
+    'message.failure.accountQuota': 'このリクエストに必要な QingClaw クレジットを確保できません。確保額と実際の消費額は異なる場合があります。メッセージを短くするか、資料を分割するか、この案件で新しいチャットを開始してください。',
+    'message.failure.quotaHeld': 'タスクが QingClaw クレジットを確保しています。キャンセル後も解放まで時間がかかる場合があります。「設定 → QingClaw アカウント」で更新し、利用可能になったら再試行してください。',
+  },
+  es: {
+    'message.failure.accountQuota': 'Los créditos de QingClaw disponibles no cubren la reserva de esta solicitud. El consumo real puede variar. Acorta el mensaje, divide los documentos en lotes o inicia un chat nuevo para este caso.',
+    'message.failure.quotaHeld': 'Hay tareas que reservan créditos de QingClaw. La liberación puede tardar incluso tras cancelar una tarea. Actualiza Ajustes → Cuenta de QingClaw y vuelve a intentarlo cuando haya créditos disponibles.',
+  },
+  fr: {
+    'message.failure.accountQuota': 'Vos crédits QingClaw disponibles ne couvrent pas la réservation requise. La consommation réelle peut varier. Raccourcissez le message, traitez les documents par lots ou ouvrez une nouvelle discussion pour ce dossier.',
+    'message.failure.quotaHeld': 'Des tâches réservent des crédits QingClaw. Leur libération peut prendre du temps après une annulation. Actualisez Paramètres → Compte QingClaw et réessayez une fois les crédits disponibles.',
+  },
+  de: {
+    'message.failure.accountQuota': 'Das verfügbare QingClaw-Guthaben reicht für die Reservierung dieser Anfrage nicht aus. Der tatsächliche Verbrauch kann abweichen. Kürzen Sie die Nachricht, teilen Sie die Unterlagen auf oder starten Sie einen neuen Chat für diesen Fall.',
+    'message.failure.quotaHeld': 'Aufgaben reservieren QingClaw-Guthaben. Die Freigabe kann auch nach einem Abbruch dauern. Aktualisieren Sie die Ansicht unter Einstellungen → QingClaw-Konto und versuchen Sie es erneut, sobald Guthaben verfügbar ist.',
+  },
+  ru: {
+    'message.failure.accountQuota': 'Недостаточно доступных кредитов QingClaw для резерва по этому запросу. Фактический расход может отличаться. Сократите сообщение, разделите материалы на части или начните новый чат по этому делу.',
+    'message.failure.quotaHeld': 'Задачи зарезервировали кредиты QingClaw. После отмены их освобождение может занять время. Обновите данные в разделе «Настройки → Аккаунт QingClaw» и повторите попытку, когда кредиты станут доступны.',
+  },
+  pt: {
+    'message.failure.accountQuota': 'Os créditos disponíveis do QingClaw são insuficientes para a reserva desta solicitação. O consumo real pode variar. Encurte a mensagem, divida os documentos em lotes ou inicie uma nova conversa para este caso.',
+    'message.failure.quotaHeld': 'Há tarefas que reservam créditos do QingClaw. A liberação pode levar algum tempo após o cancelamento. Atualize Configurações → Conta QingClaw e tente novamente quando houver créditos disponíveis.',
+  },
+} satisfies Record<'zh' | 'en' | 'ja' | 'es' | 'fr' | 'de' | 'ru' | 'pt', Record<CreditKey, string>>
 
 export const en = {
   planEndsAt: 'Ends {date}',

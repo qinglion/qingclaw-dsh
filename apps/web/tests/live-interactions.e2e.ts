@@ -25,7 +25,7 @@ import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import {
   assertFixtureInventory, captureExpandedTurnProcessAria, captureStableAria,
   compareOrRefreshGolden, fixtureUserPrompts,
-  launchWebScaffold, recordFixture, watchConsole, webSnapshotMode, type WebScaffold,
+  launchWebScaffold, recordFixture, watchConsole, webSnapshotMode, type LaunchOptions, type WebScaffold,
 } from './scaffold.ts'
 import { connectFreshWorkspace, newEnglishPage, saveFailureShot, writeComposerDraft } from './support.ts'
 
@@ -89,6 +89,7 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
   async function launch(
     buildOverride?: (sidecarHome: string) => ReplayOverrideDoc,
     retryPolicy?: RetryPolicyConfig,
+    overlays?: Pick<LaunchOptions, 'extraOverlayPath' | 'extraInstallAnchors'>,
   ): Promise<void> {
     sessionEvents = []
     let overridePath: string | undefined
@@ -101,6 +102,7 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
       await writeFile(overridePath, JSON.stringify(buildOverride(sidecarDir)))
     }
     scaffold = await launchWebScaffold({
+      ...overlays,
       replayFixture: FIXTURE,
       // Throughput snapshots need a nonzero interval between replayed chunks.
       paceMs: 1,
@@ -267,6 +269,35 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
       expect(await failure.ariaSnapshot()).toBe(persistedFailure)
       expect(await notice.count()).toBe(0)
       expect(await page.getByRole('dialog').count()).toBe(0)
+      expect(tripwire.pageErrors).toEqual([])
+    }, 120_000,
+  )
+
+  it.skipIf(MODE === 'record').each(['ACCOUNT_QUOTA', 'ACCOUNT_QUOTA_HELD'])(
+    'shows QingClaw account guidance for %s on the original turn and after reload', async (code) => {
+      await launch(() => ({
+        patches: [{ at: 0, entry: { kind: 'throw', chunks: [], message: code, code } }],
+      }), undefined, {
+        extraOverlayPath: fileURLToPath(new URL('./qingclaw-credits.overlay.yml', import.meta.url)),
+        extraInstallAnchors: ['qingclaw-platform', 'qingclaw-account'].map(name =>
+          fileURLToPath(new URL(`../../../packages/client/${name}/package.json`, import.meta.url))),
+      })
+      const { settled } = await sendPrompt()
+      await settled
+      const failure = page.getByRole('status').filter({ hasText: code })
+      await failure.waitFor({ timeout: 10_000 })
+      expect(await failure.textContent()).toContain('QingClaw')
+      expect(await page.getByText(QUOTA_NOTICE).count()).toBe(0)
+      const expected = fileURLToPath(new URL(`./expected/quota-notice/qingclaw-${code.toLowerCase()}.expected.md`, import.meta.url))
+      const persistedFailure = await failure.ariaSnapshot()
+      await compareOrRefreshGolden(expected, persistedFailure, MODE)
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.reload({ waitUntil: 'load' })
+      await failure.waitFor({ timeout: 15_000 })
+      expect(await failure.ariaSnapshot()).toBe(persistedFailure)
+      await scaffold!.ctx.settings.update('locale', { preference: 'zh' })
+      const guidance = code === 'ACCOUNT_QUOTA' ? '预留额度不代表实际消耗' : '取消任务后也可能需要等待'
+      await failure.filter({ hasText: guidance }).waitFor({ timeout: 10_000 })
       expect(tripwire.pageErrors).toEqual([])
     }, 120_000,
   )

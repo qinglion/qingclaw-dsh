@@ -1,0 +1,3 @@
+- status:
+  - text: This turn failedTasks are holding QingClaw credits. Release can take time after cancellation. Refresh Settings → QingClaw account and retry when credits are available.
+  - code: ACCOUNT_QUOTA_HELD

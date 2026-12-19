@@ -2842,6 +2842,16 @@ describe('ChatView', () => {
     expect(view.queryByRole('button', { name: '去充值' })).toBeNull()
   })
 
+  it('keeps the provider failure separate when a distribution customizes account credit advice', () => {
+    const h = makeHarness({ nodes: [user(1, 'try'), turnError(2, 'ACCOUNT_QUOTA'), turnError(3, 'QUOTA')] })
+    h.props.t = makeTranslate({ ...zh, 'message.failure.accountQuota': '请检查账号可用额度。' }, commonZh)
+    const view = render(<h.ChatView {...h.props} />)
+    expect(view.getAllByRole('status').map(status => status.textContent)).toEqual([
+      '本轮运行失败请检查账号可用额度。ACCOUNT_QUOTA',
+      '本轮运行失败额度不足。请前往对应模型提供商的充值页，然后重新发送。QUOTA',
+    ])
+  })
+
   it('shows how to recover when the workspace folder is unavailable', () => {
     const failure = { ...turnError(2, 'WORKING_DIRECTORY_UNAVAILABLE'), message: 'working-directory: directory does not exist' }
     const h = makeHarness({ nodes: [user(1, 'try'), failure] })

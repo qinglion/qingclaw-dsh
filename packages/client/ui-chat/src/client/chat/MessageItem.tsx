@@ -61,8 +61,8 @@ function failureMessage(message: string, code: unknown, t: ChatViewSlotProps['t'
     case 'WORKING_DIRECTORY_UNAVAILABLE': return t('message.failure.workspaceUnavailable')
     case 'ACCOUNT_SIGN_IN_REQUIRED': return t('message.failure.accountSignInRequired')
     case 'ACCOUNT_QUOTA_HELD': return t('message.failure.quotaHeld')
-    case 'QUOTA':
-    case 'ACCOUNT_QUOTA': return t('message.failure.quota')
+    case 'ACCOUNT_QUOTA': return t('message.failure.accountQuota')
+    case 'QUOTA': return t('message.failure.quota')
     case 'AUTH': return t('message.failure.auth')
     case 'TRANSPORT':
     case 'TIMEOUT': return t('message.failure.network')

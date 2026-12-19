@@ -2,6 +2,7 @@
 /** The QingClaw account page, its first-run prompt and their registrations. */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, vi } from 'vitest'
+import { usePinnedBrowserLanguages } from '@deepseek-ai/dsh-client-test-runtime'
 import { ClientRoster, createClientTest, webApp } from '@deepseek-ai/dsh-client-test-runtime/src/assembly/index.ts'
 import type { GlobalStandardProps, SessionStandardProps } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { InputZone } from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -11,7 +12,7 @@ import { AccountOnboardingPrompt } from '../src/client/AccountOnboardingPrompt.t
 import { AccountQuotaAction } from '../src/client/AccountQuotaAction.tsx'
 import { AccountUsageAction } from '../src/client/AccountUsageAction.tsx'
 import { AccountQuotaBanner, AccountQuotaNotice } from '../src/client/AccountQuotaBanner.tsx'
-import { zh } from '../src/client/locales.ts'
+import { chatCreditMessages, zh } from '../src/client/locales.ts'
 import { AccountSettingsSection, planTier } from '../src/client/AccountSettingsSection.tsx'
 import { MediaSettingsSection } from '../src/client/MediaSettingsSection.tsx'
 import { PlanChip } from '../src/client/PlanChip.tsx'
@@ -20,6 +21,8 @@ import * as platformPlugin from '@qinglion/dsh-client-ui-qingclaw-platform/clien
 import platformManifest from '@qinglion/dsh-client-ui-qingclaw-platform/package.json' with { type: 'json' }
 import * as plugin from '../src/client/index.ts'
 import manifest from '../package.json' with { type: 'json' }
+
+usePinnedBrowserLanguages('zh')
 
 const roster = ClientRoster.of([
   ...webApp.rows,
@@ -99,6 +102,21 @@ it('keeps the first-run prompt out of a browser host', async ({ start }) => {
   const c = await start()
   await waitFor(() => { expect(c.ctx.slots.entries('sidebar.footer.action').length).toBeGreaterThan(0) })
   expect(c.ctx.slots.entries('settings.onboarding').some(entry => entry.options.id === 'qingclaw-account-sign-in')).toBe(false)
+}, 120_000)
+
+it('scopes reservation and cancellation guidance to account failures in Chat', async ({ start }) => {
+  const client = await start()
+  const t = client.ctx.locale.bind('chat')
+  expect(t('message.failure.accountQuota')).toBe('本次请求需要预留的额度超过青狮账号的可用额度。预留额度不代表实际消耗。请缩短消息、分批处理材料，或在本案中新建对话后重试。')
+  expect(t('message.failure.quotaHeld')).toBe('任务暂时占用了青狮额度，取消任务后也可能需要等待。请稍后到「设置 → 青狮账号」刷新，待额度释放后重试。')
+  expect(t('message.failure.quota')).toBe('额度不足。请前往对应模型提供商的充值页，然后重新发送。')
+  for (const messages of Object.values(chatCreditMessages)) {
+    expect(messages['message.failure.accountQuota']).toMatch(/青狮|QingClaw/u)
+    expect(messages['message.failure.quotaHeld']).toMatch(/青狮|QingClaw/u)
+  }
+  await client.unload(manifest.name)
+  expect(t('message.failure.accountQuota')).toBe(t('message.failure.quota'))
+  expect(t('message.failure.quotaHeld')).toBe('额度暂被进行中的任务占用，请稍后重试。')
 }, 120_000)
 
 it('dismisses account quota notices without an overlay and leaves other providers to the notice chain', async ({ start }) => {
