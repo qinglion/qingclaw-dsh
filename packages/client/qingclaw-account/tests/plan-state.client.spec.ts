@@ -1,7 +1,7 @@
 /** Plan phases and credit warnings behind the account surfaces. */
 import { describe, expect, it } from 'vitest'
 import { PLAN_REMINDER_DAYS, planView } from '../src/client/plan-state.ts'
-import { quotaWarning } from '../src/client/quota-warning.ts'
+import { creditsExhausted } from '../src/client/quota-warning.ts'
 
 const NOW = Date.parse('2026-12-01T00:00:00.000Z')
 const DAY = 86_400_000
@@ -45,18 +45,16 @@ describe('planView', () => {
   })
 })
 
-describe('quotaWarning', () => {
-  it('reports an empty, low, or healthy balance', () => {
-    expect(quotaWarning(undefined)).toBeUndefined()
-    expect(quotaWarning({ quotaRemaining: null, quotaTotal: null })).toBeUndefined()
-    expect(quotaWarning({ quotaRemaining: 0, quotaTotal: 1000 })).toBe('empty')
-    expect(quotaWarning({ quotaRemaining: -2, quotaHeld: 2 })).toBe('empty')
-    expect(quotaWarning({ quotaRemaining: -2, quotaHeld: 2.5 })).toBeUndefined()
-    expect(quotaWarning({ quotaRemaining: 40, quotaHeld: 100, quotaTotal: 1000 })).toBeUndefined()
-    expect(quotaWarning({ quotaRemaining: null, quotaHeld: 100 })).toBeUndefined()
-    expect(quotaWarning({ quotaRemaining: 40, quotaTotal: 1000 })).toBe('low')
-    expect(quotaWarning({ quotaRemaining: 400, quotaTotal: 1000 })).toBeUndefined()
-    expect(quotaWarning({ quotaRemaining: 40, quotaTotal: 0 })).toBeUndefined()
-    expect(quotaWarning({ quotaRemaining: 40, quotaTotal: null })).toBeUndefined()
+describe('creditsExhausted', () => {
+  it('counts active reservations and keeps the composer quiet when the balance is positive or unknown', () => {
+    expect(creditsExhausted(undefined)).toBe(false)
+    expect(creditsExhausted({ quotaRemaining: null })).toBe(false)
+    expect(creditsExhausted({ quotaRemaining: 0 })).toBe(true)
+    expect(creditsExhausted({ quotaRemaining: -0.000001 })).toBe(true)
+    expect(creditsExhausted({ quotaRemaining: -2, quotaHeld: 2 })).toBe(true)
+    expect(creditsExhausted({ quotaRemaining: -2, quotaHeld: 2.5 })).toBe(false)
+    expect(creditsExhausted({ quotaRemaining: 0, quotaHeld: 1 })).toBe(false)
+    expect(creditsExhausted({ quotaRemaining: null, quotaHeld: 100 })).toBe(false)
+    expect(creditsExhausted({ quotaRemaining: 0.000001 })).toBe(false)
   })
 })

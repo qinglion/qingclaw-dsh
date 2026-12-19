@@ -353,7 +353,7 @@ function HarnessChatNode({
     case 'model-retry':
       return <RetryNodeView {...nodeProps} node={owner.node} />
     case 'turn-error':
-      return <TurnErrorNodeView {...nodeProps} node={owner.node} />
+      return <TurnErrorNodeView {...nodeProps} node={owner.node} renderSlotChain={(_key, _owner, options) => options?.fallback ?? null} />
     case 'turn-max-tokens':
       return <TurnMaxTokensNodeView {...nodeProps} node={owner.node} />
     case 'inherited-history':
@@ -3804,6 +3804,26 @@ describe('ChatView', () => {
     expect(view.queryByRole('button', { name: /用量/ })).toBeNull()
     act(() => { h.setPerformanceUsage('detailed') })
     expect(view.getByRole('button', { name: /用量/ })).toBeTruthy()
+  })
+
+  it.each([
+    ['ACCOUNT_QUOTA', '已暂停'],
+    ['ACCOUNT_QUOTA_HELD', '已暂停'],
+    ['QUOTA', '处理失败'],
+  ])('announces the correct turn status for %s', (code, status) => {
+    const answer: AssistantMessageNode = {
+      kind: 'assistant', seq: 2, time: 2_000, turn: 1, step: 1, blocks: [{ kind: 'text', text: 'answer' }],
+    }
+    const h = makeHarness({ chat: chatSnapshotFixture({
+      nodes: [user(1, 'hi'), answer, turnError(3, code)],
+      turnTimings: new Map([[1, { startTime: 1_000, endTime: 20_000 }]]),
+      turnEnds: new Map([[1, 3]]),
+      turnEndReasons: new Map([[1, { kind: 'error', error: { code, message: 'quota' } }]]),
+    }) })
+    const view = render(<h.ChatView {...h.props} />)
+    expect(turnProcessControl(view.container)?.textContent).toBe(status)
+    expect(view.getAllByRole('status').map(row => row.textContent)).toContain(status)
+    expect(view.getByText('answer')).toBeTruthy()
   })
 
   it('summarizes an interrupted turn as stopped, without elapsed time, and keeps it open', () => {

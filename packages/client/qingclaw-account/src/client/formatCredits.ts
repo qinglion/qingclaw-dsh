@@ -1,10 +1,10 @@
-/** Whole-credit display shared by the sidebar control and the composer banner. */
+/** Credit display shared by account settings and the sidebar. */
 
 /**
- * Show whole credits; the gateway still reports fractions.
- * @param value - gateway credit balance, possibly fractional.
- * @returns grouped whole credits.
+ * Keep fractional balances and outstanding usage visible down to one microcredit.
+ * @param value - signed account credits.
+ * @returns grouped credits with up to six decimal places.
  */
 export function formatCredits(value: number): string {
-  return Math.round(value).toLocaleString()
+  return value.toLocaleString(undefined, { maximumFractionDigits: 6 })
 }

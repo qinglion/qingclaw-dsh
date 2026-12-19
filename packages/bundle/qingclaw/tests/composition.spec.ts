@@ -3,10 +3,12 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { composeEntries, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import SessionTitle from '@deepseek-ai/dsh-session-title'
 import type SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 
@@ -176,6 +178,44 @@ describe('QingClaw distribution bundle', () => {
     expect(composed.find(row => row.id === 'web-fetch-http')?.disabled).not.toBe(true)
   })
 
+  it.each(['deepseek-account', 'custom'])('uses the local first-message title without a second model request (%s)', async (provider) => {
+    const layers = [bundle('base'), bundle('web-app')]
+    const web = composeEntries(layers)
+    expect(web.some(row => row.id === 'session-title-llm' && !row.disabled)).toBe(true)
+    const composed = composeEntries([...layers, bundle('qingclaw')])
+    const local = composed.find(row => row.id === 'session-title')
+    const remote = composed.find(row => row.id === 'session-title-llm')
+    if (!local || !remote) throw new Error('Missing title entries')
+    expect(remote.disabled).toBe(true)
+    expect(local.disabled).not.toBe(true)
+
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await mountAgentLoopTestDependencies(ctx)
+    const loop = await mountAgentLoopTestHarness(ctx)
+    const adapter = new MockAdapter([textResponse('OK')])
+    ctx.llm.registerAdapter([provider], adapter)
+    ctx.baseUrl = 'file:///'
+    await ctx.plugin(Loader).await()
+    ctx.loader.builtins.title = SessionTitle
+    await ctx.loader.root.update([{ ...local, name: 'cordis:title' }, remote])
+    await ctx.loader.await()
+
+    const agent = await loop.create(SessionId('local-title'), { provider, model: 'fixture' })
+    const prompt = 'Please review the rental agreement and its attachments.'
+    agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: prompt }] }))
+    await agent.whenIdle()
+    expect(adapter.requests).toHaveLength(1)
+    expect(adapter.requests[0]?.messages.find(message => message.role === 'user')?.content)
+      .toEqual([{ type: 'text', text: prompt }])
+    expect(ctx.sessionTitle.get(agent.session)).toMatchObject({
+      title: 'Please review the rental agreement', source: { kind: 'fallback' },
+    })
+    expect(agent.session.snapshotEvents().map(event => event.type)).not.toContain('session/title-llm-request')
+    ctx.sessionTitle.rename(agent.session, 'Manual')
+    expect(ctx.sessionTitle.get(agent.session)).toMatchObject({ title: 'Manual', source: { kind: 'user' } })
+  })
+
   it('sends scope guidance on the first standard chat request and keeps blocking questions available', async () => {
     const composed = composeEntries([bundle('base'), bundle('web-app'), bundle('qingclaw')])
     const standard = composed.find(row => row.id === 'preset-standard')?.config as { plugins: { id: string }[] }
@@ -309,6 +349,8 @@ describe('QingClaw distribution bundle', () => {
     expect(composeEntries([...shared, desktop]).find(row => row.id === 'remote-config')).toMatchObject({ disabled: false })
     expect(browser.find(row => row.id === 'remote-config')).toBeUndefined()
     expect(installed.find(row => row.id === 'remote-config')).toMatchObject({ disabled: true })
+    expect(installed.some(row => row.id === 'session-title' && !row.disabled)).toBe(true)
+    expect(installed.find(row => row.id === 'session-title-llm')).toMatchObject({ disabled: true })
     expect(browser.find(row => row.id === 'ui-brand-qingclaw')).not.toHaveProperty('config.minVisibleMs')
     expect(installed.find(row => row.id === 'ui-brand-qingclaw')).toMatchObject({ config: { minVisibleMs: 0 } })
   })

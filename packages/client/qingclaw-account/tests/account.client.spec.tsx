@@ -104,11 +104,11 @@ it('keeps the first-run prompt out of a browser host', async ({ start }) => {
   expect(c.ctx.slots.entries('settings.onboarding').some(entry => entry.options.id === 'qingclaw-account-sign-in')).toBe(false)
 }, 120_000)
 
-it('scopes reservation and cancellation guidance to account failures in Chat', async ({ start }) => {
+it('asks for a top-up only when QingClaw chat credits run out', async ({ start }) => {
   const client = await start()
   const t = client.ctx.locale.bind('chat')
-  expect(t('message.failure.accountQuota')).toBe('本次请求需要预留的额度超过青狮账号的可用额度。预留额度不代表实际消耗。请缩短消息、分批处理材料，或在本案中新建对话后重试。')
-  expect(t('message.failure.quotaHeld')).toBe('任务暂时占用了青狮额度，取消任务后也可能需要等待。请稍后到「设置 → 青狮账号」刷新，待额度释放后重试。')
+  expect(t('message.failure.accountQuota')).toBe('青狮积分已用完，请充值后继续。充值时会先抵扣超出的积分。')
+  expect(t('message.failure.quotaHeld')).toBe('青狮积分暂时被其他任务占用，请稍后重试。')
   expect(t('message.failure.quota')).toBe('额度不足。请前往对应模型提供商的充值页，然后重新发送。')
   for (const messages of Object.values(chatCreditMessages)) {
     expect(messages['message.failure.accountQuota']).toMatch(/青狮|QingClaw/u)
@@ -236,6 +236,29 @@ it('shows available, reserved and total credits once in each account view while 
   expect(screen.getByText('quotaTotal').nextElementSibling?.textContent).toBe('5,000')
 })
 
+it('distinguishes the last microcredit from outstanding usage in settings, the sidebar and the composer', () => {
+  for (const quotaRemaining of [0.000001, -0.000001]) {
+    const state = { ...signedIn, profile: planProfile({ quotaRemaining, quotaHeld: 0 }) }
+    const amount = String(quotaRemaining)
+    const settings = render(<AccountSettingsSection {...props(state)} />)
+    expect(screen.getByText('quotaRemaining').nextElementSibling?.textContent).toBe(amount)
+    settings.unmount()
+    const menu = render(<AccountQuotaAction {...props(state)} />)
+    fireEvent.click(screen.getByRole('button', { name: `quotaRemaining · ${amount}` }))
+    expect(screen.getByText('quotaRemaining').nextElementSibling?.textContent).toBe(amount)
+    menu.unmount()
+    const banner = render(<AccountQuotaBanner {...props(state)} />)
+    if (quotaRemaining > 0) {
+      expect(screen.queryByRole('status')).toBeNull()
+      expect(screen.queryByRole('button')).toBeNull()
+    } else {
+      expect(screen.getByText('quotaBannerEmpty')).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'quotaBannerAction' })).toBeTruthy()
+    }
+    banner.unmount()
+  }
+})
+
 it('does not show a recharge banner for credits that are temporarily reserved', () => {
   const view = render(<AccountQuotaBanner {...props({
     ...signedIn, profile: planProfile({ quotaRemaining: 0, quotaHeld: 0.000001 }),
@@ -311,29 +334,26 @@ it('warns before the professional term ends and after it lapses', () => {
     quiet.unmount()
   }
 })
-it('keeps the credit bar to the empty and nearly-empty balances', () => {
+it('shows the credit bar only after the balance runs out', () => {
   const openTopUp = vi.fn()
   const empty = render(<AccountQuotaBanner {...props({
     ...signedIn,
     profile: planProfile({ quotaRemaining: 0 }),
   }, { openTopUp })} t={key => key === 'quotaBannerEmpty' || key === 'quotaBannerAction' ? zh[key] : key} />)
-  expect(screen.getByRole('status').textContent).toContain('青狮账号额度已用完，第三方模型仍可用，生图、视频和语音默认使用青狮额度，建议充值。')
+  expect(screen.getByRole('status').textContent).toContain('青狮积分已用完，第三方模型仍可用。充值时会先抵扣超出的积分。')
   fireEvent.click(screen.getByRole('button', { name: '去充值' }))
   expect(openTopUp).toHaveBeenCalledOnce()
   empty.unmount()
 
-  const low = render(<AccountQuotaBanner {...props({
-    ...signedIn,
-    profile: planProfile({ quotaRemaining: 40, quotaTotal: 1000 }),
-  })} />)
-  expect(screen.getByText(/quotaBannerLow/)).toBeTruthy()
-  low.unmount()
-
-  const healthy = render(<AccountQuotaBanner {...props({
-    ...signedIn,
-    profile: planProfile({ quotaRemaining: 4000 }),
-  })} />)
-  expect(healthy.container.textContent).toBe('')
+  for (const quotaRemaining of [0.000001, 40, 50, 400]) {
+    const funded = render(<AccountQuotaBanner {...props({
+      ...signedIn,
+      profile: planProfile({ quotaRemaining, quotaTotal: 1000 }),
+    })} />)
+    expect(funded.container.textContent).toBe('')
+    expect(screen.queryByRole('button')).toBeNull()
+    funded.unmount()
+  }
 })
 
 it('saves a media choice independently and reads it back when settings reopens', async () => {

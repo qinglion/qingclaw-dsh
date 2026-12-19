@@ -3072,6 +3072,78 @@ describe('built-in conversation node Definitions', () => {
     expect(node(snapshot(value), 'tool-call')).toBeUndefined()
   })
 
+  it.each(['ACCOUNT_QUOTA', 'ACCOUNT_QUOTA_HELD'])('summarizes only confirmed work in a paused turn (%s)', (code) => {
+    const plan = JSON.stringify({ todos: [
+      { content: 'Index files', status: 'completed' },
+      { content: 'Read pages', status: 'in_progress' },
+      { content: 'Check evidence', status: 'pending' },
+    ] })
+    const history = [
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      at(3, 'tool/call', { turn: 1, step: 1, callId: 'plan', name: 'todo_write', arguments: plan }),
+      at(4, 'tool/result', { turn: 1, step: 1, message: toolResult('plan', 'internal') }, { surfaceOp: 'append' }),
+      ...['a.md', 'b.md', 'c.md', 'a.md', 'd.md', 'failed.md'].flatMap((path, i) => [
+        at(5 + i * 2, 'tool/call', { turn: 1, step: 1, callId: path + String(i), name: 'write', arguments: '{}' }),
+        at(6 + i * 2, 'tool/result', {
+          turn: 1, step: 1, message: toolResult(path + String(i), 'private body', i === 5),
+          meta: { path, operation: 'create', diffs: ['private diff'] },
+        }, { surfaceOp: 'append' }),
+      ]),
+      at(17, 'step/end', { turn: 1, step: 1 }),
+    ]
+    const end = at(18, 'turn/end', { turn: 1, reason: { kind: 'error', error: { code, message: 'exhausted' } } })
+    const live = assembler(history)
+    live.append(end)
+    live.flush()
+    const tail = assembler([end], true)
+    tail.prepend(history, false)
+    tail.flush()
+    for (const value of [live, assembler([...history, end]), tail]) {
+      const row = node(snapshot(value), 'turn-error')
+      expect(row?.data).toMatchObject({
+        code, progress: { files: ['d.md', 'a.md', 'c.md'], fileCount: 4, tools: 6, total: 3, completed: 1, lastDone: 'Index files', next: 'Read pages' },
+      })
+      expect(JSON.stringify(row?.data)).not.toMatch(/private|internal|failed.md/)
+    }
+  })
+
+  it('reports public text and successful reads, edits and searches without copying their contents', () => {
+    const receipts = [
+      ['read', { path: 'source.md', lines: [{ number: 1, text: 'private line' }] }],
+      ['read', { path: 'source.md', lines: [{ number: 2, text: 'private line' }] }],
+      ['edit', { path: 'review.md', diffs: [{ oldText: 'private', newText: 'private' }] }],
+      ['web_search', { sources: ['private URL'] }],
+      ['web_search', { sources: [] }],
+      ['external', { operation: 'create', path: 'unrelated.md' }],
+    ] as const
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      at(3, 'assistant/message', {
+        turn: 1, step: 1, message: assistantMessage('visible', 'partial reply'),
+      }, { surfaceOp: 'append' }),
+      ...receipts.flatMap(([name, meta], i) => [
+        at(4 + i * 2, 'tool/call', { turn: 1, step: 1, callId: String(i), name, arguments: '{}' }),
+        at(5 + i * 2, 'tool/result', {
+          turn: 1, step: 1, message: toolResult(String(i), 'private result'), meta,
+        }, { surfaceOp: 'append' }),
+      ]),
+      at(16, 'step/end', { turn: 1, step: 1 }),
+      at(17, 'step/start', { turn: 1, step: 2 }),
+      at(18, 'tool/result', {
+        turn: 1, step: 2, message: toolResult('missing', 'private'), meta: { operation: 'create', path: 'unrelated.md' },
+      }, { surfaceOp: 'append' }),
+      at(19, 'step/end', { turn: 1, step: 2 }),
+      at(20, 'turn/end', { turn: 1, reason: { kind: 'error', error: { code: 'ACCOUNT_QUOTA', message: 'empty' } } }),
+    ])
+    const row = node(snapshot(value), 'turn-error')
+    expect(row?.data).toMatchObject({
+      progress: { hasReply: true, readCount: 1, files: ['review.md'], fileCount: 1, tools: 6, latestSources: 0 },
+    })
+    expect(JSON.stringify(row?.data)).not.toMatch(/private|unrelated|source.md|partial reply/)
+  })
+
   it('renders the exhausted-retry turn error in a partial tail window and after prepending the chain', () => {
     const value = assembler([
       at(5, 'llm/retry', {

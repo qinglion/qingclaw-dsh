@@ -1,3 +1,3 @@
 - status:
-  - text: This turn failedYour available QingClaw credits cannot cover the reservation for this request. Actual usage may differ. Shorten your message, split the materials into batches or start a new chat for this case.
-  - code: ACCOUNT_QUOTA
+  - strong: Work paused
+  - text: You’ve used all your QingClaw credits. Top up to continue. Any outstanding usage is deducted first.

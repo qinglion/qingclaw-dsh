@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-A banner above the composer warns when credits run low or a professional licence is about to expire. The sidebar footer shows the remaining balance and links to usage details through the credit ring and gift shortcut. The account plan appears beside New Session. These controls use the shell’s conversation and sidebar slots.
+A banner above the composer warns when credits run out or a professional licence is about to expire. The sidebar footer shows the remaining balance and links to usage details through the credit ring and gift shortcut. The account plan appears beside New Session. These controls use the shell’s conversation and sidebar slots.
 
 ## Table of Contents
 
@@ -27,7 +27,9 @@ The plugin reads the signed-in account from the account service: `accountUi` pub
 
 When tasks reserve credits, Settings and the sidebar credit menu show the available credits, task reservations and current balance (available plus reserved). Without a reservation, both show available credits and the total granted since the last recharge. The ring shows the available share of this grant. The menu and the offer shortcut open the usage page. Both footer controls require a stored account grant.
 
-When a turn ends with `ACCOUNT_QUOTA`, the client refreshes the balance. Chat explains that a reservation can exceed available credits and actual usage can differ. It suggests shortening the message, splitting documents into batches or starting a new chat for the case. For `ACCOUNT_QUOTA_HELD`, Chat explains that releasing credits can take time after cancellation and directs users to refresh **Settings → QingClaw account** before retrying. Third-party providers keep their own quota guidance. The composer offers a top-up for an empty balance or at 5% or less of the recharge total. This warning stays hidden while tasks reserve credits and the current balance is positive.
+When a turn ends with `ACCOUNT_QUOTA`, the client refreshes the balance. Chat asks users to top up their QingClaw credits to continue and explains that a top-up first covers any outstanding usage. For `ACCOUNT_QUOTA_HELD`, Chat asks users to wait and retry. On an earlier pause, an available balance replaces the top-up prompt with a suggestion to send “Continue”. If all remaining credits are reserved, Chat suggests waiting. Third-party providers keep their own quota guidance. The composer offers a top-up only when the balance runs out. Users can check their balance in Settings or the sidebar at any time. The banner stays hidden while tasks reserve credits and the current balance is positive.
+
+A pause card shows progress from successful tool results in the current turn. When available, it lists the last completed task and the next task, counts files written and lets users open up to three recent files. The card reports how many files were read and how many sources the latest search returned, including zero. When there is no task list or file output, it points to any partial reply above. Only when these details are unavailable does it show the number of successful tool calls. The client builds this card locally without sending another model request.
 
 The plan chip reads `plan`, `subscriptionEndsAt`, and `subscriptionActive` from the same profile: a free account shows the upgrade entry, a team account a plain label, and an unknown or missing plan renders nothing. A professional term reads as Pro until ten days remain, then counts down; an ended or inactive term reads as expired. Both plan surfaces open the Platform pricing page and re-read the account when the viewer returns. The licence notice reuses the credit bar and is suppressed while that warning shows, so the composer never stacks two bars.
 
@@ -44,7 +46,7 @@ No model request prefix changes.
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- Balances with task reservations show up to six decimal places. Other credit amounts display as whole credits.
+- Credit amounts show up to six decimal places. When the available share would round down to 0% or the balance is negative, the sidebar tooltip shows the amount.
 - The composer banner does not know when a native Platform page covers the composer; the account package's own banner tracked that claim internally.
 - The countdown derives from the profile snapshot at render, so a window left idle across midnight keeps the previous day's number until the next account frame or render.
 

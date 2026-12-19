@@ -105,6 +105,14 @@ export interface ReasoningContentInput {
   readonly labels?: MarkdownLabels
 }
 
+/** A stopped account turn, with localized advice and its confirmed work. */
+export interface TurnPauseOwnerProps {
+  readonly code: 'ACCOUNT_QUOTA' | 'ACCOUNT_QUOTA_HELD'
+  readonly advice: string
+  readonly progress: import('../conversation-nodes/turn-progress.ts').TurnProgress
+  readonly openFile: ChatNodeOwnerProps['openFile']
+}
+
 /** Owner currency of one quota notice offered to the frame-wide chain. */
 export interface QuotaNoticeOwnerProps {
   /** Stable failure code retained in the Session log. */
@@ -475,6 +483,12 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
       keyProps: { [Kind in ChatNodeKind]: { node: ChatNode<Kind> } }
       hookContext: ChatNodeHookContext
       inject: ChatNodeInjected
+    }
+    /** Account-specific pause summary with the normal failure row as fallback. */
+    'conversation.chat.turn-pause': {
+      kind: 'chain'
+      scope: 'session'
+      owner: TurnPauseOwnerProps
     }
     /**
      * Message-source decoration owned and rendered by the user Node entry.

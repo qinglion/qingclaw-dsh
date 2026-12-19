@@ -17,8 +17,11 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import type { Browser, Page } from 'playwright'
 import { chromium } from 'playwright'
-import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
-import type { RetryPolicyConfig } from '@deepseek-ai/dsh-llm'
+import { afterEach, describe, expect, it, onTestFailed, onTestFinished, vi } from 'vitest'
+import type { AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
+import type {} from '@deepseek-ai/dsh-deepseek-account'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { RetryPolicyConfig, StreamChunk, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { deriveReplayScript, parseSessionLog } from '@deepseek-ai/dsh-llm-replay'
 import type { ReplayEntry, ReplayOverrideDoc } from '@deepseek-ai/dsh-llm-replay'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
@@ -46,6 +49,53 @@ const RETRY_EXHAUSTED_EXPECTED = join(SNAPSHOT_DIR, 'retry-exhausted.expected.md
 const MODE = webSnapshotMode()
 const AUTH_PROVIDER_MESSAGE = 'Authentication Fails, Your api key: sk-preview-secret is invalid'
 const QUOTA_NOTICE = 'Not enough credits. Top up with the model provider, then send the message again.'
+
+const qingclawOverlay = {
+  extraOverlayPath: fileURLToPath(new URL('./qingclaw-credits.overlay.yml', import.meta.url)),
+  extraInstallAnchors: ['qingclaw-platform', 'qingclaw-account'].map(name =>
+    fileURLToPath(new URL(`../../../packages/client/${name}/package.json`, import.meta.url))),
+}
+
+function mockCredits(world: WebScaffold, credits: { quotaRemaining: number; quotaHeld: number }) {
+  const account = world.ctx.deepseekAccount
+  const state: AccountView = {
+    status: 'credential-stored', attempt: null,
+    links: { usageUrl: 'https://qingclaw.test/usage', topUpUrl: 'https://qingclaw.test/top_up' },
+  }
+  const readProfile = vi.spyOn(account, 'getProfile').mockResolvedValue({
+    status: 'ready', value: { id: null, name: '演示账号', contact: null, quotaTotal: 1, ...credits },
+  })
+  const mocks = [
+    readProfile,
+    vi.spyOn(account, 'getState').mockResolvedValue(state),
+    vi.spyOn(account, 'watch').mockImplementation(async function* (signal) {
+      yield { type: 'snapshot', state }
+      if (signal.aborted) return
+      await new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+    }),
+  ]
+  onTestFinished(() => { mocks.forEach((mock) => { mock.mockRestore() }) })
+  return readProfile
+}
+
+function toolStep(name: string, input: object, reply?: string): ReplayEntry {
+  const id = brandString<ToolCallId>(`call_${name}`)
+  const args = JSON.stringify(input)
+  const prefix: StreamChunk[] = reply === undefined ? [] : [
+    { type: 'block-start', index: 0, blockType: 'text' },
+    { type: 'text-delta', index: 0, text: reply },
+    { type: 'block-end', index: 0, block: { type: 'text', text: reply } },
+  ]
+  const index = reply === undefined ? 0 : 1
+  return { kind: 'chunks', chunks: [
+    ...prefix,
+    { type: 'block-start', index, blockType: 'tool-call' },
+    { type: 'tool-call-delta', index, id, name, argumentsDelta: args },
+    { type: 'block-end', index, block: { type: 'tool-call', id, name, arguments: args } },
+    { type: 'usage', usage: { inputTokens: 10, outputTokens: 10 } },
+    { type: 'finish', reason: { kind: 'tool-calls' } },
+  ] }
+}
 
 // The recorded base: one text-only turn whose derived script the sidecars
 // patch. Kept deliberately tool-free so the derived script is exactly one
@@ -121,16 +171,16 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
   }
 
   /**
-   * Type the recorded prompt and send, with the settled barrier pre-armed.
+   * Type the prompt and send, with the settled barrier pre-armed.
    * Returned WRAPPED ({ settled }) — a bare returned promise would be
    * flattened by the caller's await, blocking on turn/end before the caller
    * can act mid-turn (the cancel scenario's whole point).
    */
-  async function sendPrompt(timeoutMs?: number): Promise<{ settled: ReturnType<WebScaffold['whenTurnSettled']> }> {
+  async function sendPrompt(timeoutMs?: number, prompt = PROMPT): Promise<{ settled: ReturnType<WebScaffold['whenTurnSettled']> }> {
     const input = page.locator('[data-composer-input]').first()
     await input.waitFor({ timeout: 10_000 })
     const settled = scaffold!.whenTurnSettled(timeoutMs)
-    await input.fill(PROMPT)
+    await input.fill(prompt)
     await input.press('Enter')
     return { settled }
   }
@@ -273,34 +323,163 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     }, 120_000,
   )
 
+  it.skipIf(MODE === 'record')('keeps the last QingClaw credit fraction visible in the sidebar without a composer warning', async () => {
+    await launch(() => ({ patches: [] }), undefined, qingclawOverlay)
+    mockCredits(scaffold!, { quotaRemaining: 0.000001, quotaHeld: 0 })
+    await scaffold!.ctx.settings.update('locale', { preference: 'zh' })
+    await page.reload({ waitUntil: 'load' })
+    const balance = page.getByRole('button', { name: '可用额度 · 0.000001', exact: true })
+    await balance.waitFor({ timeout: 15_000 })
+    expect(await page.getByRole('status').filter({ hasText: /积分|额度/u }).count()).toBe(0)
+    expect(await page.getByRole('button', { name: '去充值' }).count()).toBe(0)
+    await balance.click()
+    await page.getByText('0.000001', { exact: true }).waitFor({ timeout: 5_000 })
+    await page.keyboard.press('Escape')
+    const { settled } = await sendPrompt(30_000)
+    await settled
+    expect(turnEndReasons(sessionEvents).at(-1)).toBe('completed')
+    expect(tripwire.pageErrors).toEqual([])
+  }, 120_000)
+
   it.skipIf(MODE === 'record').each(['ACCOUNT_QUOTA', 'ACCOUNT_QUOTA_HELD'])(
     'shows QingClaw account guidance for %s on the original turn and after reload', async (code) => {
       await launch(() => ({
         patches: [{ at: 0, entry: { kind: 'throw', chunks: [], message: code, code } }],
-      }), undefined, {
-        extraOverlayPath: fileURLToPath(new URL('./qingclaw-credits.overlay.yml', import.meta.url)),
-        extraInstallAnchors: ['qingclaw-platform', 'qingclaw-account'].map(name =>
-          fileURLToPath(new URL(`../../../packages/client/${name}/package.json`, import.meta.url))),
-      })
-      const { settled } = await sendPrompt()
+      }), undefined, qingclawOverlay)
+      const { settled } = await sendPrompt(30_000, '请帮我整理模拟案件的证据目录。')
       await settled
-      const failure = page.getByRole('status').filter({ hasText: code })
-      await failure.waitFor({ timeout: 10_000 })
-      expect(await failure.textContent()).toContain('QingClaw')
+      const pause = page.getByRole('status').filter({
+        hasText: code === 'ACCOUNT_QUOTA' ? /Work paused|本次工作已暂停/u : /Waiting for other tasks to settle|等待其他任务结算/u,
+      })
+      await pause.waitFor({ timeout: 10_000 })
+      expect(await pause.textContent()).toContain('QingClaw')
+      expect(await pause.textContent()).not.toContain(code)
+      expect(await page.getByText('This turn failed', { exact: true }).count()).toBe(0)
+      expect(await page.getByText('Failed', { exact: true }).count()).toBe(0)
       expect(await page.getByText(QUOTA_NOTICE).count()).toBe(0)
       const expected = fileURLToPath(new URL(`./expected/quota-notice/qingclaw-${code.toLowerCase()}.expected.md`, import.meta.url))
-      const persistedFailure = await failure.ariaSnapshot()
-      await compareOrRefreshGolden(expected, persistedFailure, MODE)
+      const persistedPause = await pause.ariaSnapshot()
+      await compareOrRefreshGolden(expected, persistedPause, MODE)
+      // Reopen the original turn with a signed-in account. A zero available
+      // balance can also mean that the remaining credit is on hold.
+      const credits = code === 'ACCOUNT_QUOTA'
+        ? { quotaRemaining: -0.000001, quotaHeld: 0 }
+        : { quotaRemaining: 0, quotaHeld: 1 }
+      const readProfile = mockCredits(scaffold!, credits)
       await page.setViewportSize({ width: 390, height: 844 })
       await page.reload({ waitUntil: 'load' })
-      await failure.waitFor({ timeout: 15_000 })
-      expect(await failure.ariaSnapshot()).toBe(persistedFailure)
+      await pause.waitFor({ timeout: 15_000 })
+      expect(await pause.ariaSnapshot()).toBe(persistedPause)
       await scaffold!.ctx.settings.update('locale', { preference: 'zh' })
-      const guidance = code === 'ACCOUNT_QUOTA' ? '预留额度不代表实际消耗' : '取消任务后也可能需要等待'
-      await failure.filter({ hasText: guidance }).waitFor({ timeout: 10_000 })
+      const guidance = code === 'ACCOUNT_QUOTA'
+        ? '青狮积分已用完，请充值后继续。充值时会先抵扣超出的积分。'
+        : '青狮积分暂时被其他任务占用，请稍后重试。'
+      await pause.filter({ hasText: guidance }).waitFor({ timeout: 10_000 })
+      expect(await pause.textContent()).not.toContain('模型提供商')
+      expect(await page.getByText('处理失败', { exact: true }).count()).toBe(0)
+      expect(readProfile).toHaveBeenCalled()
+      const topUp = page.getByRole('button', { name: '去充值', exact: true })
+      if (code === 'ACCOUNT_QUOTA_HELD') {
+        expect(await pause.textContent()).not.toContain('充值')
+        expect(await topUp.count()).toBe(0)
+      } else {
+        await topUp.waitFor({ timeout: 10_000 })
+      }
       expect(tripwire.pageErrors).toEqual([])
     }, 120_000,
   )
+
+  it.skipIf(MODE === 'record')('restores QingClaw credit guidance when an earlier paused turn has funds again', async () => {
+    const file = '材料清单.md'
+    const reply = '已核对材料清单，接下来查找相关来源。'
+    await launch(() => [
+      toolStep('read', { file_path: file }),
+      toolStep('web_search', { queries: ['模拟资料'] }, reply),
+      { kind: 'throw', chunks: [], message: 'ACCOUNT_QUOTA', code: 'ACCOUNT_QUOTA' },
+    ], undefined, qingclawOverlay)
+    const search = vi.spyOn(scaffold!.ctx.web, 'search').mockResolvedValue({ sources: [], truncated: false })
+    onTestFinished(() => { search.mockRestore() })
+    await writeFile(join(scaffold!.workspaceCwd, 'workspace', file), '模拟资料清单')
+    await scaffold!.ctx.settings.update('locale', { preference: 'zh' })
+    const { settled } = await sendPrompt(30_000, '请核对材料清单并检索相关来源。')
+    await settled
+    expect(search).toHaveBeenCalledOnce()
+    const pause = page.getByRole('status').filter({ hasText: '本次工作已暂停' })
+    await pause.filter({ hasText: '积分已用完' }).waitFor({ timeout: 10_000 })
+    const readProfile = mockCredits(scaffold!, { quotaRemaining: 0.000001, quotaHeld: 0 })
+    await page.reload({ waitUntil: 'load' })
+    await pause.filter({ hasText: '当前已有可用积分' }).waitFor({ timeout: 15_000 })
+    expect(readProfile).toHaveBeenCalled()
+    const text = await pause.textContent()
+    expect(text).toContain('可发送“继续”')
+    expect(text).toContain('已读取 1 个文件')
+    expect(text).toContain('最近一次搜索返回 0 条来源')
+    expect(text).toContain('本轮已有部分答复，可在上方查看。')
+    expect(text).not.toMatch(/充值|已用完|次工具操作/u)
+    expect(await page.getByText(reply, { exact: true }).isVisible()).toBe(true)
+    expect(await page.getByRole('button', { name: '去充值' }).count()).toBe(0)
+    // Opening the balance menu refreshes the same card without changing
+    // the original turn, even when another task now holds every credit.
+    readProfile.mockResolvedValue({
+      status: 'ready', value: { id: null, name: '演示账号', contact: null, quotaRemaining: 0, quotaHeld: 1, quotaTotal: 1 },
+    })
+    await page.getByRole('button', { name: '可用额度 · 0.000001', exact: true }).click()
+    await pause.filter({ hasText: '被其他任务占用' }).waitFor({ timeout: 10_000 })
+    expect(await pause.textContent()).not.toMatch(/充值|已用完|可发送“继续”/u)
+    expect(await page.getByRole('button', { name: '去充值' }).count()).toBe(0)
+    expect(tripwire.pageErrors).toEqual([])
+  }, 120_000)
+
+  it.skipIf(MODE === 'record')('shows finished QingClaw work and the next task after credits run out', async () => {
+    const file = '案件摘要及证据目录核对记录（模拟材料第一版）.md'
+    const content = '本次演示使用模拟材料，待核对证据目录。'
+    await launch(() => [
+      toolStep('write', { file_path: file, content }),
+      toolStep('todo_write', { todos: [
+        { content: '整理案件摘要，列出材料中已确认的事项和仍需核实的时间节点', status: 'completed' },
+        { content: '核对证据目录，按材料编号检查附件与清单是否一一对应', status: 'in_progress' },
+      ] }),
+      { kind: 'throw', chunks: [], message: 'ACCOUNT_QUOTA', code: 'ACCOUNT_QUOTA' },
+    ], undefined, qingclawOverlay)
+    await scaffold!.ctx.settings.update('locale', { preference: 'zh' })
+    const { settled } = await sendPrompt(30_000, '请先整理模拟案件摘要，再核对证据目录。')
+    await settled
+    expect(await readFile(join(scaffold!.workspaceCwd, 'workspace', file), 'utf8')).toBe(content)
+    const pause = page.getByRole('status').filter({ hasText: '本次工作已暂停' })
+    await pause.waitFor({ timeout: 5_000 })
+    const checkProgress = async () => {
+      expect(await page.getByText('处理失败', { exact: true }).count()).toBe(0)
+      const text = await pause.textContent()
+      expect(text).toContain('已写入 1 个文件')
+      expect(text).toContain('任务进度 1/2')
+      expect(text).toMatch(/已完成.*整理案件摘要/u)
+      expect(text).toMatch(/下一步.*核对证据目录/u)
+      expect(text).not.toContain(content)
+      expect(text).not.toContain('ACCOUNT_QUOTA')
+      expect(await pause.getByRole('button', { name: file }).isVisible()).toBe(true)
+    }
+    await checkProgress()
+    mockCredits(scaffold!, { quotaRemaining: -0.000001, quotaHeld: 0 })
+    await scaffold!.ctx.settings.update('ui-theme', { preference: 'dark' })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.reload({ waitUntil: 'load' })
+    await pause.waitFor({ timeout: 15_000 })
+    await checkProgress()
+    await page.getByRole('button', { name: '去充值', exact: true }).waitFor({ timeout: 10_000 })
+    expect(await page.getByText(content, { exact: true }).isVisible()).toBe(false)
+    const openFile = pause.getByRole('button', { name: file })
+    expect(await pause.evaluate(card => card.scrollWidth <= card.clientWidth)).toBe(true)
+    expect(await openFile.evaluate(button => button.scrollWidth <= button.clientWidth
+      && button.clientHeight > 1.5 * Number.parseFloat(getComputedStyle(button).lineHeight))).toBe(true)
+    await openFile.focus()
+    await page.keyboard.press('Shift+Tab')
+    expect(await openFile.evaluate(button => button === document.activeElement)).toBe(false)
+    await page.keyboard.press('Tab')
+    expect(await openFile.evaluate(button => button.matches(':focus-visible'))).toBe(true)
+    await page.keyboard.press('Enter')
+    await page.getByText(content, { exact: true }).waitFor({ timeout: 6_000 })
+    expect(tripwire.pageErrors).toEqual([])
+  }, 120_000)
 
   it.skipIf(MODE === 'record')('keeps a terminal request marker inside the trajectory table', async () => {
     await launch(() => ({

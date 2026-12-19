@@ -59,6 +59,11 @@
           - id: command-compact
             name: '@deepseek-ai/dsh-command-compact'
 
+# Keep the local title so a background title request cannot spend the user's
+# remaining credits before the first reply.
+- id: session-title-llm
+  disabled: true
+
 - id: llm-deepseek-account
   disabled: true
 - id: llm-deepseek

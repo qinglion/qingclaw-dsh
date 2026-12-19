@@ -18,6 +18,7 @@ import { MediaSettingsSection } from './MediaSettingsSection.tsx'
 import { PlanChip, type PlanChipInjected } from './PlanChip.tsx'
 import { PlanExpiryBanner, type PlanExpiryBannerInjected } from './PlanExpiryBanner.tsx'
 import { chatCreditMessages, de, en, es, fr, ja, pt, ru, zh, type AccountKey } from './locales.ts'
+import { WorkPause, type WorkPauseInjected } from './WorkPause.tsx'
 import { createQuotaStore } from './quota-store.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -101,6 +102,11 @@ export function apply(ctx: Context): void {
     name: 'conversation.input.dock', id: 'qingclaw-account-quota', locale: NS,
     inject: (): AccountQuotaBannerInjected => ({ hooks, openTopUp }),
   }, AccountQuotaBanner))
+  ctx.slots.inject('conversation.chat.turn-pause', () => ctx.slots.register({
+    name: 'conversation.chat.turn-pause', priority: -10, locale: NS,
+    select: owner => owner,
+    inject: (): WorkPauseInjected => ({ hooks }),
+  }, WorkPause))
   ctx.slots.inject('shell.quota-notice', () => ctx.slots.register({
     name: 'shell.quota-notice', priority: -10,
     select: owner => owner.code === 'ACCOUNT_QUOTA' ? owner.dismiss : null,

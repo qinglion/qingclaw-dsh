@@ -11,6 +11,7 @@ import type {
   ChatNodeOwnerProps, ChatNodeViewProps, ChatViewSlotProps, UserContentAttachment, UserContentData, UserContentInput,
 } from '../contract/slots.ts'
 import type { ModelRetryNode, TurnErrorNode, UserMessageNode } from '../contract/snapshot.ts'
+import { isAccountPause } from '../contract/turn-process.ts'
 import { hasRetryResponse } from '../contract/assistant-content.ts'
 import { CommandStatusRow } from './CommandStatusRow.tsx'
 import { CompactionItem, type CompactionRowInjected } from './CompactionItem.tsx'
@@ -475,8 +476,15 @@ export const RetryNodeView = memo(function RetryNodeView({ node, inspectRequest,
 })
 
 /** Terminal turn-error keyed Chat renderer. */
-export const TurnErrorNodeView = memo(function TurnErrorNodeView({ node, t }: ChatNodeViewProps<'turn-error'>) {
-  return <TurnErrorItem node={node.data} t={t} />
+export const TurnErrorNodeView = memo(function TurnErrorNodeView({
+  node, t, openFile, renderSlotChain,
+}: ChatNodeViewProps<'turn-error'> & Pick<PropsRenderSlots<'conversation.chat.turn-pause'>, 'renderSlotChain'>) {
+  const fallback = <TurnErrorItem node={node.data} t={t} />
+  const { code, progress } = node.data
+  if (!isAccountPause(code) || !progress) return fallback
+  return renderSlotChain('conversation.chat.turn-pause', {
+    code, progress, openFile, advice: failureMessage(node.data.message, code, t),
+  }, { fallback })
 })
 
 /** Max-tokens turn-end notice keyed Chat renderer. */

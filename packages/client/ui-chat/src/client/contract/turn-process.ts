@@ -1,5 +1,14 @@
 import type { ChatNode } from './chat-nodes.ts'
 
+/**
+ * Identify account pauses independently of provider failures.
+ * @param code - terminal failure code, if any.
+ * @returns whether the account can resume work after a balance change.
+ */
+export function isAccountPause(code?: string): code is 'ACCOUNT_QUOTA' | 'ACCOUNT_QUOTA_HELD' {
+  return code === 'ACCOUNT_QUOTA' || code === 'ACCOUNT_QUOTA_HELD'
+}
+
 /** Current process range and finalized answer boundary derived from one Turn. */
 export interface TurnProcessSpec {
   readonly turn: number

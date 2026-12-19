@@ -120,7 +120,7 @@ When the title service is available, ordinary conversations offer `rename_curren
 
 #### Token effect
 
-Renaming uses one title argument and a tool result containing the accepted title. A batch of mid-turn user messages adds one short instruction to the same request.
+QingClaw derives the initial title locally from the first user message for both QingClaw accounts and third-party models. The title requires no extra model request and leaves the original message intact. Renaming uses one title argument and a tool result containing the accepted title. A batch of mid-turn user messages adds one short instruction to the same request.
 
 #### KV Cache effect
 

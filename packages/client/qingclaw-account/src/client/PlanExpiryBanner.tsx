@@ -2,7 +2,7 @@
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { QuotaState } from './quota-store.ts'
 import { planView } from './plan-state.ts'
-import { quotaWarning } from './quota-warning.ts'
+import { creditsExhausted } from './quota-warning.ts'
 import css from './AccountNotice.module.css'
 
 /** Account facts and the pricing entry the notice reads. */
@@ -29,7 +29,7 @@ export function PlanExpiryBanner({ useAccount, openPricing, t }: PlanExpiryBanne
   const view = planView(profile, Date.now())
   if (view === undefined) return null
   if (view.phase !== 'pro-expiring' && view.phase !== 'pro-expired') return null
-  if (quotaWarning(profile) !== undefined) return null
+  if (creditsExhausted(profile)) return null
   const text = view.phase === 'pro-expiring'
     ? t('planBannerExpiring', { days: String(view.daysLeft) })
     : t('planBannerExpired')
