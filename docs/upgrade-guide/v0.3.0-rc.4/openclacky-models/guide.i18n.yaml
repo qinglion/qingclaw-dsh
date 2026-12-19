@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.3.0-rc.4/openclacky-models/guide.md
+/:
+  en: 13654df20e60fe31
+  zh: cbac03ed18202e61
+/choose-an-openclacky-model-in-qingclaw:
+  en: 551442759e530e92
+  zh: 70d5c9d93fb8dd28
+/choose-an-openclacky-model-in-qingclaw/change:
+  en: b772a8cc2143fe21
+  zh: aba9fff71afc20d6
+/choose-an-openclacky-model-in-qingclaw/migration:
+  en: 24ae24aed42d1d43
+  zh: e45ed8ec020b4b02

@@ -7,12 +7,11 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { projectDocumentPreviews } from '@qinglion/dsh-qingclaw-document-previews'
-import { LlmAdapter } from '@deepseek-ai/dsh-llm'
+import { LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
 import type {
   GenerateOptions, LlmModelInfo, LlmProviderInfo, LlmResolvedModelInfo, StreamChunk,
 } from '@deepseek-ai/dsh-llm'
 
-import { protocolOf } from './catalog.ts'
 import type { OpenclackyModel, OpenclackyProtocol } from './catalog.ts'
 
 /** One protocol's transport plus the route name that transport was built for. */
@@ -32,7 +31,7 @@ export type TransportRoutes = Readonly<Record<OpenclackyProtocol, TransportRoute
  * The token meter can only state a cache-hit rate when every attempt reports
  * both counters: one attempt without them turns the whole session's rate into
  * a lower bound and hides it from the status bar. The gateway reports cache
- * accounting for the DeepSeek, GPT and Claude aliases and none at all for the
+ * accounting for the GPT and Claude aliases and none at all for the
  * Gemini/OpenRouter aliases, which cache nothing the gateway bills, so an
  * absent counter here means zero rather than unknown.
  * @param chunks - one adapter stream.
@@ -84,13 +83,13 @@ export class OpenclackyAdapter extends LlmAdapter {
   }
 
   /**
-   * List selectable models in preset order, skipping aliases kept for saved sessions.
+   * List the configured models in preset order.
    * @param provider - registered route name.
    * @returns selector entries stamped with this route.
    */
   override async listModels(provider: string): Promise<readonly LlmModelInfo[]> {
     if (!await this.canAuthenticate()) return []
-    return this.catalog.filter(model => !model.hidden).map(model => ({
+    return this.catalog.map(model => ({
       provider,
       id: model.id,
       name: model.name,
@@ -105,16 +104,16 @@ export class OpenclackyAdapter extends LlmAdapter {
    * @param signal - cancellation for this lookup.
    * @returns model metadata stamped with this route.
    */
-  override resolveModel(provider: string, model: string, _signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
-    const entry = this.catalog.find(candidate => candidate.id === model)
-    return Promise.resolve({
+  override async resolveModel(provider: string, model: string, _signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
+    const entry = this.requireModel(model)
+    return {
       provider,
-      id: model,
-      name: entry?.name ?? model,
-      inputModalities: [...entry?.input ?? ['text']],
-      context: { contextWindow: entry?.contextWindow ?? 200_000 },
-      defaultMaxTokens: entry?.maxTokens ?? 32_000,
-    })
+      id: entry.id,
+      name: entry.name,
+      inputModalities: [...entry.input],
+      context: { contextWindow: entry.contextWindow },
+      defaultMaxTokens: entry.maxTokens,
+    }
   }
 
   /**
@@ -124,7 +123,9 @@ export class OpenclackyAdapter extends LlmAdapter {
    * @returns the transport estimate, or undefined to use neutral estimates for Converse.
    */
   override imageRequestPricing(_provider: string, model: string) {
-    const { route, adapter } = this.transportOf(model)
+    const entry = this.catalog.find(candidate => candidate.id === model)
+    if (!entry) return undefined
+    const { route, adapter } = this.routes[entry.protocol]
     return adapter.imageRequestPricing(route, model)
   }
 
@@ -134,19 +135,18 @@ export class OpenclackyAdapter extends LlmAdapter {
    * @returns harness stream chunks from the selected transport.
    */
   override stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
-    const { route, adapter } = this.transportOf(options.model)
-    const vision = this.catalog.find(entry => entry.id === options.model)?.input.includes('image')
-    const tools = !('purpose' in options) && protocolOf(options.model) !== 'bedrock-converse' ? options.tools : undefined
+    const entry = this.requireModel(options.model)
+    const { route, adapter } = this.routes[entry.protocol]
+    const vision = entry.input.includes('image')
+    const tools = !('purpose' in options) && entry.protocol !== 'bedrock-converse' ? options.tools : undefined
     const messages = this.ctx && vision ? projectDocumentPreviews(this.ctx, options.messages, tools) : options.messages
     return completeCacheUsage(adapter.stream({ ...options, provider: route, messages }))
   }
 
-  /**
-   * Select the transport for one model id.
-   * @param model - model id from the request.
-   * @returns the transport route serving that id.
-   */
-  private transportOf(model: string): TransportRoute {
-    return this.routes[protocolOf(model)]
+  /** Reject stale session selections before a transport can submit a billable request. */
+  private requireModel(model: string): OpenclackyModel {
+    const entry = this.catalog.find(candidate => candidate.id === model)
+    if (!entry) throw new LlmError('This OpenClacky model is unavailable. Select another model.', 'UNKNOWN_MODEL')
+    return entry
   }
 }

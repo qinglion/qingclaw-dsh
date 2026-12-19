@@ -54,9 +54,9 @@ In **Settings → Models → Add model provider**, choose **OpenClacky**. Select
 <a id="model-catalog"></a>
 ## Model catalog
 
-QingClaw bundles 22 choices from the [OpenClacky 1.5.31 chat preset](https://github.com/clacky-ai/openclacky/blob/4d86a237aa1d02e00a16fb5ba191596d93cf8828/lib/clacky/providers.rb#L28-L64). Update `src/catalog.ts` when the preset changes. The picker labels matching GPT names with `OC` or `ABS` to distinguish the two routes.
+QingClaw bundles 21 choices from the [OpenClacky 1.5.31 chat preset](https://github.com/clacky-ai/openclacky/blob/4d86a237aa1d02e00a16fb5ba191596d93cf8828/lib/clacky/providers.rb#L28-L64). Update `src/catalog.ts` when the preset changes. The picker labels matching GPT names with `OC` or `ABS` to distinguish the two routes.
 
-The picker hides DeepSeek, Kimi, GLM and retired aliases. OpenClacky can still route `Auto` to DeepSeek. Saved sessions keep their original model IDs and require the gateway to support them.
+The provider accepts only the listed Claude, GPT and Gemini models. If a saved session uses a removed model, select a new one in the composer. The client rejects removed IDs locally before sending any request.
 
 <a id="dev-note"></a>
 ## Dev Note

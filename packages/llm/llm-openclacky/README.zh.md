@@ -54,9 +54,9 @@ kind: "package-reference"
 <a id="model-catalog"></a>
 ## 模型目录
 
-青狮从 [OpenClacky 1.5.31 的聊天模型预设](https://github.com/clacky-ai/openclacky/blob/4d86a237aa1d02e00a16fb5ba191596d93cf8828/lib/clacky/providers.rb#L28-L64)中选取了 22 个选项。上游预设变化时，需手动更新 `src/catalog.ts`。同名 GPT 模型用 `OC` 和 `ABS` 区分通道。
+青狮从 [OpenClacky 1.5.31 的聊天模型预设](https://github.com/clacky-ai/openclacky/blob/4d86a237aa1d02e00a16fb5ba191596d93cf8828/lib/clacky/providers.rb#L28-L64)中选取了 21 个选项。上游预设变化时，需手动更新 `src/catalog.ts`。同名 GPT 模型用 `OC` 和 `ABS` 区分通道。
 
-选择器隐藏了 DeepSeek、Kimi、GLM 和上游已移除的选项。选择 `Auto` 时，OpenClacky 仍可能调用 DeepSeek。旧会话保留原模型 ID，能否继续使用取决于网关是否仍支持该 ID。
+该提供商仅接受目录中的 Claude、GPT 和 Gemini 模型。旧会话若使用已移除的型号，请在输入框中重新选择模型。客户端会在本地拒绝已移除的型号，避免向其他模型发送请求。
 
 <a id="dev-note"></a>
 ## 开发备注

@@ -20,22 +20,6 @@ import { documentRenderResults } from '@qinglion/dsh-qingclaw-document-previews'
 import { MODELS } from './catalog.ts'
 import type { ConverseImage, ConverseModel, ConverseRouteConfig } from './types.ts'
 
-/** Model ids served when neither the route configuration nor the shipped catalog names any. */
-const FALLBACK_MODEL_IDS: readonly string[] = [
-  'abs-claude-fable-5-2',
-  'abs-claude-fable-5-1',
-  'abs-claude-fable-5',
-  'abs-claude-opus-5-5',
-  'abs-claude-opus-5',
-  'abs-claude-opus-4-8',
-  'abs-claude-opus-4-7',
-  'abs-claude-sonnet-5-5',
-  'abs-claude-sonnet-5',
-  'abs-claude-sonnet-4-6',
-  'abs-claude-haiku-5-5',
-  'abs-claude-haiku-4-5',
-]
-
 /** Context window assumed for a model entry that declares none. */
 const DEFAULT_CONTEXT_WINDOW = 200_000
 /** Output-token cap assumed for a model entry that declares none. */
@@ -863,8 +847,6 @@ export class ConverseAdapter extends LlmAdapter {
       if (entries.length > 0) return entries
     }
     const shipped = MODELS.filter(model => model.protocol === 'bedrock-converse')
-    const fromCatalog = shipped.map(entryOf).filter((entry): entry is CatalogEntry => entry !== undefined)
-    if (fromCatalog.length > 0) return fromCatalog
-    return FALLBACK_MODEL_IDS.map(entryForId)
+    return shipped.map(entryOf).filter((entry): entry is CatalogEntry => entry !== undefined)
   }
 }

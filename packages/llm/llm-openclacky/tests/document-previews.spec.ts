@@ -78,18 +78,18 @@ it.each([
 })
 
 it('prices only the active pi-ai protocol and leaves Converse on the neutral estimate', async () => {
-  const { ctx, requests, page } = await route('auto')
+  const { ctx, requests, page } = await route('or-gemini-3-8-flash')
   const images = [page, { ...page, offloaded: true as const }]
   const price = (model: string) => ctx.llm.imageRequestPricing(provider, model)?.priceImages(images).map(p => p.visualTokens)
-  expect(price('auto')).toEqual([1372, 0])
-  expect(price('abs-gpt-6-sol')).toEqual([1372, 0])
-  expect(price('oc-glm-5.3')).toEqual([0, 0])
+  expect(price('or-gemini-3-8-flash')).toEqual([1372, 0])
+  expect(price('abs-gpt-6.2-sol')).toEqual([1372, 0])
+  expect(price('oc-gpt-6.3-astra')).toEqual([1372, 0])
   expect(price('abs-claude-fable-5')).toBeUndefined()
   expect(price('abs-gpt-unknown')).toBeUndefined()
   expect(requests).toHaveLength(0)
 })
 
-it.each(['auto', 'abs-gpt-6-sol', 'abs-claude-fable-5'])('%s sends document pixels through retries then a handle', async (model) => {
+it.each(['or-gemini-3-8-flash', 'abs-gpt-6.2-sol', 'abs-claude-fable-5'])('%s sends document pixels through retries then a handle', async (model) => {
   const { requests, page, bytes, source, run } = await route(model)
   const messages: RequestMessage[] = [
     ask, createAssistantMessage({ source, content: [call] }),
@@ -109,7 +109,7 @@ it.each(['auto', 'abs-gpt-6-sol', 'abs-claude-fable-5'])('%s sends document pixe
   expect(messages[2]?.content).toEqual([label, page])
 })
 
-it.each(['auto', 'abs-gpt-6-sol'])('%s sends a temporary image through retries and on explicit reread', async (model) => {
+it.each(['or-gemini-3-8-flash', 'abs-gpt-6.2-sol'])('%s sends a temporary image through retries and on explicit reread', async (model) => {
   const { requests, page, bytes, source, run } = await route(model)
   const shot = imageLabel('/tmp/shot.png', page)
   const messages: RequestMessage[] = [
@@ -134,7 +134,7 @@ it.each(['auto', 'abs-gpt-6-sol'])('%s sends a temporary image through retries a
   expect(messages[2]?.content).toEqual([shot, page])
 })
 
-it.each(['auto', 'abs-gpt-6-sol'])('%s keeps uploads, non-temporary reads and failed or unmappable image results', async (model) => {
+it.each(['or-gemini-3-8-flash', 'abs-gpt-6.2-sol'])('%s keeps uploads, non-temporary reads and failed or unmappable image results', async (model) => {
   const { ctx, requests, page, bytes, source, run } = await route(model)
   const completed = (path: string, isError: boolean): RequestMessage[] => [
     ask, createAssistantMessage({ source, content: [{ ...readImage, arguments: JSON.stringify({ file_path: path }) }] }),

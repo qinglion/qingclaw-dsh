@@ -1,5 +1,5 @@
 import { Context } from '@deepseek-ai/cordis'
-import { LlmRuntime } from '@deepseek-ai/dsh-llm'
+import { LlmRuntime, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import * as OpenClacky from '../src/index.ts'
 
@@ -22,7 +22,6 @@ it('lists the curated OpenClacky preset in upstream order with distinct route la
   const llm = await provider('fixture-key')
   const models = await llm.listModels('openclacky')
   expect(models.map(model => model.id)).toEqual([
-    'auto',
     'abs-claude-fable-5-2', 'abs-claude-fable-5-1', 'abs-claude-fable-5',
     'abs-claude-opus-5-5', 'abs-claude-opus-5', 'abs-claude-opus-4-8',
     'abs-claude-sonnet-5-5', 'abs-claude-sonnet-5', 'abs-claude-haiku-5-5',
@@ -33,10 +32,15 @@ it('lists the curated OpenClacky preset in upstream order with distinct route la
   expect(new Set(models.map(model => model.name)).size).toBe(models.length)
 })
 
-it('keeps the original capabilities of saved models hidden from the picker', async () => {
+it('rejects stale selections before any request can leave the client', async () => {
   const llm = await provider('fixture-key')
-  for (const id of ['dsk-deepseek-v4.1-flash', 'oc-kimi-k3', 'abs-claude-haiku-4-5', 'abs-gpt-5.6-luna']) {
-    expect(await llm.resolveModelInfo('openclacky', id)).toMatchObject({ id, inputModalities: ['text', 'image'] })
+  const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected request'))
+  onTestFinished(() => { fetch.mockRestore() })
+  for (const model of ['auto', 'abs-claude-removed', 'abs-gpt-removed', 'oc-removed']) {
+    await expect(llm.resolveModelInfo('openclacky', model)).rejects.toMatchObject({ code: 'UNKNOWN_MODEL' })
+    const chunks: StreamChunk[] = []
+    for await (const chunk of llm.stream({ provider: 'openclacky', model, messages: [] })) chunks.push(chunk)
+    expect(chunks).toMatchObject([{ type: 'finish', reason: { kind: 'error', failure: { code: 'UNKNOWN_MODEL' } } }])
   }
-  expect(await llm.resolveModelInfo('openclacky', 'oc-glm-5.3')).toMatchObject({ name: 'GLM 5.3', inputModalities: ['text'] })
+  expect(fetch).not.toHaveBeenCalled()
 })
