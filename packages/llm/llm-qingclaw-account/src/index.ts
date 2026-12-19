@@ -17,6 +17,7 @@ import {
 import type {
   ListedCatalog, ListingEntry, ListingView, ModelListing, ResolvedDeepSeekOptions,
 } from '@deepseek-ai/dsh-llm-deepseek'
+import { BillingContext } from './billing-context.ts'
 import { registerAccountAdapter } from './gateway-adapter.ts'
 import { Config, plainOptions, resolveOptions } from './config.ts'
 import {
@@ -138,7 +139,8 @@ export function apply(ctx: Context, config: Config): void {
   const { maxSubagentStreams } = settings()
   installTurnUsageRefresh(ctx, PROVIDER)
   installRetryBudget(ctx, PROVIDER)
-  installUsageReport(ctx, PROVIDER)
+  const billing = new BillingContext(ctx)
+  installUsageReport(ctx, PROVIDER, billing)
   const tokens = new ModelTokenCache({
     account: ctx.deepseekAccount,
     rejectUrl: () => settings().protocol.baseURL,
@@ -157,6 +159,7 @@ export function apply(ctx: Context, config: Config): void {
   } | undefined
   if (webRegistry !== undefined) {
     const webTools = new QingclawWebTools({
+      billing,
       // The website serves the catalog and the billed tool routes; the inference
       // origin is the gateway and does not expose `/auth-api`.
       baseURL: () => new URL('/auth-api/v0/dsh/tools', settings().catalog.url).href,
@@ -289,6 +292,7 @@ export function apply(ctx: Context, config: Config): void {
     const toolRequest = async (
       path: string,
       form: FormData,
+      exec?: FileToolExecution,
       signal?: AbortSignal,
     ): Promise<Record<string, unknown>> => {
       signal?.throwIfAborted()
@@ -297,7 +301,12 @@ export function apply(ctx: Context, config: Config): void {
       if (credential === undefined) throw new LlmError('Sign in to QingClaw to use this tool.', 'ACCOUNT_SIGN_IN_REQUIRED')
       const url = new URL(`/auth-api/v0/dsh/tools/${path}`, credential.origin)
       // The website forwards this ID to the gateway. Never mint a new ID after an ambiguous upload.
-      const requestId = randomUUID()
+      const attribution = billing.tool('tool', exec?.agent?.session)
+      const requestId = exec?.agent?.session && exec.callId
+        ? createHash('sha256').update(JSON.stringify([
+          path, exec.agent.session.id, attribution['X-QC-Turn'], attribution['X-QC-Step'], exec.callId,
+        ])).digest('hex')
+        : randomUUID()
       let token = credential.token
       const { response, text } = await recoverRequest('upload', end - Date.now(), signal, async (attemptSignal, attempt) => {
         if (attempt > 0) {
@@ -312,7 +321,7 @@ export function apply(ctx: Context, config: Config): void {
           const result = await fetch(url, {
             method: 'POST',
             redirect: 'error',
-            headers: { authorization: `Bearer ${token}`, 'x-qingclaw-request-id': requestId },
+            headers: { ...attribution, authorization: `Bearer ${token}`, 'x-qingclaw-request-id': requestId },
             body: form,
             signal: attemptSignal,
           })
@@ -374,7 +383,9 @@ export function apply(ctx: Context, config: Config): void {
       const work = await mediaWorkspace(exec)
       const preferred = DEFAULT_MEDIA_OUTPUT_DIRECTORY
       await checkMediaDestination(work, output, preferred, kind)
-      const result = await gateway.request('gm_' + mediaRequestId(exec, index), exec?.signal, { kind, model, parameters })
+      const result = await gateway.request('gm_' + mediaRequestId(exec, index), exec?.signal, {
+        kind, model, parameters, attribution: billing.tool('media', exec?.agent?.session),
+      })
       const destination = { ...work, videoContent: gateway.videoContent }
       return mediaReceipt(destination, result, kind, output, preferred, parameters.prompt ?? parameters.input)
     }
@@ -609,7 +620,7 @@ export function apply(ctx: Context, config: Config): void {
               const form = new FormData()
               form.append('file', new Blob([new Uint8Array(payload)]), fileNameOf(args.path))
               form.append('purpose', purpose)
-              return toolRequest('ocr', form, signal)
+              return toolRequest('ocr', form, exec, signal)
             }, exec?.signal)
             options.signal?.throwIfAborted()
             return save === undefined ? formatOcrPreview(document, args.start_offset, args.start_page) : save(document)
@@ -632,7 +643,7 @@ export function apply(ctx: Context, config: Config): void {
             const bytes = await files.readBytes(target, exec?.signal, 8 * 1024 * 1024)
             const form = new FormData()
             form.append('file', new Blob([new Uint8Array(bytes)]), fileNameOf(args.path))
-            const result = await toolRequest('asr', form, exec?.signal)
+            const result = await toolRequest('asr', form, exec, exec?.signal)
             return typeof result.text === 'string' ? result.text : ''
           },
         }),
@@ -705,7 +716,7 @@ export function apply(ctx: Context, config: Config): void {
     return connection
   }
 
-  registerAccountAdapter<AccountConnection>(ctx, PROVIDER, keys, {
+  registerAccountAdapter<AccountConnection>(ctx, PROVIDER, keys, billing, {
     providerName: 'QingClaw Account',
     maxSubagentStreams,
     options: () => connectionOf(catalog.current()),

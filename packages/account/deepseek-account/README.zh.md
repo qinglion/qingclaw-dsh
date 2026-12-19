@@ -44,6 +44,8 @@ getPlatformSession 仅在已存授权的 issuer 与 platformOrigin 一致时导�
 
 账号资料将 `id_profile.picture` 映射为 `avatarUrl`，未配置头像时返回 null。`quotaRemaining` 优先使用可为负数的 `quota_available`，该字段缺失或无效时回退到 `quota_remaining`。`quota_held` 映射为 `quotaHeld`，表示运行中任务预留的额度，缺失或无效时省略。
 
+`getUsageLedger(session, turn, client)` 用当前登录凭据向 Platform 的 `GET /auth-api/v0/dsh/model/ledger` 查询网关用量。金额以百万分之一额度为单位，使用整数字符串传输。缺少关联用量时金额为 null。`sessionModels` 和 `turnModels` 分别按模型和工具汇总对话和轮次中的全部收费调用。客户端校验汇总金额与次数，并与最近 20 条记录交叉核对。缺少分组数据时，仅当明细完整才按明细汇总。可选的 `unassignedTurnMicro` 表示只计入对话的额度。凭据更换、数据不一致或查询失败时返回 null。
+
 本地退出登录期间拒绝解析 token。本地授权成功删除后，先发布 `deepseek-account/signed-out`，接着中止为该次登录释放的请求凭据的 `revoked` 信号，再返回已退出的状态快照；token 被拒绝时的退登同样如此。远程撤销独立执行。
 
 getProfile / getBalance 将保存的授权 token 通过 x-dsh-auth-token 请求头，向 platformOrigin 上的 GET /auth-api/v0/users/current 和 GET /api/v0/users/get_user_summary 发起请求。授权签发来源必须与该来源一致。Host 投影账号身份、脱敏的联系方式、角色、权限、套餐、额度明细，以及 normal_wallets / bonus_wallets 的币种和余额字符串，丢弃响应 token 与其他字段。余额和赠金金额字符串只要符合 Platform Web 客户端交给 big.js 的数字文法即可通过，该文法和 big.js 一致，允许省略整数或小数部分以及十进制指数，因此 0E-16、5.0000000000000000 这类值仍然有效；原始字符串会保留，NaN、Infinity 和非法文本仍被拒绝。赠送钱包不计入充值余额。凭证变化和销毁会使进行中的查询失效。

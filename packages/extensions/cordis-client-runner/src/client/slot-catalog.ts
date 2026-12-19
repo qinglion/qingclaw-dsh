@@ -1102,6 +1102,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     slotInject: '',
     declaredBy: 'an entry in \'conversation.chat.node\' (client-ui-chat), so it exists while that entry is mounted',
     occupants: [
+      '@qinglion/dsh-client-ui-qingclaw-account TurnLedger id \'qingclaw-turn-ledger\'',
       'client-ui-action-cards ActionCardTail id \'@deepseek-ai/dsh-client-ui-action-cards\'',
       'client-ui-deliverables DeliverablesTail id \'@deepseek-ai/dsh-client-ui-deliverables\'',
       'client-ui-plan PlanCards',
@@ -2801,6 +2802,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     slotInject: '',
     declaredBy: 'an entry in \'conversation.session.header\' (client-ui-conversation), so it exists while that entry is mounted',
     occupants: [
+      '@qinglion/dsh-client-ui-qingclaw-account ConversationLedger id \'qingclaw-session-ledger\'',
       'client-ui-agent-preset AgentPresetLabel id \'agent-preset\'',
       'client-ui-sidebar-terminal AgentTerminalOpener id \'agent-terminals\'',
     ],

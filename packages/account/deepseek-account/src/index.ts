@@ -14,11 +14,13 @@ import { mergePlatformCookies, platformClientHeaders, platformWireLocale } from 
 import { type AccountNotification, type AccountNotificationBatch, type AccountNotificationEvent, type AccountNotificationId, type AccountClientMetadata, type ChatHistoryExportAccess, type AccountDetails, type AccountRequestCredential, type AccountUserId, type AccountView, type AccountUpdate, type PlatformSession, type SignInAttemptId, type SignInAttemptView } from './types.ts'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import type { AuthorizationSession } from '@deepseek-ai/dsh-authorization'
+import type { AccountLedger, LedgerSessionId } from './types.ts'
+import { parseLedger } from './ledger.ts'
 import { profile, readAccountDetail } from './details.ts'
 import { readExport, requestExport } from './chat-history.ts'
 import { readNotificationContent, readNotifications, sendNotificationEvent } from './notifications.ts'
 import { revokeAccount, type LogoutRetryPolicy } from './logout.ts'
-import { ACCOUNT_TOKEN_HEADER, AccountUnauthorizedError, PlatformAuthError, platformHeaders, platformOrigin, browserUrl, requestPlatform, initialization, exchange, loginOrigin } from './protocol.ts'
+import { ACCOUNT_TOKEN_HEADER, AccountUnauthorizedError, PlatformAuthError, platformHeaders, platformOrigin, browserUrl, requestLedger, requestPlatform, initialization, exchange, loginOrigin } from './protocol.ts'
 
 export type * from './types.ts'
 
@@ -269,6 +271,31 @@ export class DeepSeekAccount extends TypertRemoteService {
   @Remote
   getBalance(client: AccountClientMetadata): Promise<AccountDetails['balance'] | null> {
     return this.getDetail('balance', this.detailHeaders(client))
+  }
+
+  /**
+   * Read linked gateway settlements from the current account's Platform ledger.
+   * @param session - conversation identifier for the account query.
+   * @param turn - one-based turn selected for the summary.
+   * @param client - identity of the requesting UI for this call.
+   * @returns the ledger snapshot, or null after a credential change or an unavailable read.
+   */
+  @Remote
+  async getUsageLedger(session: LedgerSessionId, turn: number, client: AccountClientMetadata): Promise<AccountLedger | null> {
+    const lifetime = this.detailsLifetime
+    const stored = await this.readCurrentGrant(lifetime)
+    if (!stored || this.removing || this.closed) return null
+    try {
+      const payload = await requestLedger(this.origin, session, turn, stored.token,
+        AbortSignal.any([lifetime.signal, AbortSignal.timeout(this.requestTimeout)]), this.detailHeaders(client))
+      if (this.detailsLifetime !== lifetime || this.removing || this.closed) return null
+      return parseLedger(payload, session, turn)
+    } catch (error) {
+      if (error instanceof AccountUnauthorizedError && this.detailsLifetime === lifetime) {
+        await this.expireCredential(stored.token, lifetime)
+      }
+      return null
+    }
   }
 
   /**

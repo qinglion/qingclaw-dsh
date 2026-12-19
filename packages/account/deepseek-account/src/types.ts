@@ -48,6 +48,52 @@ export interface AccountUpdate {
   readonly state: AccountView
 }
 
+/** Conversation reference used by account billing without loading local Session data. */
+export type LedgerSessionId = Branded<'SessionId'>
+
+/** Most recent linked gateway orders and full totals at the same point in time. */
+export interface AccountLedger {
+  readonly asOf: string
+  /** Millionths of a credit as decimal digits. Null means no linked settlements. */
+  readonly sessionMicro: string | null
+  /** Settled credits counted only at conversation level. Omitted by older gateways. */
+  readonly unassignedTurnMicro?: string
+  readonly turnMicro: string | null
+  /** Full group totals. Absent when the server supplies only a partial order page. */
+  readonly sessionModels?: readonly AccountLedgerModel[]
+  readonly turnModels?: readonly AccountLedgerModel[]
+  readonly pendingCount: number
+  readonly turnPendingCount: number
+  readonly settledCount: number
+  readonly turnSettledCount: number
+  readonly totalCount: number
+  readonly turnTotalCount: number
+  readonly orders: readonly AccountLedgerOrder[]
+  readonly turnOrders: readonly AccountLedgerOrder[]
+}
+
+/** A model or paid tool across all orders in the selected scope. */
+export interface AccountLedgerModel {
+  readonly model: string
+  readonly kind: string
+  readonly chargedMicro: string
+  readonly settledCount: number
+}
+
+/** One account receipt with linkage and settlement status from the gateway. */
+export interface AccountLedgerOrder {
+  readonly id: string
+  readonly model: string
+  readonly turn: number
+  readonly step: number
+  readonly kind: string
+  readonly purpose: string
+  readonly subtask: boolean
+  readonly chargedMicro: string
+  readonly state: 'held' | 'settled' | 'released'
+  readonly closedAt: string | null
+}
+
 /** Platform account identifier supplied by the current-user endpoint. */
 export type AccountUserId = Branded<'AccountUserId'>
 /** Display identity; contacts retain Platform masking. */

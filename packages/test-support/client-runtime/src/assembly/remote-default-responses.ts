@@ -43,6 +43,7 @@ export const remoteDefaultResponses: RemoteTable = {
     'permissionPresets/catalog': ok({ options: [] }),
     // ui-settings-account refreshes details after a stored-grant snapshot.
     'account/getProfile': ok(null),
+    'account/getUsageLedger': ok(null),
     'account/getBalance': ok(null),
     // ui-settings-account bonus notice read and acknowledgement at signing in.
     'account/getNotifications': ok(null),

@@ -37,7 +37,8 @@ export function installRetryBudget(ctx: Context, provider: string): void {
   // schedules its wait, leaving image offload and context recovery to their owners.
   ctx.on('agent/request-error', ({ agent, provider: route, retryPolicy, failure }, next) => {
     if (route !== provider) return next()
-    if (failure.code === 'ACCOUNT_QUOTA_HELD') return Promise.resolve(undefined)
+    if (failure.code === 'ACCOUNT_QUOTA_HELD' || failure.code === 'ACCOUNT_QUOTA'
+      || failure.code === 'ACCOUNT_ORDER_CHECK') return Promise.resolve(undefined)
     if (retryPolicy?.mode !== 'normal' || !transportFailures.has(failure.code)) return next()
     const selected = agent.model.current()
     if ((failedMs.get(agent.session) ?? 0) >= FAILED_REQUEST_LIMIT_MS

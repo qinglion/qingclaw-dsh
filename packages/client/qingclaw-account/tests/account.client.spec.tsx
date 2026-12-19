@@ -36,8 +36,9 @@ const it = createClientTest({
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-const signedOut: QuotaState = { signedIn: false, profile: undefined, topUpUrl: '', usageUrl: '' }
+const signedOut: QuotaState = { generation: 0, signedIn: false, profile: undefined, topUpUrl: '', usageUrl: '' }
 const signedIn: QuotaState = {
+  generation: 1,
   signedIn: true,
   topUpUrl: 'https://qingclaw.test/top_up',
   usageUrl: 'https://qingclaw.test/usage',
@@ -84,6 +85,8 @@ it('registers the account page over the shipped one, the credit surfaces, and th
   vi.stubGlobal('dshDesktop', {})
   const c = await start()
   await waitFor(() => {
+    expect(c.ctx.slots.entries('conversation.chat.turnTail').some(entry => entry.options.id === 'qingclaw-turn-ledger')).toBe(true)
+    expect(c.ctx.slots.entries('conversation.session.header.actions').some(entry => entry.options.id === 'qingclaw-session-ledger')).toBe(true)
     expect(c.ctx.slots.entries('conversation.input.dock').some(entry => entry.options.id === 'qingclaw-account-quota')).toBe(true)
     expect(c.ctx.slots.entries('conversation.input.dock').some(entry => entry.options.id === 'qingclaw-account-plan-expiry')).toBe(true)
     expect(c.ctx.slots.entries('conversation.hero.options').some(entry => entry.options.id === 'qingclaw-account-plan')).toBe(true)
@@ -147,8 +150,8 @@ it('opens the usage page from the footer shortcut only while signed in', () => {
   expect(screen.queryByRole('button')).toBeNull()
   out.unmount()
 
-  render(<AccountUsageAction {...props(signedIn, { openUsage })} />)
-  fireEvent.click(screen.getByRole('button', { name: 'offerEntry' }))
+  render(<AccountUsageAction {...props(signedIn, { openUsage, t: (key: keyof typeof zh) => zh[key] })} />)
+  fireEvent.click(screen.getByRole('button', { name: '用量账单与特惠' }))
   expect(openUsage).toHaveBeenCalledOnce()
 })
 
@@ -215,13 +218,13 @@ const planProfile = (overrides: Partial<NonNullable<QuotaState['profile']>>): Qu
   ...overrides,
 })
 
-it('shows available, reserved and total credits once in each account view while tasks hold credits', () => {
+it('shows only available and granted credits in settings and the sidebar while tasks run', () => {
   const state = { ...signedIn, profile: planProfile({ quotaRemaining: -0.25, quotaHeld: 12.500001 }) }
   const checkDetails = () => {
     expect(screen.getByText('quotaRemaining').nextElementSibling?.textContent).toBe('-0.25')
-    expect(screen.getByText('quotaHeld').nextElementSibling?.textContent).toBe('12.500001')
-    expect(screen.getByText('quotaBalance').nextElementSibling?.textContent).toBe('12.250001')
-    expect(screen.queryByText('quotaTotal')).toBeNull()
+    expect(screen.queryByText('quotaHeld')).toBeNull()
+    expect(screen.queryByText('quotaBalance')).toBeNull()
+    expect(screen.getByText('quotaTotal').nextElementSibling?.textContent).toBe('5,000')
   }
   const settings = render(<AccountSettingsSection {...props(state)} />)
   checkDetails()
@@ -388,4 +391,10 @@ it('saves a media choice independently and reads it back when settings reopens',
   await screen.findByRole('option', { name: 'video-b' })
   expect(screen.getByLabelText<HTMLSelectElement>('video').value).toBe('video-b')
   expect(screen.getByLabelText<HTMLSelectElement>('image').value).toBe('')
+})
+
+it('retains exact fractional credit balances after all holds close', () => {
+  const state = { ...signedIn, profile: planProfile({ quotaRemaining: 0.000001, quotaHeld: 0 }) }
+  render(<AccountSettingsSection {...props(state)} />)
+  expect(screen.getByText('quotaRemaining').nextElementSibling?.textContent).toBe('0.000001')
 })

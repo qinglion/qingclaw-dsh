@@ -4,6 +4,8 @@ import type { AccountProfile } from '@deepseek-ai/dsh-deepseek-account/types'
 
 /** One read of the account facts a credit surface needs. */
 export interface QuotaState {
+  /** Local grant generation. Credential or connection changes invalidate account-bound controls. */
+  readonly generation: number
   /** Whether an account grant is stored. */
   readonly signedIn: boolean
   /** Ready profile, absent while signed out or before the first read settles. */
@@ -22,9 +24,11 @@ export interface QuotaStore {
   readonly subscribe: (listener: () => void) => () => void
   /** Read the account again; a failed read keeps the previous facts. @returns fulfillment after the read settles. */
   readonly refresh: () => Promise<void>
+  /** Drop cached facts and ignore any previous profile read. */
+  readonly reset: () => void
 }
 
-const EMPTY: QuotaState = { signedIn: false, profile: undefined, topUpUrl: '', usageUrl: '' }
+const EMPTY: QuotaState = { generation: 0, signedIn: false, profile: undefined, topUpUrl: '', usageUrl: '' }
 
 /**
  * Track the signed-in account's credits from the account service.
@@ -33,6 +37,7 @@ const EMPTY: QuotaState = { signedIn: false, profile: undefined, topUpUrl: '', u
  */
 export function createQuotaStore(ctx: Context): QuotaStore {
   let state: QuotaState = EMPTY
+  let generation = 0
   let reading: Promise<void> | undefined
   const listeners = new Set<() => void>()
   const publish = (next: QuotaState): void => {
@@ -40,17 +45,19 @@ export function createQuotaStore(ctx: Context): QuotaStore {
     for (const listener of listeners) listener()
   }
   const read = async (): Promise<void> => {
+    const requested = generation
     const snapshot = ctx.accountUi.getSnapshot()
-    if (snapshot.view?.status !== 'credential-stored') {
-      publish(EMPTY)
+    if (snapshot.failed || snapshot.view?.status !== 'credential-stored') {
+      publish({ ...EMPTY, generation })
       return
     }
     const result = await ctx.remote.account.getProfile(ctx.accountUi.clientMetadata(ctx.locale.getSnapshot().active))
-    if (!result.ok) return
+    if (generation !== requested || !result.ok || !result.value) return
     const details = result.value
     publish({
+      generation,
       signedIn: true,
-      profile: details?.status === 'ready' ? details.value : undefined,
+      profile: details.status === 'ready' ? details.value : undefined,
       topUpUrl: snapshot.view.links.topUpUrl,
       usageUrl: snapshot.view.links.usageUrl,
     })
@@ -61,10 +68,15 @@ export function createQuotaStore(ctx: Context): QuotaStore {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
     },
+    reset: () => {
+      reading = undefined
+      publish({ ...EMPTY, generation: ++generation })
+    },
     refresh: () => {
+      const requested = generation
       reading ??= read().catch((_readFailed: unknown) => {
         // A failed read keeps the previous facts; the next account frame retries.
-      }).finally(() => { reading = undefined })
+      }).finally(() => { if (requested === generation) reading = undefined })
       return reading
     },
   }

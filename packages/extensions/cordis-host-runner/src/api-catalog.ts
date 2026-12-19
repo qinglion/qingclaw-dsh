@@ -1240,6 +1240,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'balance outcome, or null if signed out or the grant changed during the query.',
       },
       {
+        signature: '@Remote async getUsageLedger(session: LedgerSessionId, turn: number, client: AccountClientMetadata): Promise<AccountLedger | null>',
+        description: 'Read linked gateway settlements from the current account\'s Platform ledger.',
+        parameters: [{ name: 'session', description: 'conversation identifier for the account query.' }, { name: 'turn', description: 'one-based turn selected for the summary.' }, { name: 'client', description: 'identity of the requesting UI for this call.' }],
+        returns: 'the ledger snapshot, or null after a credential change or an unavailable read.',
+      },
+      {
         signature: '@Remote async getNotifications(client: AccountClientMetadata): Promise<AccountNotificationBatch | null>',
         description: 'Query unconsumed account notifications in server order without reading profile data.',
         parameters: [{ name: 'client', description: 'identity of the requesting UI for this call; its language selects the server-authored message.' }],
@@ -7679,6 +7685,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface AccountDetails {\n    readonly profile: {\n        readonly status: \'ready\';\n        readonly value: AccountProfile;\n    } | {\n        readonly status: \'failed\';\n    };\n    readonly balance: {\n        readonly status: \'ready\';\n        readonly value: readonly AccountWallet[];\n        readonly bonusWallets: readonly AccountWallet[];\n    } | {\n        readonly status: \'failed\';\n    };\n}',
   },
   {
+    name: 'AccountLedger',
+    declaration: 'export interface AccountLedger {\n    readonly asOf: string;\n    readonly sessionMicro: string | null;\n    readonly unassignedTurnMicro?: string;\n    readonly turnMicro: string | null;\n    readonly sessionModels?: readonly AccountLedgerModel[];\n    readonly turnModels?: readonly AccountLedgerModel[];\n    readonly pendingCount: number;\n    readonly turnPendingCount: number;\n    readonly settledCount: number;\n    readonly turnSettledCount: number;\n    readonly totalCount: number;\n    readonly turnTotalCount: number;\n    readonly orders: readonly AccountLedgerOrder[];\n    readonly turnOrders: readonly AccountLedgerOrder[];\n}',
+  },
+  {
+    name: 'AccountLedgerModel',
+    declaration: 'export interface AccountLedgerModel {\n    readonly model: string;\n    readonly kind: string;\n    readonly chargedMicro: string;\n    readonly settledCount: number;\n}',
+  },
+  {
+    name: 'AccountLedgerOrder',
+    declaration: 'export interface AccountLedgerOrder {\n    readonly id: string;\n    readonly model: string;\n    readonly turn: number;\n    readonly step: number;\n    readonly kind: string;\n    readonly purpose: string;\n    readonly subtask: boolean;\n    readonly chargedMicro: string;\n    readonly state: \'held\' | \'settled\' | \'released\';\n    readonly closedAt: string | null;\n}',
+  },
+  {
     name: 'AccountLinks',
     declaration: 'export interface AccountLinks {\n    readonly usageUrl: string;\n    readonly topUpUrl: string;\n}',
   },
@@ -10481,6 +10499,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'KvUnitDescriptor',
     declaration: 'export interface KvUnitDescriptor {\n    readonly name: string;\n    readonly version: number;\n    readonly tables: readonly string[];\n    readonly hasGlobal: boolean;\n    readonly layout?: \'single\' | \'per-record\';\n    readonly compatibleVersions?: readonly number[];\n}',
+  },
+  {
+    name: 'LedgerSessionId',
+    declaration: 'export type LedgerSessionId = Branded<\'SessionId\'>;',
   },
   {
     name: 'ListBundlesOptions',
