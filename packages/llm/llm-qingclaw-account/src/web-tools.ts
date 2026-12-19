@@ -1,4 +1,5 @@
 /** QingClaw web retrieval providers backed by the website's paid tool routes. */
+import type { BillingContext } from './billing-context.ts'
 import { waitForRequest } from './network-recovery.ts'
 import { randomUUID } from 'node:crypto'
 import { WebError } from '@deepseek-ai/dsh-web'
@@ -26,6 +27,8 @@ const errorPayload = z.object({ error: z.object({ message: z.string() }) })
 
 /** Replaceable effects of one provider instance; the defaults use the global transport and a random id. */
 export interface QingclawWebToolsDependencies {
+  /** Optional billing scope of this provider's initiating Agent. */
+  readonly billing?: BillingContext
   /** Absolute base of the website's tool routes, without a trailing slash. */
   readonly baseURL: () => string
   /** Current short model JWT, or undefined while signed out. */
@@ -99,6 +102,7 @@ export class QingclawWebTools implements WebSearchProvider, WebFetchProvider {
   }
 
   private async post(path: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+    const attribution = this.deps.billing?.tool('tool')
     const token = await waitForRequest(this.deps.token(), signal)
     if (token === undefined) {
       throw new WebError('Sign in to QingClaw to use web retrieval.', 'WEB_PROVIDER_CREDENTIAL_MISSING')
@@ -109,6 +113,7 @@ export class QingclawWebTools implements WebSearchProvider, WebFetchProvider {
       response = await request(`${this.deps.baseURL().replace(/\/+$/u, '')}/${path}`, {
         method: 'POST',
         headers: {
+          ...attribution,
           authorization: `Bearer ${token}`,
           'content-type': 'application/json',
           accept: 'application/json',

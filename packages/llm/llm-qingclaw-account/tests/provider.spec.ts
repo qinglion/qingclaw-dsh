@@ -1,6 +1,6 @@
 /** QingClaw provider composition, catalog fallback, and short-token failure boundaries. */
 import { Buffer } from 'node:buffer'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
@@ -13,6 +13,7 @@ import { AssistantStreamAccumulator, lastAssistantStreamChunk, ReasoningEffortId
 import { BlockAssembler, createAssistantMessage, createToolResultMessage, createUserMessage, type GenerateOptions, type ToolCallId, LlmRuntime } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import WebRuntime from '@deepseek-ai/dsh-web'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import FsLocal from '../../../fs/fs-local/src/index.ts'
 import LocalAttachments from '../../../attachment/attachment-local/src/index.ts'
@@ -108,7 +109,7 @@ async function recordedFinish(ctx: Context, options: Partial<GenerateOptions> = 
 }
 
 async function mount(
-  request: typeof fetch, baseURL = 'https://gateway.qingclaw.test/test/v1', recovery?: 'normal' | 'always', testIdleTimeout = false,
+  request: typeof fetch, baseURL = 'https://gateway.qingclaw.test/test/v1', recovery?: 'normal' | 'always', testIdleTimeout = false, loader = false,
 ) {
   const refreshUsage = vi.fn(async (_token: string): Promise<void> => {})
   const rejectToken = vi.fn(async (): Promise<void> => {})
@@ -135,14 +136,22 @@ async function mount(
     }),
   }
   ctx.provide('deepseekAccount', account as DeepSeekAccount)
-  await ctx.plugin(QingClawAccount, {
+  const config = {
     baseURL,
     ...recovery && {
       // Only timeout tests need a short watchdog. Other tests deliberately park streams until released.
       ...testIdleTimeout && { streamIdleTimeoutMs: 100 },
       retryPolicy: { mode: recovery, backoff: { initialDelayMs: 1, maxDelayMs: 1, jitterRatio: 0 } },
     },
-  })
+  }
+  if (loader) {
+    await ctx.plugin(WebRuntime)
+    ctx.baseUrl = 'file:///'
+    await ctx.plugin(Loader).await()
+    ctx.loader.builtins.qingclaw = QingClawAccount
+    await ctx.loader.root.update([{ id: 'llm-qingclaw-account', name: 'cordis:qingclaw', config }])
+    await ctx.loader.await()
+  } else await ctx.plugin(QingClawAccount, config)
   return { ctx, rejectToken, refreshUsage }
 }
 
@@ -152,6 +161,7 @@ async function recoveryHarness(sequence: (Failure | 'tool' | 'success' | Promise
   let elapsed = 0
   const requests: string[] = []
   const taskClasses: Array<string | null> = []
+  const chatHeaders: Headers[] = []
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => elapsed)
   const { ctx } = await mount(async (input, init) => {
     const request = new Request(input, init)
@@ -165,6 +175,7 @@ async function recoveryHarness(sequence: (Failure | 'tool' | 'success' | Promise
     }
     const { model } = await request.json() as { model: string }
     requests.push(model)
+    chatHeaders.push(request.headers)
     taskClasses.push(request.headers.get('X-QC-Task-Class'))
     const reply = sequence.shift()
     if (reply instanceof Promise) return reply
@@ -189,8 +200,229 @@ async function recoveryHarness(sequence: (Failure | 'tool' | 'success' | Promise
     await target.whenIdle()
     return target.session.readEvents()
   }
-  return { ctx, agent, loop, send, requests, taskClasses, clock }
+  return { ctx, agent, loop, send, requests, taskClasses, chatHeaders, clock }
 }
+
+it('keeps billable web calls in their originating steps and retains one exact copy on the model wire', async () => {
+  const sent: ChatCompletionRequest[] = []
+  const web: Headers[] = []
+  const passage = '合同条款'.repeat(1000)
+  const { ctx } = await mount(async (input, init) => {
+    const request = new Request(input, init)
+    switch (new URL(request.url).pathname) {
+      case '/auth-api/v0/dsh/model_key': return keyGrant(1)
+      case '/auth-api/v0/dsh/model_token': return grant(jwt(1))
+      case '/auth-api/v0/dsh/models': return Response.json({ data: [{ id: 'qwen-plus' }] })
+      case '/auth-api/v0/dsh/model/usage': return new Response('ok')
+      case '/auth-api/v0/dsh/tools/search':
+        web.push(request.headers)
+        return Response.json({ results: [{ url: 'https://example.test/doc', snippet: passage }] })
+      case '/test/v1/chat/completions':
+        sent.push(await request.json() as ChatCompletionRequest)
+        if (sent.length > 3) return completionStream()
+        return completionStream([{ tool_calls: [{ index: 0, id: 'read-' + String(sent.length), type: 'function',
+          function: { name: 'web_search', arguments: '{}' } }] }], 'tool_calls')
+      default: throw new Error('Unexpected route ' + request.url)
+    }
+  }, undefined, 'normal', false, true)
+  const loop = await mountAgentLoopTestHarness(ctx)
+  ctx.tools.register(defineTool({
+    name: 'web_search', description: 'Retrieve a contract excerpt.', parameters: {},
+    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+    execute: async () => (await ctx.web.search({ query: 'sample' })).sources[0]!.snippet!,
+  }))
+  const agent = await loop.create(SessionId('read-loop'), { provider: 'deepseek-account', model: 'qwen-plus' })
+  agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Compare.' }], source: { kind: 'user' } }))
+  await agent.whenIdle()
+  const events = await agent.session.readEvents()
+  expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  expect(web.map(h => ['x-qc-session-id', 'x-qc-turn', 'x-qc-step', 'x-qc-purpose'].map(key => h.get(key)))).toEqual([
+    ['read-loop', '1', '1', 'tool'], ['read-loop', '1', '2', 'tool'], ['read-loop', '1', '3', 'tool'],
+  ])
+  expect(new Set(web.map(h => h.get('x-qingclaw-request-id'))).size).toBe(3)
+  const logged = events.filter(event => event.type === 'tool/result')
+  expect(logged).toHaveLength(3)
+  for (const event of logged) expect(event.data.message.content).toEqual([{ type: 'text', text: passage }])
+  const tools = sent.at(-1)!.messages.filter(m => m.role === 'tool')
+  expect(tools.map(m => m.content === passage ? '<complete original>' : m.content)).toMatchInlineSnapshot(`
+    [
+      "<complete original>",
+      "[web_search returned identical text 2 times. See tool call read-1.]",
+      "[web_search returned identical text 3 times. See tool call read-1. Reuse that result or change the request to get different information.]",
+    ]
+  `)
+  const bytes = Buffer.byteLength(JSON.stringify(tools))
+  expect(bytes).toBeLessThan(13_000)
+})
+
+it('reads the file ten times through the Loader loop but sends only one full copy per user turn', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'qingclaw-reads-'))
+  onTestFinished(() => rm(home, { recursive: true, force: true }))
+  const path = join(home, 'contract.txt')
+  const passage = Array.from({ length: 10 }, () => '合同条款'.repeat(100)).join('\n')
+  await writeFile(path, passage)
+  const sent: ChatCompletionRequest[] = []
+  const { ctx } = await mount(async (input, init) => {
+    const request = new Request(input, init)
+    switch (new URL(request.url).pathname) {
+      case '/auth-api/v0/dsh/model_key': return keyGrant(1)
+      case '/auth-api/v0/dsh/model_token': return grant(jwt(1))
+      case '/auth-api/v0/dsh/models': return Response.json({ data: [{ id: 'qwen-plus' }] })
+      case '/auth-api/v0/dsh/model/usage': return new Response('ok')
+      case '/test/v1/chat/completions':
+        sent.push(await request.json() as ChatCompletionRequest)
+        if (sent.length % 2 === 0) return completionStream()
+        return completionStream([{ tool_calls: Array.from({ length: sent.length === 1 ? 10 : 1 }, (_, index) => ({
+          index, id: 'file-' + String(sent.length) + '-' + String(index), type: 'function',
+          function: { name: 'read', arguments: '{"file_path":"contract.txt"}' },
+        })) }], 'tool_calls')
+      default: throw new Error('Unexpected route ' + request.url)
+    }
+  }, undefined, 'normal', false, true)
+  const loop = await mountAgentLoopTestHarness(ctx)
+  ctx.tools.register(defineTool({
+    name: 'read', description: 'Read the contract.', parameters: { file_path: { type: 'string', required: true } },
+    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+    execute: async () => readFile(path, 'utf8'),
+  }))
+  const agent = await loop.create(SessionId('file-loop'), { provider: 'deepseek-account', model: 'qwen-plus' })
+  for (const text of ['Compare.', 'Read again.']) {
+    agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    expect((await agent.session.readEvents()).at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  }
+  const logged = (await agent.session.readEvents()).filter(event => event.type === 'tool/result')
+  expect(logged).toHaveLength(11)
+  for (const event of logged) expect(event.data.message.content).toEqual([{ type: 'text', text: passage }])
+  expect(sent).toHaveLength(4)
+  const firstTurn = sent[1]!
+  const tools = firstTurn.messages.filter(m => m.role === 'tool')
+  expect(tools).toHaveLength(10)
+  expect(tools.filter(m => m.content === passage)).toHaveLength(1)
+  const full = { ...firstTurn, messages: firstTurn.messages.map(m => m.role === 'tool' ? { ...m, content: passage } : m) }
+  const bytes = (value: ChatCompletionRequest) => Buffer.byteLength(JSON.stringify(value))
+  expect(bytes(firstTurn)).toBeLessThan(0.25 * bytes(full))
+  expect(sent[3]!.messages.findLast(m => m.role === 'tool')?.content).toBe(passage)
+})
+
+describe('QingClaw gateway order attribution', () => {
+  it('keeps a key for ambiguous retries and separates subsequent model steps and turns', async () => {
+    const { ctx, send, chatHeaders } = await recoveryHarness([
+      { cause: 'network', elapsed: 1 }, 'tool', { cause: 503, elapsed: 2 }, 'success', 'success',
+    ])
+    ctx.tools.register(defineTool({
+      name: 'echo', description: 'Return a short test result.', parameters: {},
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      execute: async () => 'ok',
+    }))
+    await send()
+    await send()
+    expect(chatHeaders.map(h => [h.get('x-qc-turn'), h.get('x-qc-step')])).toEqual([
+      ['1', '1'], ['1', '1'], ['1', '2'], ['1', '2'], ['2', '1'],
+    ])
+    const keys = chatHeaders.map(h => h.get('idempotency-key'))
+    expect(new Set(keys).size).toBe(3)
+    expect(keys[0]).toBe(keys[1])
+    expect(keys[2]).toBe(keys[3])
+    for (const h of chatHeaders) {
+      expect(h.get('x-qc-session-id')).toBe('account-retry')
+      expect(h.get('x-qc-purpose')).toBe('chat')
+      expect(h.has('x-qc-root-session-id')).toBe(false)
+      expect(h.get('idempotency-key')).toMatch(/^[0-9a-f-]{36}$/u)
+    }
+  })
+
+  it.each([
+    { status: 502, code: 'billing_pending' },
+    { status: 409, code: 'idempotency_conflict' },
+    { status: 409, code: 'duplicate_request', state: 'held' },
+    { status: 409, code: 'duplicate_request', state: 'settled' },
+    { status: 409, code: 'duplicate_request', state: 'unknown' },
+    { status: 402, code: 'insufficient_balance' },
+  ])('stops even an always retry after $code $state', async ({ status, code, state }) => {
+    const { send, chatHeaders } = await recoveryHarness([
+      Promise.resolve(Response.json({ error: { code }, state }, { status })),
+    ], 'always')
+    const events = await send()
+    expect(chatHeaders).toHaveLength(1)
+    expect(events.at(-1)).toMatchObject({
+      type: 'turn/end',
+      data: { reason: { kind: 'error', error: { code: status === 402 ? 'ACCOUNT_QUOTA' : 'ACCOUNT_ORDER_CHECK' } } },
+    })
+  })
+
+  it.each([
+    { status: 502, code: 'provider_unreachable' },
+    { status: 503, code: 'provider_rejected' },
+    { status: 409, code: 'duplicate_request', state: 'released' },
+  ])('opens a fresh order after a confirmed zero charge ($code)', async ({ status, code, state }) => {
+    const { send, chatHeaders } = await recoveryHarness([
+      Promise.resolve(Response.json({ error: { code }, state }, { status })), 'success',
+    ])
+    expect((await send()).at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    expect(chatHeaders).toHaveLength(2)
+    expect(chatHeaders[0]!.get('idempotency-key')).not.toBe(chatHeaders[1]!.get('idempotency-key'))
+  })
+
+  it('anchors a child to its launch turn and keeps subsequent activations and side conversations distinct', async () => {
+    const pending = Promise.withResolvers<Response>()
+    const { ctx, send, agent, chatHeaders } = await recoveryHarness([pending.promise])
+    const main = send()
+    await vi.waitFor(() => { expect(chatHeaders).toHaveLength(1) }, { interval: 1 })
+    const child = await ctx.agents.withInitiator(agent, () => ctx.agents.create({
+      sessionId: SessionId('child'),
+      agentOptions: { provider: 'deepseek-account', model: 'qwen-plus' },
+      meta: { parentSession: agent.id, origin: 'subagent' },
+    }))
+    try {
+      await send(child.agent)
+      await send(child.agent)
+      const side = await ctx.agents.create({
+        sessionId: SessionId('side'),
+        agentOptions: { provider: 'deepseek-account', model: 'qwen-plus' },
+        meta: { parentSession: agent.id, origin: 'side' },
+      })
+      await send(side.agent)
+    } finally {
+      pending.resolve(completionStream())
+      await main
+    }
+    expect(chatHeaders.map(h => [
+      h.get('x-qc-session-id'), h.get('x-qc-turn'), h.get('x-qc-root-session-id'),
+      h.get('x-qc-root-turn'), h.get('x-qc-purpose'),
+    ])).toEqual([
+      ['account-retry', '1', null, null, 'chat'],
+      ['child', '1', 'account-retry', '1', 'subagent'],
+      ['child', '2', 'account-retry', null, 'subagent'],
+      ['side', '1', null, null, 'chat'],
+    ])
+    expect(new Set(chatHeaders.map(h => h.get('idempotency-key'))).size).toBe(4)
+  })
+
+  it('keeps auxiliary calls separate from a concurrent turn and excludes malformed session hints', async () => {
+    const pending = Promise.withResolvers<Response>()
+    const { ctx, send, agent, chatHeaders } = await recoveryHarness([pending.promise])
+    const main = send()
+    await vi.waitFor(() => { expect(chatHeaders).toHaveLength(1) }, { interval: 1 })
+    try {
+      await run(ctx, { sessionId: agent.id, purpose: 'compaction' })
+      await run(ctx, { sessionId: SessionId('invalid private id') })
+      await run(ctx, { sessionId: SessionId('x'.repeat(129)) })
+    } finally {
+      pending.resolve(completionStream())
+      await main
+    }
+    expect(chatHeaders[1]!.get('x-qc-purpose')).toBe('compact')
+    expect(chatHeaders[1]!.get('x-qc-turn')).toBe('1')
+    expect(chatHeaders[1]!.has('x-qc-step')).toBe(false)
+    expect(new Set(chatHeaders.map(h => h.get('idempotency-key'))).size).toBe(4)
+    for (const h of chatHeaders.slice(2)) {
+      expect(h.has('x-qc-session-id')).toBe(false)
+      expect(h.has('x-deepseek-harness-session-id')).toBe(false)
+      expect(h.has('x-qc-turn')).toBe(false)
+    }
+  })
+})
 
 describe('QingClaw account recovery', () => {
   it.each(['release', 'switch', 'cancel', 'sign-out'])('queues children across models and lets main chat through on %s', async (mode) => {

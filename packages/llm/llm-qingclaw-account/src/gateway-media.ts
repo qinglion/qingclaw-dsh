@@ -26,11 +26,16 @@ const receipt = z.object({
   })).max(4).optional(),
 })
 
-type Submission = { kind: MediaKind; model: string; parameters: Record<string, unknown> }
+type Submission = {
+  kind: MediaKind
+  model: string
+  parameters: Record<string, unknown>
+  attribution: Readonly<Record<string, string>>
+}
 
 interface GatewayMedia {
   request(id: string, signal?: AbortSignal, submit?: Submission): Promise<z.infer<typeof receipt>>
-  videoContent(task: string, signal?: AbortSignal): Promise<Response>
+  videoContent(this: void, task: string, signal?: AbortSignal): Promise<Response>
 }
 
 function unconfirmed(id: string, cause?: unknown) {
@@ -67,7 +72,7 @@ async function readBody(response: Response, max: number): Promise<unknown> {
  * @param keys - Session-bound account credentials, never the website service key.
  * @param baseURL - Inference route from the active QingClaw provider.
  * @param readTokens - Only receipt reads may use a short token when credits are exhausted or reserved.
- * @returns A client that sends no device cookies or session headers to the gateway.
+ * @returns A client that omits device credentials and attributes only new submissions.
  */
 export async function gatewayMedia(keys: ModelKeyCache, baseURL: string, readTokens?: ModelTokenCache): Promise<GatewayMedia> {
   const origin = new URL(baseURL).origin
@@ -98,6 +103,7 @@ export async function gatewayMedia(keys: ModelKeyCache, baseURL: string, readTok
       if (!key || readTokens) throw new LlmError('查询凭证不能用于生成素材。', 'HTTP_403')
       options.method = 'POST'
       const headers = new Headers(auth)
+      for (const [name, value] of Object.entries(submit.attribution)) headers.set(name, value)
       headers.set('content-type', 'application/json')
       headers.set('idempotency-key', id.slice(3))
       options.headers = headers

@@ -1,10 +1,10 @@
-/** Whole-credit display shared by the sidebar control and the composer banner. */
+/** Fractional-credit display shared by the sidebar control and the composer banner. */
 
 /**
- * Show whole credits; the gateway still reports fractions.
+ * Display fractional credits at the gateway's millionth-credit precision.
  * @param value - gateway credit balance, possibly fractional.
- * @returns grouped whole credits.
+ * @returns grouped credits.
  */
 export function formatCredits(value: number): string {
-  return Math.round(value).toLocaleString()
+  return value.toLocaleString(undefined, { maximumFractionDigits: 6 })
 }

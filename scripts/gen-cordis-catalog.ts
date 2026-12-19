@@ -1146,6 +1146,8 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   AccountView: 'account.md',
   AccountUpdate: 'account.md',
   AccountDetails: 'account.md',
+  AccountLedger: 'account.md',
+  LedgerSessionId: 'account.md',
   AccountClientMetadata: 'account.md',
   AccountNotificationBatch: 'account.md',
   AccountNotificationId: 'account.md',

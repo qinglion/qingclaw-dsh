@@ -2,6 +2,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import type { DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { afterEach, expect, it, vi } from 'vitest'
+import { ChatOrder } from '../src/billing-context.ts'
 import { installUsageReport } from '../src/usage-report.ts'
 
 const contexts: Context[] = []
@@ -23,7 +24,14 @@ function fixture(options: { signedIn?: boolean } = {}) {
     refreshUsage: async () => {},
   }
   ctx.provide('deepseekAccount', account as DeepSeekAccount)
-  installUsageReport(ctx, 'deepseek-account')
+  const orders = new Map<string, ChatOrder>()
+  installUsageReport(ctx, 'deepseek-account', {
+    orderFor(chat, turn, step) {
+      const key = [chat.id, turn, step].join(':')
+      if (!orders.has(key)) orders.set(key, new ChatOrder('https://platform.test\ndevice-token'))
+      return orders.get(key)
+    },
+  })
   const emit = (data: object, provider = 'deepseek-account', id = 'sess-1') => {
     const chat = { id, requestContext: () => ({ provider, model: 'deepseek-v4.1-flash' }) }
     ctx.emit('session/event', chat as never, { type: 'assistant/message', data } as never)
@@ -125,4 +133,16 @@ it('does not log a report cancelled by disposal', async () => {
   await new Promise(resolve => setTimeout(resolve, 0))
 
   expect(warn).not.toHaveBeenCalled()
+})
+
+it('never sends a completed step to a login selected while that step was streaming', async () => {
+  const fetchMock = vi.fn(async () => ok())
+  vi.stubGlobal('fetch', fetchMock)
+  const { ctx, emit, usage } = fixture()
+  vi.spyOn(ctx.deepseekAccount, 'getPlatformSession').mockResolvedValue({
+    origin: 'https://platform.test', token: 'replacement-device-token', userId: null,
+  })
+  emit({ turn: 1, step: 1, usage })
+  await Promise.resolve()
+  expect(fetchMock).not.toHaveBeenCalled()
 })

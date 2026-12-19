@@ -118,6 +118,26 @@ export function requestAccount(origin: string, path: '/auth-api/v0/users/current
 }
 
 /**
+ * Fetch one conversation's gateway ledger from the configured account origin.
+ * @param origin - configured and grant-matched platform origin.
+ * @param session - validated conversation identifier.
+ * @param turn - selected turn number.
+ * @param token - stored account grant, sent only on the Host.
+ * @param signal - joined grant lifetime and request timeout.
+ * @param headers - validated deployment and caller headers.
+ * @returns the bounded business response for ledger validation.
+ */
+export function requestLedger(origin: string, session: string, turn: number, token: string,
+  signal: AbortSignal, headers: Record<string, string>): Promise<unknown> {
+  if (!/^[A-Za-z0-9._:-]{1,128}$/.test(session) || !Number.isSafeInteger(turn) || turn < 1 || turn > 2_147_483_647) {
+    throw new PlatformAuthError('protocol')
+  }
+  const params = new URLSearchParams({ session_id: session, turn: String(turn) })
+  return platformRequest(`${origin}/auth-api/v0/dsh/model/ledger?${params}`,
+    { method: 'GET', headers: accountHeaders(headers, token), cache: 'no-store' }, signal)
+}
+
+/**
  * Read unconsumed account notifications in server order.
  * @param origin - configured account API origin.
  * @param token - stored account grant.

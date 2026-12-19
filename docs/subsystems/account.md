@@ -64,6 +64,15 @@ async refreshUsage(expectedToken: string): Promise<void>
 @Remote getBalance(client: AccountClientMetadata): Promise<AccountDetails['balance'] | null>
 
 /**
+ * Read linked gateway settlements from the current account's Platform ledger.
+ * @param session - conversation identifier for the account query.
+ * @param turn - one-based turn selected for the summary.
+ * @param client - identity of the requesting UI for this call.
+ * @returns the ledger snapshot, or null after a credential change or an unavailable read.
+ */
+@Remote async getUsageLedger(session: LedgerSessionId, turn: number, client: AccountClientMetadata): Promise<AccountLedger | null>
+
+/**
  * Query unconsumed account notifications in server order without reading profile data.
  * @param client - identity of the requesting UI for this call; its language selects the server-authored message.
  * @returns notifications with their next query delay, or null if signed out or the grant changed during the query.

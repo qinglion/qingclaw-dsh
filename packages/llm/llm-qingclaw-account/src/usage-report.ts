@@ -1,5 +1,6 @@
 /** Report each completed model step's token accounting to the QingClaw ledger. */
 import type { Context } from '@deepseek-ai/cordis'
+import type { BillingContext, ChatOrder } from './billing-context.ts'
 import type { TokenUsage } from '@deepseek-ai/dsh-llm'
 
 const REPORT_PATH = '/auth-api/v0/dsh/model/usage'
@@ -45,9 +46,10 @@ function payload(sessionId: string, turn: number, step: number, model: string, u
  * website stores the facts and refreshes the balance; it does not charge again.
  * @param ctx - plugin context with the account service mounted.
  * @param provider - provider route whose steps are reported.
+ * @param billing - Live login binding of the call that produced the report.
  */
-export function installUsageReport(ctx: Context, provider: string): void {
-  const reported = new Set<string>()
+export function installUsageReport(ctx: Context, provider: string, billing: Pick<BillingContext, 'orderFor'>): void {
+  const reported = new WeakSet<ChatOrder>()
   const lifetime = new AbortController()
   ctx.effect(() => () => { lifetime.abort() }, 'llm-qingclaw-account: usage reporting')
   ctx.on('session/event', (session, event) => {
@@ -56,19 +58,19 @@ export function installUsageReport(ctx: Context, provider: string): void {
     if (context?.provider !== provider || context.model === undefined) return
     const usage = event.data.usage
     if (usage === undefined) return
-    const sessionId = String(session.id)
-    const requestId = `${sessionId}:${event.data.turn}:${event.data.step}`
-    if (reported.has(requestId)) return
-    reported.add(requestId)
-    void report(ctx, payload(sessionId, event.data.turn, event.data.step, context.model, usage), lifetime.signal)
+    const { turn, step } = event.data
+    const order = billing.orderFor(session, turn, step)
+    if (!order || reported.has(order)) return
+    reported.add(order)
+    void report(ctx, order, payload(session.id, turn, step, context.model, usage), lifetime.signal)
   })
 }
 
-async function report(ctx: Context, body: UsagePayload, signal: AbortSignal): Promise<void> {
-  const account = await ctx.deepseekAccount.getPlatformSession()
-  if (account === null) return
+async function report(ctx: Context, order: ChatOrder, body: UsagePayload, signal: AbortSignal): Promise<void> {
   let response: Response
   try {
+    const account = await ctx.deepseekAccount.getPlatformSession()
+    if (account === null || !order.belongsTo(account) || signal.aborted) return
     response = await fetch(`${account.origin}${REPORT_PATH}`, {
       method: 'POST',
       headers: {

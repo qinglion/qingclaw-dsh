@@ -20,7 +20,7 @@ afterEach(async () => {
 
 interface RegisteredTool {
   readonly name: string
-  execute(args: unknown, exec?: { agent?: object; signal?: AbortSignal }): Promise<unknown>
+  execute(args: unknown, exec?: { agent?: object; signal?: AbortSignal; callId?: string }): Promise<unknown>
 }
 
 function jwt(): string {
@@ -655,7 +655,7 @@ it('continues a 371-page read after batch 37 loses its connection without submit
   vi.spyOn(Date, 'now').mockImplementation(() => now)
   const headers: (string | null)[] = []
   const pages = Array.from({ length: 371 }, (_, i) => i + 1)
-  const input = textPdf(pages.map(n => 'page' + n))
+  const input = textPdf(pages.map(n => 'page' + String(n)))
   const serveGrant = serve(() => { throw new Error('unexpected grant request') })
   const request: typeof fetch = async (url, init) => {
     if (!(init?.body instanceof FormData)) return serveGrant(url, init)
@@ -710,4 +710,26 @@ it('stops when the gateway reports that a lost OCR request was already submitted
   expect(ids[0]).toBeTruthy()
   expect(ids).toEqual([ids[0], ids[0]])
   expect(writeText).not.toHaveBeenCalled()
+})
+
+it('scopes OCR and speech order IDs to the originating session, operation and tool call', async () => {
+  const seen: Headers[] = []
+  const requests = serve(url => url.endsWith('/asr') ? { text: 'ok' } : { page_count: 1, pages: [{ index: 0, text: 'ok', finish_reason: 'stop' }] })
+  vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.body instanceof FormData) seen.push(new Headers(init.headers))
+    return requests(input, init)
+  })
+  const { registered } = await mount({ sourceText: 'unreadable fixture' })
+  const recognize = tool(registered, 'parse_document')
+  const transcribe = tool(registered, 'transcribe_audio')
+  for (const id of ['chat-1', 'chat-1', 'chat-2']) {
+    const exec = { agent: { session: { id } }, callId: 'call-1' }
+    await recognize.execute({ source: 'cloud', path: 'doc.png' }, exec)
+    await transcribe.execute({ path: 'sound.wav' }, exec)
+  }
+  expect(seen.map(h => h.get('x-qc-session-id'))).toEqual(['chat-1', 'chat-1', 'chat-1', 'chat-1', 'chat-2', 'chat-2'])
+  expect(seen.every(h => h.get('x-qc-purpose') === 'tool')).toBe(true)
+  const ids = seen.map(h => h.get('x-qingclaw-request-id'))
+  expect(ids.slice(2, 4)).toEqual(ids.slice(0, 2))
+  expect(new Set(ids).size).toBe(4)
 })

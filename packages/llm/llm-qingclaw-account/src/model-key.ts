@@ -36,7 +36,11 @@ export interface ModelKeyCacheDependencies {
   readonly request?: typeof fetch
 }
 
-function sessionKey(session: PlatformSession): string {
+/**
+ * @param session - Website login captured by a paid account operation.
+ * @returns In-memory binding for identity comparisons. Never log, persist or transmit this value.
+ */
+export function sessionKey(session: PlatformSession): string {
   return `${session.origin}\n${session.token}`
 }
 

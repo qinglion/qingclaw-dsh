@@ -162,6 +162,8 @@ function mediaRoutes(
       expect(request.redirect).toBe('error')
       if (request.method === 'POST') {
         expect(request.url).toBe(gatewayURL)
+        expect(request.headers.get('x-qc-purpose')).toBe('media')
+        expect(request.headers.get('x-qc-session-id')).toBe('same-session')
         expect(request.headers.get('idempotency-key')).toMatch(/^[a-f0-9]{64}$/u)
         expect(request.headers.get('content-type')).toBe('application/json')
         expect(await request.clone().json()).not.toHaveProperty('request_id')
@@ -169,6 +171,8 @@ function mediaRoutes(
         expect(request.method).toBe('GET')
         expect(request.url).toMatch(/^https:\/\/gateway\.test\/v1\/media\/generations\/gm_[a-f0-9]{64}$/u)
         expect(request.headers.has('idempotency-key')).toBe(false)
+        expect(request.headers.has('x-qc-session-id')).toBe(false)
+        expect(request.headers.has('x-qc-purpose')).toBe(false)
       }
       return generate(request)
     }
@@ -563,7 +567,7 @@ describe('direct media generation', () => {
     const { video, refreshUsage } = await mount()
     const generate = () => video.execute({ prompt: 'a whale', seconds: 5 })
     await expect(generate()).rejects.toMatchObject({
-      code: 'ACCOUNT_QUOTA_HELD', failure: { status }, message: expect.stringContaining('占用'),
+      code: 'ACCOUNT_QUOTA_HELD', failure: { status }, message: expect.stringContaining('占用') as string,
     })
     expect(calls.filter(r => r.url.includes('/media/')).map(r => r.url)).toEqual([gatewayURL])
     await expect(generate()).rejects.toMatchObject({ code: 'ACCOUNT_QUOTA_HELD' })

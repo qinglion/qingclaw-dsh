@@ -18,6 +18,8 @@ import { MediaSettingsSection } from './MediaSettingsSection.tsx'
 import { PlanChip, type PlanChipInjected } from './PlanChip.tsx'
 import { PlanExpiryBanner, type PlanExpiryBannerInjected } from './PlanExpiryBanner.tsx'
 import { de, en, es, fr, ja, pt, ru, zh, type AccountKey } from './locales.ts'
+import { ConversationLedger, TurnLedger, type LedgerInjected } from './ConversationLedger.tsx'
+import { createLedgerStore } from './ledger-store.ts'
 import { createQuotaStore } from './quota-store.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -40,10 +42,34 @@ export function apply(ctx: Context): void {
     account: { getSnapshot: () => quota.getSnapshot(), subscribe: (listener: () => void) => quota.subscribe(listener) },
   }
   void quota.refresh()
-  ctx.effect(() => ctx.on('account-ui/change', () => { void quota.refresh() }), 'qingclaw-account: account stream')
   const clientMetadata = () => ctx.accountUi.clientMetadata(ctx.locale.getSnapshot().active)
   const openTopUp = () => { ctx.qingclawPlatform.open('top-up', () => { void quota.refresh() }) }
   const openUsage = () => { ctx.qingclawPlatform.open('usage', () => { void quota.refresh() }) }
+  const receipts = createLedgerStore(async (session, turn) => {
+    const result = await ctx.remote.account.getUsageLedger(session, turn, clientMetadata())
+    return result.ok ? result.value : null
+  })
+  ctx.effect(() => ctx.on('account-ui/change', (_, reset) => {
+    if (reset) {
+      quota.reset()
+      receipts.clear()
+    }
+    void quota.refresh()
+  }), 'qingclaw-account: account stream')
+  const ledger = (): LedgerInjected => ({
+    hooks: { ...hooks, receipts }, watch: receipts.watch, refreshLedger: receipts.refresh, openUsage,
+  })
+  ctx.remoteAccess.whenAccess('account/getUsageLedger', function* () {
+    yield receipts.clear
+    yield ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
+      name: 'conversation.session.header.actions', id: 'qingclaw-session-ledger', order: -20, locale: NS,
+      inject: ledger,
+    }, ConversationLedger))
+    yield ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
+      name: 'conversation.chat.turnTail', id: 'qingclaw-turn-ledger', order: 100, locale: NS,
+      inject: ledger,
+    }, TurnLedger))
+  })
   const openPricing = () => { ctx.qingclawPlatform.open('pricing', () => { void quota.refresh() }) }
   // The Desktop host shows the authorization page itself; a browser opens its own tab first,
   // so a popup blocker lets the tab through while the request is still in flight.

@@ -14,14 +14,16 @@ import { createPiAiAdapterForProfile } from '@deepseek-ai/dsh-llm-pi-ai'
 import type { PiAiAdapter, PiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
 import { projectDocumentPreviews } from '@qinglion/dsh-qingclaw-document-previews'
 import { z } from 'zod'
+import { type BillingContext, validBillingSession } from './billing-context.ts'
 import { DEFAULT_BASE_URL } from './config.ts'
 import { AccountImageTransport } from './png-transport.ts'
 import type { ModelKeyCache } from './model-key.ts'
+import { projectRepeatedReads } from './repeated-reads.ts'
 import { AccountRequestTiming } from './request-timing.ts'
 import { installSearchRecall, projectSearchHistory } from './search-history.ts'
 import { SubagentQueue } from './subagent-queue.ts'
 
-const heldQuota = z.object({ error: z.object({ code: z.literal('ACCOUNT_QUOTA_HELD') }) })
+const gatewayError = z.object({ error: z.object({ code: z.string() }), state: z.string().optional() })
 
 function isSubagent(ctx: Context, request: Pick<GenerateOptions<string>, 'sessionId'>): boolean {
   return request.sessionId !== undefined && ctx.get('sessions')?.get(request.sessionId)?.header.origin === 'subagent'
@@ -30,6 +32,7 @@ function isSubagent(ctx: Context, request: Pick<GenerateOptions<string>, 'sessio
 interface AccountTransport {
   ctx: Context
   keys: ModelKeyCache
+  billing: BillingContext
   subagents: SubagentQueue
   vision: boolean
   images?: WeakMap<object, AccountImageTransport>
@@ -50,10 +53,11 @@ interface AccountDirectory<C extends ResolvedDeepSeekOptions> {
  * @param ctx - plugin lifetime with the host LLM registry.
  * @param provider - stable account route used by saved sessions.
  * @param keys - request-bound credentials and gateway denial reconciliation.
+ * @param billing - Active account operations shared with paid tools.
  * @param directory - website-backed model catalog, admission rules, and current settings.
  */
 export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
-  ctx: Context, provider: string, keys: ModelKeyCache, directory: AccountDirectory<C>,
+  ctx: Context, provider: string, keys: ModelKeyCache, billing: BillingContext, directory: AccountDirectory<C>,
 ): void {
   ctx.inject(['settings'], (child) => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
   installSearchRecall(ctx, provider)
@@ -63,8 +67,8 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
   const images = new WeakMap<object, AccountImageTransport>()
   const transport = (connection: C, model: string): AccountTransport => {
     const vision = connection.models.find(item => item.id === model)?.inputModalities?.includes('image') === true
-    if (model === 'deepseek-flash' && connection.baseURL === DEFAULT_BASE_URL) return { ctx, keys, subagents, vision, images }
-    return { ctx, keys, subagents, vision }
+    if (model === 'deepseek-flash' && connection.baseURL === DEFAULT_BASE_URL) return { ctx, keys, billing, subagents, vision, images }
+    return { ctx, keys, billing, subagents, vision }
   }
   let last: { profile: PiAiProviderProfile; adapter: PiAiAdapter } | undefined
   let userId: ReturnType<typeof getOrCreateAnonymousUserId> | undefined
@@ -105,7 +109,7 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
       resolveApiKey: () => keys.resolve(),
       prepareHeaders: (request, headers) => {
         headers.set('x-deepseek-harness-user-id', userId ??= getOrCreateAnonymousUserId())
-        if (request.sessionId !== undefined) headers.set('x-deepseek-harness-session-id', String(request.sessionId))
+        if (validBillingSession(request.sessionId)) headers.set('x-deepseek-harness-session-id', String(request.sessionId))
         if (isSubagent(ctx, request)) headers.set('X-QC-Task-Class', 'background')
         if (request.purpose === 'compaction') headers.set('x-deepseek-harness-compact', '1')
         return headers
@@ -161,7 +165,8 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
 // Auxiliary purpose keys are contributed by other plugins in the host build.
 function accountHistory(route: AccountTransport, request: GenerateOptions<string>) {
   const tools = request.purpose === undefined ? request.tools : undefined
-  return projectDocumentPreviews(route.ctx, projectSearchHistory(request.messages, tools), route.vision ? tools : undefined)
+  const previews = projectDocumentPreviews(route.ctx, projectSearchHistory(request.messages, tools), route.vision ? tools : undefined)
+  return projectRepeatedReads(request.messages, previews, tools)
 }
 
 /** Retain gateway status, Retry-After and request ids that the SDK otherwise flattens into a string. */
@@ -200,6 +205,7 @@ async function * accountChunks(
   const { keys, images } = route
   const binding = await waitForRequest(keys.resolveBound(), options.signal)
   if (!binding) throw new LlmError('Sign in to QingClaw to use the account provider.', 'ACCOUNT_SIGN_IN_REQUIRED')
+  const payment = route.billing.chat(options, binding.sessionKey)
   timing.mark('credentialReadyMs')
   using slot = isSubagent(route.ctx, options) ? await route.subagents.acquire(binding.sessionKey, options.signal) : undefined
   if (slot?.waited) {
@@ -230,7 +236,9 @@ async function * accountChunks(
       return stop === undefined ? payload : { ...(payload as object), stop }
     },
     fetch: async (input, init) => {
-      const response = await timing.fetch(input, { ...init, redirect: 'error' })
+      const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
+      for (const [name, value] of Object.entries(payment.headers)) headers.set(name, value)
+      const response = await timing.fetch(input, { ...init, headers, redirect: 'error' })
       if (!response.ok) {
         const text = await response.clone().text()
         let body: unknown
@@ -239,10 +247,21 @@ async function * accountChunks(
           response.status, response.headers)
         const plainQuota = error.code === 'RATE_LIMIT' && error.failure.providerRetryAfterMs === undefined && text.trim() === 'quota exceeded'
         failure = error
-        const held = (response.status === 402 || response.status === 429) && heldQuota.safeParse(body)
-        if (held && held.success) {
+        const receipt = gatewayError.safeParse(body).data
+        const code = receipt?.error.code
+        if (response.status === 409 && code === 'duplicate_request' && receipt?.state === 'released') {
+          payment.order.release(payment.key)
+          failure = new LlmError('上次请求已释放，未扣费。', 'SERVER', { ...error.failure, cause: error })
+        } else if (response.status === 409 || code === 'billing_pending') {
+          const message = code === 'duplicate_request' && receipt?.state === 'settled'
+            ? '上次请求已经结算，已停止重试。请在用量明细中核对。'
+            : '暂时无法确认上次请求的扣费状态，已停止重试。请在用量明细中核对。'
+          failure = LlmError.fromFailure({ ...error.failure, code: 'ACCOUNT_ORDER_CHECK', message }, { cause: error })
+        } else if (code === 'provider_rejected' || code === 'provider_unreachable') {
+          payment.order.release(payment.key)
+        } else if ((response.status === 402 || response.status === 429) && code === 'ACCOUNT_QUOTA_HELD') {
           failure = LlmError.fromFailure({
-            ...error.failure, code: held.data.error.code, message: '额度暂被进行中的任务占用，请稍后重试。',
+            ...error.failure, code, message: '额度暂被进行中的任务占用，请稍后重试。',
           }, { cause: error })
         } else if (plainQuota || error.code === QUOTA_EXCEEDED_CODE) {
           await keys.reconcileQuota(binding)
