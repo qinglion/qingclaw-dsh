@@ -2,7 +2,8 @@
 import { useEffect } from 'react'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { QuotaState } from './quota-store.ts'
-import { creditsExhausted } from './quota-warning.ts'
+import { formatCredits } from './formatCredits.ts'
+import { quotaWarning } from './quota-warning.ts'
 import css from './AccountNotice.module.css'
 
 /** Account facts the banner reads; every value arrives through the injected hook. */
@@ -31,15 +32,19 @@ export function AccountQuotaNotice({ matched: dismiss, refresh }: { matched: () 
 }
 
 /**
- * Offer a top-up only when the current balance has run out.
+ * Offer an optional top-up at 5% or below and distinguish an exhausted balance.
  * @param props - composer geometry, quota hook and localized copy.
- * @returns the banner, or null while credits remain or the balance is unknown.
+ * @returns the banner, or null while no credit warning applies.
  */
 export function AccountQuotaBanner({ useAccount, openTopUp, t }: AccountQuotaBannerProps) {
   const profile = useAccount(state => state.profile)
-  if (!creditsExhausted(profile)) return null
+  const warning = quotaWarning(profile)
+  if (!warning) return null
+  const text = warning.kind === 'empty'
+    ? t('quotaBannerEmpty')
+    : t('quotaBannerLow', { remaining: formatCredits(warning.balance) })
   return <div className={css.bar} role="status">
-    <span className={css.quotaText}>{t('quotaBannerEmpty')}</span>
+    <span className={css.quotaText}>{text}</span>
     <button type="button" className={css.action} onClick={() => { openTopUp() }}>
       {t('quotaBannerAction')}
     </button>

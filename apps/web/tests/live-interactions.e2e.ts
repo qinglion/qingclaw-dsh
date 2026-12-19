@@ -323,21 +323,42 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     }, 120_000,
   )
 
-  it.skipIf(MODE === 'record')('keeps the last QingClaw credit fraction visible in the sidebar without a composer warning', async () => {
-    await launch(() => ({ patches: [] }), undefined, qingclawOverlay)
-    mockCredits(scaffold!, { quotaRemaining: 0.000001, quotaHeld: 0 })
+  it.skipIf(MODE === 'record').each([
+    { quotaRemaining: 0.000001, quotaHeld: 0, warning: '0.000001' },
+    { quotaRemaining: 0.05, quotaHeld: 0, warning: '0.05' },
+    { quotaRemaining: 0.050001, quotaHeld: 0, warning: undefined },
+    { quotaRemaining: 0.01, quotaHeld: 0.04, warning: '0.05' },
+  ])('accepts a full reply with QingClaw credits of $quotaRemaining and $quotaHeld on hold', async ({ quotaRemaining, quotaHeld, warning }) => {
+    const reply = '模拟清单已整理完毕，包含案件摘要、证据目录和待核实事项。'
+    await launch(() => [{ kind: 'chunks', chunks: [
+      { type: 'block-start', index: 0, blockType: 'text' },
+      { type: 'text-delta', index: 0, text: reply },
+      { type: 'block-end', index: 0, block: { type: 'text', text: reply } },
+      { type: 'usage', usage: { inputTokens: 8, outputTokens: 24 } },
+      { type: 'finish', reason: { kind: 'stop' } },
+    ] }], undefined, qingclawOverlay)
+    mockCredits(scaffold!, { quotaRemaining, quotaHeld })
     await scaffold!.ctx.settings.update('locale', { preference: 'zh' })
     await page.reload({ waitUntil: 'load' })
-    const balance = page.getByRole('button', { name: '可用额度 · 0.000001', exact: true })
+    const balance = page.getByRole('button', { name: /^可用额度 · /u })
     await balance.waitFor({ timeout: 15_000 })
-    expect(await page.getByRole('status').filter({ hasText: /积分|额度/u }).count()).toBe(0)
-    expect(await page.getByRole('button', { name: '去充值' }).count()).toBe(0)
-    await balance.click()
-    await page.getByText('0.000001', { exact: true }).waitFor({ timeout: 5_000 })
-    await page.keyboard.press('Escape')
-    const { settled } = await sendPrompt(30_000)
+    const banner = page.getByRole('status').filter({ hasText: '青狮积分' })
+    const topUp = page.getByRole('button', { name: '去充值', exact: true })
+    if (warning === undefined) {
+      expect(await banner.count()).toBe(0)
+      expect(await topUp.count()).toBe(0)
+    } else {
+      await topUp.waitFor({ timeout: 5_000 })
+      expect(await banner.textContent()).toContain(`青狮积分仅剩 ${warning}，仍可继续使用。`)
+      expect(await topUp.isEnabled()).toBe(true)
+    }
+    const { settled } = await sendPrompt(30_000, '请整理模拟案件的材料清单。')
     await settled
     expect(turnEndReasons(sessionEvents).at(-1)).toBe('completed')
+    await page.getByText(reply, { exact: true }).waitFor({ timeout: 10_000 })
+    await balance.click()
+    await page.getByText(String(quotaRemaining), { exact: true }).waitFor({ timeout: 5_000 })
+    await page.keyboard.press('Escape')
     expect(tripwire.pageErrors).toEqual([])
   }, 120_000)
 
@@ -417,7 +438,8 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     expect(text).toContain('本轮已有部分答复，可在上方查看。')
     expect(text).not.toMatch(/充值|已用完|次工具操作/u)
     expect(await page.getByText(reply, { exact: true }).isVisible()).toBe(true)
-    expect(await page.getByRole('button', { name: '去充值' }).count()).toBe(0)
+    await page.getByRole('button', { name: '去充值' }).waitFor({ timeout: 5_000 })
+    expect(await page.getByText('青狮积分仅剩 0.000001，仍可继续使用。').isVisible()).toBe(true)
     // Opening the balance menu refreshes the same card without changing
     // the original turn, even when another task now holds every credit.
     readProfile.mockResolvedValue({

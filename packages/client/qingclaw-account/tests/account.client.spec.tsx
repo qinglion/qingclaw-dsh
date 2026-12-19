@@ -249,8 +249,8 @@ it('distinguishes the last microcredit from outstanding usage in settings, the s
     menu.unmount()
     const banner = render(<AccountQuotaBanner {...props(state)} />)
     if (quotaRemaining > 0) {
-      expect(screen.queryByRole('status')).toBeNull()
-      expect(screen.queryByRole('button')).toBeNull()
+      expect(screen.getByText('quotaBannerLow')).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'quotaBannerAction' })).toBeTruthy()
     } else {
       expect(screen.getByText('quotaBannerEmpty')).toBeTruthy()
       expect(screen.getByRole('button', { name: 'quotaBannerAction' })).toBeTruthy()
@@ -334,7 +334,7 @@ it('warns before the professional term ends and after it lapses', () => {
     quiet.unmount()
   }
 })
-it('shows the credit bar only after the balance runs out', () => {
+it('offers a top-up on low balances as well as exhausted balances', () => {
   const openTopUp = vi.fn()
   const empty = render(<AccountQuotaBanner {...props({
     ...signedIn,
@@ -345,7 +345,16 @@ it('shows the credit bar only after the balance runs out', () => {
   expect(openTopUp).toHaveBeenCalledOnce()
   empty.unmount()
 
-  for (const quotaRemaining of [0.000001, 40, 50, 400]) {
+  const low = render(<AccountQuotaBanner {...props({
+    ...signedIn, profile: planProfile({ quotaRemaining: 10, quotaHeld: 40, quotaTotal: 1000 }),
+  }, { openTopUp })} />)
+  expect(screen.getByText('quotaBannerLow')).toBeTruthy()
+  expect(screen.queryByText('quotaBannerEmpty')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'quotaBannerAction' }))
+  expect(openTopUp).toHaveBeenCalledTimes(2)
+  low.unmount()
+
+  for (const quotaRemaining of [50.000001, 400]) {
     const funded = render(<AccountQuotaBanner {...props({
       ...signedIn,
       profile: planProfile({ quotaRemaining, quotaTotal: 1000 }),

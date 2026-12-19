@@ -1,7 +1,7 @@
 /** Plan phases and credit warnings behind the account surfaces. */
 import { describe, expect, it } from 'vitest'
 import { PLAN_REMINDER_DAYS, planView } from '../src/client/plan-state.ts'
-import { creditsExhausted } from '../src/client/quota-warning.ts'
+import { quotaWarning } from '../src/client/quota-warning.ts'
 
 const NOW = Date.parse('2026-12-01T00:00:00.000Z')
 const DAY = 86_400_000
@@ -45,16 +45,26 @@ describe('planView', () => {
   })
 })
 
-describe('creditsExhausted', () => {
-  it('counts active reservations and keeps the composer quiet when the balance is positive or unknown', () => {
-    expect(creditsExhausted(undefined)).toBe(false)
-    expect(creditsExhausted({ quotaRemaining: null })).toBe(false)
-    expect(creditsExhausted({ quotaRemaining: 0 })).toBe(true)
-    expect(creditsExhausted({ quotaRemaining: -0.000001 })).toBe(true)
-    expect(creditsExhausted({ quotaRemaining: -2, quotaHeld: 2 })).toBe(true)
-    expect(creditsExhausted({ quotaRemaining: -2, quotaHeld: 2.5 })).toBe(false)
-    expect(creditsExhausted({ quotaRemaining: 0, quotaHeld: 1 })).toBe(false)
-    expect(creditsExhausted({ quotaRemaining: null, quotaHeld: 100 })).toBe(false)
-    expect(creditsExhausted({ quotaRemaining: 0.000001 })).toBe(false)
+describe('quotaWarning', () => {
+  it('distinguishes exhaustion from a temporary hold or an unknown balance', () => {
+    expect(quotaWarning(undefined)).toBeUndefined()
+    expect(quotaWarning({ quotaRemaining: null })).toBeUndefined()
+    expect(quotaWarning({ quotaRemaining: 0 })).toEqual({ kind: 'empty' })
+    expect(quotaWarning({ quotaRemaining: -0.000001 })).toEqual({ kind: 'empty' })
+    expect(quotaWarning({ quotaRemaining: -2, quotaHeld: 2 })).toEqual({ kind: 'empty' })
+    expect(quotaWarning({ quotaRemaining: -2, quotaHeld: 2.5, quotaTotal: 100 })).toBeUndefined()
+    expect(quotaWarning({ quotaRemaining: 0, quotaHeld: 1, quotaTotal: 100 })).toBeUndefined()
+    expect(quotaWarning({ quotaRemaining: null, quotaHeld: 100 })).toBeUndefined()
+    expect(quotaWarning({ quotaRemaining: 0.000001 })).toBeUndefined()
+    expect(quotaWarning({ quotaRemaining: 1, quotaTotal: 0 })).toBeUndefined()
+  })
+
+  it('includes the exact 5% boundary and counts credits on hold', () => {
+    expect(quotaWarning({ quotaRemaining: 0.000001, quotaTotal: 1 })).toEqual({ kind: 'low', balance: 0.000001 })
+    expect(quotaWarning({ quotaRemaining: 5, quotaTotal: 100 })).toEqual({ kind: 'low', balance: 5 })
+    expect(quotaWarning({ quotaRemaining: 5.000001, quotaTotal: 100 })).toBeUndefined()
+    expect(quotaWarning({ quotaRemaining: 1, quotaHeld: 4, quotaTotal: 100 })).toEqual({ kind: 'low', balance: 5 })
+    expect(quotaWarning({ quotaRemaining: 1, quotaHeld: 4.000001, quotaTotal: 100 })).toBeUndefined()
+    expect(quotaWarning({ quotaRemaining: 0.1, quotaHeld: 0.2, quotaTotal: 6 })?.kind).toBe('low')
   })
 })

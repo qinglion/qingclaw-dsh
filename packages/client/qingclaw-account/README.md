@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-A banner above the composer warns when credits run out or a professional licence is about to expire. The sidebar footer shows the remaining balance and links to usage details through the credit ring and gift shortcut. The account plan appears beside New Session. These controls use the shell’s conversation and sidebar slots.
+A banner above the composer warns when credits run low or a professional licence is about to expire. The sidebar footer shows the remaining balance and links to usage details through the credit ring and gift shortcut. The account plan appears beside New Session. These controls use the shell’s conversation and sidebar slots.
 
 ## Table of Contents
 
@@ -27,7 +27,7 @@ The plugin reads the signed-in account from the account service: `accountUi` pub
 
 When tasks reserve credits, Settings and the sidebar credit menu show the available credits, task reservations and current balance (available plus reserved). Without a reservation, both show available credits and the total granted since the last recharge. The ring shows the available share of this grant. The menu and the offer shortcut open the usage page. Both footer controls require a stored account grant.
 
-When a turn ends with `ACCOUNT_QUOTA`, the client refreshes the balance. Chat asks users to top up their QingClaw credits to continue and explains that a top-up first covers any outstanding usage. For `ACCOUNT_QUOTA_HELD`, Chat asks users to wait and retry. On an earlier pause, an available balance replaces the top-up prompt with a suggestion to send “Continue”. If all remaining credits are reserved, Chat suggests waiting. Third-party providers keep their own quota guidance. The composer offers a top-up only when the balance runs out. Users can check their balance in Settings or the sidebar at any time. The banner stays hidden while tasks reserve credits and the current balance is positive.
+When a turn ends with `ACCOUNT_QUOTA`, the client refreshes the balance. Chat asks users to top up their QingClaw credits to continue and explains that a top-up first covers any outstanding usage. For `ACCOUNT_QUOTA_HELD`, Chat asks users to wait and retry. On an earlier pause, an available balance replaces the top-up prompt with a suggestion to send “Continue”. If all remaining credits are reserved, Chat suggests waiting. Third-party providers keep their own quota guidance. At 5% or less of the credits granted since the last top-up, the composer shows the remaining balance and an optional top-up button. Users can keep working while credits are available. The calculation includes credits reserved by tasks. If tasks hold all remaining credits, the banner stays hidden. A zero or negative balance including reservations triggers the exhausted credit notice.
 
 A pause card shows progress from successful tool results in the current turn. When available, it lists the last completed task and the next task, counts files written and lets users open up to three recent files. The card reports how many files were read and how many sources the latest search returned, including zero. When there is no task list or file output, it points to any partial reply above. Only when these details are unavailable does it show the number of successful tool calls. The client builds this card locally without sending another model request.
 
