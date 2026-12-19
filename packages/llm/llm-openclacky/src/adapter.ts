@@ -84,13 +84,13 @@ export class OpenclackyAdapter extends LlmAdapter {
   }
 
   /**
-   * Advertise every catalog model, grouped by the transport that serves it.
+   * List selectable models in preset order, skipping aliases kept for saved sessions.
    * @param provider - registered route name.
    * @returns selector entries stamped with this route.
    */
   override async listModels(provider: string): Promise<readonly LlmModelInfo[]> {
     if (!await this.canAuthenticate()) return []
-    return this.catalog.map(model => ({
+    return this.catalog.filter(model => !model.hidden).map(model => ({
       provider,
       id: model.id,
       name: model.name,

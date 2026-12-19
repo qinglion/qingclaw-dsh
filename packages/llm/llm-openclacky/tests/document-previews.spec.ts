@@ -65,6 +65,18 @@ async function route(model: string) {
   return { ...setup, source, run }
 }
 
+it.each([
+  ['oc-gpt-6.3-astra', 'messages'],
+  ['abs-gpt-6.3-astra', 'input'],
+])('%s sends tool requests in its own wire format', async (model, field) => {
+  const { requests, run } = await route(model)
+  await run([ask], tools)
+  expect(requests).toHaveLength(1)
+  const body = JSON.parse(requests[0]!)
+  expect(body).toMatchObject({ model, [field]: expect.any(Array) })
+  expect(body.tools).toHaveLength(tools.length)
+})
+
 it('prices only the active pi-ai protocol and leaves Converse on the neutral estimate', async () => {
   const { ctx, requests, page } = await route('auto')
   const images = [page, { ...page, offloaded: true as const }]

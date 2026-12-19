@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-配置 API 密钥后，OpenClacky 路由会列出内置的聊天模型。内置提供商卡片可打开供应商的额度管理页。
+配置 API 密钥后，OpenClacky 路由会列出内置的聊天模型。点击「获取 API Key」可打开供应商的密钥页面。
 
 ## 目录
 
@@ -54,7 +54,9 @@ kind: "package-reference"
 <a id="model-catalog"></a>
 ## 模型目录
 
-`src/catalog.ts` 列出 30 个模型及其协议、上下文窗口、输出上限和输入类型。网关不提供单模型元数据，这些上限来自上游模型卡；需要时直接改该文件。
+青狮从 [OpenClacky 1.5.31 的聊天模型预设](https://github.com/clacky-ai/openclacky/blob/4d86a237aa1d02e00a16fb5ba191596d93cf8828/lib/clacky/providers.rb#L28-L64)中选取了 22 个选项。上游预设变化时，需手动更新 `src/catalog.ts`。同名 GPT 模型用 `OC` 和 `ABS` 区分通道。
+
+选择器隐藏了 DeepSeek、Kimi、GLM 和上游已移除的选项。选择 `Auto` 时，OpenClacky 仍可能调用 DeepSeek。旧会话保留原模型 ID，能否继续使用取决于网关是否仍支持该 ID。
 
 <a id="dev-note"></a>
 ## 开发备注
@@ -68,7 +70,7 @@ kind: "package-reference"
 
 #### 模型看到什么
 
-模型选择器使用一个 OpenClacky 分组，保留网关的模型名。请求携带 Harness 归属请求头，未配置密钥时列表为空。三种协议的视觉模型都会收到当前批次成功渲染的 Word、表格、演示文稿和 PDF 页面，重试时也会保留。助手做出后续回复后，若有可用的本地只读附件路径，后续请求就用路径替代这些图片。Chat Completions 和 Responses 的普通视觉请求若声明了 `read_image`，也会按[同一规则](../qingclaw-document-previews/README.zh.md#model-experience)处理可回读的临时图片。首次读取、重试和主动重读时仍会发送图片。在工具结果中，Converse 仅对已配对的文档渲染结果发送图片，`read_image` 结果只发送文本。此处理保留用户上传的图片和已保存的历史。
+模型选择器将这些模型归入 OpenClacky 分组。请求携带 Harness 归属请求头，未配置密钥时列表为空。三种协议的视觉模型都会收到当前批次成功渲染的 Word、表格、演示文稿和 PDF 页面，重试时也会保留。助手做出后续回复后，若有可用的本地只读附件路径，后续请求就用路径替代这些图片。Chat Completions 和 Responses 的普通视觉请求若声明了 `read_image`，也会按[同一规则](../qingclaw-document-previews/README.zh.md#model-experience)处理可回读的临时图片。首次读取、重试和主动重读时仍会发送图片。在工具结果中，Converse 仅对已配对的文档渲染结果发送图片，`read_image` 结果只发送文本。此处理保留用户上传的图片和已保存的历史。
 
 #### Token 影响
 

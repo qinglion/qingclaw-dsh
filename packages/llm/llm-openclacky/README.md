@@ -54,7 +54,9 @@ In **Settings → Models → Add model provider**, choose **OpenClacky**. Select
 <a id="model-catalog"></a>
 ## Model catalog
 
-`src/catalog.ts` lists all 30 models with protocol, context window, output cap, and input modalities. The gateway exposes no per-model metadata, so those limits come from the upstream model cards; correct them in that file.
+QingClaw bundles 22 choices from the [OpenClacky 1.5.31 chat preset](https://github.com/clacky-ai/openclacky/blob/4d86a237aa1d02e00a16fb5ba191596d93cf8828/lib/clacky/providers.rb#L28-L64). Update `src/catalog.ts` when the preset changes. The picker labels matching GPT names with `OC` or `ABS` to distinguish the two routes.
+
+The picker hides DeepSeek, Kimi, GLM and retired aliases. OpenClacky can still route `Auto` to DeepSeek. Saved sessions keep their original model IDs and require the gateway to support them.
 
 <a id="dev-note"></a>
 ## Dev Note
@@ -68,7 +70,7 @@ Provider routing lives in `src/adapter.ts`. The Client entry in `src/client/inde
 
 #### What the model sees
 
-The provider adds one selector group, `OpenClacky`, whose models are named as the gateway names them. Requests carry the harness attribution headers. A route with no stored key advertises no models, so the selector never lists a model every request would refuse. Across all three protocols, vision models receive the current batch of successful Word, spreadsheet, presentation and PDF render images, including on retries. After a subsequent assistant reply, later requests use read-only local attachment paths for these pages where available. Ordinary Chat Completions and Responses vision requests that declare `read_image` apply the [same rule](../qingclaw-document-previews/README.md#model-experience) to recoverable temporary images. Initial reads, retries and explicit rereads include the image. Among tool results, Converse sends images only for paired document renders. It sends `read_image` results as text only. The projection preserves uploads and saved history.
+The picker groups these models under `OpenClacky`. Requests carry the harness attribution headers. A route with no stored key advertises no models, so the selector never lists a model every request would refuse. Across all three protocols, vision models receive the current batch of successful Word, spreadsheet, presentation and PDF render images, including on retries. After a subsequent assistant reply, later requests use read-only local attachment paths for these pages where available. Ordinary Chat Completions and Responses vision requests that declare `read_image` apply the [same rule](../qingclaw-document-previews/README.md#model-experience) to recoverable temporary images. Initial reads, retries and explicit rereads include the image. Among tool results, Converse sends images only for paired document renders. It sends `read_image` results as text only. The projection preserves uploads and saved history.
 
 #### Token effect
 
