@@ -56,7 +56,7 @@ const qingclawOverlay = {
     fileURLToPath(new URL(`../../../packages/client/${name}/package.json`, import.meta.url))),
 }
 
-function mockCredits(world: WebScaffold, credits: { quotaRemaining: number; quotaHeld: number }) {
+function mockCredits(world: WebScaffold, credits: { quotaRemaining: number; quotaHeld: number; quotaTotal?: number }) {
   const account = world.ctx.deepseekAccount
   const state: AccountView = {
     status: 'credential-stored', attempt: null,
@@ -323,6 +323,85 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     }, 120_000,
   )
 
+  it.skipIf(MODE === 'record')('opens QingClaw usage from the balance menu in the full settings window', async () => {
+    await launch(() => [{ kind: 'chunks', chunks: [
+      { type: 'block-start', index: 0, blockType: 'text' },
+      { type: 'text-delta', index: 0, text: '模拟审查已完成。' },
+      { type: 'block-end', index: 0, block: { type: 'text', text: '模拟审查已完成。' } },
+      { type: 'usage', usage: { inputTokens: 8, outputTokens: 24 } },
+      { type: 'finish', reason: { kind: 'stop' } },
+    ] }], undefined, qingclawOverlay)
+    const { settled } = await sendPrompt(30_000, '股权转让协议审查与修订')
+    const session = { session_id: await settled }
+    mockCredits(scaffold!, { quotaRemaining: 7385.6, quotaHeld: 0, quotaTotal: 10_000 })
+    await scaffold!.ctx.settings.update('locale', { preference: 'zh' })
+    const amount = { charged_micro: '2614400000', settled_count: 122 }
+    const models = [
+      { model: 'deepseek-flash', kind: 'text', charged_micro: '2414400000', settled_count: 96 },
+      { model: 'tool:ocr', kind: 'parse', charged_micro: '120000000', settled_count: 10 },
+      { model: 'tool:search', kind: 'search', charged_micro: '80000000', settled_count: 16 },
+    ]
+    const asOf = '2026-12-19T14:34:00+08:00'
+    await page.route('**/api/qingclaw-account/usage?*', async (route) => {
+      const params = new URL(route.request().url()).searchParams
+      const history = params.has('history')
+      const orders = Array.from({ length: history ? 122 : 20 }, (_, i) => ({
+        session_id: i === 0 && !history ? '' : session.session_id, turn: i === 0 && !history ? 0 : 3,
+        step: 122 - i, closed_at: asOf, input_tokens: 0, cache_read_tokens: 0, output_tokens: 0,
+        ...(i < 10 ? { kind: 'parse', model: 'tool:ocr', units: 7, charged_micro: '12000000' }
+          : i < 26 ? { kind: 'search', model: 'tool:search', units: 1, charged_micro: '5000000' }
+            : { kind: 'text', model: 'deepseek-flash', units: 0, charged_micro: '25150000' }),
+      }))
+      const data = { ...amount, period: params.get('period'), as_of: asOf, orders }
+      await route.fulfill({ json: history ? { ...data, recovered: 1 } : {
+        ...data, session_count: 1, total_count: 122, turn_count: 0,
+        unassigned_micro: '12000000', unassigned_count: 1, unassigned_turn_micro: '0', unassigned_turn_count: 0,
+        sessions: [{ ...session, settled_count: 121, charged_micro: '2602400000' }], models, turns: [],
+      } })
+    })
+    await page.reload({ waitUntil: 'load' })
+    // Leave the billed session first. Closing settings alone must not satisfy this test.
+    const original = page.locator(`[data-conversation-session="${session.session_id}"]`)
+    await original.waitFor({ timeout: 15_000 })
+    await page.getByRole('button', { name: '新建会话', exact: true }).last().click({ timeout: 10_000 })
+    await original.waitFor({ state: 'hidden', timeout: 10_000 })
+    await page.getByRole('button', { name: /^可用额度 · /u }).click({ timeout: 15_000 })
+    await page.getByText('管理用量', { exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '设置' })
+    await dialog.getByRole('heading', { name: '使用情况和计费' }).waitFor({ timeout: 10_000 })
+    expect(await dialog.boundingBox()).toMatchObject({ x: 0, y: 0, ...page.viewportSize() })
+    expect(await dialog.getByRole('button', { name: '去充值' }).isEnabled()).toBe(true)
+    expect(await dialog.getByRole('button', { name: '账号与余额' }).count()).toBe(0)
+    const previous = dialog.getByRole('button', { name: /调用 121 次/u })
+    await previous.waitFor({ timeout: 10_000 })
+    expect(await previous.textContent()).toContain('2,602.4')
+    await dialog.getByRole('button', { name: '核对本机历史' }).scrollIntoViewIfNeeded()
+    await dialog.getByRole('button', { name: '核对本机历史' }).click()
+    await dialog.getByText(/已将 1 次调用归回原对话/u).waitFor({ timeout: 10_000 })
+    const conversation = dialog.getByRole('button', { name: /调用 122 次/u })
+    await conversation.waitFor({ timeout: 10_000 })
+    expect(await conversation.textContent()).toContain('股权转让协议')
+    expect(await conversation.textContent()).toContain('2,614.4')
+    await page.context().route('https://qingclaw.test/**', async (route) => {
+      await route.fulfill({ contentType: 'text/html', body: '<div id="quota"></div>' })
+    })
+    const topUp = page.context().waitForEvent('page', { timeout: 10_000 })
+    await dialog.getByRole('button', { name: '去充值' }).click()
+    const purchase = await topUp
+    await purchase.waitForURL('https://qingclaw.test/usage#quota', { timeout: 10_000 })
+    await purchase.close()
+    await conversation.click()
+    await dialog.getByRole('button', { name: /第 3 轮/u }).click()
+    await dialog.getByText('1 / 7').waitFor()
+    expect(await dialog.getByText('7 页').count()).toBe(10)
+    expect(await dialog.getByText('2,614.4 额度', { exact: true }).count()).toBeGreaterThan(0)
+    await dialog.getByRole('button', { name: '打开对话' }).click()
+    await dialog.waitFor({ state: 'detached' })
+    await original.waitFor({ timeout: 10_000 })
+    await original.getByText('模拟审查已完成。', { exact: true }).first().waitFor({ timeout: 10_000 })
+    expect(tripwire.pageErrors).toEqual([])
+  }, 120_000)
+
   it.skipIf(MODE === 'record').each([
     { quotaRemaining: 0.000001, quotaHeld: 0, warning: '0.000001' },
     { quotaRemaining: 0.05, quotaHeld: 0, warning: '0.05' },
@@ -342,14 +421,14 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     await page.reload({ waitUntil: 'load' })
     const balance = page.getByRole('button', { name: /^可用额度 · /u })
     await balance.waitFor({ timeout: 15_000 })
-    const banner = page.getByRole('status').filter({ hasText: '青狮积分' })
+    const banner = page.getByRole('status').filter({ hasText: '青狮额度' })
     const topUp = page.getByRole('button', { name: '去充值', exact: true })
     if (warning === undefined) {
       expect(await banner.count()).toBe(0)
       expect(await topUp.count()).toBe(0)
     } else {
       await topUp.waitFor({ timeout: 5_000 })
-      expect(await banner.textContent()).toContain(`青狮积分仅剩 ${warning}，仍可继续使用。`)
+      expect(await banner.textContent()).toContain(`青狮额度仅剩 ${warning}，仍可继续使用。`)
       expect(await topUp.isEnabled()).toBe(true)
     }
     const { settled } = await sendPrompt(30_000, '请整理模拟案件的材料清单。')
@@ -393,8 +472,8 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
       expect(await pause.ariaSnapshot()).toBe(persistedPause)
       await scaffold!.ctx.settings.update('locale', { preference: 'zh' })
       const guidance = code === 'ACCOUNT_QUOTA'
-        ? '青狮积分已用完，请充值后继续。充值时会先抵扣超出的积分。'
-        : '青狮积分暂时被其他任务占用，请稍后重试。'
+        ? '青狮额度已用完，请充值后继续。充值时会先抵扣超出的额度。'
+        : '青狮额度暂时被其他任务占用，请稍后重试。'
       await pause.filter({ hasText: guidance }).waitFor({ timeout: 10_000 })
       expect(await pause.textContent()).not.toContain('模型提供商')
       expect(await page.getByText('处理失败', { exact: true }).count()).toBe(0)
@@ -426,10 +505,10 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     await settled
     expect(search).toHaveBeenCalledOnce()
     const pause = page.getByRole('status').filter({ hasText: '本次工作已暂停' })
-    await pause.filter({ hasText: '积分已用完' }).waitFor({ timeout: 10_000 })
+    await pause.filter({ hasText: '额度已用完' }).waitFor({ timeout: 10_000 })
     const readProfile = mockCredits(scaffold!, { quotaRemaining: 0.000001, quotaHeld: 0 })
     await page.reload({ waitUntil: 'load' })
-    await pause.filter({ hasText: '当前已有可用积分' }).waitFor({ timeout: 15_000 })
+    await pause.filter({ hasText: '当前已有可用额度' }).waitFor({ timeout: 15_000 })
     expect(readProfile).toHaveBeenCalled()
     const text = await pause.textContent()
     expect(text).toContain('可发送“继续”')
@@ -439,7 +518,7 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     expect(text).not.toMatch(/充值|已用完|次工具操作/u)
     expect(await page.getByText(reply, { exact: true }).isVisible()).toBe(true)
     await page.getByRole('button', { name: '去充值' }).waitFor({ timeout: 5_000 })
-    expect(await page.getByText('青狮积分仅剩 0.000001，仍可继续使用。').isVisible()).toBe(true)
+    expect(await page.getByText('青狮额度仅剩 0.000001，仍可继续使用。').isVisible()).toBe(true)
     // Opening the balance menu refreshes the same card without changing
     // the original turn, even when another task now holds every credit.
     readProfile.mockResolvedValue({

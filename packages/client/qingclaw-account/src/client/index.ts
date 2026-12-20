@@ -20,6 +20,10 @@ import { PlanExpiryBanner, type PlanExpiryBannerInjected } from './PlanExpiryBan
 import { chatCreditMessages, de, en, es, fr, ja, pt, ru, zh, type AccountKey } from './locales.ts'
 import { WorkPause, type WorkPauseInjected } from './WorkPause.tsx'
 import { ConversationLedger, TurnLedger, type LedgerInjected } from './ConversationLedger.tsx'
+import { getUsageHistory, getUsageSummary, USAGE_PAGE_SIZE } from '../usage.ts'
+import { installSettingsLayout } from './SettingsLayout.ts'
+import { UsageIcon, UsageSettings, type UsageInjected } from './UsageSettings.tsx'
+import { createUsageSessions } from './usage-sessions.ts'
 import { createLedgerStore } from './ledger-store.ts'
 import { createQuotaStore } from './quota-store.ts'
 
@@ -46,7 +50,39 @@ export function apply(ctx: Context): void {
   void quota.refresh()
   const clientMetadata = () => ctx.accountUi.clientMetadata(ctx.locale.getSnapshot().active)
   const openTopUp = () => { ctx.qingclawPlatform.open('top-up', () => { void quota.refresh() }) }
-  const openUsage = () => { ctx.qingclawPlatform.open('usage', () => { void quota.refresh() }) }
+  const openWebsite = () => { ctx.qingclawPlatform.open('usage', () => { void quota.refresh() }) }
+  const openSettingsSection = installSettingsLayout(ctx)
+  const openUsage = () => { if (!openSettingsSection('qingclaw-usage')) openWebsite() }
+  const usageSessions = createUsageSessions({
+    sessions: () => ctx.get('sessions')?.list,
+    workspaces: () => ctx.get('workspaces')?.list,
+    navigation: () => ctx.get('uiWorkspace'),
+    refresh: id => ctx.get('sessions')?.refreshProjections(id),
+    defaultWorkspace: () => t('workspace.defaultName'),
+    watch(listener) {
+      const locale = ctx.locale.subscribe(listener)
+      const services = ctx.on('internal/service', (name) => {
+        if (name === 'sessions' || name === 'workspaces' || name === 'uiWorkspace') listener()
+      })
+      return () => { locale(); services() }
+    },
+  })
+  const withTitles = (load: typeof getUsageSummary): typeof getUsageSummary => async (query, signal) => {
+    const report = await load(query, signal)
+    if (!signal || signal.aborted) return report
+    const ids = [
+      query.sessionId ?? '',
+      ...report.sessions.map(row => row.sessionId),
+      ...report.orders.map(row => row.sessionId),
+    ]
+    usageSessions.prepare(ids, USAGE_PAGE_SIZE, signal)
+    return report
+  }
+  const read = withTitles(getUsageSummary)
+  const matchHistory: UsageInjected['matchHistory'] = async (period, signal) => {
+    const view = await getUsageHistory(period, signal)
+    return { ...view, read: withTitles(view.read) }
+  }
   const receipts = createLedgerStore(async (session, turn) => {
     const result = await ctx.remote.account.getUsageLedger(session, turn, clientMetadata())
     return result.ok ? result.value : null
@@ -112,6 +148,17 @@ export function apply(ctx: Context): void {
   ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: 'qingclaw-media', order: 60, label: () => t('mediaNav'), locale: NS,
   }, MediaSettingsSection)))
+  ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section', id: 'qingclaw-usage', order: -9, label: () => t('usageTitle'), locale: NS,
+    inject: (): UsageInjected => ({
+      hooks: { ...hooks, usageSessions }, openTopUp, openWebsite, refresh: quota.refresh, read, matchHistory,
+      openAccount: () => { openSettingsSection('account') },
+      openSession: usageSessions.openSession,
+    }),
+  }, UsageSettings)))
+  ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+    name: 'settings.section.icon', id: 'qingclaw-usage',
+  }, UsageIcon))
   // The upstream introduction is disabled in this distribution, so the first run asks for the
   // account instead; the prompt completes itself once the grant is stored.
   if ((globalThis as typeof globalThis & { dshDesktop?: unknown }).dshDesktop !== undefined) {
@@ -147,9 +194,9 @@ export function apply(ctx: Context): void {
     name: 'sidebar.footer.action', id: 'qingclaw-account-quota', order: 10, locale: NS,
     inject: (): AccountQuotaActionInjected => ({ hooks, refresh: () => quota.refresh(), openUsage }),
   }, AccountQuotaAction))
-  // The credit menu hides the usage page behind two clicks; this shortcut opens it directly beside feedback.
+  // The gift shortcut keeps the direct website offers and checkout path.
   ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
     name: 'sidebar.footer.action', id: 'qingclaw-account-usage', order: 41, locale: NS,
-    inject: (): AccountUsageActionInjected => ({ hooks, openUsage }),
+    inject: (): AccountUsageActionInjected => ({ hooks, openUsage: openWebsite }),
   }, AccountUsageAction))
 }

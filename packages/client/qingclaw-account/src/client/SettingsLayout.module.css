@@ -1,0 +1,135 @@
+/*
+ * Keep the native grid areas: the desktop bundler scopes their names per package.
+ * The original shell owns all four areas, modal focus, navigation and scrolling.
+ * Keep native Windows captions outside the panel and clear macOS traffic lights.
+ */
+:global([data-shortcut-modal='settings']):has(.layout) {
+  --qc-settings-rail: clamp(212px, 19vw, 268px);
+  --qc-settings-top: max(12px, var(--dsh-frame-top-clearance, 0px) - var(--dsh-frame-chrome-top, 0px));
+  --qc-settings-fill: var(--dsw-specific-sidebar-fill);
+  --qc-settings-inset: max(24px, (100% - 820px) / 2);
+  align-self: flex-end;
+  width: 100%;
+  max-width: none;
+  height: calc(100% - var(--dsh-frame-chrome-top, 0px));
+  border-radius: 0;
+  box-shadow: none;
+  grid-template-columns: var(--qc-settings-rail) minmax(0, 1fr);
+  grid-template-rows: calc(88px + var(--qc-settings-top)) minmax(0, 1fr);
+}
+
+:global([data-shortcut-modal='settings']) > [id]:has(.layout) {
+  min-width: 0;
+  min-height: 0;
+  padding: var(--qc-settings-top) 12px 0;
+  background: var(--qc-settings-fill);
+}
+
+:global([data-shortcut-modal='settings']) > nav {
+  display: var(--qc-settings-nav, flex);
+  background: var(--qc-settings-fill, transparent);
+}
+
+/* The options seat follows the navigation and action header. Keep its
+ * scrollbar at the window edge while centering the 820px reading column. */
+:global([data-shortcut-modal='settings']) > nav ~ div:last-child {
+  padding-inline: var(--qc-settings-inset, 24px);
+}
+
+:global([data-shortcut-modal='settings']):has(.results) {
+  --qc-settings-nav: none;
+}
+
+.layout {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.layout .back,
+.results .result {
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0 12px;
+}
+
+.layout .back {
+  align-self: flex-start;
+  font-weight: 500;
+}
+
+.layout .search {
+  min-width: 0;
+  padding: 0 12px;
+  gap: 8px;
+  border-radius: var(--dsw-radius-xl);
+}
+
+.results {
+  position: absolute;
+  inset: calc(88px + var(--qc-settings-top)) auto 0 0;
+  width: var(--qc-settings-rail);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  overflow-y: auto;
+  background: var(--qc-settings-fill);
+}
+
+.results .result {
+  flex: none;
+  height: 40px;
+  font-weight: 400;
+}
+
+.result span {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.empty {
+  padding: 8px 12px;
+  color: var(--dsw-alias-label-secondary);
+  font-weight: 400;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+@media (max-width: 767px) {
+  /* The narrow layout keeps the original horizontal navigation strip. */
+  :global(html:not([data-windows-titlebar]):not([data-platform='darwin'])) :global([data-shortcut-modal='settings']):has(.layout) {
+    --qc-settings-fill: var(--dsw-alias-bg-layer-2);
+    --qc-settings-inset: 16px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+
+  :global(html:not([data-windows-titlebar]):not([data-platform='darwin'])) :global([data-shortcut-modal='settings']) > [id]:has(.layout) {
+    padding-inline: 16px 0;
+    overflow: visible;
+  }
+
+  :global(html:not([data-windows-titlebar]):not([data-platform='darwin'])) .layout .back {
+    padding-inline: 0 8px;
+  }
+
+  :global(html:not([data-windows-titlebar]):not([data-platform='darwin'])) .layout .search {
+    max-width: 320px;
+  }
+
+  :global(html:not([data-windows-titlebar]):not([data-platform='darwin'])) .results {
+    position: static;
+    width: auto;
+    flex-direction: row;
+    overflow-x: auto;
+    padding: 0 0 8px;
+  }
+
+  :global(html:not([data-windows-titlebar]):not([data-platform='darwin'])) .empty {
+    white-space: normal;
+  }
+}

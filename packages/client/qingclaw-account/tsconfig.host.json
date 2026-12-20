@@ -1,0 +1,31 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types",
+    "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo"
+  },
+  "include": [
+    "src/index.ts",
+    "src/usage.ts",
+    "src/usage-labels.ts",
+    "src/usage-history.ts",
+    "src/usage-recovery.ts",
+    "src/usage-groups.ts",
+    "src/usage-protocol.ts"
+  ],
+  "references": [
+    {
+      "path": "../../session/session-persistence"
+    },
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../account/deepseek-account"
+    },
+    {
+      "path": "../connection/tsconfig.host.json"
+    }
+  ]
+}

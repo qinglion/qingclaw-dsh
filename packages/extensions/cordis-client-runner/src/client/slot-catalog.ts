@@ -5632,6 +5632,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     slotInject: '',
     declaredBy: 'an entry in \'sidebar.settings\' (client-ui-settings-general), so it exists while that entry is mounted',
     occupants: [
+      '@qinglion/dsh-client-ui-qingclaw-account SettingsHeader',
       'client-ui-settings-general HeaderContent',
     ],
     replaceRisk: 'shadows-shipped-ui',
@@ -6107,6 +6108,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     occupants: [
       '@qinglion/dsh-client-ui-qingclaw-account AccountSettingsSection id \'account\'',
       '@qinglion/dsh-client-ui-qingclaw-account MediaSettingsSection id \'qingclaw-media\'',
+      '@qinglion/dsh-client-ui-qingclaw-account UsageSettings id \'qingclaw-usage\'',
       'client-remote-connection RemoteConnectionSettings id \'remote-connection\'',
       'client-ui-agent-preset AgentPresetSection id \'agent-presets\'',
       'client-ui-plugin-manager PluginsSettingsLink',
@@ -6169,7 +6171,9 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     hookContext: '',
     slotInject: '',
     declaredBy: 'an entry in \'sidebar.settings\' (client-ui-settings-general), so it exists while that entry is mounted',
-    occupants: [],
+    occupants: [
+      '@qinglion/dsh-client-ui-qingclaw-account UsageIcon id \'qingclaw-usage\'',
+    ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'settings.section.icon\', () => ctx.slots.register(\n      { name: \'settings.section.icon\', id: \'my-entry\', order: 100, label: \'My entry\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
     source: 'packages/client/ui-settings/src/client/contract/slots.ts:88',
@@ -6646,6 +6650,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     slotInject: '',
     declaredBy: 'an entry in \'sidebar\' (client-ui-sidebar), so it exists while that entry is mounted',
     occupants: [
+      '@qinglion/dsh-client-ui-qingclaw-account SettingsLink id \'qingclaw-settings-link\'',
       '@qinglion/dsh-client-ui-qingclaw-account AccountQuotaAction id \'qingclaw-account-quota\'',
       '@qinglion/dsh-client-ui-qingclaw-account AccountUsageAction id \'qingclaw-account-usage\'',
       '@qinglion/dsh-client-ui-qingclaw-admin MobilePairingAction id \'qingclaw-connect-phone\'',

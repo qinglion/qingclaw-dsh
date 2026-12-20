@@ -290,7 +290,7 @@ export function apply(ctx: Context, config: Config): void {
     }
     /** One paid tool call authenticated by the short model JWT, never the device grant. */
     const toolRequest = async (
-      path: string,
+      path: 'ocr' | 'asr',
       form: FormData,
       exec?: FileToolExecution,
       signal?: AbortSignal,
@@ -301,10 +301,12 @@ export function apply(ctx: Context, config: Config): void {
       if (credential === undefined) throw new LlmError('Sign in to QingClaw to use this tool.', 'ACCOUNT_SIGN_IN_REQUIRED')
       const url = new URL(`/auth-api/v0/dsh/tools/${path}`, credential.origin)
       // The website forwards this ID to the gateway. Never mint a new ID after an ambiguous upload.
-      const attribution = billing.tool('tool', exec?.agent?.session)
+      const attribution = billing.tool('tool', exec?.agent?.session, path)
+      // Keep the previous upload key when the call has a turn but no open step.
+      const step = attribution['X-QC-Step']
       const requestId = exec?.agent?.session && exec.callId
         ? createHash('sha256').update(JSON.stringify([
-          path, exec.agent.session.id, attribution['X-QC-Turn'], attribution['X-QC-Step'], exec.callId,
+          path, exec.agent.session.id, step === undefined ? undefined : attribution['X-QC-Turn'], step, exec.callId,
         ])).digest('hex')
         : randomUUID()
       let token = credential.token
@@ -384,7 +386,7 @@ export function apply(ctx: Context, config: Config): void {
       const preferred = DEFAULT_MEDIA_OUTPUT_DIRECTORY
       await checkMediaDestination(work, output, preferred, kind)
       const result = await gateway.request('gm_' + mediaRequestId(exec, index), exec?.signal, {
-        kind, model, parameters, attribution: billing.tool('media', exec?.agent?.session),
+        kind, model, parameters, attribution: billing.tool('media', exec?.agent?.session, kind),
       })
       const destination = { ...work, videoContent: gateway.videoContent }
       return mediaReceipt(destination, result, kind, output, preferred, parameters.prompt ?? parameters.input)

@@ -101,8 +101,8 @@ export class QingclawWebTools implements WebSearchProvider, WebFetchProvider {
     return { url: request.url, statusCode: 200, body: { kind: 'text', content: parsed.data.content }, truncated: false }
   }
 
-  private async post(path: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
-    const attribution = this.deps.billing?.tool('tool')
+  private async post(path: 'search' | 'fetch', body: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+    const attribution = this.deps.billing?.tool('tool', undefined, path)
     const token = await waitForRequest(this.deps.token(), signal)
     if (token === undefined) {
       throw new WebError('Sign in to QingClaw to use web retrieval.', 'WEB_PROVIDER_CREDENTIAL_MISSING')

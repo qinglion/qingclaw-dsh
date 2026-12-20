@@ -62,7 +62,17 @@ it('opens nothing when the account publishes an empty usage link', () => {
   expect(open).not.toHaveBeenCalled()
 })
 
+it('opens checkout in the browser when the account command exists without a desktop view', () => {
+  const open = vi.spyOn(window, 'open').mockReturnValue(null)
+  const { ctx, page } = bench({ native: true })
+  ctx.qingclawPlatform.open('top-up')
+  expect(page).not.toHaveBeenCalled()
+  expect(open).toHaveBeenCalledWith('https://qingclaw.test/usage#quota', '_blank', 'noopener,noreferrer')
+})
+
 it('uses the native host when the application owns one', () => {
+  vi.stubGlobal('dshPlatform', {})
+  onTestFinished(() => { vi.unstubAllGlobals() })
   const open = vi.spyOn(window, 'open').mockReturnValue(null)
   const { ctx, page } = bench({ native: true })
   const returned = vi.fn()
@@ -74,4 +84,7 @@ it('uses the native host when the application owns one', () => {
   expect(returned).not.toHaveBeenCalled()
   close('returned')
   expect(returned).toHaveBeenCalledOnce()
+  ctx.qingclawPlatform.open('top-up')
+  expect(page).toHaveBeenLastCalledWith('top-up', expect.any(Function))
+  expect(open).not.toHaveBeenCalled()
 })

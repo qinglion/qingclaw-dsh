@@ -1,4 +1,8 @@
 # Mount the QingClaw account UI alongside the replay provider.
+# Match the distribution: only QingClaw supplies the signed-in account section.
+- id: ui-settings-account
+  config:
+    section: false
 - insert:
     - id: ui-qingclaw-platform
       name: '@qinglion/dsh-client-ui-qingclaw-platform'
