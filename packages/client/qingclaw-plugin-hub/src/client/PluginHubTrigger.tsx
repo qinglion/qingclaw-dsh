@@ -1,25 +1,9 @@
-/**
- * PluginHubTrigger: the composer tool row's single 插件 entry. It collects the
- * rows registered through `ctx.qingclawPluginHub` into one anchored menu, so
- * installed platform plugins add entries here instead of one more icon beside
- * the permission chip.
- *
- * The entry renders nothing while no row is registered, which keeps a clean
- * install free of an empty collection. It reads as a chip with its glyph and
- * label while the composer row has room, and collapses to the glyph alone at
- * the row width where the neighbouring permission chip drops its own text.
- * Opening moves focus to the first row; Arrow keys, Home/End and Escape work
- * within the menu, a pointer press outside or a window resize closes it, and
- * the trigger keeps its own focus ring. The menu portals to the document body
- * because the docked composer clips overflow. Picking a row closes the menu
- * before the action runs, so an action that opens a panel or dialog owns the
- * next focus.
- */
-import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement } from 'react'
-import { createPortal } from 'react-dom'
-import { MenuSurface } from '@deepseek-ai/dsh-client-ui-primitives/client'
+/** One composer entry for all registered QingClaw plugin actions. */
+import { useCallback, useMemo, useState, type KeyboardEvent, type ReactElement } from 'react'
+import { Menu, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import type { ComposedProps } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { PluginHubInjected } from './contract.ts'
+import type { PluginHubInjected, PluginHubItem } from './contract.ts'
 import { PluginHubIcon } from './icons.tsx'
 import { NS } from './locales.ts'
 import css from './PluginHubTrigger.module.css'
@@ -28,6 +12,9 @@ import css from './PluginHubTrigger.module.css'
 export type PluginHubTriggerProps = ComposedProps<
   'conversation.input.left', string, never, undefined, PluginHubInjected, never, typeof NS
 >
+
+/** One screen of actions. Longer lists replace the heading with a pinned search field. */
+const VISIBLE_ROWS = 8
 
 /** Disclosure glyph for the chip's trailing seat. */
 function Chevron(): ReactElement {
@@ -47,115 +34,76 @@ function Chevron(): ReactElement {
  */
 export function PluginHubTrigger({ useItems, run, t }: PluginHubTriggerProps): ReactElement | null {
   const items = useItems(rows => rows)
-  const [open, setOpen] = useState(false)
-  const triggerRef = useRef<HTMLButtonElement | null>(null)
-  const menuRef = useRef<HTMLDivElement | null>(null)
-  const id = useId()
-  const anchorStyle: CSSProperties & Record<'--dsh-plughub-anchor', string> = {
-    '--dsh-plughub-anchor': `--dsh-plughub-${id.replaceAll(':', '')}`,
-  }
+  if (items.length === 0) return null
+  return <PluginMenu items={items} run={run} t={t} />
+}
 
-  // A press anywhere else, or a viewport change that would unpin the card,
-  // dismisses the menu without stealing focus from what the reader touched.
-  useEffect(() => {
-    if (!open) return
-    const onPointerDown = (event: PointerEvent): void => {
-      const target = event.target as Node | null
-      if (target !== null && (menuRef.current?.contains(target) === true || triggerRef.current?.contains(target) === true)) return
-      setOpen(false)
-    }
-    const dismiss = (): void => { setOpen(false) }
-    document.addEventListener('pointerdown', onPointerDown, true)
-    window.addEventListener('resize', dismiss)
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true)
-      window.removeEventListener('resize', dismiss)
-    }
-  }, [open])
+/** Unmount with the last registration so a later install starts with a closed menu. */
+function PluginMenu({ items, run, t }: Pick<PluginHubTriggerProps, 'run' | 't'> & {
+  items: readonly PluginHubItem[]
+}): ReactElement {
+  const [query, setQuery] = useState<string | null>(null)
+  const open = query !== null
+  // Keep the field usable if a contributor unloads while the reader is typing.
+  const searchable = open && (items.length > VISIBLE_ROWS || query.length > 0)
+  const menu = useMemo(() => {
+    if (!open) return { rows: [] }
+    const rows = items.map(item => ({ id: item.id, label: item.label(), icon: item.icon }))
+    if (searchable) return { rows, index: new TextSearchIndex(rows, row => ({ fuzzy: [row.label] })) }
+    // Registrations cannot use an empty id.
+    const heading: MenuEntry = { type: 'label', id: '', text: t('menu.title') }
+    return { rows: [heading, ...rows] }
+  }, [items, open, searchable, t])
 
-  // Opening places focus on the first row, so the menu is usable from the
-  // keyboard without a second Tab.
-  useEffect(() => {
-    if (!open) return
-    menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
-  }, [open])
-
-  const choose = (itemId: string): void => {
-    setOpen(false)
-    run(itemId)
-  }
+  const close = useCallback(() => { setQuery(null) }, [])
+  const choose = useCallback((id: string) => {
+    close()
+    run(id)
+  }, [close, run])
 
   const onTriggerKeyDown = (event: KeyboardEvent<HTMLButtonElement>): void => {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
     event.preventDefault()
-    setOpen(true)
+    setQuery('')
   }
 
-  const onMenuKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>): void => {
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      setOpen(false)
-      triggerRef.current?.focus()
-      return
-    }
-    if (event.key === 'Tab') {
-      setOpen(false)
-      return
-    }
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') return
-    event.preventDefault()
-    const rows = [...menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []]
-    if (rows.length === 0) return
-    const current = rows.indexOf(document.activeElement as HTMLElement)
-    const next = event.key === 'Home'
-      ? 0
-      : event.key === 'End'
-        ? rows.length - 1
-        : event.key === 'ArrowDown'
-          ? (current + 1) % rows.length
-          : (current - 1 + rows.length) % rows.length
-    rows[next]?.focus()
-  }, [])
-
-  if (items.length === 0) return null
-
   return (
-    <span className={css.root} style={anchorStyle}>
-      <button
-        ref={triggerRef}
-        type="button"
-        className={css.trigger}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-label={t('trigger.label')}
-        title={t('trigger.label')}
-        onClick={() => { setOpen(value => !value) }}
-        onKeyDown={onTriggerKeyDown}
-      >
-        <span className={css.icon}><PluginHubIcon size={16} /></span>
-        <span className={css.label}>{t('trigger.label')}</span>
-        <span className={css.chevron}><Chevron /></span>
-      </button>
-      {open && items.length > 0 && createPortal(
-        <MenuSurface ref={menuRef} className={css.menu} role="menu" aria-label={t('menu.title')} style={anchorStyle}
-          onKeyDown={onMenuKeyDown}>
-          <div className={css.header} aria-hidden="true">{t('menu.title')}</div>
-          {items.map(item => (
-            <button
-              key={item.id}
-              type="button"
-              className={css.item}
-              role="menuitem"
-              tabIndex={-1}
-              onClick={() => { choose(item.id) }}
-            >
-              {item.icon === undefined ? null : <span className={css.itemIcon} aria-hidden="true">{item.icon}</span>}
-              <span className={css.itemLabel}>{item.label()}</span>
-            </button>
-          ))}
-        </MenuSurface>,
-        document.body,
-      )}
-    </span>
+    <Menu
+      className={css.root}
+      listClassName={css.menu}
+      portal
+      side="top"
+      selection="fill"
+      autoFocus
+      open={open}
+      onClose={close}
+      onSelect={choose}
+      items={menu.index?.search(query ?? '') ?? menu.rows}
+      maxVisibleRows={searchable ? VISIBLE_ROWS : undefined}
+      search={searchable ? {
+        label: t('menu.search'),
+        clearLabel: t('menu.clear'),
+        emptyMessage: t('menu.empty'),
+        value: query,
+        onChange: setQuery,
+        skipAutoFocusOnTouch: true,
+      } : undefined}
+      anchor={
+        <button
+          type="button"
+          className={css.trigger}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-label={t('trigger.label')}
+          title={t('trigger.label')}
+          onClick={() => { setQuery(open ? null : '') }}
+          onKeyDown={onTriggerKeyDown}
+        >
+          <span className={css.icon}><PluginHubIcon size={16} /></span>
+          <span className={css.label}>{t('trigger.label')}</span>
+          <span className={css.chevron}><Chevron /></span>
+        </button>
+      }
+    />
   )
 }

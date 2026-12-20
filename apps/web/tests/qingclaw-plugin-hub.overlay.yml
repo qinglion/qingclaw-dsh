@@ -1,0 +1,3 @@
+- insert:
+    - id: ui-qingclaw-plugin-hub
+      name: '@qinglion/dsh-client-ui-qingclaw-plugin-hub'

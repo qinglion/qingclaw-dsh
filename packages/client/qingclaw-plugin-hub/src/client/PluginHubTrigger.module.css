@@ -6,7 +6,6 @@
 /* Chip chrome matching the sibling permission and model triggers: transparent
    until hovered or open, glyph + label while the row has room. */
 .trigger {
-  anchor-name: var(--dsh-plughub-anchor);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -81,81 +80,9 @@
   }
 }
 
-/* Anchored above the trigger: the composer sits at the bottom of the frame, so
-   the card always has room upward and never covers the draft. */
-.menu {
-  box-sizing: border-box;
-  position: fixed;
-  position-anchor: var(--dsh-plughub-anchor);
-  left: anchor(left);
-  bottom: calc(anchor(top) + 8px);
-  margin: 0;
-  z-index: 1100;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  width: max-content;
-  min-width: min(240px, calc(100vw - 24px));
-  max-width: min(340px, calc(100vw - 24px));
-  max-height: min(360px, calc(100dvh - 96px));
-  overflow-y: auto;
-  padding: 4px;
-  border: 0;
-  box-shadow: var(--dsw-elevation-prominent);
-  color: var(--dsw-alias-label-primary);
-  /* Same elevated material as the shared menu card (ui-primitives Menu). */
-  --dsw-elevation-stroke-color: var(--dsw-alias-border-l1);
-  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
-  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
-}
-
-.header {
-  padding: 4px 8px 6px;
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 12px;
-  line-height: 18px;
-}
-
-.item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: var(--dsw-radius-md);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-@media (hover: hover) {
-  .item:hover {
-    background: var(--dsw-alias-interactive-bg-hover);
-  }
-}
-
-.item:focus-visible {
-  outline: none;
-  background: var(--dsw-alias-interactive-bg-hover);
-}
-
-.itemIcon {
-  flex: 0 0 auto;
-  display: grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  color: var(--dsw-alias-label-secondary);
-}
-
-.itemLabel {
-  min-width: 0;
-  overflow: hidden;
-  font-size: 13px;
-  line-height: 20px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/* Keep a stable width when filtering. Leave the trigger reachable even
+   when the new-conversation composer sits halfway down a short window. */
+.menu[data-anchor-side='top'] {
+  width: min(260px, calc(100vw - 24px));
+  max-height: 60dvh;
 }

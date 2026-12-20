@@ -23,7 +23,9 @@ The composer tool row has a fixed left region, and every platform plugin that wa
 <a id="use-this-package"></a>
 ## Use this package
 
-The plugin mounts `ctx.qingclawPluginHub` and one `conversation.input.left` cell with id `qingclaw-plugin-hub`. The cell renders nothing while no row is registered, so a profile without platform plugins shows no empty collection. The trigger reads as a chip with its glyph and the 插件 label while the composer row has room, and collapses to the glyph alone at the same row width where the neighbouring permission chip drops its text. It opens one menu above the composer. Each row shows its label and any supplied 16px icon on a single line. Escape and an outside press dismiss the menu, Arrow keys, Home, and End move between rows, and picking a row closes the menu before its action runs, so an action opening a panel or dialog owns the next focus.
+The plugin mounts `ctx.qingclawPluginHub` and one `conversation.input.left` cell with id `qingclaw-plugin-hub`. The trigger appears when the first action registers and collapses to its icon on narrow rows. Each menu row shows the action name and any supplied icon. Use the arrow keys, Home and End to move between actions. Escape or a click outside closes the menu. Selecting a row closes the menu before the action runs so its panel or dialog can take focus.
+
+With more than eight actions, the menu replaces its heading with a search field. Only the rows scroll. Type part of a name to filter them, then press Enter to run the first match. Clear the search or reopen the menu to restore the original order.
 
 A contributing plugin registers one data row per user-visible action. Rows carry no rendering: the hub owns the menu's markup, sizing, focus, and localization seat, which is what keeps every platform plugin reading as one collection.
 
@@ -95,4 +97,4 @@ No model request prefix changes.
 <a id="dev-note"></a>
 ### Dev Note
 
-Use the service tests to check row ordering and disposal. The trigger tests exercise keyboard focus, outside dismissal and action dispatch after the menu closes.
+Service tests cover ordering and disposal. Trigger tests cover filtering, focus, dismissal and dispatch. The browser test in `apps/web/tests/qingclaw-plugin-hub.e2e.ts` checks the menu background and search field after scrolling to the last action.
