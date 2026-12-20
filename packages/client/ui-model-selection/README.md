@@ -29,6 +29,8 @@ The Web GUI lets users switch the model and reasoning effort for an existing ses
 
 DeepSeek account and API-key routes appear as separate provider groups, each exposing the same configured model catalog.
 
+The QingClaw menu labels each timed model with the period and input-price multiple reported by the website. It groups matching peak windows and holiday rules, and labels off-peak hours as half price only when all three unit prices halve. Hover over the multiple to see available input, cache and output credits per million tokens. Positive multiples below 0.1× retain up to four decimals in the menu and switch notice. While open, the menu refreshes at each model’s next price change and hides expired quotes even during a pending or failed refresh.
+
 After an accepted switch to a higher-priced model within the QingClaw account, the composer briefly shows the old and new relative catalog rates. Actual charges depend on usage. Continuing a long conversation with a different model can incur fresh input charges for its history. The notice requires both rates to be available and distinct at the menu's precision.
 
 When no model is selected or the saved selection is absent from the catalog, the composer shows “Select model” in regular weight and hides the reasoning effort caption. Clicking it opens the model list directly; Escape and Shift+Tab close it. An empty catalog hides the model menu from display and the accessibility tree and displays “No models available.” in a status region, beside a reload action. Opening either entry re-reads the Host catalog and has it reload the provider's discovery, so a model added to the account reaches the menu on that gesture instead of the next one or an app restart.

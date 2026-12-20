@@ -1,6 +1,6 @@
 /** DeepSeek `GET /models` listing: one authenticated request and per-entry decoding. */
 import { APP_IDENTITY, attributionHeaders, LlmError } from '@deepseek-ai/dsh-llm'
-import type { LlmModelBadge, LlmModelBadgeTone, ModelModality } from '@deepseek-ai/dsh-llm'
+import type { LlmModelBadge, LlmModelBadgeTone, LlmModelInfo, ModelModality } from '@deepseek-ai/dsh-llm'
 import { timeoutOf } from '@deepseek-ai/dsh-timeout'
 
 const LISTED_MODALITIES = ['text', 'image'] as const satisfies readonly ModelModality[]
@@ -77,6 +77,8 @@ export interface ListingEntry {
    * at one; absent when the entry declares none or an unreadable one.
    */
   readonly rate?: number
+  /** An account endpoint may attach an expiry and unit costs for this multiple. */
+  readonly pricing?: LlmModelInfo['pricing']
 }
 
 /** A decoded listing with at least one entry. */

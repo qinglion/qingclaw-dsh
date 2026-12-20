@@ -51,6 +51,7 @@ async function buildModelCatalog(ctx: Context, refresh = false): Promise<ModelCa
           ...(reasoning === undefined ? {} : { reasoning }),
           ...(model.badge === undefined ? {} : { badge: model.badge }),
           ...(model.rate === undefined ? {} : { rate: model.rate }),
+          ...(model.pricing === undefined ? {} : { pricing: model.pricing }),
         }
       }))
       return {

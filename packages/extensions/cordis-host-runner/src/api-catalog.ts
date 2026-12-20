@@ -10570,7 +10570,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmModelInfo',
-    declaration: 'export interface LlmModelInfo {\n    provider: string;\n    id: string;\n    name: string;\n    description?: string;\n    inputModalities?: readonly ModelModality[];\n    badge?: LlmModelBadge;\n    rate?: number;\n}',
+    declaration: 'export interface LlmModelInfo {\n    provider: string;\n    id: string;\n    name: string;\n    description?: string;\n    inputModalities?: readonly ModelModality[];\n    badge?: LlmModelBadge;\n    rate?: number;\n    pricing?: {\n        readonly schedule: string;\n        readonly period: \'peak\' | \'off_peak\';\n        readonly validUntil: number;\n        readonly input: number;\n        readonly cache: number | null;\n        readonly output: number;\n        readonly peakDays: readonly number[];\n        readonly peakWindows: readonly string[];\n        readonly excludeHolidays: boolean;\n        readonly halfPrice: boolean;\n    };\n}',
   },
   {
     name: 'LlmModelReasoningInfo',
@@ -10954,7 +10954,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ModelCatalogModel',
-    declaration: 'export interface ModelCatalogModel {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly reasoning?: ModelReasoning;\n    readonly badge?: LlmModelBadge;\n    readonly rate?: number;\n}',
+    declaration: 'export interface ModelCatalogModel {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly reasoning?: ModelReasoning;\n    readonly badge?: LlmModelBadge;\n    readonly rate?: number;\n    readonly pricing?: LlmModelInfo[\'pricing\'];\n}',
   },
   {
     name: 'ModelCatalogSelection',

@@ -7,7 +7,7 @@
  * @module @deepseek-ai/dsh-api-settings-controller/types
  */
 
-import type { LlmModelBadge } from '@deepseek-ai/dsh-llm/types'
+import type { LlmModelBadge, LlmModelInfo } from '@deepseek-ai/dsh-llm/types'
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
@@ -62,6 +62,8 @@ export interface ModelCatalogModel {
   readonly badge?: LlmModelBadge
   /** Relative request cost with the catalog baseline at one; display data only. */
   readonly rate?: number
+  /** Time-limited quote supplied by the provider. The displayed multiple expires with it. */
+  readonly pricing?: LlmModelInfo['pricing']
 }
 
 /** One provider and its successfully loaded model catalog. */

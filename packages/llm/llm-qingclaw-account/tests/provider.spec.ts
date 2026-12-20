@@ -862,6 +862,98 @@ describe('QingClaw account provider', () => {
     expect(models.map(model => model.rate)).toEqual([1, 0.4])
   })
 
+  it('uses website pricing without applying a second discount and drops inconsistent time-limited rates', async () => {
+    const pricing = {
+      schedule: 'deepseek_cn_v1', period: 'off_peak',
+      server_time: '2026-12-20T20:00:00+08:00', next_change_at: '2026-12-21T09:00:00+08:00',
+      peak_rate: 1, off_peak_rate: 0.5,
+      peak: { input: 2000, cache: 40, output: 8000 },
+      off_peak: { input: 1000, cache: 20, output: 4000 },
+    }
+    const { ctx } = await mount(async (input, init) => {
+      const path = new URL(new Request(input, init).url).pathname
+      if (path === '/auth-api/v0/dsh/model_token') return grant(jwt(1))
+      if (path === '/auth-api/v0/dsh/models') return Response.json({ data: [
+        { id: 'deepseek-flash', rate: 0.5, pricing },
+        { id: 'deepseek-v4-pro', rate: 4.5, pricing: {
+          ...pricing, period: 'peak', peak_rate: 4.5, off_peak_rate: 2.25,
+          peak: { input: 9000, cache: 300, output: 27000 }, off_peak: { input: 4500, cache: 150, output: 13500 },
+          server_time: '2026-12-21T09:00:00+08:00', next_change_at: '2026-12-21T12:00:00+08:00',
+        } },
+        { id: 'missing', rate: 1 },
+        { id: 'mismatch', rate: 1, pricing },
+        { id: 'stale', rate: 0.5, pricing: { ...pricing, next_change_at: pricing.server_time } },
+        { id: 'unknown', rate: 0.5, pricing: { ...pricing, schedule: 'unknown' } },
+        { id: 'malformed', rate: 0.5, pricing: { ...pricing, off_peak: { ...pricing.off_peak, cache: -1 } } },
+      ] })
+      throw new Error('unexpected inference request')
+    })
+    const start = Date.now()
+    const models = await ctx.llm.listModels('deepseek-account')
+    expect(models.map(model => model.rate)).toEqual([0.5, 4.5, 1, undefined, undefined, undefined, undefined])
+    expect(models[0]?.pricing).toMatchObject({ ...pricing.off_peak, period: 'off_peak' })
+    expect(models[0]?.pricing?.validUntil).toBeGreaterThanOrEqual(start + 13 * 3600_000)
+    expect(models[0]?.pricing?.validUntil).toBeLessThanOrEqual(Date.now() + 13 * 3600_000)
+    expect(models[1]?.pricing).toMatchObject({ input: 9000, cache: 300, output: 27000, period: 'peak' })
+    expect(models.slice(2).every(model => model.pricing === undefined)).toBe(true)
+  })
+
+  it('accepts per-model schedules with independent rates and hides malformed calendars without hiding models', async () => {
+    const pricing = {
+      schedule: 'time_of_use_v1', period: 'off_peak',
+      server_time: '2026-12-20T20:00:00.123456789+08:00', next_change_at: '2026-12-20T21:15:00+08:00',
+      peak_days: [1, 3, 7], peak_windows: ['07:30-10:00', '21:15-24:00'], exclude_holidays: false,
+      peak_rate: 2, off_peak_rate: 1.5,
+      peak: { input: 4000, cache: 40, output: 8000 },
+      off_peak: { input: 3000, cache: 20, output: 7000 },
+    }
+    const invalid = [
+      { peak_days: [] }, { peak_days: [1, 1] }, { peak_days: [5, 2] }, { peak_days: [8] },
+      { peak_windows: [] }, { peak_windows: ['09:00-15:00', '14:00-19:00'] }, { peak_windows: ['19:90-20:05'] },
+      { peak_windows: ['24:00-01:00'] }, { peak_windows: ['15:00-14:00'] }, { peak_windows: Array(9).fill('01:00-02:00') },
+      { peak_days: [1, 2, 3, 4, 5, 6, 7], peak_windows: ['00:00-12:00', '12:00-24:00'] },
+      { off_peak: { ...pricing.off_peak, cache: null } }, { off_peak: { ...pricing.off_peak, cache: 41 } },
+      { off_peak: { ...pricing.off_peak, output: 9000 } }, { peak_rate: 1.5, peak: pricing.off_peak },
+      { off_peak_rate: 1.55 }, { schedule: 'deepseek_cn_v1' }, { exclude_holidays: 'false' },
+    ]
+    const { ctx } = await mount(async (input, init) => {
+      const path = new URL(new Request(input, init).url).pathname
+      if (path === '/auth-api/v0/dsh/model_token') return grant(jwt(1))
+      if (path === '/auth-api/v0/dsh/models') return Response.json({ data: [
+        { id: 'independent', rate: 1.5, pricing },
+        { id: 'no-cache', rate: 1.5, pricing: {
+          ...pricing, peak: { ...pricing.peak, cache: null }, off_peak: { ...pricing.off_peak, cache: null },
+        } },
+        { id: 'half', rate: 1, pricing: {
+          ...pricing, off_peak_rate: 1, off_peak: { input: 2000, cache: 20, output: 4000 },
+        } },
+        { id: 'not-half', rate: 1, pricing: {
+          ...pricing, off_peak_rate: 1, off_peak: { input: 2000, cache: 30, output: 4000 },
+        } },
+        { id: 'output-only', rate: 2, pricing: {
+          ...pricing, off_peak_rate: 2, off_peak: { ...pricing.peak, output: 4500 },
+        } },
+        { id: 'cache-only', rate: 2, pricing: {
+          ...pricing, off_peak_rate: 2, off_peak: { ...pricing.peak, cache: 20 },
+        } },
+        ...invalid.map((fields, i) => ({ id: `error-${i}`, rate: 1.5, pricing: { ...pricing, ...fields } })),
+      ] })
+      throw new Error('unexpected inference request')
+    })
+    const models = await ctx.llm.listModels('deepseek-account')
+    expect(models).toHaveLength(6 + invalid.length)
+    expect(models[0]).toMatchObject({ rate: 1.5, pricing: {
+      ...pricing.off_peak, period: 'off_peak', peakDays: [1, 3, 7], peakWindows: pricing.peak_windows,
+      excludeHolidays: false, halfPrice: false,
+    } })
+    expect(models[1]).toMatchObject({ rate: 1.5, pricing: { cache: null, halfPrice: false } })
+    expect(models[2]).toMatchObject({ rate: 1, pricing: { halfPrice: true } })
+    expect(models[3]).toMatchObject({ rate: 1, pricing: { halfPrice: false } })
+    expect(models[4]).toMatchObject({ rate: 2, pricing: { output: 4500, halfPrice: false } })
+    expect(models[5]).toMatchObject({ rate: 2, pricing: { cache: 20, halfPrice: false } })
+    expect(models.slice(6).every(model => model.rate === undefined && model.pricing === undefined)).toBe(true)
+  })
+
   it('reloads the website catalog on an explicit refresh, so models synced upstream appear without signing in again', async () => {
     let listed = 0
     const { ctx } = await mount(async (input, init) => {

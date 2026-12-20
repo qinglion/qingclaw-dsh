@@ -389,6 +389,23 @@ export interface LlmModelInfo {
    * catalog prices no multiple.
    */
   rate?: number
+  /** Provider's time-limited cost estimate for display. Prices are credits per million tokens. */
+  pricing?: {
+    readonly schedule: string
+    readonly period: 'peak' | 'off_peak'
+    /** Exclusive expiry in epoch milliseconds. Never reuse a cached multiple past this point. */
+    readonly validUntil: number
+    readonly input: number
+    /** A null cache price indicates there is no separately quoted cache rate. */
+    readonly cache: number | null
+    readonly output: number
+    /** Beijing-time peak days (Monday = 1) and ordered HH:MM-HH:MM intervals. */
+    readonly peakDays: readonly number[]
+    readonly peakWindows: readonly string[]
+    readonly excludeHolidays: boolean
+    /** True only when all three unit prices halve outside the peak windows. */
+    readonly halfPrice: boolean
+  }
 }
 
 /** Provider-owned context capacity for one exact provider/model route. */

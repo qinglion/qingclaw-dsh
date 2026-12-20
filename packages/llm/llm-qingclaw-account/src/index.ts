@@ -17,6 +17,7 @@ import {
 import type {
   ListedCatalog, ListingEntry, ListingView, ModelListing, ResolvedDeepSeekOptions,
 } from '@deepseek-ai/dsh-llm-deepseek'
+import { listedPricing } from './listed-pricing.ts'
 import { BillingContext } from './billing-context.ts'
 import { registerAccountAdapter } from './gateway-adapter.ts'
 import { Config, plainOptions, resolveOptions } from './config.ts'
@@ -72,6 +73,7 @@ async function requestQingclawListing(
   credential: Readonly<Record<string, string>>,
   signal: AbortSignal,
 ): Promise<ModelListing> {
+  const requestedAt = Date.now()
   const headers = new Headers(attributionHeaders())
   for (const [name, value] of Object.entries(credential)) headers.set(name, value)
   headers.set('accept', 'application/json')
@@ -106,9 +108,7 @@ async function requestQingclawListing(
     const inputModalities = Array.isArray(rawModalities)
       ? rawModalities.filter((value): value is 'text' | 'image' => value === 'text' || value === 'image')
       : []
-    // The website prices each model against the deployed default, so the
-    // listing carries the multiple the selector shows beside the name.
-    const rate = listedRate(Reflect.get(item, 'rate'))
+    const quote = listedPricing(Reflect.get(item, 'pricing'), listedRate(Reflect.get(item, 'rate')), requestedAt)
     // The website passes each gateway card's capacity through, so a request's
     // output and the whole context follow the model actually served. A model
     // the card declares nothing for keeps the route's own budget.
@@ -118,7 +118,7 @@ async function requestQingclawListing(
       id,
       ...(name ? { name } : {}),
       ...(isDefault ? { default: true } : {}),
-      ...(rate === undefined ? {} : { rate }),
+      ...quote,
       requirement: { kind: 'none' },
       capabilities: {
         usable: true,
@@ -726,7 +726,13 @@ export function apply(ctx: Context, config: Config): void {
       const view = await accountView()
       if (!view.authenticated) return []
       const { offered, badges } = discovered(view).catalog
-      return offered.map(model => catalogModelInfo(provider, model, badges.get(model.id)))
+      const entries = new Map(view.listing?.entries.map(entry => [entry.id, entry]))
+      return offered.map((model) => {
+        const info = catalogModelInfo(provider, model, badges.get(model.id))
+        const entry = entries.get(model.id)
+        if (entry?.pricing && entry.rate === info.rate) info.pricing = entry.pricing
+        return info
+      })
     },
     refreshModels: async () => { await catalog.reload() },
   })

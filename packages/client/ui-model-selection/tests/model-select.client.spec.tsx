@@ -235,12 +235,99 @@ describe('ModelSelect cost multiple', () => {
     })
     const notice = await screen.findByRole('alert')
     expect(notice.textContent).toBe(history
-      ? '相对费率 1.00x → 4.09x。继续长对话时，历史内容可能重新计费。'
-      : '相对费率 1.00x → 4.09x，按实际用量计费。')
+      ? '相对费率 1.00× → 4.09×。继续长对话时，历史内容可能重新计费。'
+      : '相对费率 1.00× → 4.09×，按实际用量计费。')
     expect(screen.queryByRole('dialog')).toBeNull()
     view.unmount()
     render(seat)
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('shows a website-confirmed schedule only on its account and hides stale prices during refresh', () => {
+    vi.useFakeTimers()
+    onTestFinished(() => { vi.useRealTimers() })
+    const quoted = (peak: boolean): ModelDirectoryState => {
+      const pricing = {
+        schedule: 'deepseek_cn_v1', validUntil: Date.now() + 1000,
+        peakDays: [1, 2, 3, 4, 5], peakWindows: ['09:00-12:00', '14:00-18:00'], excludeHolidays: true, halfPrice: true,
+        ...peak ? { period: 'peak' as const, input: 2000, cache: 40, output: 8000 }
+          : { period: 'off_peak' as const, input: 1000, cache: 20, output: 4000 },
+      }
+      const model = { id: 'deepseek-flash', name: 'DeepSeek Flash', rate: peak ? 1 : 0.5, pricing }
+      return state({
+        current: { provider: 'deepseek-account', model: model.id },
+        groups: [
+          { id: 'deepseek-account', name: 'QingClaw', models: [model, { id: 'other', name: 'Other', rate: 4.5 }] },
+          { id: 'third-party', name: 'Third party', models: [{ ...model, name: 'Alternate' }] },
+        ],
+      })
+    }
+    const directory = createSnapshotStore(quoted(false))
+    const load = vi.fn(() => { directory.update((draft) => { draft.status = 'loading' }) })
+    const view = render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} locked={false} available
+      directory={directory} load={load} resolveText={resolveText} select={vi.fn()} t={t} />)
+    fireEvent.click(screen.getByRole('button', { name: /^选择模型/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
+    act(() => { directory.set(quoted(false)) })
+    expect(screen.getAllByText('闲时半价')).toHaveLength(1)
+    expect(screen.getByRole('note').textContent).toContain('09:00–12:00、14:00–18:00')
+    expect(screen.getByRole('note').textContent).toContain('1× = Flash 高峰普通输入价')
+    expect(screen.getByTitle(/普通输入 1000/).textContent).toBe('0.50×')
+    expect(screen.getByText('4.50×')).toBeTruthy()
+    act(() => { vi.advanceTimersByTime(1000) })
+    expect(load.mock.calls).toEqual([[true], [true]])
+    expect(screen.queryByText('闲时半价')).toBeNull()
+    expect(screen.queryByRole('note')).toBeNull()
+    expect(screen.queryByText('0.50×')).toBeNull()
+    expect(screen.getByText('4.50×')).toBeTruthy()
+    act(() => { directory.set(quoted(true)) })
+    expect(screen.getAllByText('高峰')).toHaveLength(1)
+    expect(screen.getByTitle(/普通输入 2000/).textContent).toBe('1.00×')
+    view.unmount()
+    act(() => { vi.advanceTimersByTime(2000) })
+    expect(load).toHaveBeenCalledTimes(2)
+  })
+
+  it('scopes custom schedules to the right rows and expires each rate if the first reload retains cached models', () => {
+    vi.useFakeTimers()
+    onTestFinished(() => { vi.useRealTimers() })
+    const common = {
+      schedule: 'time_of_use_v1', validUntil: Date.now() + 1_000, period: 'off_peak' as const,
+      peakDays: [1, 3, 7], peakWindows: ['08:15-10:10', '21:30-24:00'], excludeHolidays: false, halfPrice: false,
+      input: 3000, cache: null, output: 7000,
+    }
+    const directory = createSnapshotStore(state({
+      current: { provider: 'deepseek-account', model: 'first' },
+      groups: [{ id: 'deepseek-account', name: 'QingClaw', models: [
+        { id: 'first', name: 'Alpha', rate: 1.5, pricing: common },
+        { id: 'second', name: 'Bravo', rate: 1.5, pricing: { ...common, cache: 40 } },
+        { id: 'third', name: 'Charlie', rate: 1, pricing: {
+          ...common, validUntil: Date.now() + 2_000, peakDays: [2, 3, 4], peakWindows: ['00:00-08:00'],
+          excludeHolidays: true, halfPrice: true, input: 2000, cache: 40, output: 8000,
+        } },
+        { id: 'fixed', name: 'Delta', rate: 0.0005 },
+      ] }],
+    }))
+    const load = vi.fn(() => { directory.update((draft) => { draft.status = 'loading' }) })
+    render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} locked={false} available
+      directory={directory} load={load} resolveText={resolveText} select={vi.fn()} t={t} />)
+    fireEvent.click(screen.getByRole('button', { name: /^选择模型/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
+    expect(screen.getAllByText('闲时')).toHaveLength(2)
+    expect(screen.getAllByText('闲时半价')).toHaveLength(1)
+    expect(screen.getByRole('note').textContent).toContain('Alpha、Bravo · 北京时间周一、周三、周日 08:15–10:10、21:30–24:00 为高峰。其余时段为闲时。')
+    expect(screen.getByRole('note').textContent).toContain('Charlie · 北京时间周二至周四 00:00–08:00 为高峰（法定节假日除外）。其余时段半价。')
+    expect(screen.getByTitle('每百万 Token 额度 · 普通输入 3000 · 输出 7000').textContent).toBe('1.50×')
+    expect(screen.getByTitle(/缓存命中 40 · 输出 7000/).textContent).toBe('1.50×')
+    act(() => { vi.advanceTimersByTime(1_000) })
+    expect(screen.queryByText('闲时')).toBeNull()
+    expect(screen.getByRole('note').textContent).not.toContain('Alpha')
+    expect(screen.getByText('闲时半价')).toBeTruthy()
+    act(() => { vi.advanceTimersByTime(1_000) })
+    expect(load).toHaveBeenCalledTimes(3)
+    expect(screen.queryByRole('note')).toBeNull()
+    expect(screen.queryByText('闲时半价')).toBeNull()
+    expect(screen.getByText('0.0005×')).toBeTruthy()
   })
 
   it('shows each advertised multiple beside its name and leaves unpriced models blank', () => {
@@ -253,10 +340,10 @@ describe('ModelSelect cost multiple', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
 
     const rows = screen.getAllByRole('menuitemradio')
-    expect(rows.map(row => row.textContent)).toEqual(['DeepSeek-V4.1-Flash1.00x', 'Qwen4-Max4.09x', 'Auto'])
-    // The multiple explains itself on hover; the baseline row reads 1.00x.
-    expect(rows[0]?.querySelector('span[title]')?.getAttribute('title')).toBe('成本倍率 1.00x')
-    expect(rows[1]?.querySelector('span[title]')?.getAttribute('title')).toBe('成本倍率 4.09x')
+    expect(rows.map(row => row.textContent)).toEqual(['DeepSeek-V4.1-Flash1.00×', 'Qwen4-Max4.09×', 'Auto'])
+    // The multiple explains itself on hover; the baseline row reads 1.00×.
+    expect(rows[0]?.querySelector('span[title]')?.getAttribute('title')).toBe('成本倍率 1.00×')
+    expect(rows[1]?.querySelector('span[title]')?.getAttribute('title')).toBe('成本倍率 4.09×')
     expect(rows[2]?.querySelector('span[title]')).toBeNull()
   })
 })

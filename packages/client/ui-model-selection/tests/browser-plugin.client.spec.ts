@@ -271,6 +271,41 @@ describe('ui-model-selection dual entry', () => {
     expect(notice()).toBeUndefined()
   })
 
+  it('distinguishes positive input prices smaller than 0.01× when switching', async () => {
+    const b = await bench()
+    const provider = 'deepseek-account'
+    b.setGroups(GROUPS.map((group, i) => ({
+      ...group, id: i === 0 ? provider : group.id,
+      models: group.models.map((model, j) => ({ ...model, rate: j === 0 ? 0.0005 : 0.001 })),
+    })))
+    b.setHostCurrent({ provider, model: 'deepseek-v4-flash' })
+    b.mint('small-rate')
+    const input = projection('small-rate')
+    const options = await b.popup().options(input, new AbortController().signal)
+    await b.popup().onSelect(options[1]!, input)
+    expect(b.seat().inject!(input.sessionId).directory.getSnapshot().rateIncrease)
+      .toMatchObject({ from: 0.0005, to: 0.001 })
+  })
+
+  it('does not compare an expired account quote against the selected model on switch', async () => {
+    const b = await bench()
+    const provider = 'deepseek-account'
+    const pricing = {
+      schedule: 'deepseek_cn_v1', period: 'off_peak', validUntil: 1, input: 1000, cache: 20, output: 4000,
+      peakDays: [1, 2, 3, 4, 5], peakWindows: ['09:00-12:00', '14:00-18:00'], excludeHolidays: true, halfPrice: true,
+    } as const
+    b.setGroups(GROUPS.map((group, i) => ({
+      ...group, id: i === 0 ? provider : group.id,
+      models: group.models.map((model, j) => j === 0 ? { ...model, rate: 0.5, pricing } : { ...model, rate: 4.5 }),
+    })))
+    b.setHostCurrent({ provider, model: 'deepseek-v4-flash' })
+    b.mint('expired')
+    const input = projection('expired')
+    const options = await b.popup().options(input, new AbortController().signal)
+    await b.popup().onSelect(options[1]!, input)
+    expect(b.seat().inject!(input.sessionId).directory.getSnapshot().rateIncrease).toBeUndefined()
+  })
+
   it.each([[undefined, 2], [1, undefined], [1, 1], [1, 1.001]])('skips unknown or identical displayed rates (%s → %s)', async (from, to) => {
     const b = await bench()
     const provider = 'deepseek-account'

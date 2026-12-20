@@ -148,10 +148,14 @@ describe('models catalog', () => {
 
   it('preserves optional catalog metadata and string provider failures', async () => {
     const { ctx, models } = await boot()
+    const pricing = {
+      schedule: 'example', period: 'peak', validUntil: 12345, input: 100, cache: 2, output: 400,
+      peakDays: [1, 2, 3, 4, 5], peakWindows: ['09:00-12:00', '14:00-18:00'], excludeHolidays: true, halfPrice: true,
+    } as const
     ctx.llm.registerAdapter(['plain'], new CatalogAdapter('Plain', [
       { provider: 'plain', id: 'plain-model', name: 'Plain Model' },
       { provider: 'plain', id: 'badged-model', name: 'Badged Model', badge: { text: { en: 'New', zh: '新' }, tone: 'info' } },
-      { provider: 'plain', id: 'rated-model', name: 'Rated Model', rate: 4.0909 },
+      { provider: 'plain', id: 'rated-model', name: 'Rated Model', rate: 4.0909, pricing },
     ]))
     ctx.llm.registerAdapter(['described-reasoning'], new CatalogAdapter('Described Reasoning', [
       { provider: 'described-reasoning', id: 'reasoning-model', name: 'Reasoning Model' },
@@ -170,7 +174,7 @@ describe('models catalog', () => {
         { id: 'plain', name: 'Plain', models: [
           { id: 'plain-model', name: 'Plain Model' },
           { id: 'badged-model', name: 'Badged Model', badge: { text: { en: 'New', zh: '新' }, tone: 'info' } },
-          { id: 'rated-model', name: 'Rated Model', rate: 4.0909 },
+          { id: 'rated-model', name: 'Rated Model', rate: 4.0909, pricing },
         ] },
         {
           id: 'described-reasoning',

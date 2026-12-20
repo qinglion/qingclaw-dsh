@@ -22,7 +22,7 @@
  * metadata and the selected effort come from the Host rather than a
  * client-owned vocabulary. A model whose catalog advertises a relative request
  * cost shows it right-aligned as a cost multiple; the baseline model reads
- * 1.00x, and a catalog that prices no multiple shows nothing. A rejected
+ * 1.00×, and a catalog that prices no multiple shows nothing. A rejected
  * selection announces through the shared transient Toast anchored to the
  * composer card; the in-menu strip with
  * Retry remains the catalog-load surface. While the directory's pending
@@ -32,7 +32,7 @@
  */
 import { MenuGroup, MenuSurface, observeStickyMenuGroups } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
-  useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+  useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore,
   type ChangeEvent, type CSSProperties, type KeyboardEvent, type FocusEvent,
 } from 'react'
 import clsx from 'clsx'
@@ -49,6 +49,7 @@ import type { ModelLabelOwner, ModelMenuControls, ModelMenuPaneRef, ModelSelectI
 import css from './ModelSelect.module.css'
 import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import { orderModelProviders } from './provider-order.ts'
+import { displayedRate, priceDetails, rateValue, scheduleNotes } from './pricing.ts'
 
 /** Which pane the dropdown shows: the root menu, one drilled-in list, or a plugin-owned detail pane. */
 type Pane =
@@ -138,6 +139,36 @@ export function ModelSelect(
           : { reasoningEffort: model.reasoning.defaultEffort },
       } satisfies ModelSelection,
     }))), [groups])
+  // Opening the menu already refreshes the catalog. An open menu must also
+  // discard expired quotes when a sleeping device resumes across a price change.
+  const [, invalidateQuotes] = useReducer((tick: number) => tick + 1, 0)
+  const now = Date.now()
+  // A failed reload may retain the original catalog. Its other models
+  // must still expire at their own price boundaries.
+  const nextChange = choices.reduce((earliest, { model }) => {
+    const until = model.pricing?.validUntil
+    return until !== undefined && until > now ? Math.min(earliest, until) : earliest
+  }, Infinity)
+  useEffect(() => {
+    if (!open || !Number.isFinite(nextChange)) return
+    let refreshed = false
+    const update = (): void => {
+      if (refreshed || Date.now() < nextChange) return
+      refreshed = true
+      // Loading may already be in progress and cause no store update.
+      invalidateQuotes()
+      lastActionRef.current = 'load'
+      load(true)
+    }
+    const timer = window.setTimeout(update, Math.max(0, nextChange - Date.now()))
+    window.addEventListener('focus', update)
+    document.addEventListener('visibilitychange', update)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('focus', update)
+      document.removeEventListener('visibilitychange', update)
+    }
+  }, [open, nextChange, load])
   const showSearch = choices.length > 4
   const groupIndexes = useMemo(() => groups.map(group => ({
     group, index: new TextSearchIndex(group.models, model => ({ fuzzy: [model.name, model.id], substring: [model.description] })),
@@ -465,9 +496,7 @@ export function ModelSelect(
     submit(selection)
   }
 
-  // Two decimals keep a column of rows comparable; the unit letter is
-  // locale-owned so a market can change it without touching this component.
-  const rateLabel = (rate: number): string => t('rate.value', { value: rate.toFixed(2) })
+  const rateLabel = (rate: number): string => t('rate.value', { value: rateValue(rate) })
 
   const waiting = currentChoice === undefined && state.status === 'loading'
   const modelLabel = waiting
@@ -651,10 +680,15 @@ export function ModelSelect(
                 hidden={filteredGroups.length === 0}
               >
                 {filteredGroups.map((group) => {
+                  const account = group.id === 'deepseek-account'
+                  const notes = account ? scheduleNotes(group.models, now, t) : []
                   return (
                     <MenuGroup key={group.id} label={group.provider.name}>
                       {group.models.map((model) => {
                         const index = modelIndex++
+                        const rate = displayedRate(model, now)
+                        const price = account && rate !== undefined ? model.pricing : undefined
+                        const details = price && priceDetails(price, t)
                         const selected = state.current?.provider === group.id && state.current.model === model.id
                         return (
                           <button
@@ -681,9 +715,12 @@ export function ModelSelect(
                             <span className={css.optionCopy}>
                               <span className={css.modelName}>{renderModelLabel(group.provider, model, 'option', selected)}</span>
                             </span>
-                            {model.rate === undefined ? null : (
-                              <span className={css.rate} title={t('rate.aria', { value: rateLabel(model.rate) })}>
-                                {rateLabel(model.rate)}
+                            {price && details && <Tag className={css.period} tone={price.period === 'peak' ? 'neutral' : 'success'}>
+                              {details.label}
+                            </Tag>}
+                            {rate === undefined ? null : (
+                              <span className={css.rate} title={details?.units ?? t('rate.aria', { value: rateLabel(rate) })}>
+                                {rateLabel(rate)}
                               </span>
                             )}
                             <span className={css.check}>
@@ -694,6 +731,12 @@ export function ModelSelect(
                           </button>
                         )
                       })}
+                      {notes.length > 0 && (
+                        <div role="note" className={css.pricing}>
+                          {notes.map(note => <div key={note}>{note}</div>)}
+                          <div>{t('rate.baseline')}</div>
+                        </div>
+                      )}
                     </MenuGroup>
                   )
                 })}

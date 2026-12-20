@@ -16,6 +16,7 @@ import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { ObservableSnapshot, SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ModelCatalogDirectory } from './catalog.ts'
+import { displayedRate, rateValue } from './pricing.ts'
 
 /** Directory snapshot both entries render from. */
 export interface ModelDirectoryState {
@@ -139,10 +140,11 @@ export class ModelDirectory {
     if (state.status === 'ready' && previous?.provider === 'deepseek-account'
       && saved.provider === previous.provider && saved.model !== previous.model) {
       const models = state.groups.find(group => group.id === saved.provider)?.models
-      const from = models?.find(model => model.id === previous.model)?.rate
-      const to = models?.find(model => model.id === saved.model)?.rate
+      const now = Date.now()
+      const from = displayedRate(models?.find(model => model.id === previous.model), now)
+      const to = displayedRate(models?.find(model => model.id === saved.model), now)
       // Compare one provider's rates at the same precision the menu displays.
-      if (from !== undefined && to !== undefined && to > from && to.toFixed(2) !== from.toFixed(2)) {
+      if (from !== undefined && to !== undefined && to > from && rateValue(to) !== rateValue(from)) {
         const increase = { seq: generation, model: saved.model, from, to, history: !this.isBlank() }
         this.store.update((s) => { s.rateIncrease = increase })
       }
