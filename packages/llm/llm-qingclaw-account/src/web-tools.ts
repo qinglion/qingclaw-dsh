@@ -99,7 +99,7 @@ export class QingclawWebTools implements WebSearchProvider, WebFetchProvider {
   }
 
   private async post(path: 'search' | 'fetch', body: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
-    const attribution = this.deps.billing?.tool('tool')
+    const attribution = this.deps.billing?.tool('tool', undefined, path)
     let text: string
     try {
       const tool = await gatewayTool(this.deps.keys, this.deps.baseURL(), path, signal)

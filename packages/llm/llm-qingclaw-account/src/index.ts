@@ -297,10 +297,12 @@ export function apply(ctx: Context, config: Config): void {
       const credential = await gatewayTool(keys, settings().protocol.baseURL, path, signal)
       if (credential === undefined) throw new LlmError('Sign in to QingClaw to use this tool.', 'ACCOUNT_SIGN_IN_REQUIRED')
       // Never mint a new order ID after an ambiguous upload.
-      const attribution = billing.tool('tool', exec?.agent?.session)
+      const attribution = billing.tool('tool', exec?.agent?.session, path)
+      // Keep the previous upload key when the call has a turn but no open step.
+      const step = attribution['X-QC-Step']
       const requestId = exec?.agent?.session && exec.callId
         ? createHash('sha256').update(JSON.stringify([
-          path, exec.agent.session.id, attribution['X-QC-Turn'], attribution['X-QC-Step'], exec.callId,
+          path, exec.agent.session.id, step === undefined ? undefined : attribution['X-QC-Turn'], step, exec.callId,
         ])).digest('hex')
         : randomUUID()
       const headers = { ...attribution, 'x-qingclaw-request-id': requestId }
@@ -354,7 +356,7 @@ export function apply(ctx: Context, config: Config): void {
       const preferred = DEFAULT_MEDIA_OUTPUT_DIRECTORY
       await checkMediaDestination(work, output, preferred, kind)
       const result = await gateway.request('gm_' + mediaRequestId(exec, index), exec?.signal, {
-        kind, model, parameters, attribution: billing.tool('media', exec?.agent?.session),
+        kind, model, parameters, attribution: billing.tool('media', exec?.agent?.session, kind),
       })
       const destination = { ...work, videoContent: gateway.videoContent }
       return mediaReceipt(destination, result, kind, output, preferred, parameters.prompt ?? parameters.input)

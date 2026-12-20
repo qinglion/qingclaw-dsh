@@ -7,6 +7,11 @@ import { sessionKey } from './model-key.ts'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 
 type Purpose = 'chat' | 'subagent' | 'compact' | 'title' | 'tool' | 'media' | 'memory' | 'other'
+const taskNames = {
+  tool: ['ocr', 'asr', 'search', 'fetch'],
+  media: ['image', 'video', 'audio'],
+} as const
+type TaskName = (typeof taskNames)[keyof typeof taskNames][number]
 interface Root {
   id: SessionId
   turn?: number
@@ -78,34 +83,66 @@ export class ChatOrder {
 /** Scope order keys and child-task attribution to one plugin lifetime. */
 export class BillingContext {
   private readonly steps = new WeakMap<Session, BillingStep>()
+  private readonly turns = new WeakMap<Session, number>()
   private readonly roots = new WeakMap<Session, Root>()
 
   /** @param ctx - Account plugin lifetime and optional Session/Agent services. */
   constructor(private readonly ctx: Context) {
     ctx.on('session/event', (session, event) => {
-      if (event.type === 'step/start') {
+      if (event.type === 'turn/start') {
+        this.turns.set(session, event.data.turn)
+      } else if (event.type === 'step/start') {
         this.steps.set(session, { turn: event.data.turn, step: event.data.step })
       } else if (event.type === 'step/end' || event.type === 'turn/end') {
         this.steps.delete(session)
         // A resident child may later be woken by a different turn.
         if (event.type === 'turn/end') {
+          this.turns.delete(session)
           const root = this.roots.get(session)
           if (root) this.roots.set(session, { id: root.id })
         }
       }
     })
-    ctx.on('agent/created', ({ agent, source }) => {
-      const child = agent.session
-      if (child.header.origin !== 'subagent' || !child.header.parentSession) return
-      const parent = ctx.get('sessions')?.get(child.header.parentSession)
-      if (!parent) return
-      const inherited = this.roots.get(parent)
-      if (parent.header.origin === 'subagent' && !inherited) return
-      const id = inherited?.id ?? parent.id
-      const launched = source === 'startup' && ctx.get('agents')?.currentInitiator()?.session === parent
-      const turn = inherited ? inherited.turn : this.steps.get(parent)?.turn
-      this.roots.set(child, launched && turn !== undefined ? { id, turn } : { id })
+    ctx.on('agent/created', ({ agent, source }) => { this.link(agent.session, source === 'startup') })
+    ctx.on('agent/status', ({ agent, status }) => {
+      if (status === 'running') this.link(agent.session, true)
     })
+  }
+
+  private initiator(): Session | undefined {
+    const session = this.ctx.get('agents')?.currentInitiator()?.session
+    // An inherited async context can outlive the Session generation that started it.
+    return session && this.ctx.get('sessions')?.get(session.id) === session ? session : undefined
+  }
+
+  private rootId(session: Session): SessionId | undefined {
+    const seen = new Set<SessionId>()
+    let current = session
+    while (current.header.origin === 'subagent') {
+      seen.add(current.id)
+      const id = this.roots.get(current)?.id
+      if (id !== undefined) return seen.has(id) ? undefined : id
+      const parentId = current.header.parentSession
+      if (!validBillingSession(parentId) || seen.has(parentId)) return
+      const parent = this.ctx.get('sessions')?.get(parentId)
+      // A resumed first-level child can outlive its creator. Never treat a
+      // missing intermediate parent as the root of a nested delegation.
+      if (!parent) return current.header.delegationDepth === 1 ? parentId : undefined
+      current = parent
+    }
+    return current.id
+  }
+
+  private link(child: Session, triggered: boolean): void {
+    if (child.header.origin !== 'subagent') return
+    const id = this.rootId(child)
+    if (!validBillingSession(id)) return
+    if (!this.roots.has(child)) this.roots.set(child, { id })
+    if (!triggered) return
+    const parent = this.initiator()
+    if (!parent || parent.id !== child.header.parentSession) return
+    const turn = parent.id === id ? this.turns.get(parent) : this.roots.get(parent)?.turn
+    if (turn !== undefined) this.roots.set(child, { id, turn })
   }
 
   /**
@@ -129,13 +166,15 @@ export class BillingContext {
    * @returns A per-attempt header snapshot and its paid operation.
    */
   chat(request: GenerateOptions<string>, binding: string): { headers: Record<string, string> & { 'Idempotency-Key': string }; order: ChatOrder; key: string } {
-    const id = request.sessionId
+    const initiator = this.initiator()
+    const id = request.sessionId === undefined ? initiator?.id : request.sessionId
     const session = id === undefined ? undefined : this.ctx.get('sessions')?.get(id)
     const purpose = chatPurpose(request.purpose, session)
-    const initiated = session && this.ctx.get('agents')?.currentInitiator()?.session === session
-    const step = initiated && request.purpose === undefined ? this.steps.get(session) : undefined
+    const initiated = session && initiator === session
+    // Auxiliary requests can share the causal turn, never its model order.
+    const step = initiated && request.sessionId !== undefined && request.purpose === undefined ? this.steps.get(session) : undefined
     const order = step ? (step.order ??= new ChatOrder(binding)) : new ChatOrder(binding)
-    const headers = this.headers(purpose, id, session, step)
+    const headers = this.headers(purpose, id, session, step, initiated ? this.turns.get(session) : undefined)
     const key = order.id(binding)
     return { headers: { ...headers, 'Idempotency-Key': key }, order, key }
   }
@@ -145,18 +184,28 @@ export class BillingContext {
    *
    * @param purpose - The QingClaw endpoint performing the paid operation.
    * @param session - Tool's explicit Session, defaulting to the web provider's initiating Agent.
+   * @param task - Fixed route or media kind, never a caller-supplied name.
    * @returns Billing hints for one submission. Receipt lookups must omit them.
    */
-  tool(purpose: 'tool' | 'media', session = this.ctx.get('agents')?.currentInitiator()?.session): Record<string, string> {
-    return this.headers(purpose, session?.id, session, session && this.steps.get(session))
+  tool(purpose: 'tool' | 'media', session = this.initiator(), task?: TaskName): Record<string, string> {
+    const live = session && this.ctx.get('sessions')?.get(session.id) === session ? session : undefined
+    return this.headers(purpose, session?.id, live, live && this.steps.get(live), live && this.turns.get(live), task)
   }
 
-  private headers(purpose: Purpose, id?: SessionId, session?: Session, step?: BillingStep) {
+  private headers(purpose: Purpose, id?: SessionId, session?: Session, step?: BillingStep, turn?: number, task?: TaskName) {
     const headers: Record<string, string> = { 'X-QC-Purpose': purpose }
+    const child = session?.header.origin === 'subagent'
+    if (child && !this.roots.has(session)) this.link(session, false)
+    const root = session && this.roots.get(session)
+    if (!validBillingSession(id) || !session || (child && !root)) {
+      headers['X-QC-Task-Source'] = purpose
+      if ((purpose === 'tool' || purpose === 'media') && task && taskNames[purpose].some(name => name === task)) {
+        headers['X-QC-Task-Name'] = task
+      }
+    }
     if (!validBillingSession(id)) return headers
     headers['X-QC-Session-ID'] = id
     if (!session) return headers
-    const root = this.roots.get(session)
     if (root && validBillingSession(root.id)) {
       headers['X-QC-Root-Session-ID'] = root.id
       if (root.turn !== undefined) headers['X-QC-Root-Turn'] = String(root.turn)
@@ -164,6 +213,8 @@ export class BillingContext {
     if (step) {
       headers['X-QC-Turn'] = String(step.turn)
       headers['X-QC-Step'] = String(step.step)
+    } else if (turn !== undefined) {
+      headers['X-QC-Turn'] = String(turn)
     } else if (purpose === 'compact') {
       const active = this.ctx.get('agents')?.turnBoundaryOf(session)
       if (active && active.openTurnStartSeq !== null) headers['X-QC-Turn'] = String(active.lastTurn)

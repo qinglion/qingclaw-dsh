@@ -37,7 +37,10 @@ export const inject = ['accountUi']
 export function apply(ctx: Context): void {
   const open: QingClawPlatform['open'] = (page, onReturned) => {
     const native = ctx.accountUi.openPlatformPage
-    if (native !== undefined) {
+    // The account service exposes the command in browsers too. Its native
+    // page host is mounted only when the desktop preload supplies this bridge.
+    const bridge = (globalThis as typeof globalThis & { dshPlatform?: unknown }).dshPlatform
+    if (native !== undefined && bridge !== undefined) {
       native(page, (reason) => { if (reason === 'returned') onReturned?.() })
       return
     }

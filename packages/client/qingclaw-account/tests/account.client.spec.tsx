@@ -95,6 +95,7 @@ it('registers the account page over the shipped one, the credit surfaces, and th
   // The usage shortcut sits immediately after feedback in the footer row.
   const usage = c.ctx.slots.entries('sidebar.footer.action').find(entry => entry.options.id === 'qingclaw-account-usage')
   expect(usage?.options.order).toBe(41)
+  expect(c.ctx.slots.entries('settings.section').some(entry => entry.options.id === 'qingclaw-usage')).toBe(true)
   const section = c.ctx.slots.entries('settings.section').filter(entry => entry.options.id === 'account')
   expect(c.ctx.slots.entries('settings.section').some(entry => entry.options.id === 'qingclaw-media')).toBe(true)
   expect(section.some(entry => entry.options.priority === -10)).toBe(true)
@@ -110,8 +111,8 @@ it('keeps the first-run prompt out of a browser host', async ({ start }) => {
 it('asks for a top-up only when QingClaw chat credits run out', async ({ start }) => {
   const client = await start()
   const t = client.ctx.locale.bind('chat')
-  expect(t('message.failure.accountQuota')).toBe('青狮积分已用完，请充值后继续。充值时会先抵扣超出的积分。')
-  expect(t('message.failure.quotaHeld')).toBe('青狮积分暂时被其他任务占用，请稍后重试。')
+  expect(t('message.failure.accountQuota')).toBe('青狮额度已用完，请充值后继续。充值时会先抵扣超出的额度。')
+  expect(t('message.failure.quotaHeld')).toBe('青狮额度暂时被其他任务占用，请稍后重试。')
   expect(t('message.failure.quota')).toBe('额度不足。请前往对应模型提供商的充值页，然后重新发送。')
   for (const messages of Object.values(chatCreditMessages)) {
     expect(messages['message.failure.accountQuota']).toMatch(/青狮|QingClaw/u)
@@ -343,7 +344,7 @@ it('offers a top-up on low balances as well as exhausted balances', () => {
     ...signedIn,
     profile: planProfile({ quotaRemaining: 0 }),
   }, { openTopUp })} t={key => key === 'quotaBannerEmpty' || key === 'quotaBannerAction' ? zh[key] : key} />)
-  expect(screen.getByRole('status').textContent).toContain('青狮积分已用完，第三方模型仍可用。充值时会先抵扣超出的积分。')
+  expect(screen.getByRole('status').textContent).toContain('青狮额度已用完，第三方模型仍可用。充值时会先抵扣超出的额度。')
   fireEvent.click(screen.getByRole('button', { name: '去充值' }))
   expect(openTopUp).toHaveBeenCalledOnce()
   empty.unmount()

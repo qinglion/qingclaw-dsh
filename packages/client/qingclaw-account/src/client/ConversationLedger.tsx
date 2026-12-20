@@ -1,10 +1,11 @@
 /** Gateway receipts at the conversation title and each completed turn. */
 import { useCallback, useEffect, useState } from 'react'
-import type { AccountLedger, AccountLedgerModel, LedgerSessionId } from '@deepseek-ai/dsh-deepseek-account/types'
+import type { AccountLedger, LedgerSessionId } from '@deepseek-ai/dsh-deepseek-account/types'
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { ledgerKey, type LedgerRows, type LedgerStore } from './ledger-store.ts'
 import type { QuotaState } from './quota-store.ts'
+import { credits, displayName } from './usage-format.ts'
 import css from './ConversationLedger.module.css'
 
 /** The two positions share the same signed-in reader and hosted account page. */
@@ -21,37 +22,11 @@ export interface LedgerInjected {
 type EntryProps = InjectFace<LedgerInjected> & PropsLocale<'qingclaw.account'>
 type Header = PropsRuntime<'conversation.session.header.actions'> & EntryProps
 type Tail = PropsRuntime<'conversation.chat.turnTail'> & EntryProps
-type Translate = EntryProps['t']
-
-const modelNames = new Map([
-  ['deepseek-flash', 'DeepSeek Flash'], ['qwen3.8-flash', 'Qwen3.8 Flash'],
-  ['qwen4-max', 'Qwen4 Max'], ['kimi-k3.1-pro', 'Kimi K3.1 Pro'], ['qwen-image-3.0', 'Qwen Image 3.0'],
-])
-
-function displayName(row: AccountLedgerModel, t: Translate): string {
-  switch (row.model) {
-    case 'tool:search': return t('ledgerSearch')
-    case 'tool:ocr': return t('ledgerOcr')
-    case 'tool:fetch': return t('ledgerFetch')
-    case 'tool:asr': return t('ledgerTranscribe')
-    default: return modelNames.get(row.model) ?? (row.model || t('ledgerOther'))
-  }
-}
-
-// Format validated decimal digits directly. Converting a full balance to
-// Number would lose precision above 2^53 millionths.
-const amountFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 6 })
-
-function credits(digits: string, t: Translate): string {
-  const padded = digits.padStart(7, '0')
-  const decimal = `${padded.slice(0, -6)}.${padded.slice(-6)}` as Intl.StringNumericLiteral
-  return t('ledgerCredits', { value: amountFormat.format(decimal) })
-}
 
 function UsageSummary({ ledger, title, t }: {
   ledger: AccountLedger
   title: boolean
-  t: Translate
+  t: EntryProps['t']
 }) {
   const total = title ? ledger.sessionMicro : ledger.turnMicro
   const models = title ? ledger.sessionModels : ledger.turnModels

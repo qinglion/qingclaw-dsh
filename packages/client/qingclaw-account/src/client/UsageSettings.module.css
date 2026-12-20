@@ -1,0 +1,147 @@
+/* Keep the account summary readable inside both the full window and compact shell. */
+.page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 30px;
+  min-width: 0;
+  padding-block: 6px 32px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+.page :is(h2, h3, p) { margin: 0; }
+.page h2 { font-size: 24px; font-weight: 500; line-height: 32px; }
+.page h3 { font-size: 15px; font-weight: 500; }
+.page header p { margin-top: 6px; }
+.page p,
+.page small,
+.metadata,
+.link { color: var(--dsw-alias-label-secondary); }
+.page small { font-size: 12px; }
+.row,
+.line,
+.tabs,
+.paging {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 6px 12px;
+}
+.row { justify-content: space-between; gap: 6px 18px; }
+.tabs { gap: 4px; }
+.tabs button,
+.page select,
+.link,
+.ranking {
+  margin: 0;
+  border: 0;
+  background: transparent;
+  border-radius: var(--dsw-radius-md);
+  cursor: pointer;
+  font: inherit;
+  min-width: 0;
+  max-width: 100%;
+}
+.tabs button,
+.page select {
+  color: var(--dsw-alias-label-secondary);
+  padding: 5px 12px;
+}
+.page select {
+  color: var(--dsw-alias-label-primary);
+  background-color: var(--dsw-alias-card-fill);
+  border: 1px solid var(--dsw-alias-border-l2);
+  padding: 4px 8px;
+}
+.page option { background: var(--dsw-specific-sidebar-fill); }
+.link { padding: 6px 0; font-size: 13px; }
+.tabs button[aria-pressed='true'] {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+.page :is(select, button):focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+.balance {
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 16px;
+  padding: 20px 22px 16px;
+}
+.number {
+  margin-top: 6px;
+  font-size: 26px;
+  line-height: 1.28;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+.balance .number { font-size: 32px; }
+.badge {
+  padding: 1px 8px;
+  font-size: 12px;
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-secondary);
+  border-radius: 12px;
+}
+.track {
+  display: block;
+  height: 4px;
+  margin-top: 8px;
+  background: var(--dsw-alias-interactive-bg-hover);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.track > * {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--dsw-alias-state-business-primary);
+}
+.balance .track { margin: 16px 0 8px; height: 6px; }
+.balance .track > * { background: var(--dsw-alias-label-primary); }
+.metadata { display: grid; gap: 6px; text-align: end; font-size: 13px; }
+.ranking {
+  width: 100%;
+  color: inherit;
+  display: block;
+  text-align: start;
+  padding: 12px 0;
+}
+.charge { margin-inline-start: auto; font-weight: 500; }
+.charge > span { color: var(--dsw-alias-label-secondary); padding-inline-start: 6px; }
+.list { padding: 0; margin: 12px 0 0; list-style: none; }
+.list li,
+.page footer { padding: 14px 0; border-top: 1px solid var(--dsw-alias-border-l2); }
+.list li > .line { margin-top: 4px; }
+.paging { justify-content: center; }
+@media (hover: hover) {
+  .link:hover { color: var(--dsw-alias-label-primary); text-decoration: underline; }
+  .tabs button:hover { background: var(--dsw-alias-interactive-bg-hover); }
+  button.ranking:hover bdi { color: var(--dsw-alias-state-business-primary); }
+}
+@container (max-width: 500px) {
+  .metadata { text-align: start; }
+  .balance { padding: 16px; }
+  .tabs button { padding: 6px 8px; }
+  .ranking .line { flex-basis: 100%; }
+  .charge { margin-inline-start: 0; }
+}
+@media (pointer: coarse) {
+  .tabs button,
+  .link,
+  .page select { min-height: 40px; }
+}
+.unassigned {
+  padding-block: 4px 8px;
+  margin-top: 6px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+.subtotals { display: grid; gap: 6px; margin-block: 0 12px; }
+.unassigned > .row { margin-top: 4px; }
+.unassigned .link { color: var(--dsw-alias-state-business-primary); }
+.unassigned .link:disabled { cursor: wait; color: var(--dsw-alias-label-secondary); }

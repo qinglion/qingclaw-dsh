@@ -21,6 +21,7 @@ import * as Retry from '../../llm-retry/src/index.ts'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import * as QingClawAccount from '../src/index.ts'
 import { SubagentQueue } from '../src/subagent-queue.ts'
+import { BillingContext } from '../src/billing-context.ts'
 
 const contexts: Context[] = []
 
@@ -422,6 +423,98 @@ describe('QingClaw gateway order attribution', () => {
       expect(h.has('x-deepseek-harness-session-id')).toBe(false)
       expect(h.has('x-qc-turn')).toBe(false)
     }
+  })
+})
+
+describe('QingClaw order attribution', () => {
+  const request = { provider: 'deepseek-account', model: 'qwen-plus', messages: [] }
+
+  it('inherits only the exact asynchronous caller, preserving separate orders and explicit identities', async () => {
+    const pending = Promise.withResolvers<Response>()
+    const { ctx, agent, send, chatHeaders, loop } = await recoveryHarness([pending.promise])
+    const second = await loop.create(SessionId('second-chat'), { provider: request.provider, model: request.model })
+    const billing = new BillingContext(ctx)
+    const running = send()
+    try {
+      await vi.waitFor(() => { expect(chatHeaders).toHaveLength(1) }, { interval: 1 })
+      await ctx.agents.withInitiator(agent, () => run(ctx))
+      expect(chatHeaders[1]?.get('x-qc-session-id')).toBe(agent.id)
+      expect(chatHeaders[1]?.get('x-qc-turn')).toBe('1')
+      expect(chatHeaders[1]?.get('idempotency-key')).not.toBe(chatHeaders[0]?.get('idempotency-key'))
+      const memory = () => billing.chat({ ...request, purpose: 'memory' }, 'account').headers
+      const [a, b, standalone] = await Promise.all([
+        ctx.agents.withInitiator(agent, async () => { await Promise.resolve(); return memory() }),
+        ctx.agents.withInitiator(second, async () => { await Promise.resolve(); return memory() }),
+        Promise.resolve().then(memory),
+      ])
+      expect(a).toMatchObject({ 'X-QC-Session-ID': agent.id, 'X-QC-Turn': '1', 'X-QC-Purpose': 'memory' })
+      expect(a).not.toHaveProperty('X-QC-Step')
+      expect(b['X-QC-Session-ID']).toBe(second.id)
+      expect(b).not.toHaveProperty('X-QC-Turn')
+      expect(standalone['X-QC-Task-Source']).toBe('memory')
+      expect(standalone).not.toHaveProperty('X-QC-Session-ID')
+      ctx.agents.withInitiator(agent, () => {
+        const explicit = billing.chat({ ...request, sessionId: second.id, purpose: 'session-title' }, 'account')
+        expect(explicit.headers).toMatchObject({ 'X-QC-Session-ID': second.id, 'X-QC-Purpose': 'title' })
+        expect(explicit.headers).not.toHaveProperty('X-QC-Turn')
+        const malformed = billing.chat({ ...request, sessionId: SessionId('private id') }, 'account')
+        expect(malformed.headers).not.toHaveProperty('X-QC-Session-ID')
+        expect(billing.tool('media', undefined, 'image')).toMatchObject({
+          'X-QC-Session-ID': agent.id, 'X-QC-Turn': '1', 'X-QC-Step': '1',
+        })
+      })
+    } finally {
+      pending.resolve(completionStream())
+      await running
+    }
+    const after = ctx.agents.withInitiator(agent, () => billing.tool('tool', undefined, 'search'))
+    expect(after).not.toHaveProperty('X-QC-Turn')
+  })
+
+  it('attributes restored subagents without fabricating a parent turn or mistaking an intermediate parent for the root', async () => {
+    const { ctx, agent } = await recoveryHarness([])
+    const create = (name: string, parent: string, depth: number) => ctx.agents.create({
+      sessionId: SessionId(name),
+      agentOptions: { provider: request.provider, model: request.model },
+      meta: { parentSession: SessionId(parent), origin: 'subagent', delegationDepth: depth },
+    })
+    await create('nested-parent', agent.id, 1)
+    const child = await create('restored', 'nested-parent', 2)
+    const detached = await create('direct', 'offline-root', 1)
+    const orphan = await create('orphan', 'offline-parent', 2)
+    // This BillingContext never observed the original creation events.
+    const billing = new BillingContext(ctx)
+    const nested = billing.chat({ ...request, sessionId: child.agent.id }, 'account')
+    expect(nested.headers).toMatchObject({ 'X-QC-Session-ID': child.agent.id, 'X-QC-Root-Session-ID': agent.id })
+    expect(nested.headers).not.toHaveProperty('X-QC-Root-Turn')
+    expect(billing.tool('media', detached.agent.session, 'video')['X-QC-Root-Session-ID']).toBe('offline-root')
+    const unknown = billing.chat({ ...request, sessionId: orphan.agent.id }, 'account')
+    expect(unknown.headers).not.toHaveProperty('X-QC-Root-Session-ID')
+    expect(unknown.headers['X-QC-Task-Source']).toBe('subagent')
+  })
+
+  it('limits unbound task headers to public codes and never forwards an extension name', async () => {
+    const { ctx } = await recoveryHarness([])
+    const billing = new BillingContext(ctx)
+    for (const [purpose, source] of [
+      ['memory', 'memory'], ['session-title', 'title'], ['compaction', 'compact'], ['private file', 'other'], [undefined, 'chat'],
+    ] as const) {
+      const call = billing.chat({ ...request, ...(purpose === undefined ? {} : { purpose }) }, 'account')
+      expect(call.headers).toEqual({
+        'X-QC-Purpose': source, 'X-QC-Task-Source': source, 'Idempotency-Key': call.key,
+      })
+    }
+    for (const name of ['search', 'fetch', 'asr', 'ocr'] as const) {
+      expect(billing.tool('tool', undefined, name)).toEqual({
+        'X-QC-Purpose': 'tool', 'X-QC-Task-Source': 'tool', 'X-QC-Task-Name': name,
+      })
+    }
+    for (const name of ['image', 'video', 'audio'] as const) {
+      expect(billing.tool('media', undefined, name)).toEqual({
+        'X-QC-Purpose': 'media', 'X-QC-Task-Source': 'media', 'X-QC-Task-Name': name,
+      })
+    }
+    expect(billing.tool('media', undefined, 'ocr')).not.toHaveProperty('X-QC-Task-Name')
   })
 })
 

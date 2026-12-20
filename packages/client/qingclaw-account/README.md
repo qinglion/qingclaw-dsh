@@ -21,11 +21,23 @@ A banner above the composer warns when credits run low or a professional licence
 <a id="use-this-package"></a>
 ## Use this package
 
+**Settings → Usage and billing** opens on the current month. Overview keeps available credits and top-up visible. Analysis covers today, yesterday, the last seven days, this month, last month and all time in UTC+8. Drill down by conversation, turn, model or tool. Titles come only from the local session list. A missing title falls back to the session ID. Calls without a conversation or turn are grouped separately at the appropriate level.
+
+The header slot and shared settings actions expand the existing settings shell to the window while retaining its shortcuts, focus and close behavior. Unloading the plugin restores the original layout. Without a compatible launcher, the sidebar usage link falls back to the website.
+
+The Host calls the read-only website endpoint `/auth-api/v0/dsh/model/usage_summary` for the current account. The website scopes gateway reads to the authenticated user. Calls, conversations and turns each paginate independently in groups of 20. Totals use the complete gateway aggregates in integer millionths of a credit. Inconsistent or unavailable reports offer refresh and the website statement. The client sends neither an account selector nor local titles.
+
+Usage matches conversation IDs to the local catalog and follows title and workspace changes. Select a conversation to inspect its turns, then choose **Open conversation** to return to the chat. Archived conversations remain archived. Deleted conversations or chats on another device may lack a local title. Calls without a conversation ID appear separately with model and time details.
+
+For charges without a conversation ID, select **Check local history**. The client scans saved and archived sessions on this device and compares original call IDs or media receipts with gateway charges for the current account. Messages and titles stay on this device. Only unique matches are linked to conversations. Child tasks roll up to a known parent. Standalone tasks are listed by source. Matches last for the current view. Refreshing or changing the period restores the website data. Choose a shorter period if the range exceeds 10,000 calls.
+
+Local automation can supply task names in `DSH_HOME/qingclaw-usage-labels.json`, a UTF-8 file of up to 128 KiB in the form `{"version":1,"labels":{"example-id":"Document check"}}`. The Host returns labels only for IDs on the current account’s receipt page. Local conversations take precedence. A missing or malformed file leaves all charges intact.
+
 **Settings → Media models** lists the enabled website models for image, video and speech generation. Each selector saves its own preference. Choose **Website default** to follow the catalog automatically.
 
 The plugin reads the signed-in account from the account service: `accountUi` publishes the grant state and the Platform links, and the `deepseek-account` remote supplies the profile that carries `quotaRemaining`, optional `quotaHeld`, `quotaTotal`, `trialTokens`, and `topupTokens`. It re-reads after every `account-ui/change` frame and whenever the ring menu opens; a failed read keeps the previous facts.
 
-Settings and the sidebar show the available credits and the total granted since the last recharge. The ring shows the available share. The menu and the offer shortcut open account usage. Both controls require a stored grant.
+Settings and the sidebar show the available credits and the total granted since the last recharge. The ring shows the available share. Manage usage opens settings. The gift shortcut opens the website offers page directly. Both controls require a stored grant.
 
 The conversation title and latest completed reply share a usage query. Open either amount to see the total and its models and paid tools, ordered by amount. Each row shows the number of calls and their combined usage. Expand the conversation ID to look up the same conversation on the website. Earlier turns fetch data on demand.
 
