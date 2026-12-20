@@ -59,7 +59,10 @@ it('shows shortcuts, a Plan outline, and Session review steps before restoring t
   await editor.dispatchEvent('compositionend', { data: '' })
   await placeholder.waitFor({ state: 'visible' })
 
+  // Enter within 10 ms of compositionend belongs to the IME, not the next command.
+  const endedAt = await page.evaluate(() => Date.now())
   await editor.fill('/plan ')
+  await page.waitForFunction(end => Date.now() >= end + 10, endedAt)
   await editor.press('Enter')
   const planButton = page.getByRole('button', { name: 'Plan mode on, press to turn off', exact: true })
   const planInput = page.getByRole('textbox', {
