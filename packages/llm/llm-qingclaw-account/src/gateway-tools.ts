@@ -9,6 +9,11 @@ const errorPayload = z.object({ error: z.object({ code: z.string().optional(), m
 /** The account owns the cache shared with inference and media. */
 export type ToolKeys = Pick<ModelKeyCache, 'resolveBound' | 'isCurrent' | 'reject' | 'reconcileQuota'>
 
+interface GatewayTool {
+  post(request: typeof fetch, body: string | FormData, headers: HeadersInit, signal?: AbortSignal, retry?: boolean): Promise<Response>
+  failure(status: number, text: string): Promise<LlmError>
+}
+
 /**
  * Bind one call before the first upload. A retry keeps the same account and endpoint.
  * @param keys - the account's gateway credentials.
@@ -19,13 +24,13 @@ export type ToolKeys = Pick<ModelKeyCache, 'resolveBound' | 'isCurrent' | 'rejec
  */
 export async function gatewayTool(
   keys: ToolKeys, baseURL: string, operation: 'ocr' | 'asr' | 'search' | 'fetch', signal?: AbortSignal,
-) {
+): Promise<GatewayTool | undefined> {
   signal?.throwIfAborted()
   const url = new URL('/auth-api/v0/dsh/tools/' + operation, new URL(baseURL).origin)
   const key = await waitForRequest(keys.resolveBound(), signal)
   if (!key) return undefined
   return {
-    async post(request: typeof fetch, body: string | FormData, headers: HeadersInit, attemptSignal?: AbortSignal, retry = false) {
+    async post(request, body, headers, attemptSignal, retry = false) {
       if (retry && !await waitForRequest(keys.isCurrent(key), attemptSignal)) {
         throw new LlmError('QingClaw account changed during upload.', 'ABORTED')
       }
@@ -36,7 +41,7 @@ export async function gatewayTool(
         method: 'POST', body, headers: auth, redirect: 'error', credentials: 'omit', signal: attemptSignal ?? null,
       })
     },
-    async failure(status: number, text: string): Promise<LlmError> {
+    async failure(status, text) {
       let detail
       try {
         detail = errorPayload.safeParse(JSON.parse(text)).data?.error
