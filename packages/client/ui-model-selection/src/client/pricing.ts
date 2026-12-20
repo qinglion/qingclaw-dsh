@@ -6,6 +6,7 @@ type Quote = NonNullable<ModelCatalogModel['pricing']>
 type Translate = PropsLocale<'model'>['t']
 
 /**
+ * Hide a scheduled multiple as soon as its quote expires, even if the catalog has not refreshed.
  * @param model - model in the most recent catalog.
  * @param now - time of the comparison, in epoch milliseconds.
  * @returns the advertised rate unless its quoted period has ended.
@@ -16,6 +17,7 @@ export function displayedRate(model: ModelCatalogModel | undefined, now: number)
 }
 
 /**
+ * Preserve extra precision for small multiples that would otherwise round to zero.
  * @param rate - relative input cost.
  * @returns the shared menu and notice value. Small catalog prices can be as low as 0.0005×.
  */
@@ -47,11 +49,12 @@ function peakDays(days: readonly number[], t: Translate): string {
 }
 
 /**
+ * Show the current period's prices and omit the cache price when the provider quotes no separate rate.
  * @param quote - a validated, unexpired website quote.
  * @param t - menu translator.
  * @returns the label for the current period and its available unit prices.
  */
-export function priceDetails(quote: Quote, t: Translate) {
+export function priceDetails(quote: Quote, t: Translate): { label: string; units: string } {
   const { input, cache, output } = quote
   const offPeak = quote.halfPrice ? 'rate.halfPrice' : 'rate.offPeak'
   return {
@@ -63,6 +66,7 @@ export function priceDetails(quote: Quote, t: Translate) {
 }
 
 /**
+ * Name the affected models unless the same schedule applies to every visible model.
  * @param models - visible account models, including any fixed-rate rows.
  * @param now - time of the current render.
  * @param t - menu translator.
