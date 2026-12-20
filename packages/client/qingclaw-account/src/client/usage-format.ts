@@ -8,6 +8,7 @@ const modelNames = new Map([
 ])
 
 /**
+ * Use the same model and tool labels in settings and conversation receipts.
  * @param row - the gateway model or tool key.
  * @param t - account dictionary.
  * @returns a consistent display name across settings and receipts.
@@ -27,6 +28,7 @@ export function displayName(row: { model: string }, t: Translate): string {
 const amountFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 6 })
 
 /**
+ * Format a gateway charge without rounding its integer millionths to a floating-point number.
  * @param digits - gateway charge in integer millionths of a credit.
  * @param t - account dictionary.
  * @returns the exact localized charge, including its unit.

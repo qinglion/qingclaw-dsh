@@ -1,4 +1,3 @@
-/** Navigation copy for the QingClaw settings shell. Section labels belong to their plugins. */
 const en = {
   title: 'Settings',
   back: 'Back to app',
@@ -8,6 +7,7 @@ const en = {
   accountKeywords: 'top up recharge',
 }
 
+/** Navigation copy for the QingClaw settings shell. Section labels belong to their plugins. */
 export const settingsMessages = {
   en,
   zh: {

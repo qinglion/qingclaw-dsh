@@ -10,6 +10,7 @@ const batch = z.object({
 type Origin = { sessionId: string; turn?: number }
 type Order = UsageReceipt['orders'][number]
 type History = ReadonlyMap<string, Origin>
+type Recovered = Pick<UsageReceipt, 'period' | 'as_of' | 'orders' | 'settled_count' | 'charged_micro'> & { recovered: number }
 
 function comparable(r: UsageReceipt) {
   return JSON.stringify([
@@ -48,7 +49,7 @@ function match(keys: string[], history: ReadonlyMap<string, Origin>) {
  * @returns All validated charges, or an error status if the snapshot moved or is incomplete.
  */
 export async function recoverUsage(period: UsageReceipt['period'], read: (page: number) => Promise<unknown>,
-  scan: () => Promise<History>, signal: AbortSignal) {
+  scan: () => Promise<History>, signal: AbortSignal): Promise<Recovered | 409 | 413 | 502> {
   const orders: Order[] = []
   const links: string[][] = []
   const seen = new Set<string>()
