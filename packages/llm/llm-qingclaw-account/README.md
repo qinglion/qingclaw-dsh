@@ -60,7 +60,7 @@ The listing's `default` entry becomes the deployment default only while the save
 <a id="web-retrieval"></a>
 ## Web retrieval
 
-With `ctx.web` mounted, the plugin registers the `qingclaw-tools` provider. Search and fetch post to `/auth-api/v0/dsh/tools/search` and `/auth-api/v0/dsh/tools/fetch` on the inference gateway using the same account key as chat. Each call sends an `X-QingClaw-Request-Id` for billing. The plugin maps sources and page Markdown to the same tool cards across models. Signed-out calls fail with `WEB_PROVIDER_CREDENTIAL_MISSING`.
+With `ctx.web` mounted, the plugin registers the `qingclaw-tools` provider. Search and fetch post to `/auth-api/v0/dsh/tools/search` and `/auth-api/v0/dsh/tools/fetch` on the inference gateway when the model key grant includes `direct_tools: true`. Otherwise, search, fetch, cloud OCR and transcription use the signed-in website relay. Each request keeps its original route even if it fails. Each call sends an `X-QingClaw-Request-Id` for billing. The plugin maps sources and page Markdown to the same tool cards across models. Signed-out calls fail with `WEB_PROVIDER_CREDENTIAL_MISSING`.
 
 <a id="document-and-audio-tools"></a>
 ## Document and audio tools
@@ -85,7 +85,7 @@ Each preview fits within 7,500 UTF-16 code units. If `truncated` is true, copy `
 
 Within a session the tool rechecks file access, hashes the bytes, and reuses successful pages with matching settings. `cached_pages` lists these pages. A fully cached read reports zero new cloud pages. The in-memory cache holds up to 32 files and 8 MiB per session and clears on sign-out.
 
-Cloud OCR and `transcribe_audio` (audio up to 8 MiB) upload to the inference gateway with the account key. Retrying an interrupted upload keeps its order ID and stops if the account or key changes. A failed submission is never resubmitted through the website.
+Cloud OCR and `transcribe_audio` (audio up to 8 MiB) use the same routing rule as search. Retrying an interrupted upload keeps its order ID and stops if the account or key changes. A failed submission never switches routes.
 
 <a id="media-tools"></a>
 ## Media tools
@@ -123,7 +123,7 @@ When an internal request omits the session ID, only its initiating agent's live 
 
 Each model step reuses one `Idempotency-Key` through ambiguous network failures. Only a confirmed release permits a replacement key for that step. Duplicate orders awaiting settlement, already charged orders, uncertain orders and insufficient funds stop automatic retries even in `always` mode. OCR and transcription use a stable upload key per session, step, operation and tool call when available. A new user turn or distinct tool call can incur a new charge.
 
-The client sends its device credential only to the signed-in website. Model discovery sends `X-DSH-Auth-Token: Bearer <catalog JWT>` to the catalog endpoint. Chat completions, direct media requests and the four tools send `Authorization: Bearer <user gateway key>` to the inference gateway. If the website declines to issue a gateway key because credits are exhausted or reserved, the client can send the catalog JWT in `X-QingClaw-Receipt-Token` to read its own gateway receipts and video content. This header cannot submit a generation. Download requests to external hosts carry neither credential.
+The client sends its device credential only to the signed-in website. Model discovery sends `X-DSH-Auth-Token: Bearer <catalog JWT>` to the catalog endpoint. Chat completions, direct media requests and direct tool calls send `Authorization: Bearer <user gateway key>` to the inference gateway. Relayed tools send only the catalog JWT as their bearer credential to the issuing website. If the website declines to issue a gateway key because credits are exhausted or reserved, the client can send the catalog JWT in `X-QingClaw-Receipt-Token` to read its own gateway receipts and video content. This header cannot submit a generation. Download requests to external hosts carry neither credential.
 
 The client adds `X-QC-Task-Class: background` to chat requests to the inference gateway when the live Session identifies a subagent. Main conversations, side conversations, rewinds and requests without a matching live Session omit this header.
 

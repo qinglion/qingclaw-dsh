@@ -21,7 +21,7 @@ function respond(payload: unknown, status = 200): Response {
 
 function toolKeys() {
   return {
-    resolveBound: async () => ({ key: 'gateway-key', sessionKey: 'session' }),
+    resolveBound: async () => ({ key: 'gateway-key', sessionKey: 'session', directTools: true }),
     isCurrent: async () => true,
     reject: vi.fn(),
     reconcileQuota: vi.fn(async () => {}),
@@ -32,6 +32,7 @@ function provider(overrides: Partial<QingclawWebToolsDependencies> = {}): Qingcl
   return new QingclawWebTools({
     baseURL: () => 'https://api.test/v1/',
     keys: toolKeys(),
+    tokens: { resolveWithOrigin: async () => undefined, reject: vi.fn() },
     requestId: () => 'req-1',
     request: async () => respond({ results: [] }),
     ...overrides,
@@ -182,6 +183,7 @@ describe('QingclawWebTools failures', () => {
     })
     const tools = new QingclawWebTools({
       baseURL: () => 'https://api.test/v1', keys: toolKeys(),
+      tokens: { resolveWithOrigin: async () => undefined, reject: vi.fn() },
     })
 
     await tools.search({ query: 'a' })
@@ -223,7 +225,7 @@ describe('registration', () => {
       const req = new Request(input, init)
       requests.push(req.url)
       if (req.url === 'https://platform.test/auth-api/v0/dsh/model_key' && requests.length === 1) {
-        return respond({ code: 0, data: { biz_code: 0, biz_data: { api_key: 'shared-gateway-key' } } })
+        return respond({ code: 0, data: { biz_code: 0, biz_data: { direct_tools: true, api_key: 'shared-gateway-key' } } })
       }
       expect(new URL(req.url).origin).toBe('https://gateway.test')
       expect(req.headers.get('authorization')).toBe('Bearer shared-gateway-key')

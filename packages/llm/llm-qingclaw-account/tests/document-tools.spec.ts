@@ -30,7 +30,7 @@ function serve(handler: (url: string, body: FormData) => unknown): typeof fetch 
     if (path === '/auth-api/v0/dsh/model_key') {
       expect(new URL(request.url).origin).toBe('https://platform.test')
       expect(request.headers.get('x-dsh-auth-token')).toBe('device-session')
-      return Response.json({ code: 0, data: { biz_code: 0, biz_data: { api_key: 'gateway-key' } } })
+      return Response.json({ code: 0, data: { biz_code: 0, biz_data: { direct_tools: true, api_key: 'gateway-key' } } })
     }
     expect(new URL(request.url).origin).toBe('https://gateway.test')
     expect(request.headers.get('authorization')).toBe('Bearer gateway-key')

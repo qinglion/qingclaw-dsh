@@ -12,7 +12,7 @@ const responseEnvelope = z.object({
   code: z.literal(0),
   data: z.object({
     biz_code: z.literal(0),
-    biz_data: z.object({ api_key: z.string().min(1).max(4096) }),
+    biz_data: z.object({ api_key: z.string().min(1).max(4096), direct_tools: z.unknown().optional() }),
   }),
 })
 
@@ -27,6 +27,7 @@ const deniedResponse = z.object({
 interface CachedKey {
   readonly sessionKey: string
   readonly key: string
+  readonly directTools: boolean
 }
 
 /** Dependencies of one API-key cache, injectable for tests. */
@@ -119,12 +120,12 @@ export class ModelKeyCache {
           }
         }
         return this.exchange(session, signal)
-      }).then(async (apiKey): Promise<CachedKey> => {
+      }).then(async (grant): Promise<CachedKey> => {
       const current = await this.account.getPlatformSession()
       if (this.closed || !current || sessionKey(current) !== key || this.inflight?.promise !== operation) {
         throw new LlmError('QingClaw account changed during the model-key exchange.', 'ABORTED')
       }
-      return (this.cached = { sessionKey: key, key: apiKey })
+      return (this.cached = { sessionKey: key, ...grant })
     }).finally(() => {
       this.pending.delete(operation)
       if (this.inflight?.promise === operation) this.inflight = undefined
@@ -195,7 +196,7 @@ export class ModelKeyCache {
     await Promise.allSettled(this.pending)
   }
 
-  private async exchange(session: PlatformSession, signal: AbortSignal): Promise<string> {
+  private async exchange(session: PlatformSession, signal: AbortSignal): Promise<Pick<CachedKey, 'key' | 'directTools'>> {
     signal.throwIfAborted()
     const headers = new Headers(attributionHeaders())
     for (const [name, value] of Object.entries(session.requestHeaders ?? {})) headers.set(name, value)
@@ -243,6 +244,7 @@ export class ModelKeyCache {
     }
     const parsed = responseEnvelope.safeParse(body)
     if (!parsed.success) throw invalidResponse('has an unexpected envelope', parsed.error)
-    return parsed.data.data.biz_data.api_key
+    const grant = parsed.data.data.biz_data
+    return { key: grant.api_key, directTools: grant.direct_tools === true }
   }
 }

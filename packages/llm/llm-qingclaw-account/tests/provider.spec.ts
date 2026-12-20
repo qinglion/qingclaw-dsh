@@ -50,7 +50,7 @@ function grant(token: string): Response {
 }
 
 function keyGrant(sequence: number): Response {
-  return Response.json({ code: 0, data: { biz_code: 0, biz_data: { api_key: `gateway-key-${sequence}` } } })
+  return Response.json({ code: 0, data: { biz_code: 0, biz_data: { direct_tools: true, api_key: `gateway-key-${sequence}` } } })
 }
 
 /** Website listing shared by the default-follow tests: one plain model and the marked default. */

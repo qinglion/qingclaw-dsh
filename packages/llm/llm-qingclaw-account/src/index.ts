@@ -160,6 +160,7 @@ export function apply(ctx: Context, config: Config): void {
     const webTools = new QingclawWebTools({
       billing,
       keys,
+      tokens,
       baseURL: () => settings().protocol.baseURL,
     })
     ctx.effect(() => {
@@ -294,7 +295,7 @@ export function apply(ctx: Context, config: Config): void {
     ): Promise<Record<string, unknown>> => {
       signal?.throwIfAborted()
       const end = Date.now() + (path === 'ocr' ? 240_000 : 180_000)
-      const credential = await gatewayTool(keys, settings().protocol.baseURL, path, signal)
+      const credential = await gatewayTool(keys, tokens, settings().protocol.baseURL, path, signal)
       if (credential === undefined) throw new LlmError('Sign in to QingClaw to use this tool.', 'ACCOUNT_SIGN_IN_REQUIRED')
       // Never mint a new order ID after an ambiguous upload.
       const attribution = billing.tool('tool', exec?.agent?.session, path)

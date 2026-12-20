@@ -1,6 +1,6 @@
 /** QingClaw web retrieval providers backed by the inference gateway. */
 import type { BillingContext } from './billing-context.ts'
-import { gatewayTool, type ToolKeys } from './gateway-tools.ts'
+import { gatewayTool, type ToolKeys, type ToolTokens } from './gateway-tools.ts'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { randomUUID } from 'node:crypto'
 import { WebError } from '@deepseek-ai/dsh-web'
@@ -33,6 +33,8 @@ export interface QingclawWebToolsDependencies {
   readonly baseURL: () => string
   /** Shared account gateway credentials. */
   readonly keys: ToolKeys
+  /** Signed-in website credentials for legacy tool routes. */
+  readonly tokens: ToolTokens
   /** HTTP transport; defaults to the global `fetch`. */
   readonly request?: typeof fetch
   /** Idempotency id sent with one call; defaults to a random UUID. */
@@ -102,7 +104,7 @@ export class QingclawWebTools implements WebSearchProvider, WebFetchProvider {
     const attribution = this.deps.billing?.tool('tool', undefined, path)
     let text: string
     try {
-      const tool = await gatewayTool(this.deps.keys, this.deps.baseURL(), path, signal)
+      const tool = await gatewayTool(this.deps.keys, this.deps.tokens, this.deps.baseURL(), path, signal)
       if (!tool) throw new WebError('Sign in to QingClaw to use web retrieval.', 'WEB_PROVIDER_CREDENTIAL_MISSING')
       const response = await tool.post(this.deps.request ?? fetch, JSON.stringify(body), {
         ...attribution,

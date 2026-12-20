@@ -60,7 +60,7 @@ kind: "package-reference"
 <a id="web-retrieval"></a>
 ## 网页检索
 
-挂载 `ctx.web` 时，插件注册 `qingclaw-tools` 提供方。搜索和网页读取复用聊天的账号密钥，直连推理网关的 `/auth-api/v0/dsh/tools/search` 和 `/auth-api/v0/dsh/tools/fetch`，每次提交用 `X-QingClaw-Request-Id` 标识计费订单。插件统一整理来源和网页 Markdown，让各模型使用相同的工具卡片。未登录时返回 `WEB_PROVIDER_CREDENTIAL_MISSING`。
+挂载 `ctx.web` 时，插件注册 `qingclaw-tools` 提供方。官网发放账号密钥时明确返回 `direct_tools: true`，搜索和网页读取才直连推理网关的 `/auth-api/v0/dsh/tools/search` 和 `/auth-api/v0/dsh/tools/fetch`。否则搜索、网页读取、云端 OCR 和转写仍由登录的官网转发。每次提交用 `X-QingClaw-Request-Id` 标识计费订单。插件统一整理来源和网页 Markdown，让各模型使用相同的工具卡片。未登录时返回 `WEB_PROVIDER_CREDENTIAL_MISSING`。
 
 <a id="document-and-audio-tools"></a>
 ## 文档识别与音频转写
@@ -85,7 +85,7 @@ kind: "package-reference"
 
 同一会话中，工具每次重新检查文件权限和内容摘要，按识别参数复用成功页。`cached_pages` 列出复用页码，全部命中时本次云端识别页数为零。每个会话的内存缓存最多容纳 32 个文件、8 MiB，退出账号时清空。
 
-云端 OCR 和 `transcribe_audio`（音频最大 8 MiB）使用账号密钥直接向推理网关上传文件。断线重传沿用原订单号，账号或密钥变更时停止重传。提交失败后不会经官网再次提交。
+云端 OCR 和 `transcribe_audio`（音频最大 8 MiB）与搜索使用同一路由规则。断线重传沿用原订单号，账号或密钥变更时停止重传。提交失败后不会切换路径重发。
 
 <a id="media-tools"></a>
 ## 媒体工具
@@ -123,7 +123,7 @@ kind: "package-reference"
 
 同一模型步骤在网络中断后复用原 `Idempotency-Key`，仅在确认原请求已释放后才为这一步生成新键。重复订单待结算、已经扣费、状态不明或余额不足时，即使设置了 `always` 也会停止自动重试。OCR 和音频转写在可取得会话及工具调用标识时按会话、步骤、操作和工具调用确定上传编号。新一轮用户请求或独立工具调用仍可能产生费用。
 
-设备凭据仅发往当前登录的官网。请求模型目录时使用 `X-DSH-Auth-Token: Bearer <目录 JWT>`，请求聊天推理、直连媒体或调用上述四个工具时使用 `Authorization: Bearer <用户网关密钥>`。若额度已用完或被占用，官网无法发放网关密钥时，客户端可用 `X-QingClaw-Receipt-Token` 携带目录 JWT，向网关查询本人回执或下载视频。该凭证不能提交生成任务。向外部站点下载时不会携带这两种凭证。
+设备凭据仅发往当前登录的官网。请求模型目录时使用 `X-DSH-Auth-Token: Bearer <目录 JWT>`，请求聊天推理、直连媒体或直连工具时使用 `Authorization: Bearer <用户网关密钥>`。经官网转发的工具仅向签发凭证的官网发送目录 JWT 作为授权凭据。若额度已用完或被占用，官网无法发放网关密钥时，客户端可用 `X-QingClaw-Receipt-Token` 携带目录 JWT，向网关查询本人回执或下载视频。该凭证不能提交生成任务。向外部站点下载时不会携带这两种凭证。
 
 客户端仅在当前会话标记为子智能体时，向推理网关的聊天请求添加 `X-QC-Task-Class: background`。主对话、旁聊、回退和找不到对应活跃会话的请求均省略此请求头。
 

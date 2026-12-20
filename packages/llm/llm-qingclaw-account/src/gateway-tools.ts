@@ -1,13 +1,17 @@
-/** One paid tool request bound to the inference origin and account key generation. */
+/** One paid tool request bound to a single route and account key generation. */
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { z } from 'zod'
 import type { ModelKeyCache } from './model-key.ts'
+import type { ModelTokenCache } from './model-token.ts'
 import { waitForRequest } from './network-recovery.ts'
 
 const errorPayload = z.object({ error: z.object({ code: z.string().optional(), message: z.string().optional() }) })
 
 /** The account owns the cache shared with inference and media. */
 export type ToolKeys = Pick<ModelKeyCache, 'resolveBound' | 'isCurrent' | 'reject' | 'reconcileQuota'>
+
+/** Short-lived credentials for existing website tool routes. */
+export type ToolTokens = Pick<ModelTokenCache, 'resolveWithOrigin' | 'reject'>
 
 interface GatewayTool {
   post(request: typeof fetch, body: string | FormData, headers: HeadersInit, signal?: AbortSignal, retry?: boolean): Promise<Response>
@@ -17,26 +21,38 @@ interface GatewayTool {
 /**
  * Bind one call before the first upload. A retry keeps the same account and endpoint.
  * @param keys - the account's gateway credentials.
+ * @param tokens - website credential cache for accounts without direct tool access.
  * @param baseURL - the configured inference URL, including any protocol suffix.
  * @param operation - the gateway's standalone tool.
  * @param signal - cancels this caller without interrupting a shared exchange.
  * @returns a bound request, or undefined while signed out.
  */
 export async function gatewayTool(
-  keys: ToolKeys, baseURL: string, operation: 'ocr' | 'asr' | 'search' | 'fetch', signal?: AbortSignal,
+  keys: ToolKeys, tokens: ToolTokens, baseURL: string, operation: 'ocr' | 'asr' | 'search' | 'fetch', signal?: AbortSignal,
 ): Promise<GatewayTool | undefined> {
   signal?.throwIfAborted()
-  const url = new URL('/auth-api/v0/dsh/tools/' + operation, new URL(baseURL).origin)
   const key = await waitForRequest(keys.resolveBound(), signal)
   if (!key) return undefined
+  // Old gateways reject desktop tool credentials. Decide before sending any paid payload.
+  const relay = key.directTools ? undefined : await waitForRequest(tokens.resolveWithOrigin(), signal)
+  if (!key.directTools && (!relay || !await waitForRequest(keys.isCurrent(key), signal))) {
+    throw new LlmError('QingClaw account changed before upload.', 'ABORTED')
+  }
+  const url = new URL('/auth-api/v0/dsh/tools/' + operation, relay?.origin ?? new URL(baseURL).origin)
+  let bearer = relay?.token ?? key.key
   return {
     async post(request, body, headers, attemptSignal, retry = false) {
-      if (retry && !await waitForRequest(keys.isCurrent(key), attemptSignal)) {
-        throw new LlmError('QingClaw account changed during upload.', 'ABORTED')
+      if (retry) {
+        const current = relay && await waitForRequest(tokens.resolveWithOrigin(), attemptSignal)
+        if ((relay && (current?.identity !== relay.identity || current.origin !== relay.origin))
+          || !await waitForRequest(keys.isCurrent(key), attemptSignal)) {
+          throw new LlmError('QingClaw account changed during upload.', 'ABORTED')
+        }
+        bearer = current?.token ?? key.key
       }
       attemptSignal?.throwIfAborted()
       const auth = new Headers(headers)
-      auth.set('authorization', 'Bearer ' + key.key)
+      auth.set('authorization', 'Bearer ' + bearer)
       return request(url, {
         method: 'POST', body, headers: auth, redirect: 'error', credentials: 'omit', signal: attemptSignal ?? null,
       })
@@ -49,7 +65,8 @@ export async function gatewayTool(
         // The gateway may have closed the response after sending the status.
       }
       if (status === 401) {
-        keys.reject(key)
+        if (relay) tokens.reject(bearer)
+        else keys.reject(key)
         return new LlmError('青狮凭证已失效，请重试。', 'ACCOUNT_TOKEN_INVALID', { status })
       }
       if ((status === 402 || status === 429) && detail?.code === 'ACCOUNT_QUOTA_HELD') {
