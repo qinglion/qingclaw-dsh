@@ -60,7 +60,7 @@ The listing's `default` entry becomes the deployment default only while the save
 <a id="web-retrieval"></a>
 ## Web retrieval
 
-With `ctx.web` mounted, the plugin also registers the `qingclaw-tools` search and fetch provider. Each call posts to the website's `/auth-api/v0/dsh/tools/search` or `/fetch` route derived from the catalog origin and carries the same short model JWT as inference plus `X-QingClaw-Request-Id` for idempotency. The website forwards migrated accounts to the metering gateway and returns the provider payload; the plugin maps sources and page Markdown into the provider-neutral seam, so every model route renders the same tool cards. A signed-out call fails with `WEB_PROVIDER_CREDENTIAL_MISSING` and never sends the device grant.
+With `ctx.web` mounted, the plugin registers the `qingclaw-tools` provider. Search and fetch post to `/auth-api/v0/dsh/tools/search` and `/auth-api/v0/dsh/tools/fetch` on the inference gateway using the same account key as chat. Each call sends an `X-QingClaw-Request-Id` for billing. The plugin maps sources and page Markdown to the same tool cards across models. Signed-out calls fail with `WEB_PROVIDER_CREDENTIAL_MISSING`.
 
 <a id="document-and-audio-tools"></a>
 ## Document and audio tools
@@ -85,7 +85,7 @@ Each preview fits within 7,500 UTF-16 code units. If `truncated` is true, copy `
 
 Within a session the tool rechecks file access, hashes the bytes, and reuses successful pages with matching settings. `cached_pages` lists these pages. A fully cached read reports zero new cloud pages. The in-memory cache holds up to 32 files and 8 MiB per session and clears on sign-out.
 
-`transcribe_audio` uploads audio files of up to 8 MiB to the QingClaw website using a short-lived model token.
+Cloud OCR and `transcribe_audio` (audio up to 8 MiB) upload to the inference gateway with the account key. Retrying an interrupted upload keeps its order ID and stops if the account or key changes. A failed submission is never resubmitted through the website.
 
 <a id="media-tools"></a>
 ## Media tools
@@ -121,7 +121,7 @@ The gateway settles the account's charges. Every new chat, media generation, ret
 
 Each model step reuses one `Idempotency-Key` through ambiguous network failures. Only a confirmed release permits a replacement key for that step. Duplicate orders awaiting settlement, already charged orders, uncertain orders and insufficient funds stop automatic retries even in `always` mode. OCR and transcription use a stable upload key per session, step, operation and tool call when available. A new user turn or distinct tool call can incur a new charge.
 
-The client sends its device credential only to the signed-in website. Model discovery sends `X-DSH-Auth-Token: Bearer <catalog JWT>` to the catalog endpoint. Chat completions and direct media requests send `Authorization: Bearer <user gateway key>` to the inference gateway. If the website declines to issue a gateway key because credits are exhausted or reserved, the client can send the catalog JWT in `X-QingClaw-Receipt-Token` to read its own gateway receipts and video content. This header cannot submit a generation. Download requests to external hosts carry neither credential.
+The client sends its device credential only to the signed-in website. Model discovery sends `X-DSH-Auth-Token: Bearer <catalog JWT>` to the catalog endpoint. Chat completions, direct media requests and the four tools send `Authorization: Bearer <user gateway key>` to the inference gateway. If the website declines to issue a gateway key because credits are exhausted or reserved, the client can send the catalog JWT in `X-QingClaw-Receipt-Token` to read its own gateway receipts and video content. This header cannot submit a generation. Download requests to external hosts carry neither credential.
 
 The client adds `X-QC-Task-Class: background` to chat requests to the inference gateway when the live Session identifies a subagent. Main conversations, side conversations, rewinds and requests without a matching live Session omit this header.
 
@@ -131,7 +131,7 @@ Configure consumer authentication and the desktop consumer group on the gatewayâ
 
 A gateway HTTP 401 invalidates the rejected consumer key. The client obtains another key from the platform on the next request.
 
-Chat and direct media requests report temporary holds with HTTP 429 (formerly 402) and `error.code` set to `ACCOUNT_QUOTA_HELD`. Key exchange reports HTTP 429 with `data.reason` set to `quota_held`. The client keeps an existing key and asks the user to retry later. Ordinary rate limits follow the retry policy. Insufficient funds trigger a usage refresh and a new key on the next request.
+Chat, direct media and tool requests report temporary holds with HTTP 429 (formerly 402) and `error.code` set to `ACCOUNT_QUOTA_HELD`. Key exchange reports HTTP 429 with `data.reason` set to `quota_held`. The client keeps an existing key and asks the user to retry later. Ordinary rate limits follow the retry policy. Insufficient funds trigger a usage refresh and a new key on the next request.
 
 In normal retry mode, each model step counts the time spent on failed QingClaw account requests with `TIMEOUT`, `TRANSPORT`, `SERVER` or `RATE_LIMIT` errors. Once the sum of their `totalMs` values minus local queue waits reaches five minutes, the client returns the last error without scheduling another automatic retry. This check runs after a failure, so an active request can run longer. Backoff delays do not count. A change of provider or model before this check also stops automatic retries of the old request. A new step or a manual retry in a new turn starts a fresh count. Explicit `always` mode keeps its own policy for these transport failures.
 

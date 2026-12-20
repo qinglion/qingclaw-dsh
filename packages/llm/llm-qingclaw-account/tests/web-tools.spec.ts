@@ -19,10 +19,19 @@ function respond(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } })
 }
 
+function toolKeys() {
+  return {
+    resolveBound: async () => ({ key: 'gateway-key', sessionKey: 'session' }),
+    isCurrent: async () => true,
+    reject: vi.fn(),
+    reconcileQuota: vi.fn(async () => {}),
+  }
+}
+
 function provider(overrides: Partial<QingclawWebToolsDependencies> = {}): QingclawWebTools {
   return new QingclawWebTools({
-    baseURL: () => 'https://api.test/auth-api/v0/dsh/tools/',
-    token: async () => 'jwt-1',
+    baseURL: () => 'https://api.test/v1/',
+    keys: toolKeys(),
     requestId: () => 'req-1',
     request: async () => respond({ results: [] }),
     ...overrides,
@@ -30,11 +39,11 @@ function provider(overrides: Partial<QingclawWebToolsDependencies> = {}): Qingcl
 }
 
 describe('QingclawWebTools.search', () => {
-  it('sends the model JWT and maps every source field', async () => {
+  it('sends only the account gateway key and maps every source field', async () => {
     const seen: { url: string; init: RequestInit }[] = []
     const tools = provider({
       request: async (input, init) => {
-        seen.push({ url: String(input), init: init ?? {} })
+        seen.push({ url: new Request(input).url, init: init ?? {} })
         return respond({ results: [ {
           url: 'https://a.test/x', title: 'A', snippet: 'short', summary: 'long', date: '2026-01-02T03:04:05Z',
         } ] })
@@ -48,10 +57,10 @@ describe('QingclawWebTools.search', () => {
 
     expect(seen[0]!.url).toBe('https://api.test/auth-api/v0/dsh/tools/search')
     const headers = new Headers(seen[0]!.init.headers)
-    expect(headers.get('authorization')).toBe('Bearer jwt-1')
+    expect(headers.get('authorization')).toBe('Bearer gateway-key')
     expect(headers.get('x-qingclaw-request-id')).toBe('req-1')
     expect(headers.get('content-type')).toBe('application/json')
-    expect(JSON.parse(String(seen[0]!.init.body))).toEqual({ query: 'hello', count: 3, need_content: false })
+    expect(await new Response(seen[0]!.init.body).json()).toEqual({ query: 'hello', count: 3, need_content: false })
     expect(seen[0]!.init.redirect).toBe('error')
   })
 
@@ -59,7 +68,7 @@ describe('QingclawWebTools.search', () => {
     const bodies: unknown[] = []
     const tools = provider({
       request: async (_input, init) => {
-        bodies.push(JSON.parse(String(init?.body)))
+        bodies.push(await new Response(init?.body).json())
         return respond({ results: [ { url: 'https://a.test' }, { url: '' } ] })
       },
     })
@@ -87,7 +96,7 @@ describe('QingclawWebTools.fetch', () => {
     const seen: string[] = []
     const tools = provider({
       request: async (input, init) => {
-        seen.push(`${String(input)} ${String(init?.body)}`)
+        seen.push(`${new Request(input).url} ${await new Response(init?.body).text()}`)
         return respond({ title: 'T', content: '# Heading' })
       },
     })
@@ -109,7 +118,7 @@ describe('QingclawWebTools.fetch', () => {
 
 describe('QingclawWebTools failures', () => {
   it('requires a signed-in account', async () => {
-    const tools = provider({ token: async () => undefined })
+    const tools = provider({ keys: { ...toolKeys(), resolveBound: async () => undefined } })
 
     await expect(tools.search({ query: 'a' })).rejects.toMatchObject({
       code: 'WEB_PROVIDER_CREDENTIAL_MISSING',
@@ -134,7 +143,7 @@ describe('QingclawWebTools failures', () => {
     })
   })
 
-  it('surfaces the website error message and marks a quota refusal', async () => {
+  it('surfaces the gateway error message and marks a quota refusal', async () => {
     const refused = provider({ request: async () => respond({ error: { message: '额度不足' } }, 402) })
     await expect(refused.search({ query: 'a' })).rejects.toMatchObject({ code: 'WEB_PROVIDER_QUOTA', message: '额度不足' })
 
@@ -143,8 +152,26 @@ describe('QingclawWebTools failures', () => {
 
     const opaque = provider({ request: async () => respond({}, 500) })
     await expect(opaque.search({ query: 'a' })).rejects.toMatchObject({
-      message: 'QingClaw web retrieval answered HTTP 500.',
+      message: 'QingClaw tool request failed: 500',
     })
+  })
+
+  it.each([
+    [401, 'unauthorized', 1, 0],
+    [402, 'ACCOUNT_QUOTA', 0, 1],
+    [402, 'ACCOUNT_QUOTA_HELD', 0, 0],
+    [429, 'ACCOUNT_QUOTA_HELD', 0, 0],
+    [503, 'offline', 0, 0],
+  ] as const)('handles %i %s without forwarding or replay', async (status, code, rejects, refreshes) => {
+    const keys = toolKeys()
+    const request = vi.fn(async () => respond({ error: { code } }, status))
+    const tools = provider({ keys, request })
+    await expect(tools.fetch({ url: 'https://a.test' })).rejects.toMatchObject({
+      code: refreshes ? 'WEB_PROVIDER_QUOTA' : 'WEB_PROVIDER_ERROR',
+    })
+    expect(keys.reject).toHaveBeenCalledTimes(rejects)
+    expect(keys.reconcileQuota).toHaveBeenCalledTimes(refreshes)
+    expect(request).toHaveBeenCalledTimes(1)
   })
 
   it('uses the global transport and a random request id by default', async () => {
@@ -154,7 +181,7 @@ describe('QingclawWebTools failures', () => {
       return respond({ results: [] })
     })
     const tools = new QingclawWebTools({
-      baseURL: () => 'https://api.test/auth-api/v0/dsh/tools', token: async () => 'jwt-1',
+      baseURL: () => 'https://api.test/v1', keys: toolKeys(),
     })
 
     await tools.search({ query: 'a' })
@@ -191,7 +218,29 @@ describe('registration', () => {
     ctx.provide('deepseekAccount', account as DeepSeekAccount)
     ctx.provide('tools', { register: () => () => {} } as never)
 
-    await ctx.plugin(QingClawAccount, { baseURL: 'https://gateway.test/v1' })
+    const requests: string[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = new Request(input, init)
+      requests.push(req.url)
+      if (req.url === 'https://platform.test/auth-api/v0/dsh/model_key' && requests.length === 1) {
+        return respond({ code: 0, data: { biz_code: 0, biz_data: { api_key: 'shared-gateway-key' } } })
+      }
+      expect(new URL(req.url).origin).toBe('https://gateway.test')
+      expect(req.headers.get('authorization')).toBe('Bearer shared-gateway-key')
+      expect(req.headers.has('x-dsh-auth-token')).toBe(false)
+      expect(req.credentials).toBe('omit')
+      return respond(req.url.endsWith('/search') ? { results: [] } : { content: 'ok' })
+    })
+    await ctx.plugin(QingClawAccount, { baseURL: 'https://gateway.test/v1', catalogURL: 'https://platform.test/models' })
+    await Promise.all([
+      (search[0] as QingclawWebTools).search({ query: 'hello' }),
+      (fetchProviders[0] as QingclawWebTools).fetch({ url: 'https://a.test' }),
+    ])
+    expect(requests).toHaveLength(3)
+    expect(requests.slice(1).sort()).toEqual([
+      'https://gateway.test/auth-api/v0/dsh/tools/fetch',
+      'https://gateway.test/auth-api/v0/dsh/tools/search',
+    ])
 
     expect(search).toHaveLength(1)
     expect(fetchProviders).toHaveLength(1)

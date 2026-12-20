@@ -215,6 +215,7 @@ it('keeps billable web calls in their originating steps and retains one exact co
       case '/auth-api/v0/dsh/models': return Response.json({ data: [{ id: 'qwen-plus' }] })
       case '/auth-api/v0/dsh/model/usage': return new Response('ok')
       case '/auth-api/v0/dsh/tools/search':
+        expect(request.headers.get('authorization')).toBe('Bearer gateway-key-1')
         web.push(request.headers)
         return Response.json({ results: [{ url: 'https://example.test/doc', snippet: passage }] })
       case '/test/v1/chat/completions':

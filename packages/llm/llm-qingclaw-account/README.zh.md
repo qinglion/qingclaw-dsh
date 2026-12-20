@@ -60,7 +60,7 @@ kind: "package-reference"
 <a id="web-retrieval"></a>
 ## 网页检索
 
-挂载 `ctx.web` 时，插件还注册 `qingclaw-tools` 搜索与抓取提供方。每次调用按目录源推导出的 `/auth-api/v0/dsh/tools/search` 或 `/fetch` 路由发往官网，携带与推理相同的短期模型 JWT，并用 `X-QingClaw-Request-Id` 保证幂等。已迁移账号的请求由官网转交网关结算，插件统一整理来源和网页 Markdown，让各模型使用相同的工具卡片。未登录调用以 `WEB_PROVIDER_CREDENTIAL_MISSING` 失败，绝不会发送设备授权。
+挂载 `ctx.web` 时，插件注册 `qingclaw-tools` 提供方。搜索和网页读取复用聊天的账号密钥，直连推理网关的 `/auth-api/v0/dsh/tools/search` 和 `/auth-api/v0/dsh/tools/fetch`，每次提交用 `X-QingClaw-Request-Id` 标识计费订单。插件统一整理来源和网页 Markdown，让各模型使用相同的工具卡片。未登录时返回 `WEB_PROVIDER_CREDENTIAL_MISSING`。
 
 <a id="document-and-audio-tools"></a>
 ## 文档识别与音频转写
@@ -85,7 +85,7 @@ kind: "package-reference"
 
 同一会话中，工具每次重新检查文件权限和内容摘要，按识别参数复用成功页。`cached_pages` 列出复用页码，全部命中时本次云端识别页数为零。每个会话的内存缓存最多容纳 32 个文件、8 MiB，退出账号时清空。
 
-`transcribe_audio` 使用短期模型令牌，将最大 8 MiB 的音频文件上传至青狮官网。
+云端 OCR 和 `transcribe_audio`（音频最大 8 MiB）使用账号密钥直接向推理网关上传文件。断线重传沿用原订单号，账号或密钥变更时停止重传。提交失败后不会经官网再次提交。
 
 <a id="media-tools"></a>
 ## 媒体工具
@@ -121,7 +121,7 @@ kind: "package-reference"
 
 同一模型步骤在网络中断后复用原 `Idempotency-Key`，仅在确认原请求已释放后才为这一步生成新键。重复订单待结算、已经扣费、状态不明或余额不足时，即使设置了 `always` 也会停止自动重试。OCR 和音频转写在可取得会话及工具调用标识时按会话、步骤、操作和工具调用确定上传编号。新一轮用户请求或独立工具调用仍可能产生费用。
 
-设备凭据仅发往当前登录的官网。请求模型目录时使用 `X-DSH-Auth-Token: Bearer <目录 JWT>`，请求聊天推理或直连媒体网关时使用 `Authorization: Bearer <用户网关密钥>`。若额度已用完或被占用，官网无法发放网关密钥时，客户端可用 `X-QingClaw-Receipt-Token` 携带目录 JWT，向网关查询本人回执或下载视频。该凭证不能提交生成任务。向外部站点下载时不会携带这两种凭证。
+设备凭据仅发往当前登录的官网。请求模型目录时使用 `X-DSH-Auth-Token: Bearer <目录 JWT>`，请求聊天推理、直连媒体或调用上述四个工具时使用 `Authorization: Bearer <用户网关密钥>`。若额度已用完或被占用，官网无法发放网关密钥时，客户端可用 `X-QingClaw-Receipt-Token` 携带目录 JWT，向网关查询本人回执或下载视频。该凭证不能提交生成任务。向外部站点下载时不会携带这两种凭证。
 
 客户端仅在当前会话标记为子智能体时，向推理网关的聊天请求添加 `X-QC-Task-Class: background`。主对话、旁聊、回退和找不到对应活跃会话的请求均省略此请求头。
 
@@ -131,7 +131,7 @@ kind: "package-reference"
 
 网关返回 HTTP 401 时，客户端清理被拒绝的消费者密钥，在下一次请求时重新向官网获取。
 
-聊天或媒体直连请求返回 HTTP 429（旧版为 402）且 `error.code` 为 `ACCOUNT_QUOTA_HELD`，或官网取密钥返回 HTTP 429 且 `data.reason` 为 `quota_held`，表示其他任务暂时占用了额度。客户端保留现有密钥，提示稍后手动重试。普通限流仍按重试策略处理。余额不足时刷新用量，下次请求重新获取密钥。
+聊天、直连媒体或工具请求返回 HTTP 429（旧版为 402）且 `error.code` 为 `ACCOUNT_QUOTA_HELD`，或官网取密钥返回 HTTP 429 且 `data.reason` 为 `quota_held`，表示其他任务暂时占用了额度。客户端保留现有密钥，提示稍后手动重试。普通限流仍按重试策略处理。余额不足时刷新用量，下次请求重新获取密钥。
 
 普通重试模式下，客户端按模型步骤累计青狮账号因超时、网络异常、服务端错误或限流而失败的请求耗时，对应错误码为 `TIMEOUT`、`TRANSPORT`、`SERVER` 和 `RATE_LIMIT`。从 `totalMs` 中扣除本地排队时间后，累计达到 5 分钟时，客户端返回最后一次错误，停止自动重试。每次失败后才检查累计值，因此正在执行的请求可以超过 5 分钟。两次请求之间的退避等待不计入。检查前若已切换提供方或模型，客户端也会停止自动重发原请求。进入下一步或在新一轮手动重试时重新计时。显式选择 `always` 模式时，上述传输错误仍按该模式的策略重试。
 

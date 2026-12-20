@@ -135,6 +135,16 @@ export class ModelKeyCache {
   }
 
   /**
+   * Check a retry without exchanging credentials for a different user.
+   * @param key - the original request's key generation.
+   * @returns whether the same generation still belongs to the active session.
+   */
+  async isCurrent(key: CachedKey): Promise<boolean> {
+    const session = await this.account.getPlatformSession()
+    return !this.closed && this.cached === key && !!session && sessionKey(session) === key.sessionKey
+  }
+
+  /**
    * Drop the exact key rejected by the gateway.
    * @param key - the rejected credential generation.
    */

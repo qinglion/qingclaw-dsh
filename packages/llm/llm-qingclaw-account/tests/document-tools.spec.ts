@@ -23,23 +23,19 @@ interface RegisteredTool {
   execute(args: unknown, exec?: { agent?: object; signal?: AbortSignal; callId?: string }): Promise<unknown>
 }
 
-function jwt(): string {
-  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
-  return `${encode({ alg: 'RS256' })}.${encode({ exp: Math.floor(Date.now() / 1_000) + 900 })}.sig`
-}
-
 function serve(handler: (url: string, body: FormData) => unknown): typeof fetch {
   return async (input, init) => {
     const request = new Request(input, init)
     const path = new URL(request.url).pathname
-    if (path === '/auth-api/v0/dsh/model_token') {
-      const token = jwt()
-      const exp = (JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString('utf8')) as { exp: number }).exp
-      return Response.json({
-        code: 0,
-        data: { biz_code: 0, biz_data: { token, token_type: 'Bearer', expires_in: 900, expires_at: exp } },
-      })
+    if (path === '/auth-api/v0/dsh/model_key') {
+      expect(new URL(request.url).origin).toBe('https://platform.test')
+      expect(request.headers.get('x-dsh-auth-token')).toBe('device-session')
+      return Response.json({ code: 0, data: { biz_code: 0, biz_data: { api_key: 'gateway-key' } } })
     }
+    expect(new URL(request.url).origin).toBe('https://gateway.test')
+    expect(request.headers.get('authorization')).toBe('Bearer gateway-key')
+    expect(request.headers.has('x-dsh-auth-token')).toBe(false)
+    expect(request.redirect).toBe('error')
     const payload = handler(request.url, await request.formData())
     if (payload instanceof Response) return payload
     return Response.json(payload)
@@ -84,7 +80,7 @@ async function mount({
   }))
   ctx.provide('fs', { resolve, readBytes, stat, writeText, sandboxMode: readOnly ? 'read-only' : undefined })
   if (readOnly) ctx.provide('sandboxPolicy', { resolve: () => ({ mode: 'read-only' }) })
-  return { registered, resolve, ensure, stat, writeText, readBytes, ctx }
+  return { registered, resolve, ensure, stat, writeText, readBytes, ctx, session }
 }
 
 function tool(registered: RegisteredTool[], name: string): RegisteredTool {
@@ -490,7 +486,7 @@ describe('parse_document', () => {
     })
   })
 
-  it('reads from the active session, uploads the file to the account website and joins recognized pages', async () => {
+  it('reads from the active session, uploads the file to the inference gateway and joins recognized pages', async () => {
     const local = vi.spyOn(localDocument, 'readLocalDocument')
     const seen: { url: string; body: FormData }[] = []
     vi.stubGlobal('fetch', serve((url, body) => {
@@ -510,7 +506,7 @@ describe('parse_document', () => {
     expect(local).not.toHaveBeenCalled()
     expect(ensure).toHaveBeenCalledWith(agent, signal)
     expect(resolve).toHaveBeenCalledWith('reports/a.pdf', { cwd: '/session/book', signal })
-    expect(seen[0]!.url).toBe('https://platform.test/auth-api/v0/dsh/tools/ocr')
+    expect(seen[0]!.url).toBe('https://gateway.test/auth-api/v0/dsh/tools/ocr')
     expect(seen[0]!.body.get('purpose')).toBe('text_recognition')
     const file = seen[0]!.body.get('file') as File
     expect(file.name).toBe('a.pdf')
@@ -619,7 +615,7 @@ describe('parse_document', () => {
 })
 
 describe('transcribe_audio', () => {
-  it('uploads audio to the account website without a configured catalog URL and returns the transcript', async () => {
+  it('uploads audio to the inference gateway without a configured catalog URL and returns the transcript', async () => {
     const seen: { url: string; body: FormData }[] = []
     vi.stubGlobal('fetch', serve((url, body) => {
       seen.push({ url, body })
@@ -630,13 +626,13 @@ describe('transcribe_audio', () => {
 
     await expect(tool(registered, 'transcribe_audio').execute({ path: 'voice.wav' })).resolves.toBe('你好')
 
-    expect(seen[0]!.url).toBe('https://platform.test/auth-api/v0/dsh/tools/asr')
+    expect(seen[0]!.url).toBe('https://gateway.test/auth-api/v0/dsh/tools/asr')
     const file = seen[0]!.body.get('file') as File
     expect(file.name).toBe('voice.wav')
     expect(Buffer.from(await file.arrayBuffer()).equals(Buffer.from(source))).toBe(true)
   })
 
-  it('surfaces the website quota refusal', async () => {
+  it('surfaces the gateway quota refusal', async () => {
     vi.stubGlobal('fetch', serve(path => path.endsWith('/asr')
       ? new Response(JSON.stringify({ error: { message: '额度不足' } }), { status: 402 })
       : { text: '' }))
@@ -688,7 +684,7 @@ it('continues a 371-page read after batch 37 loses its connection without submit
   expect(JSON.parse(cached.split('\n')[0]!)).toMatchObject({ cloud_ocr_pages: 0, cached_pages: [1, 288, 289, 371] })
   expect(ids).toHaveLength(48)
   expect(ids[36]).toBe(ids[37])
-  expect(headers[36]).not.toBe(headers[37])
+  expect(new Set(headers)).toEqual(new Set(['Bearer gateway-key']))
   expect(new Set(ids).size).toBe(47)
   expect(batches.reduce((count, n) => count + n, 0)).toBe(371)
 }, 60_000)
@@ -732,4 +728,18 @@ it('scopes OCR and speech order IDs to the originating session, operation and to
   const ids = seen.map(h => h.get('x-qingclaw-request-id'))
   expect(ids.slice(2, 4)).toEqual(ids.slice(0, 2))
   expect(new Set(ids).size).toBe(4)
+})
+
+it('stops before resending a paid upload after an account change', async () => {
+  const grant = serve(() => { throw new Error('unexpected upload') })
+  const calls: string[] = []
+  vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push(new URL(input instanceof Request ? input.url : input).pathname)
+    if (!(init?.body instanceof FormData)) return grant(input, init)
+    Object.assign(session, { token: 'different-device-session', userId: 'other' })
+    throw new TypeError('connection reset')
+  })
+  const { registered, session } = await mount()
+  await expect(tool(registered, 'transcribe_audio').execute({ path: 'voice.wav' })).rejects.toMatchObject({ code: 'ABORTED' })
+  expect(calls).toEqual(['/auth-api/v0/dsh/model_key', '/auth-api/v0/dsh/tools/asr'])
 })

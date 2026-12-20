@@ -26,6 +26,7 @@ import {
   MediaArgumentError, readVideoArgs, SMART_DURATION,
 } from './media.ts'
 import type { MediaItem, MediaKind, MediaType, VideoArgs } from './media.ts'
+import { gatewayTool } from './gateway-tools.ts'
 import { gatewayMedia } from './gateway-media.ts'
 import { generationsPath, websiteMedia } from './website-media.ts'
 import { checkMediaDestination, mediaOutputProperties, mediaReceipt, type MediaOutput, type MediaWorkspace } from './media-save.ts'
@@ -151,8 +152,6 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => () => Promise.all([tokens.dispose(), keys.dispose(), documents.dispose()]), 'llm-qingclaw-account: credential caches')
   ctx.on('deepseek-account/signed-out', () => { tokens.clear(); keys.clear(); documents.clear() })
 
-  // Web retrieval rides the same short model JWT as inference: the website
-  // bills one successful call to this account and never sees the device grant.
   const webRegistry = ctx.get('web') as {
     registerSearchProvider(provider: WebSearchProvider): () => void
     registerFetchProvider(provider: WebFetchProvider): () => void
@@ -160,10 +159,8 @@ export function apply(ctx: Context, config: Config): void {
   if (webRegistry !== undefined) {
     const webTools = new QingclawWebTools({
       billing,
-      // The website serves the catalog and the billed tool routes; the inference
-      // origin is the gateway and does not expose `/auth-api`.
-      baseURL: () => new URL('/auth-api/v0/dsh/tools', settings().catalog.url).href,
-      token: () => tokens.resolve(),
+      keys,
+      baseURL: () => settings().protocol.baseURL,
     })
     ctx.effect(() => {
       const dispose = [webRegistry.registerSearchProvider(webTools), webRegistry.registerFetchProvider(webTools)]
@@ -288,65 +285,38 @@ export function apply(ctx: Context, config: Config): void {
         return undefined
       }
     }
-    /** One paid tool call authenticated by the short model JWT, never the device grant. */
+    /** Upload with the same account gateway key used for inference. */
     const toolRequest = async (
-      path: string,
+      path: 'ocr' | 'asr',
       form: FormData,
       exec?: FileToolExecution,
       signal?: AbortSignal,
     ): Promise<Record<string, unknown>> => {
       signal?.throwIfAborted()
       const end = Date.now() + (path === 'ocr' ? 240_000 : 180_000)
-      const credential = await waitForRequest(tokens.resolveWithOrigin(), signal)
+      const credential = await gatewayTool(keys, settings().protocol.baseURL, path, signal)
       if (credential === undefined) throw new LlmError('Sign in to QingClaw to use this tool.', 'ACCOUNT_SIGN_IN_REQUIRED')
-      const url = new URL(`/auth-api/v0/dsh/tools/${path}`, credential.origin)
-      // The website forwards this ID to the gateway. Never mint a new ID after an ambiguous upload.
+      // Never mint a new order ID after an ambiguous upload.
       const attribution = billing.tool('tool', exec?.agent?.session)
       const requestId = exec?.agent?.session && exec.callId
         ? createHash('sha256').update(JSON.stringify([
           path, exec.agent.session.id, attribution['X-QC-Turn'], attribution['X-QC-Step'], exec.callId,
         ])).digest('hex')
         : randomUUID()
-      let token = credential.token
+      const headers = { ...attribution, 'x-qingclaw-request-id': requestId }
       const { response, text } = await recoverRequest('upload', end - Date.now(), signal, async (attemptSignal, attempt) => {
-        if (attempt > 0) {
-          const current = await tokens.resolveWithOrigin()
-          if (current?.identity !== credential.identity) {
-            throw new LlmError('QingClaw account changed during upload.', 'ABORTED')
-          }
-          token = current.token
-        }
-        attemptSignal.throwIfAborted()
         try {
-          const result = await fetch(url, {
-            method: 'POST',
-            redirect: 'error',
-            headers: { ...attribution, authorization: `Bearer ${token}`, 'x-qingclaw-request-id': requestId },
-            body: form,
-            signal: attemptSignal,
-          })
+          const result = await credential.post(fetch, form, headers, attemptSignal, attempt > 0)
           // Do not turn a known rejection into a resend when its error body is truncated.
           const text = result.ok ? await result.text() : await result.text().catch(() => '')
           return { response: result, text }
         } catch (error) {
           attemptSignal.throwIfAborted()
+          if (error instanceof LlmError) throw error
           throw new LlmError('识别连接中断，请检查网络和当前批次的进度。', 'TRANSPORT', { cause: error })
         }
       })
-      if (!response.ok) {
-        if (response.status === 401) tokens.reject(token)
-        if (response.status === 409) {
-          throw new LlmError('该批次已提交，请先检查识别进度，避免重复扣费。', 'HTTP_409', { status: 409 })
-        }
-        let message = `QingClaw tool request failed: ${response.status}`
-        let parsed: { error?: { message?: unknown } } | null | undefined
-        try { parsed = JSON.parse(text) as typeof parsed } catch (_invalidToolErrorBody) {
-          // Keep the status message when the body is not our error envelope.
-        }
-        const detail = parsed?.error?.message
-        if (typeof detail === 'string' && detail.length > 0) message = detail
-        throw new LlmError(message, response.status === 402 ? 'ACCOUNT_QUOTA' : 'UNKNOWN', { status: response.status })
-      }
+      if (!response.ok) throw await credential.failure(response.status, text)
       try {
         return JSON.parse(text) as Record<string, unknown>
       } catch (error) {

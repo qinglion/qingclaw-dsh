@@ -1,6 +1,7 @@
-/** QingClaw web retrieval providers backed by the website's paid tool routes. */
+/** QingClaw web retrieval providers backed by the inference gateway. */
 import type { BillingContext } from './billing-context.ts'
-import { waitForRequest } from './network-recovery.ts'
+import { gatewayTool, type ToolKeys } from './gateway-tools.ts'
+import { LlmError } from '@deepseek-ai/dsh-llm'
 import { randomUUID } from 'node:crypto'
 import { WebError } from '@deepseek-ai/dsh-web'
 import type {
@@ -23,16 +24,15 @@ const searchResultItem = z.object({
 })
 const searchPayload = z.object({ results: z.array(searchResultItem) })
 const fetchPayload = z.object({ content: z.string() })
-const errorPayload = z.object({ error: z.object({ message: z.string() }) })
 
 /** Replaceable effects of one provider instance; the defaults use the global transport and a random id. */
 export interface QingclawWebToolsDependencies {
   /** Optional billing scope of this provider's initiating Agent. */
   readonly billing?: BillingContext
-  /** Absolute base of the website's tool routes, without a trailing slash. */
+  /** Configured inference endpoint. */
   readonly baseURL: () => string
-  /** Current short model JWT, or undefined while signed out. */
-  readonly token: () => Promise<string | undefined>
+  /** Shared account gateway credentials. */
+  readonly keys: ToolKeys
   /** HTTP transport; defaults to the global `fetch`. */
   readonly request?: typeof fetch
   /** Idempotency id sent with one call; defaults to a random UUID. */
@@ -42,17 +42,14 @@ export interface QingclawWebToolsDependencies {
 /**
  * One provider registered for both `ctx.web` capabilities.
  *
- * A search or fetch is sent with the caller's short model JWT, so the website
- * can bill it to the same account and never receive the long-lived device
- * grant. Sources and page Markdown are mapped to the provider-neutral seam, so
- * every model route renders the same tool cards.
+ * Search and fetch use the same gateway credential and billing attribution as inference.
  */
 export class QingclawWebTools implements WebSearchProvider, WebFetchProvider {
   readonly id = QINGCLAW_WEB_PROVIDER_ID
   readonly title = 'QingClaw'
   private readonly deps: QingclawWebToolsDependencies
 
-  /** @param deps - token source, tool-route base, and replaceable transport. */
+  /** @param deps - gateway credentials, inference endpoint, and replaceable transport. */
   constructor(deps: QingclawWebToolsDependencies) {
     this.deps = deps
   }
@@ -63,7 +60,7 @@ export class QingclawWebTools implements WebSearchProvider, WebFetchProvider {
   }
 
   /**
-   * Search the web through the website's paid route.
+   * Search the web through the inference gateway.
    * @param request - one query and the seam's result bound.
    * @param signal - cancellation forwarded to the request.
    * @returns provider-neutral sources in provider order.
@@ -88,7 +85,7 @@ export class QingclawWebTools implements WebSearchProvider, WebFetchProvider {
   }
 
   /**
-   * Read one page through the website's paid route.
+   * Read one page through the inference gateway.
    * @param request - the URL to read.
    * @param signal - cancellation forwarded to the request.
    * @returns the page as text, marked successful.
@@ -101,45 +98,35 @@ export class QingclawWebTools implements WebSearchProvider, WebFetchProvider {
     return { url: request.url, statusCode: 200, body: { kind: 'text', content: parsed.data.content }, truncated: false }
   }
 
-  private async post(path: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+  private async post(path: 'search' | 'fetch', body: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
     const attribution = this.deps.billing?.tool('tool')
-    const token = await waitForRequest(this.deps.token(), signal)
-    if (token === undefined) {
-      throw new WebError('Sign in to QingClaw to use web retrieval.', 'WEB_PROVIDER_CREDENTIAL_MISSING')
-    }
-    const request = this.deps.request ?? fetch
-    let response: Response
+    let text: string
     try {
-      response = await request(`${this.deps.baseURL().replace(/\/+$/u, '')}/${path}`, {
-        method: 'POST',
-        headers: {
-          ...attribution,
-          authorization: `Bearer ${token}`,
-          'content-type': 'application/json',
-          accept: 'application/json',
-          'x-qingclaw-request-id': this.deps.requestId?.() ?? randomUUID(),
-        },
-        body: JSON.stringify(body),
-        redirect: 'error',
-        ...signal === undefined ? {} : { signal },
-      })
+      const tool = await gatewayTool(this.deps.keys, this.deps.baseURL(), path, signal)
+      if (!tool) throw new WebError('Sign in to QingClaw to use web retrieval.', 'WEB_PROVIDER_CREDENTIAL_MISSING')
+      const response = await tool.post(this.deps.request ?? fetch, JSON.stringify(body), {
+        ...attribution,
+        'content-type': 'application/json',
+        accept: 'application/json',
+        'x-qingclaw-request-id': this.deps.requestId?.() ?? randomUUID(),
+      }, signal)
+      if (!response.ok) throw await tool.failure(response.status, await response.text().catch(() => ''))
+      text = await response.text()
     } catch (error) {
       if (signal?.aborted === true) {
         throw new WebError('QingClaw web retrieval was cancelled.', 'WEB_ABORTED', { cause: error })
       }
+      if (error instanceof WebError) throw error
+      if (error instanceof LlmError) {
+        throw new WebError(error.message, error.code === 'ACCOUNT_QUOTA' ? 'WEB_PROVIDER_QUOTA' : 'WEB_PROVIDER_ERROR', { cause: error })
+      }
       throw new WebError('Could not reach QingClaw web retrieval.', 'WEB_PROVIDER_ERROR', { cause: error })
     }
-    const text = await response.text()
     let parsed: unknown
     try {
       parsed = JSON.parse(text)
     } catch (error) {
-      throw new WebError(`QingClaw web retrieval returned invalid JSON (HTTP ${response.status}).`, 'WEB_PROVIDER_ERROR', { cause: error })
-    }
-    if (!response.ok) {
-      const declared = errorPayload.safeParse(parsed)
-      const message = declared.success ? declared.data.error.message : `QingClaw web retrieval answered HTTP ${response.status}.`
-      throw new WebError(message, response.status === 402 ? 'WEB_PROVIDER_QUOTA' : 'WEB_PROVIDER_ERROR')
+      throw new WebError('QingClaw web retrieval returned invalid JSON.', 'WEB_PROVIDER_ERROR', { cause: error })
     }
     return parsed
   }
