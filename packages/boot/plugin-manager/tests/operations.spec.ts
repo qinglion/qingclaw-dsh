@@ -1,9 +1,10 @@
 /** The CLI and manager share package reconciliation, path anchoring and diagnostics. */
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { PassThrough } from 'node:stream'
+import { fileURLToPath } from 'node:url'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { getDshRuntimeVersion, initProfile, readProfileManifest } from '@deepseek-ai/dsh-app-boot'
 import { anchorPathSpec, readProfileRegistry, runPluginCommand, runProfilePnpm, viewProfilePackage } from '../src/operations.ts'
@@ -424,7 +425,7 @@ it('keeps scoped registry routing and authentication for both preflight and the 
   expect(outcome.exitCode).toBe(1)
   expect(command.run.mock.calls[0]?.[1]).toEqual(expect.arrayContaining(routes))
   expect(command.run.mock.lastCall?.[1]).toEqual(['install', '--frozen-lockfile', ...routes])
-  expect(command.run.mock.lastCall?.[2]).toMatchObject({ env: expect.objectContaining(env) })
+  expect(command.run.mock.lastCall?.[2]).toMatchObject({ env })
 })
 
 it.each([
@@ -1112,6 +1113,25 @@ it('asks the registry through pnpm view in the profile directory, without pnpm\'
   const missing = await viewProfilePackage(dir, 'x', { fields: VIEW_FIELDS, timeoutMs: 5 })
   expect(missing).toMatchObject({ exitCode: null, timedOut: false })
   expect(missing.cause).toMatchObject({ message: 'spawn pnpm ENOENT', code: 'ENOENT' })
+})
+
+it.each([true, false])('passes pnpm a self-contained download observer only for a single executable (embedded: %s)', async (embedded) => {
+  const { context } = fixture()
+  const builtin = process.getBuiltinModule.bind(process)
+  const lookup = vi.spyOn(process, 'getBuiltinModule').mockImplementation(name =>
+    name === 'node:sea' ? { isSea: () => embedded } : builtin(name))
+  onTestFinished(() => { lookup.mockRestore() })
+  const read = vi.spyOn(fs, 'readFileSync')
+  onTestFinished(() => { read.mockRestore() })
+  const pnpm = join(context.home, 'pnpm.mjs')
+  await runProfilePnpm(context, ['store', 'add', 'example'], {
+    command: process.execPath, args: [pnpm], execution: 'service', outputBytes: 1024, idleTimeoutMs: 5_000,
+  })
+  const observer = new URL('../src/pnpm-download.ts', import.meta.url)
+  if (embedded) expect(read).toHaveBeenCalledWith(fileURLToPath(observer))
+  const expected = embedded ? `data:text/javascript;base64,${readFileSync(observer).toString('base64')}` : observer.href
+  expect(command.run).toHaveBeenCalledWith(process.execPath, ['--import', expected, pnpm, 'store', 'add', 'example'],
+    expect.objectContaining({ ipc: true }))
 })
 
 it('uses application-owned executable arguments and environment for package operations and inspection', async () => {
