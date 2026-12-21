@@ -8,15 +8,28 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-You can share one sanitized TXT report with support. This reference also covers application recovery, raw crash logs, recent plugin operations, and limits on collection and shutdown.
+QingClaw automatically sends structured failure details for signed-in accounts. You can also share one sanitized TXT report with support. This reference covers both options, recovery, raw crash logs, recent plugin operations and shutdown limits.
 
 ## Table of Contents
 
+- [Automatic failure reporting](#automatic-diagnostics)
 - [Export a sanitized report](#export-diagnostics)
 - [Recover from a failure](#recovery)
 - [Raw crash log](#report-contents)
 - [Recent operation records](#operation-records)
 - [Collection and shutdown](#collection-and-shutdown)
+
+<a id="automatic-diagnostics"></a>
+
+## Automatic failure reporting
+
+Desktop sends new failures to `https://qingclaw.com/auth-api/v0/dsh/feedback` in the background once the signed-in account is identified. QingClaw archives diagnostics in OSS without an automatic expiration date. Each batch includes the app version, OS platform, processor architecture and up to 30 failures. Each failure includes a random operation ID, time, category, phase, outcome, version and error code. Target version, duration and exit code appear when available. Conversations, attachments, paths, raw errors and credentials stay out of the report.
+
+Desktop keeps up to ten pending batches in `diagnostic-uploads-v1.json` under the application user data directory. It checks for expired batches on launch, write and retry, discarding a batch once any entry exceeds seven days. Sign-out cancels pending requests. A batch can resume only with its original account. A local account ID digest also associates startup, crash and restart verification failures with the previous sign-in when the Host is unavailable. Failures without a known owner remain local.
+
+Desktop attempts one batch per minute at most. Network failures, unconfirmed receipts, HTTP 429 and server errors delay retries by one minute, doubling up to 15 minutes. Retries preserve the submission ID and contents across restarts. HTTP 400, 409, 413, 415 and 422 discard the rejected batch. HTTP 401 and 403 pause delivery until the account credential changes. To recognize a rejected credential after restart, the queue keeps up to ten SHA-256 digests derived from the account and credential. It stores no login tokens.
+
+Launch Desktop with `QINGCLAW_AUTO_DIAGNOSTICS=0` to disable automatic reporting and clear the pending queue. This leaves previously uploaded reports, local history, manual feedback and TXT export unchanged. Enabling reporting again does not upload local history.
 
 <a id="export-diagnostics"></a>
 
@@ -29,6 +42,8 @@ Choose **Save report…** and select a new file name in the system dialog. The f
 A random identifier groups one operation’s versions, stages, outcomes, durations and known error codes on a UTC timeline. Windows signature checks include observed process launch, exit code, signal, timeout flag and verification result. A terminated process alone does not establish a timeout. If an update record shows a pending restart, the next launch compares the target and running versions.
 
 Desktop records updates, startup, crashes, plugin changes, OCR and network failures in `client-diagnostics/history-v1.jsonl` under the application logs directory. It validates allowed fields and values on both read and write, excluding conversations, attachments, paths, credentials, command output and raw errors. History covers up to seven days and 5 MiB, dropping the oldest entries first. If writing fails, reports remain available in memory but may be incomplete after restart.
+
+The separate [QingClaw feedback form](../../../../packages/client/qingclaw-feedback/README.md) can attach a preview of up to 30 recent failures when you opt in. The main process returns only structured facts to the application window. The TXT file and raw crash log stay on the device.
 
 **Show raw crash log** reveals a separate [raw crash log](#report-contents) that can include paths and plugin output. Review it before sharing it if support needs those details.
 

@@ -239,3 +239,26 @@ it('bounds shutdown time even when storage does not respond', async () => {
     release.resolve(undefined)
   }
 })
+
+it('previews only the last 30 failure summaries, including retained failures after restart', async () => {
+  const { open } = await fixture()
+  const journal = open()
+  for (let i = 0; i < 32; i++) {
+    const id = journal.start('update', '1.2.4')
+    journal.record(id, { phase: 'verify', outcome: 'failed', error: { code: 'EACCES', message: 'private path' },
+      exitCode: i, durationMs: 100.6, signal: 'SIGTERM', signatureStatus: 'publisher-mismatch' })
+  }
+  const last = journal.start('ocr')
+  journal.record(last, { phase: 'ocr', outcome: 'succeeded' })
+  const preview = await journal.feedbackSnapshot()
+  expect(preview.events.map(event => event.exit_code)).toEqual(Array.from({ length: 30 }, (_, i) => i + 2))
+  const first = preview.events[0]!
+  expect(first.at).toBeGreaterThan(0)
+  expect(first.operation_id).toBeTruthy()
+  expect(first).toEqual({
+    at: first.at, category: 'update', phase: 'verify', outcome: 'failed', version: '1.2.3',
+    operation_id: first.operation_id, error_code: 'EACCES', exit_code: 2, target_version: '1.2.4', duration_ms: 101,
+  })
+  await journal.flush()
+  expect(await open('1.2.4').feedbackSnapshot()).toEqual({ ...preview, version: '1.2.4' })
+})

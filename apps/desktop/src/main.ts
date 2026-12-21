@@ -51,6 +51,7 @@ import { prepareDesktopUpdateWindow } from './update-window.ts'
 import { DesktopCommandManager } from './command-management.ts'
 import { serveWebDocument, forwardWebRequest, removeLegacyHostCookies } from './web-document.ts'
 import { ClientDiagnostics } from './client-diagnostics.ts'
+import { DiagnosticUploads } from './diagnostic-uploads.ts'
 import { DiagnosticExport } from './diagnostic-export.ts'
 import { DesktopFatalRecovery } from './fatal-recovery.ts'
 import { pruneCrashReports, RendererConsoleTail, writeCrashReport, type CrashReportSource } from './crash-report.ts'
@@ -105,6 +106,7 @@ const rendererConsole = new RendererConsoleTail()
 app.setAppLogsPath()
 
 let diagnostics: ClientDiagnostics
+let diagnosticUploads: DiagnosticUploads
 let diagnosticExport: DiagnosticExport
 let startupId: string | undefined
 let fatalId: string | undefined
@@ -123,7 +125,7 @@ const recovery = new DesktopFatalRecovery({
   show: options => dialog.showMessageBox(options),
   stop: async () => {
     shuttingDown = true
-    await Promise.all([stopForRecovery(), diagnostics.drain()])
+    await Promise.all([stopForRecovery(), diagnostics.drain(), diagnosticUploads.close()])
   },
   disablePlugins: async () => {
     const manager = new DesktopProjectManager(resolveDesktopPaths(), runtimeResources())
@@ -419,7 +421,9 @@ function createWindow(preload: string, show = false, primary = false, platformOr
 }
 
 async function main(): Promise<void> {
-  diagnostics = new ClientDiagnostics(app.getPath('logs'), app.getVersion())
+  const autoDiagnostics = process.env.QINGCLAW_AUTO_DIAGNOSTICS !== '0'
+  diagnosticUploads = new DiagnosticUploads(app.getPath('userData'), app.getVersion(), autoDiagnostics)
+  diagnostics = new ClientDiagnostics(app.getPath('logs'), app.getVersion(), (event) => { diagnosticUploads.record(event) })
   diagnosticExport = new DiagnosticExport(diagnostics, currentDesktopLocale, app.getVersion())
   startupId = diagnostics.start('startup')
   void diagnostics.resumeRestart().catch(() => { console.warn('desktop diagnostics: restart status unavailable') })
@@ -642,7 +646,10 @@ async function main(): Promise<void> {
   const backend = new DesktopBackendController((onFailure) => {
     const host = new DesktopHostProcess(resources.node, resources.dsh, activeProject, {
       inspectPort: developmentHostInspectPort(development),
-      environment: { ...hostEnvironment, DSH_CLIENT_VERSION: desktopClientVersion() },
+      environment: {
+        ...hostEnvironment, DSH_CLIENT_VERSION: desktopClientVersion(),
+        QINGCLAW_NATIVE_DIAGNOSTICS: '1', QINGCLAW_AUTO_DIAGNOSTICS: autoDiagnostics ? '1' : '0',
+      },
       primaryRuntime,
       packageManager: resources,
       frameReceiverPath: resources.frameReceiverPath,
@@ -652,6 +659,7 @@ async function main(): Promise<void> {
         onFailure(error)
       },
       onPlatformSession: (next) => {
+        diagnosticUploads.setSession(next)
         platformView.setSession(next)
         void phoneAccount.setSession(next)
       },
@@ -711,6 +719,7 @@ async function main(): Promise<void> {
             focusPrimaryWindow()
           }
           if (state.status === 'credential-stored' && attempt?.phase === 'succeeded' && welcomeWindow !== undefined) void enterWorkspace({ activate: false }).catch(() => undefined)
+          if (state.status === 'signed-out') diagnosticUploads.signOut()
           if (previousAccountStatus === 'credential-stored' && state.status === 'signed-out') {
             void phoneAccount.setSession(null)
             void readWelcomeState().then(async (value) => {
@@ -729,6 +738,7 @@ async function main(): Promise<void> {
         }, () => {
           // The stream reconnects; a transport failure does not change account state.
         }, () => {
+          diagnosticUploads.signOut()
           void phoneAccount.setSession(null)
           void readWelcomeState().then(async (value) => {
             if (!needsWelcome(value) || quitting) return
@@ -1158,6 +1168,10 @@ async function main(): Promise<void> {
   ipcMain.handle(DESKTOP_IPC.updatesStatus, (event) => {
     assertProductSender(event)
     return updatePresentation(updates.state)
+  })
+  ipcMain.handle(DESKTOP_IPC.previewFeedbackDiagnostics, (event) => {
+    assertProductSender(event)
+    return diagnostics.feedbackSnapshot()
   })
   ipcMain.handle(DESKTOP_IPC.exportDiagnostics, event => diagnosticExport.open(assertProductSender(event)))
   ipcMain.handle(DESKTOP_IPC.deviceInfo, (event) => {
@@ -1789,6 +1803,7 @@ async function main(): Promise<void> {
       phoneAccount.close({ preserveRoom: true }),
       stopOperationReports(),
       diagnostics.drain(),
+      diagnosticUploads.close(),
       Promise.resolve(mandatoryPolicy?.dispose()).then(() => policyAuth?.dispose()),
       backend.close().then(async () => { await operationJournal?.drain(500) }, async (error: unknown) => {
         await operationJournal?.drain(500)
@@ -1802,6 +1817,7 @@ async function main(): Promise<void> {
   app.on('before-quit', (event) => {
     if (shellInstallerOwnsQuit) {
       shuttingDown = true
+      void diagnosticUploads.close()
       quitConfirmation.dispose()
       backgroundNotice?.dispose()
       updateJournal?.action('quit-requested')

@@ -139,7 +139,7 @@
     { "path": "./packages/account/qingclaw-entitlement/tsconfig.client.json" },
     { "path": "./packages/client/qingclaw-workbench/tsconfig.client.json" },
     { "path": "./packages/client/qingclaw-admin/tsconfig.client.json" },
-    { "path": "./packages/client/qingclaw-feedback" },
+    { "path": "./packages/client/qingclaw-feedback/tsconfig.client.json" },
     { "path": "./packages/client/qingclaw-plugin-hub" },
     { "path": "./packages/client/qingclaw-account/tsconfig.client.json" },
     { "path": "./packages/client/qingclaw-platform" },

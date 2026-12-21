@@ -100,7 +100,7 @@
     { "path": "./packages/client/qingclaw-workbench/tsconfig.host.json" },
     { "path": "./packages/client/qingclaw-admin/tsconfig.host.json" },
     { "path": "./packages/client/qingclaw-account/tsconfig.host.json" },
-    { "path": "./packages/client/qingclaw-feedback" },
+    { "path": "./packages/client/qingclaw-feedback/tsconfig.host.json" },
     { "path": "./packages/client/qingclaw-creator/tsconfig.host.json" },
     { "path": "./packages/shared-texture/frame-forwarding/tsconfig.host.json" },
     { "path": "./packages/experimental/client-ui-office-frame-forwarding/tsconfig.host.json" },

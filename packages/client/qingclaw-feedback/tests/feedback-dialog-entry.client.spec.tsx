@@ -12,7 +12,7 @@ function mount(open: boolean, copy: Record<FeedbackKey, string> = zh, exportDiag
   const props: FeedbackDialogEntryProps = {
     ...({} as GlobalStandardProps),
     useDialog: selector => selector({ open }),
-    close,
+    close, preview: vi.fn(), submit: vi.fn(),
     ...(exportDiagnostics && { exportDiagnostics }),
     t: key => copy[key as FeedbackKey],
   }

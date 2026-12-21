@@ -152,7 +152,7 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 | `@deepseek-ai/dsh-client-ui-workspace` | no | Workspace picker plugin: one WorkspacePicker registered into the sidebar and empty-state workspace slots |
 | `@qinglion/dsh-client-ui-qingclaw-account` | no | QingClaw credit quota banner and sidebar quota control, composed from upstream slots |
 | `@qinglion/dsh-client-ui-qingclaw-admin` | no | QingClaw registry package review and account administration |
-| `@qinglion/dsh-client-ui-qingclaw-feedback` | no | QingClaw sidebar feedback with a WeChat QR code and desktop diagnostic export |
+| `@qinglion/dsh-client-ui-qingclaw-feedback` | no | QingClaw diagnostics, authorized session archives, feedback and desktop export |
 | `@qinglion/dsh-client-ui-qingclaw-platform` | no | QingClaw website pages opened inside the application's native Platform host |
 | `@qinglion/dsh-client-ui-qingclaw-plugin-hub` | no | QingClaw 插件集: one composer entry that collects platform plugin actions |
 | `@qinglion/dsh-qingclaw-creator` | no | QingClaw creator workspace, personal packages and plugin release panel |

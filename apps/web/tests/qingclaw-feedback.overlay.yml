@@ -1,0 +1,7 @@
+# Mount only the QingClaw feedback plugin and the matching contact preference.
+- id: ui-settings-account
+  config:
+    showContactItem: false
+- insert:
+    - id: ui-qingclaw-feedback
+      name: '@qinglion/dsh-client-ui-qingclaw-feedback'

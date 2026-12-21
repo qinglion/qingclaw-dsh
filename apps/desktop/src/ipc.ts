@@ -50,6 +50,7 @@ export const DESKTOP_IPC = {
   updatesStatus: 'dsh-desktop:updates-status',
   mobilePairingOpen: 'qingclaw-desktop:mobile-pairing-open',
   exportDiagnostics: 'qingclaw-desktop:export-diagnostics',
+  previewFeedbackDiagnostics: 'qingclaw-desktop:preview-feedback-diagnostics',
   updatesOpen: 'dsh-desktop:updates-open',
   updatesPresentation: 'dsh-desktop:updates-presentation',
   nativeThemeSet: 'dsh-desktop:native-theme-set',
@@ -126,6 +127,8 @@ export interface DshDesktopProductApi {
    * @returns Resolves when the native flow ends, including cancellation.
    */
   exportDiagnostics(): Promise<void>
+  /** @returns A local subset of failure facts for review, without paths or report text. */
+  previewFeedbackDiagnostics(): Promise<unknown>
   readonly capturePageRegion: CapturePageRegion
   readonly fileActions: DesktopFileActions
   readonly protocolVersion: 1

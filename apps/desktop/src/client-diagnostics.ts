@@ -52,6 +52,28 @@ const entrySchema = z.object({
 })
 
 type Entry = z.infer<typeof entrySchema>
+
+/** Allowlist for a saved or transmitted failure. No unstructured fields pass through. */
+export const desktopFailure = z.strictObject({
+  operation_id: z.uuidv4(), at: entrySchema.shape.at, category, phase, outcome: z.literal('failed'),
+  version, error_code: errorCode, target_version: version.optional(), exit_code: exitCode.optional(),
+  duration_ms: z.int().nonnegative().optional(),
+})
+
+/** Desktop metadata captured when a diagnostic batch is first created. */
+export const desktopMetadata = z.strictObject({
+  version, platform: entrySchema.shape.platform, arch: entrySchema.shape.arch,
+})
+
+function failure(entry: Entry): z.infer<typeof desktopFailure> {
+  return {
+    operation_id: entry.id, at: entry.at, category: entry.category, phase: entry.phase, outcome: 'failed',
+    version: entry.version, error_code: entry.errorCode ?? 'UNCLASSIFIED',
+    ...(entry.targetVersion !== undefined && { target_version: entry.targetVersion }),
+    ...(entry.exitCode !== undefined && { exit_code: entry.exitCode }),
+    ...(entry.durationMs !== undefined && { duration_ms: Math.round(entry.durationMs) }),
+  }
+}
 /** Reports distinguish absence of an observation from an explicit negative result. */
 export interface ClientDiagnosticEvent {
   readonly phase: Entry['phase']
@@ -153,8 +175,9 @@ export class ClientDiagnostics {
   /**
    * @param directory - Electron's application logs directory. Only the diagnostics subdirectory is used.
    * @param appVersion - Running version. Unrecognized version formats are recorded as unknown.
+   * @param onFailure - Receives only new projected failures. Restored history never triggers delivery.
    */
-  constructor(directory: string, appVersion: string) {
+  constructor(directory: string, appVersion: string, private readonly onFailure?: (event: z.infer<typeof desktopFailure>) => void) {
     this.version = version.parse(appVersion)
     const root = join(directory, 'client-diagnostics')
     this.file = join(root, 'history-v1.jsonl')
@@ -214,6 +237,21 @@ export class ClientDiagnostics {
       outcome: matched ? 'succeeded' : 'failed', errorCode: matched ? undefined : 'RESTART_VERSION_MISMATCH' })
   }
 
+  /** @returns The most recent failures for local review, including records still awaiting a disk write. */
+  async feedbackSnapshot() {
+    await this.loaded
+    this.prune()
+    this.schedule()
+    const events = []
+    const now = Date.now()
+    for (let i = this.history.length - 1; i >= 0 && events.length < 30; i--) {
+      const entry = this.history[i]?.entry
+      if (!entry || entry.outcome !== 'failed' || entry.at > now || entry.at < now - retentionMs) continue
+      events.push(failure(entry))
+    }
+    return { ...desktopMetadata.parse({ version: this.version, platform: process.platform, arch: process.arch }), events: events.reverse() }
+  }
+
   /** @returns All retained operations, most recently active first. Reading never transmits a report. */
   async reports(): Promise<ClientDiagnosticReport[]> {
     await this.loaded
@@ -257,6 +295,7 @@ export class ClientDiagnostics {
     this.bytes += item.bytes
     this.prune()
     this.schedule()
+    if (entry.outcome === 'failed') this.onFailure?.(failure(entry))
   }
 
   private prune(): void {

@@ -3,29 +3,41 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/qingclaw-feedback/README.md
 /:
-  en: ce776c75dc5aebd1
-  zh: d48cdb03f8318844
+  en: 1181b202b6ade8df
+  zh: 50ee308b34956288
 /qingclaw-feedback:
   en: 0c7453aa1f5e2707
   zh: 2eb5995764510605
 /qingclaw-feedback/summary:
-  en: 16db84d5fe948c1f
-  zh: d07fe375f16e8f08
+  en: 14b344e27f139db3
+  zh: cc471670bdce4f46
 /qingclaw-feedback/table-of-contents:
-  en: af856ba79fe31b8e
-  zh: 15b7d1a5d1856de2
+  en: 6395e46615fe8a5f
+  zh: 8c47bd3ec98cfb93
 /qingclaw-feedback/use-this-package:
-  en: 331f30e399df130e
-  zh: 181f1aadff9e2aba
+  en: b57e77f7cbdfa5e4
+  zh: 10effdbed873ce94
+/qingclaw-feedback/use-this-package/automatic-diagnostics:
+  en: 37b72a69481754a5
+  zh: ac8be24d60f5722b
+/qingclaw-feedback/use-this-package/manual-feedback-and-local-export:
+  en: 40ebbaa17720fce4
+  zh: e849ed0961bfed80
+/qingclaw-feedback/use-this-package/full-session-logs:
+  en: 562cef4e6b75c354
+  zh: 5b001676334201da
+/qingclaw-feedback/delivery-and-storage:
+  en: 0edc9d32d22ac5b9
+  zh: 2697919fe5ab8192
 /qingclaw-feedback/model-experience:
-  en: 07f233e406db6a48
-  zh: 0a20a658f10c7dc6
+  en: 01509840a8adeca6
+  zh: c23cd4e2bfdc6abd
 /qingclaw-feedback/model-experience/kv-cache-effect:
   en: ca3015e252db0114
   zh: ebca9253cf15e8e9
 /qingclaw-feedback/known-limitations-and-deferred-work:
-  en: 87745e80d0342d90
-  zh: c71add41b81a754b
+  en: 996194a27e4d4d86
+  zh: 8493deeeb267b768
 /qingclaw-feedback/known-limitations-and-deferred-work/dev-note:
-  en: d80d6cd3bab4ee5e
-  zh: 9b889b3294d12153
+  en: 6c38ea5b1fd0f524
+  zh: b43abdd1ef0e983b

@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2026-12-21-qingclaw-session-archives.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-21-qingclaw-session-archives.md
+/agent-note-separate-qingclaw-failure-reporting-from-full-session-sharing:
+  en: 149892fa4740a4bc
+  zh: 04bdf07d2bd201aa
+/agent-note-separate-qingclaw-failure-reporting-from-full-session-sharing/problem:
+  en: 9e872e887bf412f8
+  zh: eea228ba309c78ba
+/agent-note-separate-qingclaw-failure-reporting-from-full-session-sharing/decision:
+  en: 1d541cb1c53f08a9
+  zh: a0bd05571fe6cbfd
+/agent-note-separate-qingclaw-failure-reporting-from-full-session-sharing/alternatives-considered:
+  en: b19033ffa94b8f96
+  zh: c5d4178f2103c146
+/agent-note-separate-qingclaw-failure-reporting-from-full-session-sharing/consequences:
+  en: 1a7be6bba67df786
+  zh: ab177942ba0a3b04

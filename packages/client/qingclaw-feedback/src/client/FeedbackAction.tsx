@@ -1,4 +1,4 @@
-/** Sidebar footer feedback entry: opens the shared WeChat QR dialog. */
+/** Sidebar footer feedback entry: opens the feedback dialog. */
 import { useRef } from 'react'
 import { IconPaperPlaneOutlineMedium, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'

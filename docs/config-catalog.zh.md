@@ -7004,7 +7004,7 @@ export interface Config {
 | `@deepseek-ai/dsh-webhook` | `agents` · `agentDefaultModel` · `agentPresets` · `permissionPresets` · `sessionTitle` · `workspaceRegistry` | [`packages/experimental/webhook/src/index.ts`](../packages/experimental/webhook/src/index.ts) |
 | `@qinglion/dsh-client-ui-qingclaw-account` | `connection` · `deepseekAccount` | [`packages/client/qingclaw-account/src/index.ts`](../packages/client/qingclaw-account/src/index.ts) |
 | `@qinglion/dsh-client-ui-qingclaw-admin` | `connection` · `deepseekAccount` | [`packages/client/qingclaw-admin/src/index.ts`](../packages/client/qingclaw-admin/src/index.ts) |
-| `@qinglion/dsh-client-ui-qingclaw-feedback` | — | [`packages/client/qingclaw-feedback/src/index.ts`](../packages/client/qingclaw-feedback/src/index.ts) |
+| `@qinglion/dsh-client-ui-qingclaw-feedback` | `connection` · `deepseekAccount` | [`packages/client/qingclaw-feedback/src/index.ts`](../packages/client/qingclaw-feedback/src/index.ts) |
 | `@qinglion/dsh-client-ui-qingclaw-platform` | — | [`packages/client/qingclaw-platform/src/index.ts`](../packages/client/qingclaw-platform/src/index.ts) |
 | `@qinglion/dsh-client-ui-qingclaw-plugin-hub` | — | [`packages/client/qingclaw-plugin-hub/src/index.ts`](../packages/client/qingclaw-plugin-hub/src/index.ts) |
 | `@qinglion/dsh-qingclaw-creator` | `workspaceRegistry` · `sessions` · `deepseekAccount` · `connection` · `skills` · `tools` | [`packages/client/qingclaw-creator/src/index.ts`](../packages/client/qingclaw-creator/src/index.ts) |

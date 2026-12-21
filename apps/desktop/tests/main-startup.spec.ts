@@ -530,6 +530,7 @@ beforeEach(() => {
   vi.stubEnv('DSH_DESKTOP_MANDATORY_UPDATE_CONFIG', undefined)
   vi.stubEnv('DSH_DESKTOP_UPDATE_JOURNAL_DIR', undefined)
   vi.stubEnv('DSH_CLIENT_VERSION', '1.2.3')
+  vi.stubEnv('QINGCLAW_AUTO_DIAGNOSTICS', undefined)
   harness.analyticsEnabled = true
 })
 
@@ -1271,7 +1272,8 @@ describe('desktop main startup', () => {
   it('accepts product IPC only from the current application top frame in the owned main window', async () => {
     await readyForUpdate()
     const sender = harness.windows[0]!.webContents
-    const channels = [DESKTOP_IPC.updatesStatus, DESKTOP_IPC.updatesChannelGet, DESKTOP_IPC.deviceInfo, DESKTOP_IPC.exportDiagnostics]
+    const channels = [DESKTOP_IPC.updatesStatus, DESKTOP_IPC.updatesChannelGet, DESKTOP_IPC.deviceInfo,
+      DESKTOP_IPC.exportDiagnostics, DESKTOP_IPC.previewFeedbackDiagnostics]
     for (const channel of channels) {
       const handler = harness.handlers.get(channel)!
       expect(() => handler({ sender, senderFrame: sender.mainFrame })).not.toThrow()
@@ -3330,6 +3332,20 @@ describe('desktop main startup', () => {
     await harness.navigated.promise
   })
 
+  it('disables native and Host automatic diagnostics together while keeping manual diagnostics available', async () => {
+    vi.stubEnv('QINGCLAW_AUTO_DIAGNOSTICS', '0')
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    expect(harness.hosts[0]?.options.environment).toMatchObject({
+      QINGCLAW_NATIVE_DIAGNOSTICS: '1', QINGCLAW_AUTO_DIAGNOSTICS: '0',
+    })
+    harness.hosts[0]!.ready.resolve()
+    await harness.navigated.promise
+    expect(harness.handlers.has(DESKTOP_IPC.exportDiagnostics)).toBe(true)
+  })
+
   it('prepares recovery offscreen and starts one Host before choosing the first visible window', async () => {
     await import('../src/main.ts')
     await harness.preparing.promise
@@ -3359,6 +3375,9 @@ describe('desktop main startup', () => {
     })
     expect(harness.hosts[0]!.options.environment).not.toBe(process.env)
     expect(harness.hosts[0]!.options.environment?.DSH_CLIENT_VERSION).toBe('1.2.3')
+    expect(harness.hosts[0]!.options.environment).toMatchObject({
+      QINGCLAW_NATIVE_DIAGNOSTICS: '1', QINGCLAW_AUTO_DIAGNOSTICS: '1',
+    })
     expect(harness.hosts[0]!.options.environment?.DSH_TEST_LOGIN_SHELL).toBe('login')
     expect(console.warn).toHaveBeenCalledWith('desktop login shell: /account/shell failed (timeout)')
     expect(harness.analytics).toHaveBeenCalledExactlyOnceWith({ eventName: 'desktop_app_launch', timestamp: Date.now(), attributes: {} })

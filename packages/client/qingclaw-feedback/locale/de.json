@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "QingClaw-Feedback",
-    "description": "Zeigt den Feedbackkontakt für QingClaw an."
+    "description": "Feedback mit optionalem Diagnoseprotokoll senden oder QingClaw über WeChat kontaktieren."
   }
 }

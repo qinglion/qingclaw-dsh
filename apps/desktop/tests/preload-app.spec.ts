@@ -403,3 +403,13 @@ it('exposes nightly confirmation separately from public channel selection', asyn
     [DESKTOP_IPC.updatesChannelSet, 'develop'], [DESKTOP_IPC.updatesChannelUnlock],
   ])
 })
+
+it('previews structured failure facts without a caller-selected file or filter', async () => {
+  vi.stubGlobal('location', new URL('dsh-app://app/'))
+  const facts = { version: '1.2.3', platform: 'win32', arch: 'x64', events: [] }
+  electron.ipcRenderer.invoke.mockResolvedValueOnce(facts)
+  await import('../src/preload-app.ts')
+  const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as DshDesktopProductApi
+  await expect(api.previewFeedbackDiagnostics()).resolves.toEqual(facts)
+  expect(electron.ipcRenderer.invoke).toHaveBeenCalledExactlyOnceWith(DESKTOP_IPC.previewFeedbackDiagnostics)
+})

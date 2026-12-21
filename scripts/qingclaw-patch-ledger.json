@@ -15,6 +15,18 @@
       "exit": "跟随上游断言结构，只保留文案差异"
     },
     {
+      "glob": "apps/desktop/docs/diagnostics/README*",
+      "kind": "feature",
+      "intent": "说明青狮本地诊断导出、云端反馈的选择范围及隐私边界",
+      "exit": "上游提供发行版诊断说明入口后迁入青狮文档"
+    },
+    {
+      "glob": "apps/desktop/renderer/mandatory-update.*",
+      "kind": "feature",
+      "intent": "强制更新失败时允许保存本次脱敏报告",
+      "exit": "上游提供强制更新故障操作扩展点后迁入青狮插件"
+    },
+    {
       "glob": "apps/desktop/scripts/**",
       "kind": "distribution",
       "intent": "打包与开发脚本按发行版描述符取名并注入部署地址",
@@ -67,6 +79,12 @@
       "kind": "test-adaptation",
       "intent": "录制快照带发行版文案",
       "exit": "跟随上游快照结构，仅文案差异"
+    },
+    {
+      "glob": "packages/test-support/client-runtime/src/assembly/remote-default-responses.ts",
+      "kind": "test-adaptation",
+      "intent": "客户端组合测试为青狮账号用量接口提供空账单响应",
+      "exit": "账号用量接口迁至独立青狮服务后删除"
     },
     {
       "glob": "packages/client/ui-settings-account/**",
