@@ -1024,6 +1024,7 @@ describe('Typert contract preparation', () => {
 
     expect(subject.map(item => [item.id, item.needs ?? []])).toEqual([
       ['build', []],
+      ['qingclaw-remote-api', ['build']],
       ['publint', ['build']],
       ['node-next-types', ['build']],
     ])

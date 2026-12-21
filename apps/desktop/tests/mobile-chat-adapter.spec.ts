@@ -10,6 +10,14 @@ const assistant = { type: 'event', event: { type: 'assistant/message', data: { t
   message: { content: [{ type: 'text', text: '收到' }], source: { kind: 'model', replayState: 'internal' } }, stream: [] } } }
 
 describe('paired chat adapter', () => {
+  it('reads the shared model catalog without passing the phone session to the Host', async () => {
+    const catalog = { groups: [{ id: 'provider', models: [{ id: 'model' }] }], routableProviders: ['provider'] }
+    const invoke = vi.fn().mockResolvedValue({ ok: true, value: catalog })
+    await expect(mobileChatRpc('session.models', { sessionId }, undefined, invoke))
+      .resolves.toEqual({ ok: true, value: catalog })
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('models/catalog', {})
+  })
+
   it('sends a text prompt through the normal Host prompt path and mints its request ID', async () => {
     const invoke = vi.fn<Parameters<typeof mobileChatRpc>[3]>().mockResolvedValue({ ok: true, value: { accepted: true } })
     await expect(mobileChatRpc('session.prompt', prompt, undefined, invoke)).resolves.toEqual({ ok: true, value: { accepted: true } })
@@ -25,6 +33,7 @@ describe('paired chat adapter', () => {
     ['session.prompt', { ...prompt, content: [{ type: 'file', receiptId: 'external' }] }],
     ['session.selectModel', { sessionId, provider: 'provider', model: 'model', permissions: {} }],
     ['session.cancel', { sessionId: '/path/to/file' }],
+    ['session.models', { sessionId, refresh: true }],
     ['session.history', { sessionId, maxMessages: 500 }],
     ['settings/mutate', {}],
   ])('refuses unsupported mobile fields or operations for %s', async (method, input) => {

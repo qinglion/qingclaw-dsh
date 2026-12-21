@@ -2,17 +2,14 @@
 import { randomUUID } from 'node:crypto'
 import { EventEmitter, once } from 'node:events'
 import WebSocket from 'ws'
-import { MobileChatStream, mobileChatMethods, mobileChatRpc } from './mobile-chat-adapter.ts'
+import {
+  REMOTE_EVENT_RESULT_ENDPOINT, REMOTE_EVENT_STREAM_ENDPOINT, REMOTE_EVENT_STREAM_PAYLOAD, REMOTE_STREAM_MUX_PATH,
+} from '@deepseek-ai/dsh-api-gateway/stream-protocol'
+import { MobileChatStream, mobileChatMethods, mobileChatRpc, mobileSessionFollow, mobileWorkspaceFollow } from './mobile-chat-adapter.ts'
 
 const MUX_RECONNECT_MS = 500
 const MUX_RECONNECT_CAP_MS = 30_000
 
-/** Gateway stream carrier: one WebSocket multiplexing every logical stream. */
-const REMOTE_STREAM_MUX_PATH = '/api/remote.mux'
-/** Gateway-internal stream delivering forwarded Cordis events. */
-const REMOTE_EVENT_STREAM_ENDPOINT = '$events'
-/** Gateway-internal unary endpoint settling one forwarded event. */
-const REMOTE_EVENT_RESULT_ENDPOINT = '$events/result'
 /** Waterfall event a Host raises when it needs an answer from the user. */
 const USER_QUESTION_EVENT = 'user-questions/request'
 const EVENT_STREAM_ID = 'mobile-events'
@@ -232,15 +229,14 @@ export class MobileHost {
             type: 'open',
             streamId: EVENT_STREAM_ID,
             endpoint: REMOTE_EVENT_STREAM_ENDPOINT,
-            payload: { args: {} },
+            payload: REMOTE_EVENT_STREAM_PAYLOAD,
           }),
         )
         socket.send(
           JSON.stringify({
             type: 'open',
             streamId: WORKSPACE_STREAM_ID,
-            endpoint: 'workspace/follow',
-            payload: { args: {} },
+            ...mobileWorkspaceFollow,
           }),
         )
       }
@@ -303,12 +299,7 @@ export class MobileHost {
           JSON.stringify({
             type: 'open',
             streamId,
-            endpoint: 'session/follow',
-            payload: {
-              args: {
-                request: { address: { kind: 'session', sessionId }, maxMessages: 100, assistantStream: true },
-              },
-            },
+            ...mobileSessionFollow(sessionId),
           }),
         )
       }
