@@ -20,7 +20,7 @@ import LocalAttachments from '../../../attachment/attachment-local/src/index.ts'
 import * as Retry from '../../llm-retry/src/index.ts'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import * as QingClawAccount from '../src/index.ts'
-import { SubagentQueue } from '../src/subagent-queue.ts'
+import { AccountRequestQueue } from '../src/account-request-queue.ts'
 import { BillingContext } from '../src/billing-context.ts'
 
 const contexts: Context[] = []
@@ -522,7 +522,7 @@ describe('QingClaw account recovery', () => {
   it.each(['release', 'switch', 'cancel', 'sign-out'])('queues children across models and lets main chat through on %s', async (mode) => {
     const pending = Array.from({ length: 3 }, () => Promise.withResolvers<Response>())
     const { ctx, agent, taskClasses, clock } = await recoveryHarness(pending.map(item => item.promise))
-    const acquire = vi.spyOn(SubagentQueue.prototype, 'acquire')
+    const acquire = vi.spyOn(AccountRequestQueue.prototype, 'acquire')
     const children = await Promise.all([1, 2, 3, 4].map(index => ctx.agents.create({
       sessionId: SessionId('waiting-child-' + String(index)),
       agentOptions: { provider: 'deepseek-account', model: 'qwen-plus' },
@@ -615,7 +615,7 @@ describe('QingClaw account recovery', () => {
       agentOptions: { provider: 'deepseek-account', model: 'qwen-plus' },
       meta: { parentSession: agent.id, origin: 'subagent' },
     })))
-    const acquire = vi.spyOn(SubagentQueue.prototype, 'acquire')
+    const acquire = vi.spyOn(AccountRequestQueue.prototype, 'acquire')
     const running = children.slice(0, 3).map(child => finishOf(ctx, { sessionId: child.agent.id }))
     await vi.waitFor(() => { expect(taskClasses).toHaveLength(3) }, { interval: 1 })
     const queued = send(children[3]!.agent)

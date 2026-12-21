@@ -21,7 +21,7 @@ import type { ModelKeyCache } from './model-key.ts'
 import { projectRepeatedReads } from './repeated-reads.ts'
 import { AccountRequestTiming } from './request-timing.ts'
 import { installSearchRecall, projectSearchHistory } from './search-history.ts'
-import { SubagentQueue } from './subagent-queue.ts'
+import { AccountRequestQueue } from './account-request-queue.ts'
 
 const gatewayError = z.object({ error: z.object({ code: z.string() }), state: z.string().optional() })
 
@@ -33,7 +33,7 @@ interface AccountTransport {
   ctx: Context
   keys: ModelKeyCache
   billing: BillingContext
-  subagents: SubagentQueue
+  subagents: AccountRequestQueue
   vision: boolean
   images?: WeakMap<object, AccountImageTransport>
 }
@@ -61,7 +61,7 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
 ): void {
   ctx.inject(['settings'], (child) => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
   installSearchRecall(ctx, provider)
-  const subagents = new SubagentQueue(directory.maxSubagentStreams)
+  const subagents = new AccountRequestQueue(directory.maxSubagentStreams)
   ctx.on('deepseek-account/signed-out', () => { subagents.cancelPending() })
   ctx.effect(() => () => { subagents.cancelPending() }, 'llm-qingclaw-account: queued subagent requests')
   const images = new WeakMap<object, AccountImageTransport>()

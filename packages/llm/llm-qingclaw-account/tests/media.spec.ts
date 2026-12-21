@@ -1,5 +1,6 @@
 /** Video tool arguments, media slots, and the request body the gateway receives. */
 import { Buffer } from 'node:buffer'
+import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -48,7 +49,7 @@ function savedReceipt(value: unknown) {
   return JSON.parse(String(value)) as { id: string; data: SavedFile[] }
 }
 
-async function mount(options: { root?: string; readOnly?: boolean; imageModel?: string } = {}) {
+async function mount(options: { root?: string; readOnly?: boolean; imageModel?: string; maxConcurrentImages?: number } = {}) {
   const root = options.root ?? await mkdtemp(join(tmpdir(), 'qingclaw-media-test-'))
   if (!options.root) workspaces.push(root)
   const registered: RegisteredTool[] = []
@@ -94,6 +95,7 @@ async function mount(options: { root?: string; readOnly?: boolean; imageModel?: 
   await ctx.plugin(QingClawAccount, {
     baseURL: 'https://gateway.test/v1',
     ...(options.imageModel === undefined ? {} : { imageModel: options.imageModel }),
+    ...(options.maxConcurrentImages === undefined ? {} : { maxConcurrentImages: options.maxConcurrentImages }),
   })
   const video = registered.find(tool => tool.name === 'video_generate')
   if (video === undefined) throw new Error('video_generate was not registered')
@@ -107,6 +109,10 @@ const gatewayURL = 'https://gateway.test/v1/media/generations'
 function gatewayId(request: Request): string {
   if (request.method === 'POST') return 'gm_' + request.headers.get('idempotency-key')!
   return request.url.slice(gatewayURL.length + 1)
+}
+
+function imageId(callId: string, index: number): string {
+  return 'gm_' + createHash('sha256').update(JSON.stringify(['same-session', callId, index])).digest('hex')
 }
 
 function gatewayReceipt(request: Request, kind: 'video' | 'image' | 'audio', status: 'queued' | 'in_progress' | 'completed' | 'failed',
@@ -455,6 +461,35 @@ describe('direct media generation', () => {
     ])
   })
 
+  it('admits independent image calls together and reserves explicit output paths for exclusive execution', async () => {
+    const { definitions } = await mount()
+    const image = definitions.get('image_generate')!
+    expect(image.isConcurrencySafe?.({ prompt: 'wave', n: 4 })).toBe(true)
+    expect(image.isConcurrencySafe?.({ prompt: 'moon', output_dir: 'sky' })).toBe(true)
+    expect(image.isConcurrencySafe?.({ prompt: 'moon', output_path: 'sky.png' })).toBe(false)
+  })
+
+  it('starts four images together and preserves output order across out-of-order replies', async () => {
+    const ids = Array.from({ length: 4 }, (_, i) => imageId('image-batch', i))
+    const replies = ids.map(() => Promise.withResolvers<undefined>())
+    const posted: string[] = []
+    mediaRoutes(async (request) => {
+      expect(await request.json()).toEqual({ kind: 'image', model: 'image-second', prompt: 'wave', n: 1 })
+      const index = ids.indexOf(gatewayId(request))
+      posted.push(gatewayId(request))
+      if (posted.length === 4) replies[3]!.resolve(undefined)
+      await replies[index]!.promise
+      replies[index - 1]?.resolve(undefined)
+      return gatewayReceipt(request, 'image', 'completed', { model: 'image-second', data: [{ url: 'https://cdn.test/image.png' }] })
+    })
+    const first = await mount({ imageModel: 'image-second' })
+    const tool = first.registered.find(item => item.name === 'image_generate')!
+    const result = await tool.execute({ prompt: 'wave', n: 4 }, { callId: 'image-batch' })
+    expect(JSON.parse(String(result))).toMatchObject({ status: 'completed', results: ids.map(id => ({ id })) })
+    expect(posted.toSorted()).toEqual(ids.toSorted())
+    for (const id of ids) expect(result).toContain('wave-' + id + '.png')
+  })
+
   it('uses one stable key per selected image across tool replays, then rejects a delisted preference', async () => {
     const ids: string[] = []
     mediaRoutes(async (request) => {
@@ -470,18 +505,109 @@ describe('direct media generation', () => {
     expect(ids[0]).not.toBe(ids[1])
     for (const id of ids) expect(result).toContain('wave-' + id + '.png')
     expect(await run()).toEqual(result)
-    expect(ids.slice(2)).toEqual(ids.slice(0, 2))
+    expect(ids.slice(2).toSorted()).toEqual(ids.slice(0, 2).toSorted())
     const second = await mount({ imageModel: 'retired' })
     await expect(second.registered.find(item => item.name === 'image_generate')!.execute({ prompt: 'wave' })).rejects.toThrow('已下架')
     expect(ids).toHaveLength(4)
   })
 
-  it('stops a batch if the account changes before the first response arrives', async () => {
+  it('shares two slots across prompts and lets another batch finish while a cover stays in flight', async () => {
+    const started = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    let active = 0
+    let peak = 0
+    mediaRoutes(async (request) => {
+      peak = Math.max(peak, ++active)
+      if (gatewayId(request) === imageId('cover', 0)) {
+        started.resolve(undefined)
+        await release.promise
+      } else {
+        expect(await request.json()).toMatchObject({ prompt: 'moon' })
+      }
+      active--
+      return gatewayReceipt(request, 'image', 'completed', { data: [{ url: 'https://cdn.test/image.png' }] })
+    })
+    const { registered } = await mount({ maxConcurrentImages: 2 })
+    const tool = registered.find(item => item.name === 'image_generate')!
+    const cover = tool.execute({ prompt: 'sun' }, { callId: 'cover' })
+    try {
+      await started.promise
+      const batch = await tool.execute({ prompt: 'moon', n: 3 }, { callId: 'body' })
+      expect(JSON.parse(String(batch))).toMatchObject({ status: 'completed' })
+      expect(peak).toBe(2)
+      expect(active).toBe(1)
+    } finally {
+      release.resolve(undefined)
+      await cover
+    }
+  })
+
+  it('cancels a running image and removes queued images before dispatch', async () => {
+    const controller = new AbortController()
+    const reason = new Error('cancel image batch')
+    const { calls } = mediaRoutes((request) => {
+      controller.abort(reason)
+      request.signal.throwIfAborted()
+      return gatewayReceipt(request, 'image', 'completed')
+    })
+    const { registered } = await mount({ maxConcurrentImages: 1 })
+    const tool = registered.find(item => item.name === 'image_generate')!
+    const run = tool.execute({ prompt: 'moon', n: 4 }, { callId: 'moon', signal: controller.signal })
+    await expect(run).rejects.toBe(reason)
+    expect(calls.filter(r => r.url === gatewayURL).map(gatewayId)).toEqual([imageId('moon', 0)])
+  })
+
+  it('reports each outstanding image ID on timeout without replaying submissions', async () => {
+    const started = Promise.withResolvers<undefined>()
+    const ids: string[] = []
+    mediaRoutes((request) => {
+      ids.push(gatewayId(request))
+      if (ids.length === 2) started.resolve(undefined)
+      return new Promise<Response>((_, reject) => {
+        request.signal.addEventListener('abort', () => { reject(request.signal.reason) }, { once: true })
+      })
+    })
+    const { registered } = await mount()
+    const tool = registered.find(item => item.name === 'image_generate')!
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const run = tool.execute({ prompt: 'cloud', n: 2 }, { callId: 'cloud' })
+      const checked = expect(run).rejects.toMatchObject({ code: 'TIMEOUT', message: expect.stringContaining('media_get') })
+      await started.promise
+      await vi.advanceTimersByTimeAsync(180_000)
+      await checked
+      expect(ids).toHaveLength(2)
+      for (const id of ids) await expect(run).rejects.toThrow(id)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps successful siblings and recovers an uncertain first image with its receipt alone', async () => {
+    const ids = [0, 1, 2].map(i => imageId('river', i))
+    const { calls } = mediaRoutes((request) => {
+      if (request.method === 'POST' && gatewayId(request) === ids[0]) throw new Error('connection lost')
+      return gatewayReceipt(request, 'image', 'completed', { data: [{ url: 'https://cdn.test/image.png' }] })
+    })
+    const { registered } = await mount()
+    const tool = registered.find(item => item.name === 'image_generate')!
+    const result = await tool.execute({ prompt: 'river', n: 3 }, { callId: 'river' })
+    const batch = JSON.parse(String(result)) as { error: string; failures: { index: number; error: string }[] }
+    expect(batch).toMatchObject({ status: 'partial', results: [{ id: ids[1] }, { id: ids[2] }], failures: [{ index: 1 }] })
+    expect(batch.error).toContain('media_get')
+    expect(batch.failures[0]!.error).toContain(ids[0])
+    const get = registered.find(item => item.name === 'media_get')!
+    const recovered = savedReceipt(await get.execute({ id: ids[0] }))
+    expect(await readFile(recovered.data[0]!.path, 'utf8')).toBe('picture')
+    expect(calls.filter(r => r.url === gatewayURL).map(gatewayId).toSorted()).toEqual(ids.toSorted())
+  })
+
+  it('does not submit queued images or download the first response after an account switch', async () => {
     const { calls } = mediaRoutes((request) => {
       bundle.switchAccount()
       return gatewayReceipt(request, 'image', 'completed', { data: [{ url: 'https://cdn.test/image.png' }] })
     })
-    const bundle = await mount()
+    const bundle = await mount({ maxConcurrentImages: 1 })
     const tool = bundle.registered.find(item => item.name === 'image_generate')!
     await expect(tool.execute({ prompt: 'wave', n: 2 })).rejects.toMatchObject({ code: 'ABORTED' })
     expect(calls.filter(r => !r.url.startsWith('https://platform.test/')).map(r => r.url)).toEqual([gatewayURL])

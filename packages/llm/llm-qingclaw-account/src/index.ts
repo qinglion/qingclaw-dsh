@@ -7,6 +7,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { APP_IDENTITY, attributionHeaders, LlmError } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-deepseek-account'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
+import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-working-directory'
@@ -27,6 +28,8 @@ import {
 } from './media.ts'
 import type { MediaItem, MediaKind, MediaType, VideoArgs } from './media.ts'
 import { gatewayTool } from './gateway-tools.ts'
+import { AccountRequestQueue } from './account-request-queue.ts'
+import { imageResults } from './image-batch.ts'
 import { gatewayMedia } from './gateway-media.ts'
 import { generationsPath, websiteMedia } from './website-media.ts'
 import { checkMediaDestination, mediaOutputProperties, mediaReceipt, type MediaOutput, type MediaWorkspace } from './media-save.ts'
@@ -49,6 +52,7 @@ export const inject = ['llm', 'deepseekAccount']
 const PROVIDER = 'deepseek-account'
 const LOG_TAG = '[llm-qingclaw-account]'
 const MODEL_TOKEN_HEADER = 'x-dsh-auth-token'
+const IMAGE_BATCH_TIMEOUT_MS = 180_000
 
 /** Protocol settings plus the catalog resolved for the same operation. */
 interface AccountConnection extends ResolvedDeepSeekOptions {
@@ -137,7 +141,7 @@ async function requestQingclawListing(
 export function apply(ctx: Context, config: Config): void {
   const environment = launchEnvironmentOf(ctx)
   const settings = () => resolveOptions(plainOptions(config), environment)
-  const { maxSubagentStreams } = settings()
+  const { maxSubagentStreams, maxConcurrentImages } = settings()
   installTurnUsageRefresh(ctx, PROVIDER)
   installRetryBudget(ctx, PROVIDER)
   const billing = new BillingContext(ctx)
@@ -256,6 +260,9 @@ export function apply(ctx: Context, config: Config): void {
     register(definition: Record<string, unknown>): () => void
   } | undefined
   if (toolRegistry !== undefined) {
+    const images = new AccountRequestQueue(maxConcurrentImages)
+    ctx.on('deepseek-account/signed-out', () => { images.cancelPending() })
+    ctx.effect(() => () => { images.cancelPending() }, 'llm-qingclaw-account: queued image requests')
     ctx.inject(['systemPrompt', 'tools'], (child) => {
       child.systemPrompt.section({
         name: 'qingclaw:media-model-selection',
@@ -352,15 +359,28 @@ export function apply(ctx: Context, config: Config): void {
     const connectMedia = () => gatewayMedia(keys, settings().protocol.baseURL)
     const generate = async (
       gateway: Awaited<ReturnType<typeof gatewayMedia>>, kind: MediaKind, model: string, parameters: Record<string, unknown>,
-      output: MediaOutput, exec?: FileToolExecution, index = 0): Promise<string> => {
+      output: MediaOutput, exec?: FileToolExecution, count = 1): Promise<string> => {
       const work = await mediaWorkspace(exec)
       const preferred = DEFAULT_MEDIA_OUTPUT_DIRECTORY
       await checkMediaDestination(work, output, preferred, kind)
-      const result = await gateway.request('gm_' + mediaRequestId(exec, index), exec?.signal, {
-        kind, model, parameters, attribution: billing.tool('media', exec?.agent?.session, kind),
-      })
+      const submission = { kind, model, parameters, attribution: billing.tool('media', exec?.agent?.session, kind) }
       const destination = { ...work, videoContent: gateway.videoContent }
-      return mediaReceipt(destination, result, kind, output, preferred, parameters.prompt ?? parameters.input)
+      const submit = async (id: string) => {
+        const result = await gateway.request(id, work.signal, submission)
+        return mediaReceipt(destination, result, kind, output, preferred, parameters.prompt ?? parameters.input)
+      }
+      if (kind !== 'image') return submit('gm_' + mediaRequestId(exec))
+      return imageResults(Array.from({ length: count }, async (_, index) => {
+        using _permit = await images.acquire('images', work.signal)
+        work.signal.throwIfAborted()
+        const id = 'gm_' + mediaRequestId(exec, index)
+        try {
+          return await submit(id)
+        } catch (cause) {
+          if (!timeoutOf(work.signal, 'IMAGE_BATCH_TIMEOUT')) throw cause
+          throw new LlmError('图片等待超时，请用 media_get 查询 ' + id + '，请勿重新生成。', 'TIMEOUT', { cause })
+        }
+      }), work.signal)
     }
     const fileNameOf = (path: string): string => path.split(/[\\/]/u).pop() || 'upload'
     /**
@@ -428,7 +448,7 @@ export function apply(ctx: Context, config: Config): void {
       const dispose = [
         toolRegistry.register({
           name: 'image_generate',
-          description: 'Generate an image using the selected QingClaw image model. The tool saves every result to the session workspace. Include its returned local Markdown preview in your reply.',
+          description: 'Generate images with the selected QingClaw model. For different illustrations, issue one call per prompt in the same step without output_path. Use n for variations of one prompt. Include each saved Markdown preview in your reply. Recover unconfirmed images with media_get using their original IDs.',
           parameters: {
             type: 'object', required: ['prompt'], additionalProperties: false,
             properties: {
@@ -439,25 +459,19 @@ export function apply(ctx: Context, config: Config): void {
             },
           },
           output: textOutput,
-          timeoutMs: 180_000,
+          // Explicit filenames can collide. Automatic filenames include the per-call receipt ID.
+          isConcurrencySafe: (args: unknown) => typeof args === 'object' && args !== null && !('output_path' in args),
+          // Allow time to return outstanding receipt IDs before the generic timeout replaces the result.
+          timeoutMs: IMAGE_BATCH_TIMEOUT_MS + 30_000,
           execute: async (args: MediaOutput & { prompt: string; size?: string; n?: number }, exec?: FileToolExecution) => {
             const count = args.n ?? 1
             if (!Number.isInteger(count) || count < 1 || count > 4) throw new MediaArgumentError('n must be 1 to 4')
             if (count > 1 && args.output_path !== undefined) throw new MediaArgumentError('生成多张图片时请使用 output_dir。')
+            using batch = deadline(exec?.signal, IMAGE_BATCH_TIMEOUT_MS, 'IMAGE_BATCH_TIMEOUT')
             const gateway = await connectMedia()
-            const model = await website.model('image', exec?.signal)
-            const results: Record<string, unknown>[] = []
-            for (let index = 0; index < count; index++) {
-              try {
-                const receipt = await generate(gateway, 'image', model.id, { prompt: args.prompt, size: args.size, n: 1 }, args, exec, index)
-                if (count === 1) return receipt
-                results.push(JSON.parse(receipt) as Record<string, unknown>)
-              } catch (error) {
-                if (!results.length) throw error
-                return JSON.stringify({ status: 'partial', results, error: error instanceof Error ? error.message : String(error) })
-              }
-            }
-            return JSON.stringify({ status: 'completed', results })
+            const model = await website.model('image', batch.signal)
+            const input = { prompt: args.prompt, size: args.size, n: 1 }
+            return await generate(gateway, 'image', model.id, input, args, { ...exec, signal: batch.signal }, count)
           },
         }),
         toolRegistry.register({

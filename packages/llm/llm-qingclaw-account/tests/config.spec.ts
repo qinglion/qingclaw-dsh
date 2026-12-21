@@ -6,6 +6,7 @@ import { Config, DEFAULT_BASE_URL, plainOptions, resolveOptions } from '../src/c
 it('defaults Chat Completions to QingClaw and keeps model listing at the gateway root', () => {
   const resolved = resolveOptions({})
   expect(resolved.maxSubagentStreams).toBe(3)
+  expect(resolved.maxConcurrentImages).toBe(4)
   expect(resolved.protocol.baseURL).toBe('https://api.qingclaw.com/v1')
   expect(resolved.catalog).toEqual({ url: 'https://api.qingclaw.com/auth-api/v0/dsh/models', timeoutMs: 5_000, maxAgeMs: 600_000 })
   expect(resolveOptions({ baseURL: 'http://127.0.0.1:9/custom/messages' }).catalog.url).toBe('http://127.0.0.1:9/auth-api/v0/dsh/models')
@@ -21,6 +22,9 @@ it('preserves a custom OpenAI-compatible deployment prefix', () => {
 })
 
 it.each([
+  [{ maxConcurrentImages: 0 }, /maxConcurrentImages/],
+  [{ maxConcurrentImages: 1.5 }, /maxConcurrentImages/],
+  [{ maxConcurrentImages: 5 }, /maxConcurrentImages/],
   [{ maxSubagentStreams: 0 }, /maxSubagentStreams must be a positive safe integer/],
   [{ maxSubagentStreams: 1.5 }, /maxSubagentStreams must be a positive safe integer/],
   [{ modelTokenTimeoutMs: 0 }, /modelTokenTimeoutMs must be a positive finite number/],
@@ -36,14 +40,17 @@ it('reads current Config values and resolves declared overrides', () => {
   const options = plainOptions(Config({
     modelTokenTimeoutMs: 7,
     maxSubagentStreams: 2,
+    maxConcurrentImages: 3,
     modelOverrides: { 'qwen-plus': { contextWindow: 9, inputModalities: [] } },
   }))
   expect(options).toMatchObject({
     modelTokenTimeoutMs: 7,
     maxSubagentStreams: 2,
+    maxConcurrentImages: 3,
     modelOverrides: { 'qwen-plus': { contextWindow: 9 } },
   })
   expect(resolveOptions(options).maxSubagentStreams).toBe(2)
+  expect(resolveOptions(options).maxConcurrentImages).toBe(3)
   expect(options).not.toHaveProperty('models')
 })
 

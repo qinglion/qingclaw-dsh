@@ -1,9 +1,9 @@
 /** Deterministic account-level admission with synthetic login identities. */
 import { expect, it } from 'vitest'
-import { SubagentQueue } from '../src/subagent-queue.ts'
+import { AccountRequestQueue } from '../src/account-request-queue.ts'
 
 it('runs three of eight sibling requests and hands each permit to the next live waiter in FIFO order', async () => {
-  const queue = new SubagentQueue(3)
+  const queue = new AccountRequestQueue(3)
   const started: number[] = []
   const calls = Array.from({ length: 8 }, (_, index) => {
     const controller = new AbortController()
@@ -35,7 +35,7 @@ it('runs three of eight sibling requests and hands each permit to the next live 
 })
 
 it('keeps logins independent and cancels pending requests on sign-out', async () => {
-  const queue = new SubagentQueue(3)
+  const queue = new AccountRequestQueue(3)
   const controller = new AbortController()
   controller.abort()
   await expect(queue.acquire('one', controller.signal)).rejects.toMatchObject({ failure: { code: 'ABORTED' } })
@@ -50,7 +50,7 @@ it('keeps logins independent and cancels pending requests on sign-out', async ()
 })
 
 it.each([1, 3, 5])('keeps 128 tasks moving at concurrency %i even after a failure', async (limit) => {
-  const queue = new SubagentQueue(limit)
+  const queue = new AccountRequestQueue(limit)
   const started: number[] = []
   let active = 0
   let peak = 0

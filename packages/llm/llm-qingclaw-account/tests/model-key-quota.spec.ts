@@ -1,6 +1,7 @@
 /** Account-bound, coalesced balance reconciliation after a gateway quota refusal. */
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { expect, it, vi } from 'vitest'
+import { gatewayMedia } from '../src/gateway-media.ts'
 import { ModelKeyCache } from '../src/model-key.ts'
 
 const first = { token: 'device-one', origin: 'https://beta.qingclaw.test', userId: null }
@@ -66,6 +67,59 @@ it('retires a rejected key even if refreshing the account fails', async () => {
     expect(tokens).toHaveLength(1)
     expect(await cache.resolveBound()).not.toBe(rejected)
     expect(tokens).toHaveLength(2)
+  } finally { await cache.dispose() }
+})
+
+it.each([first, second, null])('delivers a concurrent paid image after a quota refusal only to its original login (%o)', async (login) => {
+  const { cache, tokens, refreshUsage, switchAccount } = fixture(() => key())
+  const id = 'gm_' + '1'.repeat(64)
+  const submit = { kind: 'image' as const, model: 'image', parameters: { prompt: 'sea', n: 1 }, attribution: {} }
+  const sent = Promise.withResolvers<undefined>()
+  const paid = Promise.withResolvers<Response>()
+  const requests = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+    if (new Headers(init?.headers).get('idempotency-key') === id.slice(3)) {
+      sent.resolve(undefined)
+      return paid.promise
+    }
+    return Response.json({ error: { code: 'ACCOUNT_QUOTA' } }, { status: 402 })
+  })
+  try {
+    const gateway = await gatewayMedia(cache, 'https://gateway.test/v1')
+    const image = gateway.request(id, undefined, submit)
+    await sent.promise
+    await expect(gateway.request('gm_' + '2'.repeat(64), undefined, submit)).rejects.toMatchObject({ code: 'ACCOUNT_QUOTA' })
+    expect(refreshUsage.mock.calls).toEqual([[first.token]])
+    switchAccount(login)
+    paid.resolve(Response.json({
+      id, model: 'image', status: 'completed', data: [{ url: 'https://cdn.test/image.jpg' }],
+      billing: { kind: 'image', status: 'charged', amount: 200, net_amount: 200 },
+    }))
+    if (login === first) {
+      await expect(image).resolves.toMatchObject({ id, status: 'completed', billing: { net_amount: 200 } })
+    } else {
+      await expect(image).rejects.toMatchObject({ code: 'ABORTED' })
+    }
+    expect(tokens).toEqual([first.token])
+    await expect(gateway.request('gm_' + '3'.repeat(64), undefined, submit)).rejects.toMatchObject({ code: 'ABORTED' })
+    expect(requests).toHaveBeenCalledTimes(2)
+  } finally {
+    requests.mockRestore()
+    await cache.dispose()
+  }
+})
+
+it('does not retain receipt access after a credential rejection or clearing the login', async () => {
+  const { cache } = fixture(() => key())
+  try {
+    const invalid = (await cache.resolveBound())!
+    cache.reject(invalid)
+    expect(await cache.isCurrent(invalid, 'receipt')).toBe(false)
+    const exhausted = (await cache.resolveBound())!
+    await cache.reconcileQuota(exhausted)
+    expect(await cache.isCurrent(exhausted)).toBe(false)
+    expect(await cache.isCurrent(exhausted, 'receipt')).toBe(true)
+    cache.clear()
+    expect(await cache.isCurrent(exhausted, 'receipt')).toBe(false)
   } finally { await cache.dispose() }
 })
 

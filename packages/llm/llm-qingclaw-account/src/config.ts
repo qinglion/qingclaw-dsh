@@ -18,6 +18,7 @@ export const DEFAULT_BASE_URL = 'https://api.qingclaw.com/v1'
 /** Default deadline for exchanging the device session for one model JWT. */
 export const DEFAULT_MODEL_TOKEN_TIMEOUT_MS = 30_000
 const DEFAULT_SUBAGENT_STREAMS = 3
+const DEFAULT_IMAGE_CONCURRENCY = 4
 
 /** QingClaw account route configuration; authentication comes from the account service. */
 export interface Config extends Omit<ProtocolConfig, 'models'>, ModelListingConfig {
@@ -27,6 +28,8 @@ export interface Config extends Omit<ProtocolConfig, 'models'>, ModelListingConf
   modelTokenTimeoutMs: Volatile<number>
   /** Concurrent background chat streams per login, fixed for the lifetime of this plugin instance. */
   maxSubagentStreams: number
+  /** Concurrent image requests shared by all conversations in this plugin instance. */
+  maxConcurrentImages: number
   /** Website-managed model catalog URL; empty derives it from the inference origin. */
   catalogURL: Volatile<string>
   /** Default image-generation model. */
@@ -50,6 +53,7 @@ export const Config = z.object({
   modelTokenTimeoutMs: z.number().min(Number.MIN_VALUE).max(MAX_TIMER_DELAY_MS)
     .default(DEFAULT_MODEL_TOKEN_TIMEOUT_MS).volatile(),
   maxSubagentStreams: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_SUBAGENT_STREAMS),
+  maxConcurrentImages: z.number().step(1).min(1).max(4).default(DEFAULT_IMAGE_CONCURRENCY),
   catalogURL: z.string().default('').volatile(),
   imageModel: z.string().default('').volatile(),
   videoModel: z.string().default('').volatile(),
@@ -61,6 +65,7 @@ export type Options = Omit<ProtocolOptions, 'models'> & ModelListingOptions & {
   modelOverrides?: Record<string, ModelOverride>
   modelTokenTimeoutMs?: number
   maxSubagentStreams?: number
+  maxConcurrentImages?: number
   catalogURL?: string
   imageModel?: string
   videoModel?: string
@@ -79,6 +84,8 @@ export interface ResolvedOptions {
   readonly modelTokenTimeoutMs: number
   /** Concurrent background chat streams per login across all models. */
   readonly maxSubagentStreams: number
+  /** Concurrent image submissions and downloads across conversations. */
+  readonly maxConcurrentImages: number
   /** Default image-generation model. */
   readonly imageModel: string
   /** Default video-generation model. */
@@ -127,13 +134,17 @@ export function resolveOptions(options: Options, environment?: LaunchEnvironment
   const {
     modelsTimeoutMs: _timeout, modelsMaxAgeMs: _maxAge, modelOverrides = {},
     modelTokenTimeoutMs = DEFAULT_MODEL_TOKEN_TIMEOUT_MS, catalogURL = '',
-    maxSubagentStreams = DEFAULT_SUBAGENT_STREAMS, imageModel = '', videoModel = '', audioModel = '', ...protocolOptions
+    maxSubagentStreams = DEFAULT_SUBAGENT_STREAMS, maxConcurrentImages = DEFAULT_IMAGE_CONCURRENCY,
+    imageModel = '', videoModel = '', audioModel = '', ...protocolOptions
   } = options
   if (!Number.isFinite(modelTokenTimeoutMs) || modelTokenTimeoutMs <= 0 || modelTokenTimeoutMs > MAX_TIMER_DELAY_MS) {
     throw new Error(`llm-qingclaw-account: modelTokenTimeoutMs must be a positive finite number no greater than ${MAX_TIMER_DELAY_MS}`)
   }
   if (!Number.isSafeInteger(maxSubagentStreams) || maxSubagentStreams < 1) {
     throw /* plain-error: The stream limit must already satisfy the plugin schema. */ new Error('llm-qingclaw-account: maxSubagentStreams must be a positive safe integer')
+  }
+  if (!Number.isInteger(maxConcurrentImages) || maxConcurrentImages < 1 || maxConcurrentImages > 4) {
+    throw /* plain-error: The image limit must satisfy the plugin schema. */ new Error('llm-qingclaw-account: maxConcurrentImages must be an integer from 1 to 4')
   }
   const timing = resolveListingTiming(options, 'llm-qingclaw-account')
   const origin = environment?.get('QINGCLAW_INFERENCE_ORIGIN')?.value
@@ -155,6 +166,7 @@ export function resolveOptions(options: Options, environment?: LaunchEnvironment
     modelOverrides: Object.fromEntries(Object.entries(modelOverrides).map(([id, override]) => [id, resolveOverride(id, override)])),
     modelTokenTimeoutMs,
     maxSubagentStreams,
+    maxConcurrentImages,
     imageModel,
     videoModel,
     audioModel,

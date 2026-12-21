@@ -85,8 +85,8 @@ export async function gatewayMedia(keys: ModelKeyCache, baseURL: string, readTok
   if (key) auth.set('authorization', 'Bearer ' + key.key)
   else if (token) auth.set('x-qingclaw-receipt-token', token)
   else throw new LlmError('请先登录青狮账号。', 'ACCOUNT_SIGN_IN_REQUIRED')
-  const current = async () => {
-    const same = key ? await keys.resolveBound() === key : await readTokens?.resolve() === token
+  const current = async (use: 'request' | 'receipt') => {
+    const same = key ? await keys.isCurrent(key, use) : await readTokens?.resolve() === token
     if (!same) throw new LlmError('账号已切换，已停止当前媒体任务。', 'ABORTED')
   }
   function reject() {
@@ -96,7 +96,7 @@ export async function gatewayMedia(keys: ModelKeyCache, baseURL: string, readTok
 
   async function request(id: string, signal?: AbortSignal, submit?: Submission) {
     if (!/^gm_[a-f0-9]{64}$/u.test(id)) throw new LlmError('媒体任务编号无效。', 'INVALID_RESPONSE')
-    await current()
+    await current('request')
     signal?.throwIfAborted()
     const options: RequestInit = { redirect: 'error', credentials: 'omit', signal: signal ?? null, headers: auth }
     if (submit) {
@@ -149,7 +149,7 @@ export async function gatewayMedia(keys: ModelKeyCache, baseURL: string, readTok
       if (status === 403) throw new LlmError('当前账号无法使用媒体服务，请检查账号状态。', 'HTTP_403', { status })
       throw unconfirmed(id)
     }
-    await current()
+    await current('receipt')
     const parsed = receipt.safeParse(result)
     if (!parsed.success || parsed.data.id !== id
       || (submit && (parsed.data.model !== submit.model || parsed.data.billing.kind !== submit.kind))) {
@@ -160,7 +160,7 @@ export async function gatewayMedia(keys: ModelKeyCache, baseURL: string, readTok
 
   async function videoContent(task: string, signal?: AbortSignal) {
     if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u.test(task)) throw new LlmError('视频编号无效。', 'INVALID_RESPONSE')
-    await current()
+    await current('request')
     const response = await fetch(new URL('/v1/videos/' + task + '/content', origin), {
       headers: auth, signal: signal ?? null, redirect: 'manual', credentials: 'omit',
     })

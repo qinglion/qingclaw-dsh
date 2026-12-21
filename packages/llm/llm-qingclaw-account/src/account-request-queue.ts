@@ -1,4 +1,4 @@
-/** Concurrent QingClaw subagent streams share a FIFO per signed-in session. */
+/** Bound parallel QingClaw requests with a separate FIFO per group. */
 import { LlmError } from '@deepseek-ai/dsh-llm'
 
 interface SessionQueue {
@@ -7,24 +7,24 @@ interface SessionQueue {
 }
 
 function cancelled(): LlmError {
-  return new LlmError('QingClaw subagent request cancelled before dispatch.', 'ABORTED')
+  return new LlmError('QingClaw request cancelled before dispatch.', 'ABORTED')
 }
 
-/** Owns only the queued requests. The caller keeps its permit until the model stream closes. */
-export class SubagentQueue {
+/** Owns only the queued requests. The caller keeps its permit until the request and any downloads finish. */
+export class AccountRequestQueue {
   private readonly limit: number
   private readonly sessions = new Map<string, SessionQueue>()
 
-  /** @param limit - maximum concurrent streams for each independent login. */
+  /** @param limit - maximum concurrent operations per group. */
   constructor(limit: number) {
     this.limit = limit
   }
 
   /**
-   * Reserve one stream. A released permit passes directly to the oldest remaining waiter.
-   * @param sessionKey - opaque login identity held only while this account has active requests.
+   * Reserve one slot. A released permit passes directly to the oldest remaining waiter.
+   * @param sessionKey - group identifier retained only while this group is active.
    * @param signal - cancellation of this request, including time spent waiting.
-   * @returns a permit to dispose on every stream exit, indicating whether dispatch was deferred.
+   * @returns a permit to dispose on every exit, indicating whether dispatch was deferred.
    */
   async acquire(sessionKey: string, signal?: AbortSignal): Promise<Disposable & { waited: boolean }> {
     if (signal?.aborted) throw cancelled()

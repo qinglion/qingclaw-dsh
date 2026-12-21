@@ -78,7 +78,7 @@ export class ModelKeyCache {
   private readonly pending = new Set<Promise<CachedKey>>()
   private cached: CachedKey | undefined
   private inflight: { readonly sessionKey: string; readonly promise: Promise<CachedKey> } | undefined
-  private readonly reconciliations = new WeakMap<CachedKey, Promise<void>>()
+  private reconciliations = new WeakMap<CachedKey, Promise<void>>()
   private closed = false
 
   /** @param dependencies - account service, deadline, and HTTP transport. */
@@ -136,13 +136,16 @@ export class ModelKeyCache {
   }
 
   /**
-   * Check a retry without exchanging credentials for a different user.
+   * Check ownership without exchanging credentials for a different user.
    * @param key - the original request's key generation.
-   * @returns whether the same generation still belongs to the active session.
+   * @param use - requests require the current key by default. A receipt already returned by
+   * the gateway can also use a key retired by a concurrent quota refusal.
+   * @returns whether the original login can still perform this operation.
    */
-  async isCurrent(key: CachedKey): Promise<boolean> {
+  async isCurrent(key: CachedKey, use: 'request' | 'receipt' = 'request'): Promise<boolean> {
     const session = await this.account.getPlatformSession()
-    return !this.closed && this.cached === key && !!session && sessionKey(session) === key.sessionKey
+    if (this.closed || !session || sessionKey(session) !== key.sessionKey) return false
+    return this.cached === key || (use === 'receipt' && this.reconciliations.has(key))
   }
 
   /**
@@ -181,6 +184,7 @@ export class ModelKeyCache {
 
   /** Clear all cached keys without changing the device session. */
   clear(): void {
+    this.reconciliations = new WeakMap()
     if (this.cached === undefined && this.inflight === undefined) return
     this.lifetime.abort(new LlmError('QingClaw account signed out.', 'ABORTED'))
     this.lifetime = new AbortController()

@@ -222,7 +222,7 @@
     },
     {
       "name": "image_generate",
-      "description": "Generate an image using the selected QingClaw image model. The tool saves every result to the session workspace. Include its returned local Markdown preview in your reply.",
+      "description": "Generate images with the selected QingClaw model. For different illustrations, issue one call per prompt in the same step without output_path. Use n for variations of one prompt. Include each saved Markdown preview in your reply. Recover unconfirmed images with media_get using their original IDs.",
       "parameters": {
         "type": "object",
         "required": [

@@ -6770,6 +6770,8 @@ export interface Config extends Omit<ProtocolConfig, 'models'>, ModelListingConf
   modelTokenTimeoutMs: Volatile<number>
   /** Concurrent background chat streams per login, fixed for the lifetime of this plugin instance. */
   maxSubagentStreams: number
+  /** Concurrent image requests shared by all conversations in this plugin instance. */
+  maxConcurrentImages: number
   /** Website-managed model catalog URL; empty derives it from the inference origin. */
   catalogURL: Volatile<string>
   /** Default image-generation model. */
