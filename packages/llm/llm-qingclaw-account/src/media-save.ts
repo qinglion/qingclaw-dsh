@@ -188,6 +188,35 @@ async function download(
   throw new Error('素材下载重定向次数过多。')
 }
 
+/** Finalize known streaming WAV size markers only after receiving the complete PCM16 payload. */
+function finalizeSpeechWave(bytes: Uint8Array): void {
+  const file = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  if (file.length < 44 || file.toString('latin1', 0, 4) !== 'RIFF' || file.toString('latin1', 8, 12) !== 'WAVE') return
+  const riff = file.readUInt32LE(4)
+  if (riff !== 0xffff_ffff && riff !== 0x7fff_ffbf) return
+  let alignment = 0
+  for (let offset = 12, count = 0; offset + 8 <= file.length && count < 1024; count++) {
+    const tag = file.toString('latin1', offset, offset + 4)
+    const size = file.readUInt32LE(offset + 4)
+    const start = offset + 8
+    if (tag === 'data') {
+      const length = file.length - start
+      if (!alignment || !length || length % alignment !== 0) return
+      if (size !== (riff === 0xffff_ffff ? 0xffff_ffff : 0x7fff_ff9b)) return
+      file.writeUInt32LE(file.length - 8, 4)
+      file.writeUInt32LE(length, offset + 4)
+      return
+    }
+    if (start + size > file.length) return
+    if (tag === 'fmt ') {
+      if (alignment || size < 16 || file.readUInt16LE(start) !== 1 || file.readUInt16LE(start + 14) !== 16) return
+      alignment = file.readUInt16LE(start + 12)
+      if (!alignment || alignment !== 2 * file.readUInt16LE(start + 2)) return
+    }
+    offset = start + size + size % 2
+  }
+}
+
 async function saveItem(
   work: MediaWorkspace,
   id: string,
@@ -212,6 +241,7 @@ async function saveItem(
   }
   const { bytes, type } = await download(item, kind, work)
   if (!type.startsWith(kind + '/') || !types[type]) throw new Error('返回的素材类型与生成任务不匹配。')
+  if (kind === 'audio' && types[type] === 'wav') finalizeSpeechWave(bytes)
   const ext = '.' + types[type]
   const basename = plan.file ? posix.basename(plan.file) : (plan.title ?? labels[kind]) + '-' + id
   const inputExt = plan.file ? posix.extname(basename) : ''

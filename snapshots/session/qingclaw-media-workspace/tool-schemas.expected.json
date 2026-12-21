@@ -30,7 +30,7 @@
     },
     {
       "name": "audio_generate",
-      "description": "Generate speech using the selected QingClaw speech model. Include the returned local Markdown link to the saved audio in your response.",
+      "description": "Generate speech with the selected QingClaw model. Include the returned Markdown link in your reply. Selected model snapshot-audio. synthesize",
       "parameters": {
         "type": "object",
         "required": [
@@ -50,13 +50,16 @@
             "type": "string",
             "description": "Optional workspace-relative filename for one result. Use only when explicitly requested, and omit output_dir."
           },
+          "voice": {
+            "type": "string"
+          },
+          "speechRate": {
+            "type": "integer",
+            "description": "Min -50 Max 100"
+          },
           "text": {
             "type": "string",
             "description": "Text to synthesize."
-          },
-          "voice": {
-            "type": "string",
-            "description": "Optional voice supported by the selected model."
           }
         }
       }
@@ -222,7 +225,7 @@
     },
     {
       "name": "image_generate",
-      "description": "Generate images with the selected QingClaw model. For different illustrations, issue one call per prompt in the same step without output_path. Use n for variations of one prompt. Include each saved Markdown preview in your reply. Recover unconfirmed images with media_get using their original IDs.",
+      "description": "Generate images with the selected QingClaw model. For different illustrations, issue one call per prompt in the same step without output_path. Include each saved Markdown preview in your reply. Recover unconfirmed images with media_get using their original IDs. Selected model snapshot-image. generate, edit",
       "parameters": {
         "type": "object",
         "required": [
@@ -242,17 +245,26 @@
             "type": "string",
             "description": "Optional workspace-relative filename for one result. Use only when explicitly requested, and omit output_dir."
           },
-          "prompt": {
-            "type": "string",
-            "description": "Complete visual description."
+          "images": {
+            "type": "array",
+            "description": "Reference images in prompt order. Use attachment:1 for image 1 of the latest image-bearing user message, an authorized workspace path or HTTPS URL. No inline bytes. Min 1 Max 3",
+            "items": {
+              "type": "string"
+            }
           },
           "size": {
+            "type": "string"
+          },
+          "watermark": {
+            "type": "boolean"
+          },
+          "prompt": {
             "type": "string",
-            "description": "Image dimensions supported by the selected model; omit to use its default."
+            "description": "Visual description. Refer to supplied materials in input order."
           },
           "n": {
             "type": "integer",
-            "description": "Number of images, 1-4."
+            "description": "1–4 independent generations. Use 1 for grouping or layers."
           }
         }
       }
@@ -318,6 +330,25 @@
       }
     },
     {
+      "name": "media_capabilities",
+      "description": "Refresh the selected QingClaw media model and inspect its options without generating or spending credits. Use before assuming a missing reference, editing, duration or voice feature is unavailable. Apply the result on the next step.",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video",
+              "audio"
+            ],
+            "description": "Omit to check all three selected models and available cloud OCR, transcription, search and fetch options."
+          }
+        }
+      }
+    },
+    {
       "name": "media_get",
       "description": "Retrieve an existing QingClaw generation by ID without charging again. For queued video, keep polling the same ID until completed. Completed results are saved to the workspace. Include the local Markdown links in the reply.",
       "parameters": {
@@ -348,7 +379,7 @@
     },
     {
       "name": "parse_document",
-      "description": "Extract text from PDF (split locally above 20 MiB) or image (up to 20 MiB). Use read for Word. Load office for spreadsheets or slides. Select relevant pages first. Default auto sends unread pages to paid cloud OCR. Report unread, review and unchecked image pages. For full reads follow next_page and next_offset until complete.",
+      "description": "Extract text from PDFs (split locally above 20 MiB) or images. Cloud OCR also accepts GIF, TIFF, DOC(X) and PPT(X) on supported accounts. Non-PDF uploads follow the account limit (up to 100 MiB). Prefer read for Word and office for spreadsheets or slides. Select relevant pages first. Default auto sends unread pages to paid cloud OCR. Report unread, review and unchecked image pages. For full reads follow next_page and next_offset until complete.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -599,6 +630,17 @@
               "local"
             ],
             "description": "Use local to prohibit audio uploads. Auto respects the speech provider selection."
+          },
+          "segment_seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 120,
+            "description": "Opt into fixed windows for long PCM16 WAV up to 64 MiB. Prefer 120 seconds. Each cloud segment is billed separately. Keep the same duration when continuing."
+          },
+          "start_segment": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "One-based position for segmented WAV. Continue at next_segment with unchanged file and settings. Never automatically retry a failed_segment."
           }
         },
         "required": [
@@ -654,9 +696,13 @@
     },
     {
       "name": "video_generate",
-      "description": "Create a QingClaw video task with the selected video model. Poll the returned id with video_get until completed. Pass firstFrame to animate a picture, or images/videos/audios to compose from references.",
+      "description": "Create a QingClaw video task with the selected model. Poll the returned id with video_get until completed. Selected model snapshot-video. animate",
       "parameters": {
         "type": "object",
+        "required": [
+          "prompt"
+        ],
+        "additionalProperties": false,
         "properties": {
           "title": {
             "type": "string",
@@ -670,60 +716,32 @@
             "type": "string",
             "description": "Optional workspace-relative filename for one result. Use only when explicitly requested, and omit output_dir."
           },
-          "prompt": {
+          "firstFrame": {
             "type": "string",
-            "description": "What the clip shows: subject, action, camera movement, and style. Address reference media as \"image 1\", \"video 1\", or \"audio 1\" in send order."
+            "description": "Starting image. Use attachment:1 for image 1 of the latest image-bearing user message, an authorized workspace path or HTTPS URL. No inline bytes."
           },
           "seconds": {
             "type": "string",
-            "description": "Whole seconds from 2 to 30, or \"auto\" to use the default of 5."
+            "enum": [
+              "4",
+              "5",
+              "smart"
+            ]
           },
           "size": {
             "type": "string",
-            "description": "Output size such as 1280x720; omit to use the model’s first configured resolution."
-          },
-          "ratio": {
-            "type": "string",
-            "description": "Frame ratio: adaptive, 21:9, 16:9, 4:3, 1:1, 3:4, or 9:16. Omit to follow the media."
+            "enum": [
+              "720P"
+            ]
           },
           "sound": {
-            "type": "boolean",
-            "description": "Omit unless an audio track setting was requested and the selected model supports it."
+            "type": "boolean"
           },
-          "firstFrame": {
+          "prompt": {
             "type": "string",
-            "description": "Picture the clip starts from: an https, oss://, or data: URL, or a local image path."
-          },
-          "lastFrame": {
-            "type": "string",
-            "description": "Picture the clip ends on, in the same forms as firstFrame."
-          },
-          "images": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Up to 10 reference images: URLs or local image paths."
-          },
-          "videos": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Up to 5 reference videos: hosted mp4/mov URLs, 15 seconds in total."
-          },
-          "audios": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Up to 5 reference audio tracks: hosted mp3/wav URLs, 15 seconds in total."
+            "description": "Visual description. Refer to supplied materials in input order."
           }
-        },
-        "required": [
-          "prompt"
-        ],
-        "additionalProperties": false
+        }
       }
     },
     {
@@ -790,6 +808,18 @@
       "parameters": {
         "type": "object",
         "properties": {
+          "include_content": {
+            "type": "boolean",
+            "description": "With extended search, return bounded page text instead of short summaries."
+          },
+          "original_question": {
+            "type": "string",
+            "description": "Optional user-provided public question to clarify search intent. Never include private context."
+          },
+          "localization": {
+            "type": "string",
+            "description": "Optional IP address explicitly provided by the user for regional ranking. Never infer or discover one."
+          },
           "queries": {
             "type": "array",
             "description": "1–10 search queries; their results are merged.",

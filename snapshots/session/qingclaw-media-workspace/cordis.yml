@@ -1,3 +1,7 @@
+- id: web
+  name: '@deepseek-ai/dsh-web'
+  config:
+    searchProvider: qingclaw-tools
 - id: llm-deepseek-account
   disabled: true
 - id: deepseek-account
