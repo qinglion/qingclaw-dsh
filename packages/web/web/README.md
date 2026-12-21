@@ -65,6 +65,12 @@ const page = await ctx.web.fetch({ url: 'https://example.com' })
 
 A search made for a model request also carries that request's provider route as `llmProvider`, which [provider selection](#provider-selection) reads. Both calls accept an optional `AbortSignal` that is forwarded to the provider for cancellation. The normalized request and result shapes are the contract callers build on; the vocabulary section of the [web subsystem](../../../docs/subsystems/web.md) reference describes them exhaustively.
 
+<a id="extended-search"></a>
+
+`searchCapabilities(llmProvider?)` selects one provider and reports credential readiness (`ready`) and option support (`extendedSearch`) together. If selection fails, basic search remains available to report the specific error. A search provider opts into extended search by setting `extendedSearch: true`. The [QingClaw account provider](../../llm/llm-qingclaw-account/README.md#web-retrieval) (`qingclaw-tools`) supports these options on a compatible inference gateway. Set `includeContent` to `true` to request page text, `originalQuestion` to a public question supplied by the user, or `localization` to an IP address the user explicitly provided for regional ranking.
+
+These options leave provider selection unchanged. When the selected provider lacks `extendedSearch`, requesting page text or supplying either context field raises `WEB_PROVIDER_ERROR` before the provider receives the query. Omitting the fields or setting only `includeContent: false` uses ordinary search. The options apply only to `search()`.
+
 <a id="provider-selection"></a>
 ### Provider selection
 

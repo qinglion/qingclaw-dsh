@@ -564,7 +564,10 @@ describe('direct media generation', () => {
       ids.push(gatewayId(request))
       if (ids.length === 2) started.resolve(undefined)
       return new Promise<Response>((_, reject) => {
-        request.signal.addEventListener('abort', () => { reject(request.signal.reason) }, { once: true })
+        request.signal.addEventListener('abort', () => {
+          const reason: unknown = request.signal.reason
+          reject(reason instanceof Error ? reason : new Error('image request aborted'))
+        }, { once: true })
       })
     })
     const { registered } = await mount()
@@ -572,10 +575,11 @@ describe('direct media generation', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       const run = tool.execute({ prompt: 'cloud', n: 2 }, { callId: 'cloud' })
-      const checked = expect(run).rejects.toMatchObject({ code: 'TIMEOUT', message: expect.stringContaining('media_get') })
+      const checked = expect(run).rejects.toMatchObject({ code: 'TIMEOUT' })
       await started.promise
       await vi.advanceTimersByTimeAsync(180_000)
       await checked
+      await expect(run).rejects.toThrow('media_get')
       expect(ids).toHaveLength(2)
       for (const id of ids) await expect(run).rejects.toThrow(id)
     } finally {
@@ -653,6 +657,26 @@ describe('direct media generation', () => {
     expect(calls.filter(r => r.url.includes('/media/')).map(r => [r.method, r.url])).toEqual([
       ['POST', gatewayURL], ['GET', gatewayURL + '/' + id],
     ])
+  })
+
+  it.each([
+    [0xffff_ffff, 0xffff_ffff, true],
+    [0x7fff_ffbf, 0x7fff_ff9b, false],
+    [40, 4, false],
+  ] as const)('saves complete PCM WAV lengths for a RIFF header of %i', async (riff, data, metadata) => {
+    const bytes = Buffer.from('524946460000000057415645666d74201000000001000100c05d000080bb000002001000'
+      + (metadata ? '4c4953540300000061626300' : '') + '646174610000000001000200', 'hex')
+    bytes.writeUInt32LE(riff, 4)
+    bytes.writeUInt32LE(data, bytes.length - 8)
+    mediaRoutes(async request => gatewayReceipt(request, 'audio', 'completed', {
+      data: [{ content_type: 'audio/wav', audio_base64: bytes.toString('base64') }],
+    }))
+    const { registered } = await mount()
+    const tool = registered.find(item => item.name === 'audio_generate')!
+    const result = savedReceipt(await tool.execute({ text: 'hello' }))
+    bytes.writeUInt32LE(bytes.length - 8, 4)
+    bytes.writeUInt32LE(4, bytes.length - 8)
+    expect(await readFile(result.data[0]!.path)).toEqual(bytes)
   })
 
   it('materializes binary speech and returns an actionable provider error', async () => {

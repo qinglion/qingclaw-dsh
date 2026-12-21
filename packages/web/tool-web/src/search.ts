@@ -38,6 +38,9 @@ const SUMMARY_ELLIPSIS = '…'
 /** Model-facing `web_search` arguments. */
 interface WebSearchArgs {
   queries: string[]
+  include_content?: boolean
+  original_question?: string
+  localization?: string
 }
 
 /**
@@ -262,6 +265,7 @@ export function presentSearchResult(args: WebSearchArgs, result: ToolResult): We
  * @param maxResults - the deployment's source cap for the combined result.
  * @param llmProvider - provider route of the model request that called the tool, when known.
  * @param signal - cancellation signal forwarded to every search.
+ * @param options - Optional page text and explicit search context.
  * @returns the combined search result.
  */
 async function runSearchQueries(
@@ -270,8 +274,14 @@ async function runSearchQueries(
   maxResults: number,
   llmProvider: string | undefined,
   signal: AbortSignal,
+  options: WebSearchArgs,
 ): Promise<WebSearchResult> {
-  const route = llmProvider === undefined ? {} : { llmProvider }
+  const route = {
+    ...llmProvider === undefined ? {} : { llmProvider },
+    ...options.include_content === undefined ? {} : { includeContent: options.include_content },
+    ...options.original_question === undefined ? {} : { originalQuestion: options.original_question },
+    ...options.localization === undefined ? {} : { localization: options.localization },
+  }
   if (queries.length === 1) {
     return ctx.web.search({ query: queries[0] as string, maxResults, ...route }, signal)
   }
@@ -354,11 +364,16 @@ export function applyWebSearchTool(
   timeoutMs: number,
   fetchOffered: (scope: AssembleContext['scope']) => boolean,
 ): void {
-  const tools = addWhenRouteReady(ctx, defineTool({
+  const searchTool = (extended: boolean) => defineTool({
     name: 'web_search',
     host: 'independent',
     description: 'Search the web for current information. Returns an optional summary answer and a list of source URLs.',
     parameters: {
+      ...extended ? {
+        include_content: { type: 'boolean', description: 'With extended search, return bounded page text instead of short summaries.' },
+        original_question: { type: 'string', description: 'Optional user-provided public question to clarify search intent. Never include private context.' },
+        localization: { type: 'string', description: 'Optional IP address explicitly provided by the user for regional ranking. Never infer or discover one.' },
+      } : {},
       queries: {
         type: 'array',
         required: true,
@@ -402,7 +417,7 @@ export function applyWebSearchTool(
       const queries = parseSearchArgs(args, maxQueries)
       // The latest request context names the route that served the model request which called this tool.
       const llmProvider = exec.agent.session.requestContext()?.provider
-      const result = await runSearchQueries(ctx, queries, maxResults, llmProvider, exec.signal)
+      const result = await runSearchQueries(ctx, queries, maxResults, llmProvider, exec.signal, args)
       return {
         ...result.content !== undefined ? { content: result.content } : {},
         sources: result.sources.map(source => modelSource(source, summaryMaxChars)),
@@ -411,7 +426,14 @@ export function applyWebSearchTool(
     },
     presentCall: presentSearchCall,
     presentResult: (args, result) => presentSearchResult(args, result),
-  }), provider => ctx.web.searchReady(provider))
+  })
+  const basic = searchTool(false)
+  const extended = searchTool(true)
+  const tools = addWhenRouteReady(ctx, basic, async (provider) => {
+    const capabilities = await ctx.web.searchCapabilities(provider)
+    if (!capabilities.ready) return false
+    return capabilities.extendedSearch ? extended : basic
+  })
 
   ctx.systemPrompt.section({
     name: 'tool:web_search',

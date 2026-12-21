@@ -20,6 +20,7 @@ const searchResultItem = z.object({
   title: z.string().nullish(),
   snippet: z.string().nullish(),
   summary: z.string().nullish(),
+  content: z.string().nullish(),
   date: z.string().nullish(),
 })
 const searchPayload = z.object({ results: z.array(searchResultItem) })
@@ -49,6 +50,7 @@ export interface QingclawWebToolsDependencies {
 export class QingclawWebTools implements WebSearchProvider, WebFetchProvider {
   readonly id = QINGCLAW_WEB_PROVIDER_ID
   readonly title = 'QingClaw'
+  readonly extendedSearch = true
   private readonly deps: QingclawWebToolsDependencies
 
   /** @param deps - gateway credentials, inference endpoint, and replaceable transport. */
@@ -71,7 +73,9 @@ export class QingclawWebTools implements WebSearchProvider, WebFetchProvider {
     const parsed = searchPayload.safeParse(await this.post('search', {
       query: request.query,
       count: Math.min(request.maxResults ?? DEFAULT_COUNT, MAX_COUNT),
-      need_content: false,
+      need_content: request.includeContent ?? false,
+      ...request.originalQuestion === undefined ? {} : { ori_question: request.originalQuestion },
+      ...request.localization === undefined ? {} : { localization: request.localization },
     }, signal))
     if (!parsed.success) {
       throw new WebError('QingClaw web retrieval returned an unexpected search payload.', 'WEB_PROVIDER_ERROR', { cause: parsed.error })
@@ -81,6 +85,7 @@ export class QingclawWebTools implements WebSearchProvider, WebFetchProvider {
       ...item.title == null ? {} : { title: item.title },
       ...item.snippet == null ? {} : { snippet: item.snippet },
       ...item.summary == null ? {} : { summary: item.summary },
+      ...request.includeContent && item.content?.trim() ? { summary: item.content } : {},
       ...item.date == null ? {} : { publishedAt: item.date },
     } ])
     return { sources, truncated: false }

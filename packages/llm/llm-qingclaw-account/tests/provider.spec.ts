@@ -1545,3 +1545,99 @@ it('finishes account inference with the same device catalog when a 14-minute tok
     vi.useRealTimers()
   }
 })
+
+it('pins media tools to the selected model until the next step and shares one authorized reference across four orders', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'qingclaw-media-live-'))
+  onTestFinished(() => rm(home, { recursive: true, force: true }))
+  const references = { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 14 }
+  const models = [
+    { model: 'first', kind: 'image', version: 'v1', modes: ['generate'], fields: { size: { type: 'string' } } },
+    { model: 'second', kind: 'image', version: 'v2', modes: ['edit'], fields: {
+      images: references, seed: { type: 'integer', minimum: 0, maximum: 8 }, watermark: { type: 'boolean' },
+    } },
+  ]
+  let current = 'first'
+  const seen: string[] = []
+  const orders: Record<string, unknown>[] = []
+  const receiptKeys = new Set<string>()
+  const handle = 'qcasset:' + 'f'.repeat(64)
+  const uploads: string[] = []
+  const send = (name: string, args: object) => completionStream([{
+    tool_calls: [{ index: 0, id: name + '-one', type: 'function', function: { name, arguments: JSON.stringify(args) } }],
+  }], 'tool_calls')
+  const { ctx } = await mount(async (input, init) => {
+    const request = new Request(input, init)
+    const url = new URL(request.url)
+    switch (url.pathname) {
+      case '/auth-api/v0/dsh/model_key': return keyGrant(1)
+      case '/auth-api/v0/dsh/model_token': return grant(jwt(1))
+      case '/auth-api/v0/dsh/models':
+        if (url.searchParams.get('kind') === 'image') return Response.json({ data: models.map(model => ({
+          id: model.model, kind: model.kind, default: model.model === current,
+        })) })
+        return Response.json({ data: [{ id: 'qwen-plus', input_modalities: ['text', 'image'] }] })
+      case '/auth-api/v0/dsh/model/usage': return new Response('ok')
+      case '/v1/media/generations': {
+        expect(request.headers.get('authorization')).toBe('Bearer gateway-key-1')
+        expect(request.headers.has('x-dsh-auth-token')).toBe(false)
+        const body = await request.json() as Record<string, unknown>
+        const key = request.headers.get('idempotency-key')!
+        expect(key).toMatch(/^[a-f0-9]{64}$/u)
+        if (body.kind === 'capabilities') {
+          expect(body).toEqual({ kind: 'capabilities', model: '*' })
+          return Response.json({ schema_version: 1, assets: { version: 1, max_bytes: 2000 }, models, tools: {} })
+        }
+        if (body.kind === 'asset') {
+          uploads.push(String(body.data))
+          return Response.json({ asset: handle, expires_in: 600 })
+        }
+        receiptKeys.add(key)
+        orders.push(body)
+        return Response.json({ id: 'gm_' + key, model: body.model, status: 'completed',
+          billing: { kind: 'image', status: 'charged', amount: 10, net_amount: 10 },
+          data: [{ b64_json: 'YWJj', content_type: 'image/png' }],
+        })
+      }
+      case '/test/v1/chat/completions': {
+        const body = await request.json() as { tools: { function: { name: string; parameters: { properties: object } } }[] }
+        const image = body.tools.find(item => item.function.name === 'image_generate')!.function
+        seen.push(Object.keys(image.parameters.properties).join(','))
+        if (seen.length === 1) {
+          current = 'second'
+          return send('media_capabilities', { kind: 'image' })
+        }
+        if (seen.length === 2) return send('image_generate', { prompt: 'flower', images: ['ref.png', 'attachment:1'], seed: 0, watermark: false, n: 4 })
+        return completionStream()
+      }
+      default: throw new Error('Unexpected request ' + request.url)
+    }
+  }, undefined, 'normal', false, true)
+  await ctx.plugin(FsLocal, { cwd: home })
+  const { attachment } = await savedImage(ctx, 'deepseek-account', 'qwen-plus')
+  const saved = await ctx.attachments.readImage(attachment)
+  await writeFile(join(home, 'ref.png'), saved.data)
+  ctx.provide('workingDirectory', { ensure: async () => home })
+  const loop = await mountAgentLoopTestHarness(ctx)
+  const agent = await loop.create(SessionId('media-loop'), { provider: 'deepseek-account', model: 'qwen-plus' })
+  const first = ctx.tools.get('image_generate', agent)!
+  expect(first.description).toContain('Selected model first')
+  agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Edit.' }, { type: 'image', attachment }], source: { kind: 'user' } }))
+  await agent.whenIdle()
+  const events = await agent.session.readEvents()
+  expect(events.filter(event => event.type === 'tool/result').map(event => event.data.message.isError)).toEqual([false, false])
+  expect(seen).toMatchInlineSnapshot(`
+    [
+      "title,output_dir,output_path,size,prompt,n",
+      "title,output_dir,output_path,images,seed,watermark,prompt,n",
+      "title,output_dir,output_path,images,seed,watermark,prompt,n",
+    ]
+  `)
+  expect(receiptKeys.size).toBe(4)
+  expect(uploads).toEqual(['data:image/png;base64,' + Buffer.from(saved.data).toString('base64')])
+  expect(orders).toEqual(Array.from({ length: 4 }, () => ({
+    kind: 'image', model: 'second', prompt: 'flower', images: [handle, handle], seed: 0,
+    n: 1, watermark: false, capability_version: 'v2',
+  })))
+  expect(JSON.stringify(events)).not.toContain(handle)
+  expect(JSON.stringify(events)).not.toContain('data:image/png')
+})

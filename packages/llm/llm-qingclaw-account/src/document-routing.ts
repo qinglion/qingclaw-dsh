@@ -77,7 +77,7 @@ export async function readDocument(
       }
     }
     signal?.throwIfAborted()
-    if (payload.byteLength > 20 * 1024 * 1024) {
+    if (/\.pdf$/iu.test(path) && payload.byteLength > 20 * 1024 * 1024) {
       throw new MediaArgumentError('The extracted pages exceed 20 MiB. Select fewer pages. No file was uploaded.')
     }
     attempt.started = true
@@ -145,7 +145,7 @@ export async function readDocument(
     local = await localRead()
   } catch (error) {
     checkCancellation(signal, error)
-    if (!/\.(?:pdf|docx?|pptx?|jpe?g|png|bmp|webp)$/iu.test(path)) throw error
+    if (!/\.(?:pdf|docx?|pptx?|jpe?g|png|bmp|webp|gif|tiff?)$/iu.test(path)) throw error
     return cloudRead(options.indexes)
   }
 

@@ -77,9 +77,12 @@ function quietCut(audio: Buffer): number {
 /**
  * Convert on demand. All offsets use the original file clock to avoid drift between successive recordings.
  * @param bytes - a session-authorized WAV file.
- * @returns canonical mono PCM16 chunks for the local recognizer.
+ * @param window - optional fixed windows for a resumable file transcription.
+ * @returns canonical mono PCM16 chunks in source order.
  */
-export function* localRecordings(bytes: Uint8Array): Generator<Uint8Array> {
+export function* localRecordings(
+  bytes: Uint8Array, window?: { seconds: number; start: number },
+): Generator<Uint8Array> {
   const { samples, rate, channels } = readPcm(bytes)
   const frames = samples.length / (2 * channels)
   const total = Math.ceil(frames * SAMPLE_RATE / rate)
@@ -88,8 +91,11 @@ export function* localRecordings(bytes: Uint8Array): Generator<Uint8Array> {
     const left = samples.readInt16LE(offset)
     return channels === 1 ? left : (left + samples.readInt16LE(offset + 2)) / 2
   }
-  for (let start = 0; start < total;) {
-    const count = Math.min(SEGMENT, total - start)
+  const length = window ? window.seconds * SAMPLE_RATE : SEGMENT
+  const initial = window ? (window.start - 1) * length : 0
+  if (initial >= total) throw new MediaArgumentError('start_segment 已超出录音范围，未上传录音。')
+  for (let start = initial; start < total;) {
+    const count = Math.min(length, total - start)
     const chunk = Buffer.alloc(HEADER + count * 2)
     if (rate === SAMPLE_RATE && channels === 1) {
       samples.copy(chunk, HEADER, start * 2, (start + count) * 2)
@@ -110,7 +116,7 @@ export function* localRecordings(bytes: Uint8Array): Generator<Uint8Array> {
         chunk.writeInt16LE(Math.round(value), HEADER + 2 * i)
       }
     }
-    const used = start + count === total ? count : quietCut(chunk)
+    const used = window || start + count === total ? count : quietCut(chunk)
     const audio = chunk.subarray(0, HEADER + used * 2)
     header(audio)
     yield audio

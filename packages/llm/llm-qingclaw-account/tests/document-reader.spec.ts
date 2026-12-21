@@ -134,3 +134,14 @@ it('reconstructs a 120-page document from preview cursors without dropping text 
   }
   expect(seen).toEqual(pages.map(p => p.text))
 })
+
+it('isolates cached OCR pages by selected model and capability revision', async () => {
+  const reader = new DocumentReader()
+  const owner = {}
+  const upload = vi.fn(async () => receipt)
+  for (const revision of ['ocr/one', 'ocr/one', 'ocr/two', 'other/two']) {
+    await reader.read(owner, bytes, args, upload, undefined, {}, revision)
+  }
+  expect(upload).toHaveBeenCalledTimes(3)
+  await reader.dispose()
+})

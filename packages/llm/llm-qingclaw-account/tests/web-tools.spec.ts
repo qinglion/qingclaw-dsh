@@ -83,6 +83,23 @@ describe('QingclawWebTools.search', () => {
     ])
   })
 
+  it('uses requested page text with source metadata and falls back to a summary on empty pages', async () => {
+    const tools = provider({
+      request: async (_input, init) => {
+        expect(JSON.parse(String(init?.body))).toEqual({
+          query: 'source', count: 10, need_content: true, ori_question: 'public question', localization: '192.0.2.1',
+        })
+        return respond({ results: [
+          { url: 'https://a.test', content: 'article text', title: 'Article', summary: 'snippet' },
+          { url: 'https://b.test', content: '', summary: 'excerpt' },
+        ] })
+      },
+    })
+    expect(await tools.search({ query: 'source', includeContent: true, originalQuestion: 'public question', localization: '192.0.2.1' }))
+      .toEqual({ sources: [{ url: 'https://a.test', title: 'Article', summary: 'article text' },
+        { url: 'https://b.test', summary: 'excerpt' }], truncated: false })
+  })
+
   it('rejects a payload that is not a search result', async () => {
     const tools = provider({ request: async () => respond({ results: 'nope' }) })
 

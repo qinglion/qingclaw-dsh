@@ -65,7 +65,7 @@ With `ctx.web` mounted, the plugin registers the `qingclaw-tools` provider. Sear
 <a id="document-and-audio-tools"></a>
 ## Document and audio tools
 
-Use `parse_document` for PDFs and images (20 MiB per image). Paths are relative to the session directory. In QingClaw, use `read` for Word. For Excel and PowerPoint, load the [Office skill](../../skill/skill-office/README.md) and use `office_read`.
+Use `parse_document` for PDFs and images. For files other than PDFs, the active OCR declaration specifies supported formats and an upload limit of up to 100 MiB (20 MiB on legacy gateways). Cloud OCR can also accept GIF, TIFF, Word and PowerPoint. The session reuses recognized pages only for the same model and capability version. Paths are relative to the session directory. In QingClaw, use `read` for Word. For Excel and PowerPoint, load the [Office skill](../../skill/skill-office/README.md) and use `office_read`.
 
 | `source` | Processing and OCR charges |
 |---|---|
@@ -101,10 +101,14 @@ Local recognition accepts 16-bit PCM WAV (mono or stereo, 8–48 kHz, up to 64 M
 
 Cloud OCR and cloud transcription use the same routing rule as search. The latter uploads the selected audio file to the QingClaw gateway or website for recognition (WAV or Ogg Opus up to 8 MiB, duration limit varies by service). Retrying an interrupted upload keeps its order ID and stops if the account or key changes. A failed submission never switches routes.
 
+For a longer PCM16 WAV up to 64 MiB, set `segment_seconds` to a whole number up to 120. The selected recognizer stays fixed. Each cloud window incurs a separate charge and has its own retry key. Continue with the same file and duration, passing `next_segment` as `start_segment` until null. Each response includes up to eight transcripts. Check any `failed_segment` against billing records before resubmitting. Completed segments need no resubmission.
+
 <a id="media-tools"></a>
 ## Media tools
 
-The account plugin registers `image_generate`, `audio_generate`, `video_generate`, `video_get` and `media_get`. In **Settings → Media models**, select a model for each tool or follow the website default. Each selection applies immediately across conversations. The website lists available models at `/auth-api/v0/dsh/models?kind=image|video|audio`.
+Choose image, video and speech models in **Settings → Media models**, or follow the website default. The client matches the models listed at `/auth-api/v0/dsh/models?kind=image|video|audio` to declarations obtained from the signed-in inference gateway. `image_generate`, `video_generate` and `audio_generate` advertise only the selected models’ options. Native and program tools retain their definitions until the current step finishes. A change of login, model, price or version can stop a pending call. Review the new options before submitting again.
+
+Use `media_capabilities` with an optional `kind` to refresh the model’s supported tasks, settings and credit rates without placing a generation order. Omit `kind` to include available cloud search, retrieval, OCR and transcription options. The client refreshes on agent creation or at a turn boundary according to `modelsMaxAgeMs` and `modelsTimeoutMs`. The next step can use updated fields. An older gateway or unavailable catalog leaves the original tool arguments in place. Unsupported arguments fail before submission.
 
 For different illustrations, call `image_generate` once per prompt in the same step. For variations, pass `n` from 1 to 4. This plugin shares `maxConcurrentImages` slots across conversations (1 to 4, default 4). Each slot covers one submission and download. Explicit `output_path` calls run alone in the step. Each image has its own charge and receipt. A partial batch lists successful receipts in request order and identifies failures by position, starting at 1. Recover an uncertain result with `media_get` and its original receipt ID.
 
@@ -112,23 +116,23 @@ By default, when you generate images, video or speech, the client sends the sele
 
 Each submission uses the account gateway key and an `Idempotency-Key` derived from the session ID, tool call ID and output index, or a random UUID when those IDs are unavailable. Use `video_get` to check a video and `media_get` to retry a download with the original receipt ID. The client queries the gateway for `gm_` receipts and the website for older `mc_` receipts. An uncertain submission never triggers a second submission through the website. Download links can expire.
 
-Completed media is saved to the session workspace. The tool returns local paths, Markdown previews or links, and its billing receipt. The default folder is `生成素材` with image, video and audio subfolders. Per-call `output_dir` can select a workspace folder, and `output_path` names a single result. Queued videos remember the original output folder across restarts. Older video task IDs still use their original gateway status endpoint. The workspace stores save locations in `.dsh/qingclaw/media-output/`. Delete the files and their index entries to remove local copies and saved destinations.
+Completed media is saved to the session workspace. On complete PCM16 WAV downloads, the client replaces recognized streaming length markers with the actual lengths and preserves every audio sample. The tool returns local paths, Markdown previews or links, and its billing receipt. The default folder is `生成素材` with image, video and audio subfolders. Per-call `output_dir` can select a workspace folder, and `output_path` names a single result. Queued videos remember the original output folder across restarts. Older video task IDs still use their original gateway status endpoint. The workspace stores save locations in `.dsh/qingclaw/media-output/`. Delete the files and their index entries to remove local copies and saved destinations.
+
+Options vary by account, model and operation. Specify only fields in the active declaration.
 
 | Field | Meaning |
 |---|---|
-| `prompt` | Required description; address media as "image 1", "video 1", or "audio 1" in send order |
-| `seconds` | Whole seconds from 2 to 30, or `auto` for the five-second default |
-| `size` | Output pixels such as `1280x720`; omit to use the model’s first available resolution tier |
-| `ratio` | `adaptive`, `21:9`, `16:9`, `4:3`, `1:1`, `3:4`, or `9:16`; omitted follows the media |
-| `sound` | Whether the clip carries an audio track; the gateway default is on |
-| `firstFrame` / `lastFrame` | Pictures the clip starts or ends on |
-| `images` | Up to 10 reference images |
-| `videos` | Up to 5 hosted reference videos (mp4/mov, 15 seconds in total) |
-| `audios` | Up to 5 hosted reference audio tracks (mp3/wav, 15 seconds in total) |
+| `images` | Reference images in prompt order, including workspace files and `attachment:1` for the first photo in the latest user message with images |
+| `groupSize` / `layers` | Request a native group or separate one image into layers. Use one order and omit `output_path`. A receipt may include multiple paths, layer order and placement |
+| `seconds` | Whole seconds in the model’s range. `auto` preserves the five-second default. `smart` lets a supporting model choose the duration and can reserve the maximum charge |
+| `size` / `ratio` | For video, `720x1280` means tier `720P` and ratio `9:16`. Incompatible ratios fail before submission |
+| `firstFrame` / `lastFrame` | Initial and final frames for video. Keep these separate from reference composition |
+| `mode` / `videos` | Edit or extend a hosted video where supported |
+| `files` / `webpages` | Use a public document or webpage as video context |
+| `sound` / `audios` | Request or disable generated audio, or supply supported hosted audio references |
+| `voice` / `language` / `speechRate` / `format` | Select a voice, language, speed or output container for supported speech models |
 
-Frame animation and reference composition are exclusive: one call sends either `firstFrame`/`lastFrame` or `images`/`videos`/`audios`, because the gateway refuses to mix task types.
-
-Local image paths are read through the session filesystem service and sent as `data:` URLs, so the bytes never enter the conversation. Images accept `jpg`, `jpeg`, `png`, `webp`, and `bmp` up to 20 MB. Reference videos and audio require an `https` or `oss://` URL. Each request can contain up to 32 MiB of JSON, including base64-encoded images.
+Only use images the user authorized. The session filesystem resolves paths inside the workspace and the attachment service reads user images from this conversation. The gateway can accept temporary account-bound image handles. In this mode a batch uploads each distinct image once before submitting its variations. Legacy video requests embed image data in the request. Local images support JPEG, PNG, WebP or BMP up to 20 MiB each, subject to provider limits. Audio and video references require HTTPS or OSS URLs. Never paste image bytes into a tool argument.
 
 <a id="security-and-failure-boundaries"></a>
 ## Security and failure boundaries
@@ -202,4 +206,4 @@ A bounded content cache reuses image encodings within one credential generation.
 - Token and listing caches are process-local and reset on restart.
 - The gateway enforces consumer access and quota.
 - No model is advertised until the website catalog answers, so a signed-in client that cannot reach the website cannot start a conversation.
-- `video_generate` does not expose the `file` and `link` media slots, so documents and web pages cannot be used as video references yet.
+- `video_generate` requires hosted video, audio and document references. Availability, limits and credit rates follow the selected model.

@@ -68,10 +68,10 @@ describe('QingClaw Web policy', () => {
     preset.ctx.tools.register(tool('web_fetch'))
     const agent = await scoped(ctx, key)
     for (const name of [
-      'image_generate', 'audio_generate', 'video_generate', 'media_get', 'video_get', 'parse_document', 'transcribe_audio',
+      'image_generate', 'audio_generate', 'video_generate', 'media_get', 'video_get', 'media_capabilities', 'parse_document', 'transcribe_audio',
     ]) ctx.tools.register(tool(name))
     expect(ctx.tools.getAll(key).map(schema => schema.name).sort()).toEqual(['web_fetch', 'web_search'])
-    expect(ctx.tools.getAll(standard).map(schema => schema.name)).toHaveLength(10)
+    expect(ctx.tools.getAll(standard).map(schema => schema.name)).toHaveLength(11)
     if (presetType === 'native') {
       ctx.tools.register(tool('third_party_tool'))
       agent.ctx.tools.register(tool('agent_local_tool'))

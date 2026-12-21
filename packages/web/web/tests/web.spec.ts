@@ -40,6 +40,22 @@ async function mountWeb(config: { searchProvider?: string; fetchProvider?: strin
   return { ctx, web: ctx.web }
 }
 
+describe('WebRuntime search options', () => {
+  it('removes the disabled flag and rejects extended options before an ordinary provider can run', async () => {
+    const { web } = await mountWeb()
+    const received: WebSearchRequest[] = []
+    web.registerSearchProvider(makeSearchProvider('basic', available, (request) => {
+      received.push(request)
+      return Promise.resolve(searchResult('basic'))
+    }))
+    await web.search({ query: 'q', includeContent: false, maxResults: 2 })
+    for (const options of [{ includeContent: true }, { originalQuestion: 'question' }, { localization: '192.0.2.1' }]) {
+      await expect(web.search({ query: 'q', ...options })).rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_ERROR' }))
+    }
+    expect(received).toEqual([{ query: 'q', maxResults: 2 }])
+  })
+})
+
 describe('WebRuntime registration', () => {
   it('registers a search provider and unregisters it via the returned disposer', async () => {
     const { web } = await mountWeb()

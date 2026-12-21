@@ -26,7 +26,8 @@ type FileSpeechRoute =
 
 const SENSEVOICE = 'sensevoice-local'
 const CLOUD_MAX = 8 * 1024 * 1024
-const LOCAL_MAX = 64 * 1024 * 1024
+/** Largest PCM16 recording decoded in memory, on either recognition route. */
+export const MAX_RECORDING_BYTES = 64 * 1024 * 1024
 
 function unavailable(): never {
   throw new HarnessError('请在“语音输入”中启用并准备本地识别模型。录音未上传。', 'LOCAL_ASR_UNAVAILABLE')
@@ -78,7 +79,7 @@ export async function fileSpeech(ctx: Context, source: unknown = 'auto'): Promis
     return { maxBytes: CLOUD_MAX }
   }
   return {
-    maxBytes: LOCAL_MAX,
+    maxBytes: MAX_RECORDING_BYTES,
     async recognize(bytes: Uint8Array, signal: AbortSignal): Promise<string> {
       signal.throwIfAborted()
       const parts: string[] = []

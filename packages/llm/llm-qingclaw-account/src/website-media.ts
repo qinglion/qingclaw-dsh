@@ -21,6 +21,7 @@ interface WebsiteModel { id: string; display_name?: string; provider?: string; d
  * @returns the model resolver and the authenticated website request function.
  */
 export function websiteMedia(ctx: Context, tokens: ModelTokenCache, namespace: string, selected: (kind: MediaKind) => string): {
+  list(kind: MediaKind, signal?: AbortSignal): Promise<WebsiteModel[]>
   model(kind: MediaKind, signal?: AbortSignal): Promise<WebsiteModel>
   request(path: string, body?: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>>
 } {
@@ -99,5 +100,5 @@ export function websiteMedia(ctx: Context, tokens: ModelTokenCache, namespace: s
     }
     return data.biz_data
   }
-  return { model, request }
+  return { list, model, request }
 }
