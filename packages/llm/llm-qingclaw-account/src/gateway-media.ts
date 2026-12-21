@@ -38,6 +38,7 @@ type Submission = {
   attribution: Readonly<Record<string, string>>
 }
 
+/** One account and inference route shared by discovery, uploads, submissions and receipt reads. */
 export interface GatewayMedia {
   /** Read the signed-in user's capabilities. An older gateway has no declaration. */
   capabilities(signal?: AbortSignal): Promise<MediaCatalog | undefined>

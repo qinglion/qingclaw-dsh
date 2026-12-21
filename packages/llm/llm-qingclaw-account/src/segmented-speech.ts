@@ -18,7 +18,9 @@ export interface SpeechFileArgs {
  * @param maxBytes - upload limit for a canonical 16 kHz mono PCM16 WAV.
  * @returns Fixed source positions or undefined for the original whole-file behavior.
  */
-export function speechWindow(args: SpeechFileArgs, maxSeconds: number, maxBytes: number) {
+export function speechWindow(
+  args: SpeechFileArgs, maxSeconds: number, maxBytes: number,
+): { seconds: number; start: number } | undefined {
   const seconds = args.segment_seconds
   if (seconds === undefined && args.start_segment === undefined) return
   const max = Math.min(maxSeconds, Math.floor((maxBytes - 44) / 32_000))

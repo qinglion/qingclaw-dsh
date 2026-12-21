@@ -21,7 +21,12 @@ const declaration = z.object({
  * @param value - untrusted declaration, absent for legacy deployments.
  * @returns Effective limits and recognition cache identity.
  */
-export function recognitionOptions(kind: 'ocr' | 'asr', value: unknown) {
+export function recognitionOptions(kind: 'ocr' | 'asr', value: unknown): {
+  maxBytes: number
+  maxSeconds: number
+  identity: string | undefined
+  check(path: string, length: number, purpose?: string): void
+} {
   const defaults = kind === 'ocr' ? 20 * MIB : 8 * MIB
   const ceiling = kind === 'ocr' ? 100 * MIB : 8 * MIB
   const advertised = value === undefined ? undefined : declaration.safeParse(value)

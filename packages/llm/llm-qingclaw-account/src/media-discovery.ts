@@ -1,6 +1,6 @@
 /** Per-account discovery with step-stable native and program tool declarations. */
 import type { Context } from '@deepseek-ai/cordis'
-import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
+import type { ToolDefinition, ToolRegistry } from '@deepseek-ai/dsh-tools'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { deadline } from '@deepseek-ai/dsh-timeout'
 import type { ResolvedOptions } from './config.ts'
@@ -56,7 +56,7 @@ function bindingFor(snapshot: Snapshot, kind: MediaKind, settings: ResolvedOptio
  * @param deps - account services and tool factory of this plugin instance.
  * @returns Read source to include in both native and program-mode roots.
  */
-export function mediaDiscovery(ctx: Context, deps: Dependencies) {
+export function mediaDiscovery(ctx: Context, deps: Dependencies): Pick<ToolRegistry, 'get' | 'getAll'> {
   const { settings, website, connect, definition, toolCapabilities } = deps
   const views = new WeakMap<object, readonly ToolDefinition[]>()
   let latest: Snapshot | undefined

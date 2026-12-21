@@ -129,7 +129,7 @@ export function mediaInput(kind: MediaKind, args: MediaArgs, model?: MediaCapabi
 export async function resolveMedia(
   input: MediaInput, kind: MediaKind, work: MediaWorkspace, binding: MediaBinding | undefined,
   agent: ToolExecution['agent'], attachments: Context['attachments'] | undefined,
-) {
+): Promise<Record<string, unknown>> {
   const { files, signal, cwd } = work
   const max = Math.min(MAX_IMAGE_BYTES, binding?.assets?.max_bytes ?? MAX_IMAGE_BYTES)
   const handles = new Map<string, string>()

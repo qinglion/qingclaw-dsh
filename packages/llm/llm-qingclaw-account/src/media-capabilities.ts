@@ -82,13 +82,15 @@ export function parseCapabilities(value: unknown): MediaCatalog {
   return parsed.data
 }
 
+type ToolSummary = Record<string, z.infer<typeof auxiliary>>
+
 /**
  * Limit model-visible tool details to the public field and price vocabulary.
  * @param source - gateway tool declarations.
  * @returns Effective cloud capabilities, excluding unknown control fields.
  */
-export function toolSummary(source: MediaCatalog['tools']) {
-  const result: Record<string, z.infer<typeof auxiliary>> = {}
+export function toolSummary(source: MediaCatalog['tools']): ToolSummary {
+  const result: ToolSummary = {}
   for (const name of ['ocr', 'asr', 'search', 'fetch']) {
     const item = auxiliary.safeParse(source[name])
     if (item.success) result[name] = item.data

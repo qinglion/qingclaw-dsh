@@ -66,6 +66,7 @@ const page = await ctx.web.fetch({ url: 'https://example.com' })
 为模型请求发起的搜索还会在 `llmProvider` 中携带该请求的提供方路由，供[提供方选择](#provider-selection)读取。两个调用都接受可选的 `AbortSignal`，用于把取消转发给提供方。规范化的请求与结果形状是调用方赖以构建的约定；[web 子系统](../../../docs/subsystems/web.zh.md) 参考中的词汇章节对其有穷尽式描述。
 
 <a id="extended-search"></a>
+
 `searchCapabilities(llmProvider?)` 一次选定搜索提供方，返回凭据就绪状态 `ready` 和扩展参数支持情况 `extendedSearch`。无法选定提供方时，工具保留基本搜索，让调用方看到具体错误。搜索提供方通过 `extendedSearch: true` 声明支持扩展搜索。[青狮账号提供方](../../llm/llm-qingclaw-account/README.zh.md#web-retrieval)（`qingclaw-tools`）可通过兼容的推理网关使用这些选项。将 `includeContent` 设为 `true` 可请求网页正文。`originalQuestion` 接收用户提供的公开问题，`localization` 接收用户为地区排序而明确提供的 IP 地址。
 
 这些选项不改变提供方的选择。选中的提供方未声明 `extendedSearch` 时，若请求正文或传入任一上下文字段，服务会在发送查询前抛出 `WEB_PROVIDER_ERROR`。省略这些字段或仅设置 `includeContent: false` 时执行普通搜索。这些选项仅用于 `search()`。
