@@ -42,11 +42,12 @@ const SHARED_EXTERNAL_PACKAGE = 'zod'
 export const MAX_RESOLUTION_WORK_UNITS = 1_762_475
 
 /**
- * QingClaw 0.3.0-rc.4 adds the Computer Use animator and two Chat preset dependencies.
- * The measured dual-release layout has 393 packages per release and 3924 internal edges.
+ * The account plugin resolves the optional app-boot peer once per release for local speech settings.
+ * The dual-release layout measured 393 packages per release and 3926 internal edges
+ * in 383.86 s on macOS arm64 with Node 24.22.3.
  * Keep the distribution at its measured size, subject to the upstream ceiling.
  */
-export const QINGCLAW_RESOLUTION_WORK_UNITS = Math.min(393 * 3924, MAX_RESOLUTION_WORK_UNITS)
+export const QINGCLAW_RESOLUTION_WORK_UNITS = Math.min(393 * 3926, MAX_RESOLUTION_WORK_UNITS)
 
 /**
  * Measured npm seconds per resolution work unit on the reference host: 180.66 s
