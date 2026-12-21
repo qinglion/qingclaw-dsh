@@ -436,7 +436,12 @@ export async function runProfilePnpm(
     const preload = import.meta.url.endsWith('.ts')
       ? new URL('./pnpm-download.ts', import.meta.url)
       : new URL('./pnpm-download.js', import.meta.resolve('@deepseek-ai/dsh-plugin-manager/operations'))
-    prefix.unshift('--import', preload.href)
+    // The separate Node process running pnpm cannot read the executable's virtual filesystem.
+    // The observer imports only Node builtins, so the parent can pass its bytes directly.
+    const sea = process.getBuiltinModule('node:sea') as typeof import('node:sea') | undefined
+    prefix.unshift('--import', sea?.isSea()
+      ? `data:text/javascript;base64,${readFileSync(preload).toString('base64')}`
+      : preload.href)
   }
   const child = execa(options.command ?? 'pnpm', [...prefix, ...args.map(arg => anchorPathSpec(arg, context.cwd))], {
     cwd: dir, env: environment, extendEnv: false, reject: false, ipc: observe,
