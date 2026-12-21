@@ -1,0 +1,235 @@
+/** Bounded PDF reads and ordered assembly of local and DeepSeek results. @module */
+import { randomUUID } from 'node:crypto'
+import type { FileSystem, FsTarget } from '@deepseek-ai/dsh-fs'
+import { LlmError } from '@deepseek-ai/dsh-llm'
+import type { DocumentArgs } from './document-reader.ts'
+import { readDocument, type CloudUpload } from './document-routing.ts'
+import type { OcrRun } from './ocr-run.ts'
+import { assertPdfSize, withLargePdf } from './large-pdf.ts'
+import { refreshAmountHint } from './ocr-quality.ts'
+import { MediaArgumentError } from './media.ts'
+import { processingTotals, type OcrDocument, type OcrPage } from './ocr-output.ts'
+
+/** A range reader bound to one authorized source version. */
+export interface PdfInput {
+  key: string
+  size: number
+  read(offset: number, length: number, signal: AbortSignal): Promise<Uint8Array>
+  verify(signal: AbortSignal): Promise<void>
+}
+
+/**
+ * Choose a read method before allocating any document buffers.
+ * @param files - active session filesystem.
+ * @param input - resolved source target.
+ * @param path - requested name, used only for format selection.
+ * @param signal - cancels opening the file.
+ * @returns a bounded file or a versioned PDF range reader.
+ */
+export async function documentInput(
+  files: FileSystem, input: FsTarget, path: string, signal?: AbortSignal,
+): Promise<Uint8Array | PdfInput> {
+  const limit = 20 * 1024 * 1024
+  const info = /\.pdf$/iu.test(path) ? await files.stat(input, signal) : undefined
+  if (info?.type !== 'file' || info.size === undefined || info.size <= limit) return files.readBytes(input, signal, limit)
+  assertPdfSize(info.size)
+  return {
+    key: JSON.stringify([input.targetKey, info.version, info.size]),
+    size: info.size,
+    read: (offset, length, current) => files.readByteRange(input, { offset, length }, current),
+    async verify(current) {
+      current.throwIfAborted()
+      const now = await files.stat(input, current)
+      if (now?.type !== 'file' || now.version !== info.version || now.size !== info.size) {
+        throw new MediaArgumentError('The PDF changed while reading. Reopen it before continuing.')
+      }
+    },
+  }
+}
+
+/** A batch with no definitive receipt keeps its original upload identity. */
+export interface PendingBatch {
+  id: string
+  indexes: readonly number[]
+  blocked?: true
+}
+
+/**
+ * Journal before submission and retain a durable stop after an explicit
+ * duplicate-order response. A gateway conflict has no replayable transcript.
+ * @param orders - unconfirmed requests for this source.
+ * @param indexes - ordered original pages, or an empty array for the whole short PDF.
+ * @param checkpoint - commits the journal before the next external action.
+ * @param submit - invokes the authenticated transport once.
+ * @returns the original provider response.
+ */
+export async function submitPdfOrder(
+  orders: Map<string, PendingBatch>, indexes: readonly number[], checkpoint: () => void,
+  submit: (id: string) => Promise<Record<string, unknown>>,
+): Promise<Record<string, unknown>> {
+  const key = JSON.stringify(indexes)
+  const previous = orders.get(key)
+  if (previous?.blocked) throw new LlmError('OCR order already submitted. Check its status before retrying.', 'HTTP_409')
+  const id = previous?.id ?? randomUUID()
+  orders.set(key, { id, indexes })
+  checkpoint()
+  try {
+    return await submit(id)
+  } catch (error) {
+    if (error instanceof LlmError && error.code === 'HTTP_409') {
+      orders.set(key, { id, indexes, blocked: true })
+      checkpoint()
+    }
+    throw error
+  }
+}
+
+interface BatchRead {
+  input: PdfInput
+  run: OcrRun
+  args: DocumentArgs
+  indexes: readonly number[] | undefined
+  cached: ReadonlyMap<number, OcrPage> | undefined
+  pending: Map<string, PendingBatch>
+  upload: CloudUpload
+  signal: AbortSignal
+  checkpoint(total: number, pages: OcrPage[], settled?: readonly number[]): void
+}
+
+function originalIndex(indexes: readonly number[], offset: number): number {
+  const index = indexes[offset]
+  if (index === undefined) throw new LlmError('The batch contains an unexpected page.', 'INVALID_RESPONSE')
+  return index
+}
+
+function batchUpload(request: BatchRead, indexes: readonly number[], submittedOrder: { key?: string }, total: number): CloudUpload {
+  return async (payload, signal, selection) => {
+    await request.input.verify(request.signal)
+    const submitted = selection ? selection.map(offset => originalIndex(indexes, offset)) : indexes
+    const key = JSON.stringify(submitted)
+    const previous = request.pending.get(key)
+    if (!previous) {
+      for (const order of request.pending.values()) {
+        if (order.indexes.some(page => submitted.includes(page))) {
+          throw new LlmError('Check the earlier OCR order before changing its page range.', 'INVALID_RESPONSE')
+        }
+      }
+    }
+    submittedOrder.key = key
+    return submitPdfOrder(request.pending, submitted, () => { request.checkpoint(total, []) },
+      id => request.upload(payload, signal, undefined, id))
+  }
+}
+
+function unavailable(index: number): OcrPage {
+  return { index, source: 'unresolved', text: '', finish_reason: 'unresolved' }
+}
+
+/**
+ * Process original pages sequentially, checkpoint confirmed pages and keep gaps visible.
+ * @param request - one versioned read and its session-owned pending orders.
+ * @returns per-page results in original file order with separate cloud and cache counts.
+ */
+export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
+  const { input, signal, args, indexes, cached } = request
+  return withLargePdf(input.size, (offset, length) => input.read(offset, length, signal), signal, async (pdf) => {
+    await input.verify(signal)
+    const start = (args.start_page ?? 1) - 1
+    if (start >= pdf.count || indexes?.some(index => index >= pdf.count)) {
+      throw new MediaArgumentError('The PDF has only ' + String(pdf.count) + ' pages.')
+    }
+    const requested = indexes ?? Array.from({ length: pdf.count - start }, (_, i) => i + start)
+    const hits = requested.flatMap(index => cached?.get(index) ?? [])
+      .map(page => refreshAmountHint(page, request.run.policy?.amountPatterns))
+    const remaining = requested.filter(index => !cached?.has(index))
+    const pages = [...hits]
+    let confirmed = 0
+    let interrupted = false
+    const blocked: number[] = []
+    const usage: unknown[] = []
+    const notices = new Set<string>()
+    // Preserve the exact grouping of uncertain uploads even if the last
+    // successful batch was shortened by splitting or local page recovery.
+    const free = new Set(remaining)
+    const groups: number[][] = []
+    for (const order of request.pending.values()) {
+      if (order.indexes.length && order.indexes.every(page => free.has(page))) {
+        groups.push([...order.indexes])
+        for (const page of order.indexes) free.delete(page)
+      }
+    }
+    groups.push([...free])
+    async function* batches() {
+      for (const group of groups) yield* pdf.split(group)
+    }
+    for await (const batch of batches()) {
+      signal.throwIfAborted()
+      await input.verify(signal)
+      if (!batch.bytes) {
+        for (const index of batch.indexes) {
+          blocked.push(index + 1)
+          pages.push(unavailable(index))
+        }
+        continue
+      }
+      let result: OcrDocument
+      const order: { key?: string } = {}
+      const send = batchUpload(request, batch.indexes, order, pdf.count)
+      try {
+        result = await readDocument(batch.bytes, args.path, interrupted ? 'local' : args.source, send, signal,
+          { inspectImages: args.inspect_images === true, quality: args.quality ?? 'fast', run: request.run })
+        if (result.page_count !== batch.indexes.length) {
+          throw new LlmError('The OCR batch does not match the extracted pages.', 'INVALID_RESPONSE')
+        }
+      } catch (error) {
+        signal.throwIfAborted()
+        if (error instanceof LlmError && error.code === 'ABORTED') throw error
+        if (error instanceof MediaArgumentError || (error instanceof Error && error.name === 'AbortError')) throw error
+        if (args.source !== 'local') interrupted = true
+        pages.push(...batch.indexes.map(unavailable))
+        notices.add('A batch could not be read. Check unresolved_pages.')
+        continue
+      }
+      await input.verify(signal)
+      const mapped = result.pages.map(page => ({ ...page, index: originalIndex(batch.indexes, page.index) }))
+      const count = result.processing.cloud_ocr_pages
+      let settled: readonly number[] | undefined
+      if (count === null) interrupted = true
+      else if (count > 0) {
+        confirmed += count
+        if (order.key) {
+          settled = request.pending.get(order.key)?.indexes
+          request.pending.delete(order.key)
+        }
+      }
+      if (result.usage !== undefined) usage.push(result.usage)
+      if (result.note && count !== null) notices.add('Some pages required local recovery. Check unresolved_pages.')
+      pages.push(...mapped)
+      request.checkpoint(pdf.count, mapped, settled)
+    }
+    await input.verify(signal)
+    pages.sort((left, right) => left.index - right.index)
+    if (pages.length !== requested.length || pages.some((page, slot) => page.index !== requested[slot])) {
+      throw new LlmError('The assembled PDF has missing or duplicated pages.', 'INVALID_RESPONSE')
+    }
+    const processing = processingTotals(pages, interrupted ? null : confirmed)
+    if (interrupted) {
+      processing.confirmed_cloud_ocr_pages = confirmed
+      notices.add('Cloud OCR stopped. Later pages used local recognition only. Check order status before retrying unread pages.')
+    }
+    if ([...request.pending.values()].some(order => order.blocked)) {
+      notices.add('An earlier cloud OCR order cannot be replayed. Check the order before requesting another paid pass.')
+    }
+    if (request.pending.size && !interrupted) notices.add('A previous OCR order remains unconfirmed. Check its status before retrying.')
+    if (blocked.length) {
+      processing.oversized_or_unsplittable_pages = blocked
+      notices.add('Some pages could not be isolated within 20 MiB. They were not uploaded.')
+    }
+    if (hits.length) processing.cached_pages = hits.map(page => page.index + 1)
+    if (indexes) processing.selected_pages = indexes.map(index => index + 1)
+    return {
+      pages, page_count: pages.length, source_page_count: pdf.count, processing,
+      ...(usage.length ? { usage } : {}), ...(notices.size ? { note: [...notices].join(' ') } : {}),
+    }
+  }, request.run.runtime)
+}

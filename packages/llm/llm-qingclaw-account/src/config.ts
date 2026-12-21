@@ -30,6 +30,10 @@ export interface Config extends Omit<ProtocolConfig, 'models'>, ModelListingConf
   maxSubagentStreams: number
   /** Concurrent image requests shared by all conversations in this plugin instance. */
   maxConcurrentImages: number
+  /** Deadline for a single cloud OCR batch, including credentials and retransmission. */
+  ocrCloudTimeoutMs: number
+  /** Enable content-free OCR counters for cloud-enabled document reads. */
+  ocrDiagnostics: Volatile<boolean>
   /** Website-managed model catalog URL; empty derives it from the inference origin. */
   catalogURL: Volatile<string>
   /** Default image-generation model. */
@@ -54,6 +58,8 @@ export const Config = z.object({
     .default(DEFAULT_MODEL_TOKEN_TIMEOUT_MS).volatile(),
   maxSubagentStreams: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_SUBAGENT_STREAMS),
   maxConcurrentImages: z.number().step(1).min(1).max(4).default(DEFAULT_IMAGE_CONCURRENCY),
+  ocrCloudTimeoutMs: z.number().step(1).min(1).max(180_000).default(90_000),
+  ocrDiagnostics: z.boolean().default(false).volatile(),
   catalogURL: z.string().default('').volatile(),
   imageModel: z.string().default('').volatile(),
   videoModel: z.string().default('').volatile(),
@@ -66,6 +72,8 @@ export type Options = Omit<ProtocolOptions, 'models'> & ModelListingOptions & {
   modelTokenTimeoutMs?: number
   maxSubagentStreams?: number
   maxConcurrentImages?: number
+  ocrCloudTimeoutMs?: number
+  ocrDiagnostics?: boolean
   catalogURL?: string
   imageModel?: string
   videoModel?: string
@@ -134,6 +142,7 @@ export function resolveOptions(options: Options, environment?: LaunchEnvironment
   const {
     modelsTimeoutMs: _timeout, modelsMaxAgeMs: _maxAge, modelOverrides = {},
     modelTokenTimeoutMs = DEFAULT_MODEL_TOKEN_TIMEOUT_MS, catalogURL = '',
+    ocrCloudTimeoutMs: _ocrDeadline, ocrDiagnostics: _ocrDiagnostics,
     maxSubagentStreams = DEFAULT_SUBAGENT_STREAMS, maxConcurrentImages = DEFAULT_IMAGE_CONCURRENCY,
     imageModel = '', videoModel = '', audioModel = '', ...protocolOptions
   } = options

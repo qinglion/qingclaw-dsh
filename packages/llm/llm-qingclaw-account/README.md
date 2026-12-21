@@ -65,11 +65,11 @@ With `ctx.web` mounted, the plugin registers the `qingclaw-tools` provider. Sear
 <a id="document-and-audio-tools"></a>
 ## Document and audio tools
 
-Use `parse_document` for a PDF or image up to 20 MiB. Paths are relative to the session directory. In QingClaw, use `read` for Word. For Excel and PowerPoint, load the [Office skill](../../skill/skill-office/README.md) and use `office_read`.
+Use `parse_document` for PDFs and images (20 MiB per image). Paths are relative to the session directory. In QingClaw, use `read` for Word. For Excel and PowerPoint, load the [Office skill](../../skill/skill-office/README.md) and use `office_read`.
 
 | `source` | Processing and OCR charges |
 |---|---|
-| `auto` (default) | Read the text layer and use Apple Vision on macOS for scans. Send unread pages to paid cloud OCR. A file the local reader cannot open may be sent in full if no pages were selected. |
+| `auto` (default) | Read the text layer and use Apple Vision on macOS or Windows OCR on Windows for scans after a Chinese and numeric self-test. Send unread pages to paid cloud OCR. A file the local reader cannot open may be sent in full if no pages were selected. |
 | `local` | Identify unread pages without uploading the document. |
 | `cloud` | Request paid cloud OCR first. Use local text to recover incomplete pages when possible. |
 
@@ -77,13 +77,23 @@ Use `pages` for distinct one-based PDF page numbers. The tool returns them in or
 
 `processed_pages` counts recognized and attempted pages. `displayed_pages` counts pages with content in the current preview. Report unread, blank and review pages separately. A low confidence score or a suspicious transcription calls for review. A cloud count of `null` means the service did not confirm how many pages it processed.
 
+There is no fixed whole-PDF byte cap. Above 20 MiB the client uses range reads. In a persistent desktop session it also splits smaller readable PDFs exceeding 16 pages. The batch reader accepts up to 10,000 pages and splits again until each batch fits 16 pages and 20 MiB. Results retain source order. Very large files may require the bundled Python runtime. Check `oversized_or_unsplittable_pages` for pages that could not be exported. Each cloud batch is a separate paid order. After a failure the remaining batches run locally. Check uncertain orders before retrying.
+
+The default `quality: "fast"` flags suspicious amounts without requesting another pass just for that reason. For explicit checks, use `quality: "accurate"` with the affected pages. This may send those pages to paid OCR in auto mode. Local mode always stays offline.
+
+The desktop checks for updated rendering limits, timeouts and advisory number patterns in the background during eligible PDF reads with an official login. A strictly newer, compatible revision can override built-in values for subsequent work. A packaged revision of equal or greater rank wins. The last valid, compatible policy stays installed indefinitely. A six-hour check interval controls background refresh only, including after extended offline use. A later explicit disable revision restores packaged values. The policy cannot run code, change upload consent or enable diagnostics.
+
+`ocrCloudTimeoutMs` defaults to 90,000 ms per cloud batch (maximum 180,000). `ocrDiagnostics` defaults to false. When enabled, PDF calls in auto or cloud mode send processing counts, platform, timing and status to the account website. Diagnostics exclude file names, paths, document text, raw errors and page images. Local mode never sends diagnostics.
+
 For authorized file bytes, `readLocalDocument` returns local text and page diagnostics without uploading the source. The QingClaw bundle also uses `ocrIssue` to check transcripts from the Windows OCR engine.
 
 Local and cloud OCR can flag `repeated_text` when a short label repeats on at least 64 consecutive nonblank lines and accounts for more than half of the page text. The preview replaces that page’s OCR text with `[OCR omitted for review: repeated_text]` and keeps the original page number and any PDF text layer. The recognition result retains the transcript. Check the original pages listed in `review_pages`.
 
 Each preview fits within 7,500 UTF-16 code units. If `truncated` is true, copy `next_page` to `start_page` and `next_offset` to `start_offset`, keeping the same selection and settings. Return one preview per tool result. For an import, supply a new JSON `output_path` without a cursor. It preserves original zero-based indexes and requires all requested pages to finish.
 
-Within a session the tool rechecks file access, hashes the bytes, and reuses successful pages with matching settings. `cached_pages` lists these pages. A fully cached read reports zero new cloud pages. The in-memory cache holds up to 32 files and 8 MiB per session and clears on sign-out.
+The tool rechecks file access and keys progress by source version, session, login grant and recognition settings. Desktop sessions store encrypted completed PDF pages and pending order IDs under `qingclaw-pdf-progress` in the profile. Retry the same request in the original conversation after restarting. The client resumes at unfinished batches and reuses matching order IDs. Changing account credentials or the file invalidates reuse. On opening the store, the client prunes entries last written over 30 days ago. `cached_pages` identifies reused pages. A fully cached read reports zero new cloud pages. Without persistent storage only a live memory cache of 32 files and 8 MiB per session is available.
+
+For training samples, the owner selects a single line, verifies redaction and corrects the text. Local export saves a PNG and a JSON label. A separate upload action sends the cropped PNG, corrected line, consent version and submission ID to the signed-in QingClaw site for private storage. It never sends the source page or filename. Keep the receipt ID for withdrawal. A withdrawn sample immediately loses access to review and download. The diagnostics preference does not authorize uploads.
 
 By default `transcribe_audio` follows the Voice Input provider preference. Automatic mode prefers an enabled, prepared local SenseVoice model. With no local provider available and no saved local-only preference, automatic mode uses paid QingClaw ASR. Explicit cloud selection also uses QingClaw ASR for files. The tool never downloads a model. Select a local provider or pass `source: "local"` to prevent audio uploads. The tool checks the saved provider choice even if Voice Input is disabled or uninstalled. An unreadable preference, a missing explicitly selected local provider, or an error during local recognition stops the call without uploading audio. Transcripts still enter the conversation and may reach its model.
 

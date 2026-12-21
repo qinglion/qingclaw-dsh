@@ -6,7 +6,10 @@ import { MediaArgumentError } from './media.ts'
 import { cloudOcrDocument, processingTotals } from './ocr-output.ts'
 import type { OcrDocument } from './ocr-output.ts'
 
-type CloudUpload = (bytes: Uint8Array, signal?: AbortSignal) => Promise<Record<string, unknown>>
+/** Optional page offsets identify a sub-selection within a batch. Retransmissions keep its order. */
+export type CloudUpload = (
+  bytes: Uint8Array, signal?: AbortSignal, indexes?: readonly number[], order?: string,
+) => Promise<Record<string, unknown>>
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -14,6 +17,7 @@ function errorText(error: unknown): string {
 
 function checkCancellation(signal: AbortSignal | undefined, error: unknown): void {
   signal?.throwIfAborted()
+  if (error instanceof LlmError && error.code === 'ABORTED') throw error
   if (error instanceof Error && error.name === 'AbortError') throw error
 }
 
@@ -73,8 +77,22 @@ export async function readDocument(
       }
     }
     signal?.throwIfAborted()
+    if (payload.byteLength > 20 * 1024 * 1024) {
+      throw new MediaArgumentError('The extracted pages exceed 20 MiB. Select fewer pages. No file was uploaded.')
+    }
     attempt.started = true
-    const result = cloudOcrDocument(await upload(payload, signal))
+    const trace = options.run?.trace
+    let result: OcrDocument
+    try {
+      result = cloudOcrDocument(await upload(payload, signal, indexes), options.quality)
+      if (trace && trace.cloud === 'none') trace.cloud = 'ok'
+    } catch (error) {
+      if (trace) {
+        if (error instanceof LlmError && error.code === 'HTTP_409') trace.cloud = 'order_conflict'
+        else trace.cloud = error instanceof LlmError && error.code === 'TIMEOUT' ? 'timeout' : 'error'
+      }
+      throw error
+    }
     if (!indexes) return result
     if (result.page_count !== indexes.length) {
       throw new LlmError('Cloud OCR returned a different number of pages than were submitted.', 'INVALID_RESPONSE')

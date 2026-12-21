@@ -151,3 +151,35 @@ describe('selectPdfPages', () => {
     await expect(selectPdfPages(twoPagePdf('', '', true), [1])).rejects.toThrow('file attachments')
   })
 })
+
+it('reports a suspicious amount without a second pass by default and escalates only for an explicit check', async () => {
+  const { readDocument } = await import('../src/document-routing.ts')
+  const { OcrTrace } = await import('../src/ocr-run.ts')
+  const bytes = twoPagePdf('q 400 0 0 500 0 0 cm /Im Do Q', '')
+  const vision = vi.spyOn(macOcr, 'recognizeMacPages').mockResolvedValue([{ text: '人民币38.590.43元', confidence: 0.8 }])
+  const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
+  const upload = vi.fn(async () => ({ page_count: 1, pages: [{ index: 0, text: '人民币38,590.43元', finish_reason: 'stop' }] }))
+  const trace = new OcrTrace()
+  try {
+    const run = { trace, policy: { revision: 3, maxRenderEdge: 2600, cloudTimeoutMs: 90_000, amountPatterns: ['###.###.###.##'] } }
+    const fast = await readDocument(bytes, 'case.pdf', 'auto', upload, undefined, { indexes: [0], run })
+    expect(fast.processing).toMatchObject({ review_pages: [1], unresolved_pages: [], cloud_ocr_pages: 0 })
+    expect(fast.pages[0]?.text).toBe('人民币38.590.43元')
+    expect(vision).toHaveBeenCalledWith(bytes, [0], 'pdf', undefined, { maxEdge: 2600 })
+    expect(trace).toMatchObject({ warnings: 1, cloud: 'none', local: 'ok' })
+    expect(upload).not.toHaveBeenCalled()
+    const strict = await readDocument(bytes, 'case.pdf', 'auto', upload, undefined, { indexes: [0], quality: 'accurate', run })
+    expect(strict.pages[0]?.text).toBe('人民币38,590.43元')
+    expect(upload).toHaveBeenCalledOnce()
+    const local = await readDocument(bytes, 'case.pdf', 'local', upload, undefined, { indexes: [0], quality: 'accurate', run })
+    expect(local.processing.unresolved_pages).toEqual([1])
+    expect(upload).toHaveBeenCalledOnce()
+    vision.mockResolvedValue([{ text: '人民币100.000.000.00元', confidence: 0.9 }])
+    const advisory = await readDocument(bytes, 'case.pdf', 'auto', upload, undefined, { indexes: [0], quality: 'accurate', run })
+    expect(advisory.pages[0]).toMatchObject({ finish_reason: 'stop', quality_reason: 'amount_hint' })
+    expect(upload).toHaveBeenCalledOnce()
+  } finally {
+    vision.mockRestore()
+    platform.mockRestore()
+  }
+})
