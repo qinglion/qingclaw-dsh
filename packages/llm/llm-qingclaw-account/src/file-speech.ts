@@ -20,6 +20,10 @@ interface VoiceService {
   transcribe(spec: ReturnType<VoiceService['resolve']>, signal: AbortSignal): Promise<{ text: string }>
 }
 
+type FileSpeechRoute =
+  | { maxBytes: number; recognize?: never }
+  | { maxBytes: number; recognize(bytes: Uint8Array, signal: AbortSignal): Promise<string> }
+
 const SENSEVOICE = 'sensevoice-local'
 const CLOUD_MAX = 8 * 1024 * 1024
 const LOCAL_MAX = 64 * 1024 * 1024
@@ -57,7 +61,7 @@ async function savedLocalOnly(ctx: Context): Promise<boolean> {
  * @param source - local requires an installed recognizer even if automatic selection would use the account gateway.
  * @returns file byte limit and, for a prepared local service, the pinned recognition route.
  */
-export async function fileSpeech(ctx: Context, source: unknown = 'auto') {
+export async function fileSpeech(ctx: Context, source: unknown = 'auto'): Promise<FileSpeechRoute> {
   if (source !== 'auto' && source !== 'local') throw new MediaArgumentError('source must be auto or local.')
   const speech = ctx.get('speechToText') as VoiceService | undefined
   const catalog = speech?.snapshot()
