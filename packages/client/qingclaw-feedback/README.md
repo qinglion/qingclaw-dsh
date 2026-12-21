@@ -69,7 +69,7 @@ The website queues structured diagnostics for archival and acknowledges each ZIP
 <a id="model-experience"></a>
 ## Model Experience
 
-Reporting failures, sending feedback and exporting or sharing logs make no model calls and append no Session events.
+None, as reporting failures, submitting feedback and sharing or exporting logs neither call a model nor append Session events.
 
 #### KV Cache effect
 
