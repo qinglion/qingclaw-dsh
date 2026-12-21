@@ -49,7 +49,7 @@ import type { ModelLabelOwner, ModelMenuControls, ModelMenuPaneRef, ModelSelectI
 import css from './ModelSelect.module.css'
 import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import { orderModelProviders } from './provider-order.ts'
-import { displayedRate, priceDetails, rateValue, scheduleNotes } from './pricing.ts'
+import { displayedRate, priceDetails, rateValue } from './pricing.ts'
 
 /** Which pane the dropdown shows: the root menu, one drilled-in list, or a plugin-owned detail pane. */
 type Pane =
@@ -681,7 +681,6 @@ export function ModelSelect(
               >
                 {filteredGroups.map((group) => {
                   const account = group.id === 'deepseek-account'
-                  const notes = account ? scheduleNotes(group.models, now, t) : []
                   return (
                     <MenuGroup key={group.id} label={group.provider.name}>
                       {group.models.map((model) => {
@@ -731,12 +730,6 @@ export function ModelSelect(
                           </button>
                         )
                       })}
-                      {notes.length > 0 && (
-                        <div role="note" className={css.pricing}>
-                          {notes.map(note => <div key={note}>{note}</div>)}
-                          <div>{t('rate.baseline')}</div>
-                        </div>
-                      )}
                     </MenuGroup>
                   )
                 })}

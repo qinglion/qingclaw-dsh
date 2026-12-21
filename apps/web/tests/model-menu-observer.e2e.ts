@@ -83,7 +83,7 @@ async function headingMaterial(viewport: Locator) {
         body.toggleAttribute('data-ds-dark-theme', dark)
         const style = getComputedStyle(heading)
         return {
-          fill: style.backgroundColor, radius: style.borderRadius, position: style.position,
+          fill: style.backgroundColor, color: style.color, radius: style.borderRadius, position: style.position,
           font: style.fontSize, weight: style.fontWeight, padding: style.padding,
         }
       })
@@ -191,9 +191,10 @@ describe.skipIf(webSnapshotMode() === 'record').each([
         await scrollToGroup(viewport, 0)
         await assertPinned(page, viewport, 0)
         const material = await headingMaterial(viewport)
+        expect(material.map(style => style.color)).toEqual(['rgb(19, 115, 110)', 'rgb(75, 182, 176)'])
         expect(material.map(style => style.fill)).toEqual(['rgba(248, 249, 250, 0.94)', 'rgba(48, 49, 54, 0.94)'])
         for (const style of material) {
-          expect(style).toMatchObject({ position: 'sticky', font: '11px', weight: '500', padding: '4px 7px 2px' })
+          expect(style).toMatchObject({ position: 'sticky', font: '13px', weight: '500', padding: '4px 7px 2px' })
         }
         if (entry === 'button') buttonMaterial = material
         else expect(material).toEqual(buttonMaterial)

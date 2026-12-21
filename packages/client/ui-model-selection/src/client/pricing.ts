@@ -29,25 +29,6 @@ export function rateValue(rate: number): string {
   return precise === Number(rounded) ? rounded : String(precise)
 }
 
-const dayKeys = ['rate.mon', 'rate.tue', 'rate.wed', 'rate.thu', 'rate.fri', 'rate.sat', 'rate.sun'] as const
-
-function peakDays(days: readonly number[], t: Translate): string {
-  const labels: string[] = []
-  let start = ''
-  for (const [index, key] of dayKeys.entries()) {
-    const day = index + 1
-    if (!days.includes(day)) continue
-    if (days.includes(day + 1)) {
-      if (!start) start = t(key)
-      continue
-    }
-    const end = t(key)
-    labels.push(start ? t('rate.range', { from: start, to: end }) : end)
-    start = ''
-  }
-  return labels.join(t('rate.separator'))
-}
-
 /**
  * Show the current period's prices and omit the cache price when the provider quotes no separate rate.
  * @param quote - a validated, unexpired website quote.
@@ -56,38 +37,10 @@ function peakDays(days: readonly number[], t: Translate): string {
  */
 export function priceDetails(quote: Quote, t: Translate): { label: string; units: string } {
   const { input, cache, output } = quote
-  const offPeak = quote.halfPrice ? 'rate.halfPrice' : 'rate.offPeak'
   return {
-    label: t(quote.period === 'peak' ? 'rate.peak' : offPeak),
+    label: t(quote.period === 'peak' ? 'rate.peak' : 'rate.offPeak'),
     units: cache === null
       ? t('rate.unitUncached', { input, output })
       : t('rate.unit', { input, cache, output }),
   }
-}
-
-/**
- * Name the affected models unless the same schedule applies to every visible model.
- * @param models - visible account models, including any fixed-rate rows.
- * @param now - time of the current render.
- * @param t - menu translator.
- * @returns one note per distinct calendar and discount, scoped to the applicable models.
- */
-export function scheduleNotes(models: readonly ModelCatalogModel[], now: number, t: Translate): string[] {
-  const groups = new Map<string, string[]>()
-  for (const model of models) {
-    const quote = model.pricing
-    if (!quote || displayedRate(model, now) === undefined) continue
-    const note = t('rate.schedule', {
-      days: peakDays(quote.peakDays, t),
-      windows: quote.peakWindows.map(window => window.replace('-', '–')).join(t('rate.separator')),
-      holidays: quote.excludeHolidays ? t('rate.holidays') : '',
-      other: t(quote.halfPrice ? 'rate.otherHalf' : 'rate.other'),
-    })
-    const names = groups.get(note)
-    if (names) names.push(model.name)
-    else groups.set(note, [model.name])
-  }
-  return Array.from(groups, ([note, names]) => names.length === models.length
-    ? note
-    : t('rate.models', { names: names.join(t('rate.separator')), note }))
 }

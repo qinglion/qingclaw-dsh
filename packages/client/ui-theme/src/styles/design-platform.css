@@ -323,6 +323,7 @@ body {
   --dsw-specific-login-input: var(--dsw-static-neutral-bluish-50);
   --dsw-menu-surface-fill: rgba(252, 253, 254, 0.7);
   --dsw-alias-menu-group-header-fill: rgba(248, 249, 250, 0.94);
+  --dsw-alias-menu-group-header-label: rgb(19, 115, 110);
   --dsw-specific-menu: var(--dsw-menu-surface-fill);
   --dsw-specific-selector: var(--dsw-static-neutral-bluish-60);
   --dsw-specific-sidebar-fill: var(--dsw-static-neutral-bluish-50);
@@ -477,6 +478,7 @@ body[data-ds-dark-theme] {
   --dsw-specific-login-input: var(--dsw-static-neutral-bluish-900);
   --dsw-menu-surface-fill: rgba(48, 49, 54, 0.64);
   --dsw-alias-menu-group-header-fill: rgba(48, 49, 54, 0.94);
+  --dsw-alias-menu-group-header-label: rgb(75, 182, 176);
   --dsw-specific-menu: var(--dsw-menu-surface-fill);
   --dsw-specific-selector: var(--dsw-static-neutral-bluish-800);
   --dsw-specific-sidebar-fill: var(--dsw-static-neutral-bluish-900);

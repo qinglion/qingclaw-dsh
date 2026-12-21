@@ -344,18 +344,6 @@
   --dsw-alias-state-success-primary: color-mix(in srgb, var(--dsw-alias-annotation-green) 40%, var(--dsw-alias-label-primary));
 }
 
-.pricing {
-  display: grid;
-  gap: 4px;
-  padding: 6px 7px;
-  border-top: 0.5px solid var(--dsw-alias-border-l1);
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  line-height: 18px;
-  overflow-wrap: anywhere;
-  text-wrap: pretty;
-}
-
 .check {
   display: grid;
   place-items: center;

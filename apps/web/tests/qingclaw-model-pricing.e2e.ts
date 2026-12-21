@@ -26,7 +26,7 @@ class PriceCatalog extends LlmAdapter {
   override async *stream(): AsyncIterable<StreamChunk> { throw new Error('catalog-only scenario') }
 }
 
-it.skipIf(webSnapshotMode() === 'record')('shows independent price periods and fixed multiples in the assembled model menu', async () => {
+it.skipIf(webSnapshotMode() === 'record')('shows compact period labels and price multiples without schedule notes in the assembled model menu', async () => {
   const scaffold = await launchWebScaffold({
     extraOverlayPath: fileURLToPath(new URL('./fixtures/model-badge/account.overlay.yml', import.meta.url)),
     replayFixture: fileURLToPath(new URL('./fixtures/model-badge/session.v4.jsonl', import.meta.url)),
@@ -45,12 +45,15 @@ it.skipIf(webSnapshotMode() === 'record')('shows independent price periods and f
     await trigger.click()
     await page.getByRole('menuitem', { name: /^模型/ }).click()
     const menu = page.getByRole('menu', { name: '模型', exact: true })
-    await menu.getByText('闲时半价', { exact: true }).waitFor({ timeout: 10_000 })
+    const flash = menu.getByRole('menuitemradio').filter({ hasText: 'DeepSeek V4.1 Flash' })
+    await flash.getByText('闲时', { exact: true }).waitFor({ timeout: 10_000 })
+    expect(await flash.getByText('0.50×').count()).toBe(1)
     const custom = menu.getByRole('menuitemradio').filter({ hasText: '示例文本模型' })
     expect(await custom.getByText('闲时', { exact: true }).count()).toBe(1)
     expect(await custom.getByTitle('每百万 Token 额度 · 普通输入 3000 · 输出 7000').textContent()).toBe('1.50×')
     expect(await menu.getByText('0.0005×').count()).toBe(1)
-    expect(await menu.getByRole('note').textContent()).toContain('周一、周三、周日 08:15–10:10、21:30–24:00')
+    expect(await menu.getByRole('note').count()).toBe(0)
+    expect(await menu.getByText(/北京时间|1× = Flash/).count()).toBe(0)
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
     await menu.waitFor({ state: 'hidden' })

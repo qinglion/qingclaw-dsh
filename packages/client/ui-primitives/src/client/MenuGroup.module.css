@@ -20,12 +20,22 @@
   position: sticky;
   top: 0;
   z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 4px 7px 2px;
   background: transparent;
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 11px;
-  line-height: 16px;
+  color: var(--dsw-alias-menu-group-header-label);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
   font-weight: 500;
+}
+
+.heading::after {
+  content: '';
+  flex: 1;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
 }
 
 .heading[data-stuck] {

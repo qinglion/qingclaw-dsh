@@ -243,7 +243,7 @@ describe('ModelSelect cost multiple', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('shows a website-confirmed schedule only on its account and hides stale prices during refresh', () => {
+  it('shows only the account period and multiple inline and hides stale prices during refresh', () => {
     vi.useFakeTimers()
     onTestFinished(() => { vi.useRealTimers() })
     const quoted = (peak: boolean): ModelDirectoryState => {
@@ -269,14 +269,13 @@ describe('ModelSelect cost multiple', () => {
     fireEvent.click(screen.getByRole('button', { name: /^选择模型/ }))
     fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
     act(() => { directory.set(quoted(false)) })
-    expect(screen.getAllByText('闲时半价')).toHaveLength(1)
-    expect(screen.getByRole('note').textContent).toContain('09:00–12:00、14:00–18:00')
-    expect(screen.getByRole('note').textContent).toContain('1× = Flash 高峰普通输入价')
+    expect(screen.getAllByText('闲时')).toHaveLength(1)
+    expect(screen.queryByRole('note')).toBeNull()
     expect(screen.getByTitle(/普通输入 1000/).textContent).toBe('0.50×')
     expect(screen.getByText('4.50×')).toBeTruthy()
     act(() => { vi.advanceTimersByTime(1000) })
     expect(load.mock.calls).toEqual([[true], [true]])
-    expect(screen.queryByText('闲时半价')).toBeNull()
+    expect(screen.queryByText('闲时')).toBeNull()
     expect(screen.queryByRole('note')).toBeNull()
     expect(screen.queryByText('0.50×')).toBeNull()
     expect(screen.getByText('4.50×')).toBeTruthy()
@@ -288,7 +287,7 @@ describe('ModelSelect cost multiple', () => {
     expect(load).toHaveBeenCalledTimes(2)
   })
 
-  it('scopes custom schedules to the right rows and expires each rate if the first reload retains cached models', () => {
+  it('uses one off-peak label across discounts and expires each rate independently during reload', () => {
     vi.useFakeTimers()
     onTestFinished(() => { vi.useRealTimers() })
     const common = {
@@ -313,20 +312,17 @@ describe('ModelSelect cost multiple', () => {
       directory={directory} load={load} resolveText={resolveText} select={vi.fn()} t={t} />)
     fireEvent.click(screen.getByRole('button', { name: /^选择模型/ }))
     fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
-    expect(screen.getAllByText('闲时')).toHaveLength(2)
-    expect(screen.getAllByText('闲时半价')).toHaveLength(1)
-    expect(screen.getByRole('note').textContent).toContain('Alpha、Bravo · 北京时间周一、周三、周日 08:15–10:10、21:30–24:00 为高峰。其余时段为闲时。')
-    expect(screen.getByRole('note').textContent).toContain('Charlie · 北京时间周二至周四 00:00–08:00 为高峰（法定节假日除外）。其余时段半价。')
+    expect(screen.getAllByText('闲时')).toHaveLength(3)
+    expect(screen.queryByRole('note')).toBeNull()
     expect(screen.getByTitle('每百万 Token 额度 · 普通输入 3000 · 输出 7000').textContent).toBe('1.50×')
     expect(screen.getByTitle(/缓存命中 40 · 输出 7000/).textContent).toBe('1.50×')
     act(() => { vi.advanceTimersByTime(1_000) })
-    expect(screen.queryByText('闲时')).toBeNull()
-    expect(screen.getByRole('note').textContent).not.toContain('Alpha')
-    expect(screen.getByText('闲时半价')).toBeTruthy()
+    expect(screen.queryByText('1.50×')).toBeNull()
+    expect(screen.getByRole('menuitemradio', { name: /Charlie/ }).textContent).toContain('闲时')
+    expect(screen.getAllByText('闲时')).toHaveLength(1)
     act(() => { vi.advanceTimersByTime(1_000) })
     expect(load).toHaveBeenCalledTimes(3)
-    expect(screen.queryByRole('note')).toBeNull()
-    expect(screen.queryByText('闲时半价')).toBeNull()
+    expect(screen.queryByText('闲时')).toBeNull()
     expect(screen.getByText('0.0005×')).toBeTruthy()
   })
 
