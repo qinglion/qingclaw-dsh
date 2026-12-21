@@ -7,6 +7,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { QingClawBrandMark, QingClawBrandName } from './Brand.tsx'
 import { de, en, es, fr, ja, NS, pt, ru, zh } from './locales.ts'
 import { applyTerms } from './terms.ts'
+import './DesktopHero.module.css'
 
 /** Required services: the UI slot registry and locale dictionary registry. */
 export const inject = ['slots', 'locale']

@@ -27,6 +27,8 @@ This package supplies the layered QingClaw product mark, the locale-owned produc
 
 Load this package as a browser plugin after the sidebar and conversation packages. The QingClaw distribution bundle performs that composition for shipped QingClaw builds. It replaces the sidebar mark and name and the mark beside the blank-session headline, and its host half covers the shell's own loading card with the QingClaw splash. The two offset Qinglion layers distinguish QingClaw while retaining the product-family geometry and colors. The artwork is the shared `QingClawMark` primitive from [ui-primitives](../ui-primitives/README.md#component-catalog), so brand seats and Chat's running activity row draw one geometry.
 
+On Desktop, the plugin hides the Preview badge beside the main New Session headline. The account plan stays in the workspace row. Web and embedded conversations keep their existing badges.
+
 -----
 
 <a id="understand-the-implementation"></a>

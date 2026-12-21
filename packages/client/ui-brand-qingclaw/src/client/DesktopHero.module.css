@@ -1,0 +1,4 @@
+/* The badge has no slot. The client build preserves the CSS Module's local name after its hash. */
+html[data-platform] [data-conversation-variant='main'][data-content-phase='hero'] [data-composer-seat] span[class$='_previewBadge'] {
+  display: none;
+}

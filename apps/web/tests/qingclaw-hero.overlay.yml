@@ -1,0 +1,7 @@
+- id: ui-brand-official
+  disabled: true
+- insert:
+    - id: ui-brand-qingclaw
+      name: '@deepseek-ai/dsh-client-ui-brand-qingclaw'
+      config:
+        minVisibleMs: 0

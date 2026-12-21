@@ -27,6 +27,8 @@ kind: "package-reference"
 
 在侧栏与会话包之后，把本包作为浏览器插件加载。青狮龙虾发行 bundle 会为正式青狮构建完成这层组合。它替换侧栏标志、侧栏名称以及空白会话标题旁的标志，并由 host 半部用青狮龙虾启动画面盖住外壳自带的加载卡片。两层错位的青狮图形在保留产品家族几何与配色的同时区分青狮龙虾。图形本身来自 [ui-primitives](../ui-primitives/README.zh.md#component-catalog) 的共享 `QingClawMark` 组件，因此品牌席位与 Chat 运行状态行绘制同一份几何。
 
+桌面端仅在主窗口的新会话首页隐藏标题旁的「预览版」标识。账号套餐仍显示在工作区选择器所在行。Web 端和嵌入式会话保留原有标识。
+
 -----
 
 <a id="understand-the-implementation"></a>
