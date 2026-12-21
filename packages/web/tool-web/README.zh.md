@@ -63,6 +63,16 @@ kind: "package-reference"
 web_search({ queries: ['deepseek harness documentation'] })
 ```
 
+模型只在当前路由的搜索提供方[声明支持扩展搜索](../web/README.zh.md#extended-search)时看到以下可选参数，例如使用兼容推理网关的 `qingclaw-tools`。这些参数适用于本次调用中去重后的每条查询。普通搜索和不带作用域的工具目录仅列出 `queries`。
+
+| 参数 | 用法 |
+|---|---|
+| `include_content` | 设为 `true` 后，有网页正文时用正文作为来源摘要，仍受 `searchSummaryMaxChars` 限制。需要单个网址的更长内容时，使用 `web_fetch`。 |
+| `original_question` | 传入用户提供的公开问题以澄清搜索意图，省略对话中的私密信息。 |
+| `localization` | 仅传入用户为地区排序而明确提供的 IP 地址。不得推断或查询用户的地址。 |
+
+普通搜索可省略这三个参数。搜索选项不适用于 `web_fetch`，该工具只接受 `url`。
+
 多查询调用中的任何查询失败时，`web_search` 会中止其余搜索，等待所有已启动搜索结算，丢弃成功结果，并针对首次失败返回 `Error: <message>`。
 
 ### 使用 web_fetch
@@ -80,7 +90,7 @@ web_fetch({ url: 'https://example.com' })
 <a id="search-readiness"></a>
 ### 搜索与抓取就绪
 
-本包就 Agent 下一个步骤的对话路由（`agent.model.current()`）询问 `ctx.web.searchReady()` 与 `ctx.web.fetchReady()`，只在它们回答 true 时才向该 Agent 提供 `web_search` 与 `web_fetch`；每个步骤恰好声明、描述并派发它开始时所提供的工具。服务只询问 `search()` 或 `fetch()` 会选中的那个提供方；未实现就绪判断的提供方视为就绪，选择失败同样回答 true，因此上文稳定注册所述的错误仍会到达模型。操作没有凭据时，[`dsh-web-search-deepseek`](../web-search-deepseek/README.zh.md#authentication) 与 [`dsh-web-deepseek-api`](../web-deepseek-api/README.zh.md#authentication) 报告未就绪。随附的 HTTP 抓取提供方不需要凭据，因此选中它时始终提供 `web_fetch`。检查在以下时机运行：Agent 创建或恢复时，该过程会等待检查完成；其会话记录模型选择、另一路由上的请求或预设变化时；已存储的凭据或账号登录状态变化时；已注册的 Web 提供方变化时。插件加载时也会检查已存在的 Agent。在检查运行期间开始的步骤使用先前的回答。检查抛出错误时，插件会对该 Agent 隐藏该工具，并为每个提供方记录一条警告（指明该 Session，并提示检查该提供方的 Web 凭据与设置），直到针对该提供方的某次检查成功为止。不含某个工具的步骤，PTC 程序也绑定不到它，对它的调用以 `UNKNOWN_TOOL` 失败。在原生根注册表下，`ctx.tools.get('web_search', agent)` 在该 Agent 最新一次检查结算后反映其结果，较晚结算的较旧检查会被丢弃；在首次检查之前，它为 undefined。这些工具不带作用域的视图列出这两个工具，因此限制与 `toolOrder` 可以指名它们。不带 Agent 的调用没有模型路由，会在发出任何提供方请求之前以 `TOOL_CONTEXT_UNAVAILABLE` 失败。
+本包就 Agent 下一个步骤的对话路由（`agent.model.current()`）通过 `ctx.web.searchCapabilities()` 与 `ctx.web.fetchReady()` 检查就绪状态，只在对应操作就绪时才向该 Agent 提供 `web_search` 与 `web_fetch`；每个步骤恰好声明、描述并派发它开始时所提供的工具。服务只询问 `search()` 或 `fetch()` 会选中的那个提供方；未实现就绪判断的提供方视为就绪，选择失败同样回答 true，因此上文稳定注册所述的错误仍会到达模型。操作没有凭据时，[`dsh-web-search-deepseek`](../web-search-deepseek/README.zh.md#authentication) 与 [`dsh-web-deepseek-api`](../web-deepseek-api/README.zh.md#authentication) 报告未就绪。随附的 HTTP 抓取提供方不需要凭据，因此选中它时始终提供 `web_fetch`。检查在以下时机运行：Agent 创建或恢复时，该过程会等待检查完成；其会话记录模型选择、另一路由上的请求或预设变化时；已存储的凭据或账号登录状态变化时；已注册的 Web 提供方变化时。插件加载时也会检查已存在的 Agent。在检查运行期间开始的步骤使用先前的回答。检查抛出错误时，插件会对该 Agent 隐藏该工具，并为每个提供方记录一条警告（指明该 Session，并提示检查该提供方的 Web 凭据与设置），直到针对该提供方的某次检查成功为止。不含某个工具的步骤，PTC 程序也绑定不到它，对它的调用以 `UNKNOWN_TOOL` 失败。在原生根注册表下，`ctx.tools.get('web_search', agent)` 在该 Agent 最新一次检查结算后反映其结果，较晚结算的较旧检查会被丢弃；在首次检查之前，它为 undefined。这些工具不带作用域的视图列出这两个工具，因此限制与 `toolOrder` 可以指名它们。不带 Agent 的调用没有模型路由，会在发出任何提供方请求之前以 `TOOL_CONTEXT_UNAVAILABLE` 失败。
 
 ### 失败与恢复
 
@@ -100,7 +110,7 @@ schema 校验会在执行前拒绝缺失或非数组的 `queries` 字段、非�
 
 本包建立在一个分离与一条注册规则之上：
 
-- **消费方拥有面向模型的约定。** 工具名称、schema、snake_case 参数名称、提示词区段、结果上限、格式化与呈现都定义在这里；提供方选择完全留在 `ctx.web` 内部。工具绝不会调用提供方的 `available()` 或 `ready()`，也绝不枚举提供方——唯一执行路径是 `ctx.web.search()`／`ctx.web.fetch()`，就绪由 `ctx.web.searchReady()`／`ctx.web.fetchReady()` 回答。
+- **消费方拥有面向模型的约定。** 工具名称、schema、snake_case 参数名称、提示词区段、结果上限、格式化与呈现都定义在这里；提供方选择完全留在 `ctx.web` 内部。工具绝不会调用提供方的 `available()` 或 `ready()`，也绝不枚举提供方——唯一执行路径是 `ctx.web.search()`／`ctx.web.fetch()`，搜索就绪状态和参数由 `ctx.web.searchCapabilities()` 返回，抓取就绪状态由 `ctx.web.fetchReady()` 返回。
 - **启用状态驱动注册。** 工具在配置启用时注册，与后端可用性无关，因此插件加载顺序与 HMR（热模块替换）时机永远不会进入面向模型的约定。凭据状态只通过每个 Agent 的就绪检查进入：该检查对该 Agent 撤下 `web_search` 或 `web_fetch`，而不注销该工具。
 
 ### 源码地图
@@ -118,7 +128,7 @@ schema 校验会在执行前拒绝缺失或非数组的 `queries` 字段、非�
 
 ### 就绪流程
 
-每个工具注册在自己的 `AgentToolRegistry` 中，`ctx.tools` 引入该注册表。插件在以下时机检查某个 Agent：其 `agent/created` 监听器运行时，该监听器会等待检查完成；该 Agent 的会话记录 `model/selection` 或 `request/header`，且此时 `agent.model.current()` 指明的提供方不同于上次检查的提供方时；以及收到 `agent-preset/selected` 时。插件加载时，以及收到 `credentials/reference-updated`、`credentials/record-updated` 与 `web/providers-changed` 时，会检查每个活跃 Agent。每次检查都就 `agent.model.current()` 指明的提供方询问 `ctx.web.searchReady()` 或 `ctx.web.fetchReady()`，并为该 Agent 添加或移除该工具；同一 Agent 的较新检查会丢弃较晚结算的较旧检查的回答。`tool:web_search` 与 `tool:web_fetch` 段落与工具一起注册，并在插件自己的注册表向某个 Agent 提供该工具期间为该 Agent 渲染。agent loop（智能体循环）对每个步骤只捕获一次工具，因此在该步骤内，声明的工具、PTC 程序绑定与派发都读取同一组工具。
+每个工具注册在自己的 `AgentToolRegistry` 中，`ctx.tools` 引入该注册表。插件在以下时机检查某个 Agent：其 `agent/created` 监听器运行时，该监听器会等待检查完成；该 Agent 的会话记录 `model/selection` 或 `request/header`，且此时 `agent.model.current()` 指明的提供方不同于上次检查的提供方时；以及收到 `agent-preset/selected` 时。插件加载时，以及收到 `credentials/reference-updated`、`credentials/record-updated` 与 `web/providers-changed` 时，会检查每个活跃 Agent。每次检查都就 `agent.model.current()` 指明的提供方询问 `ctx.web.searchCapabilities()` 或 `ctx.web.fetchReady()`，并为该 Agent 添加或移除该工具；同一 Agent 的较新检查会丢弃较晚结算的较旧检查的回答。`tool:web_search` 与 `tool:web_fetch` 段落与工具一起注册，并在插件自己的注册表向某个 Agent 提供该工具期间为该 Agent 渲染。agent loop（智能体循环）对每个步骤只捕获一次工具，因此在该步骤内，声明的工具、PTC 程序绑定与派发都读取同一组工具。
 
 ### 抓取流程
 

@@ -1,5 +1,7 @@
 /** Account-bound media submissions and delivery receipts on the inference gateway. */
 import { Buffer } from 'node:buffer'
+import { randomBytes } from 'node:crypto'
+import { parseCapabilities, type MediaCatalog } from './media-capabilities.ts'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { z } from 'zod'
 import type { MediaKind } from './media.ts'
@@ -23,7 +25,10 @@ const receipt = z.object({
     url: z.string().optional(), content_type: z.string().optional(),
     b64_json: z.string().optional(), audio_base64: z.string().optional(),
     video_task_id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u).optional(),
-  })).max(4).optional(),
+    z_index: z.number().int().nonnegative().optional(),
+    name: z.string().max(256).optional(),
+    bounding_box: z.object({ absolute: z.array(z.number()).length(4) }).optional(),
+  })).max(32).optional(),
 })
 
 type Submission = {
@@ -33,7 +38,13 @@ type Submission = {
   attribution: Readonly<Record<string, string>>
 }
 
-interface GatewayMedia {
+export interface GatewayMedia {
+  /** Read the signed-in user's capabilities. An older gateway has no declaration. */
+  capabilities(signal?: AbortSignal): Promise<MediaCatalog | undefined>
+  /** Exchange one encoded workspace image for an account-bound upload handle. */
+  asset(data: string, signal?: AbortSignal): Promise<string>
+  /** Verify that the selected generation still belongs to the same login. */
+  checkOwner(): Promise<void>
   request(id: string, signal?: AbortSignal, submit?: Submission): Promise<z.infer<typeof receipt>>
   videoContent(this: void, task: string, signal?: AbortSignal): Promise<Response>
 }
@@ -94,6 +105,51 @@ export async function gatewayMedia(keys: ModelKeyCache, baseURL: string, readTok
     else if (token) readTokens?.reject(token)
   }
 
+  async function control(data: string | undefined, signal?: AbortSignal) {
+    if (!key || readTokens) throw new LlmError('查询凭证不能用于读取模型能力或上传素材。', 'HTTP_403')
+    await current('request')
+    signal?.throwIfAborted()
+    const headers = new Headers(auth)
+    headers.set('content-type', 'application/json')
+    headers.set('idempotency-key', randomBytes(32).toString('hex'))
+    const kind = data === undefined ? 'capabilities' : 'asset'
+    let response: Response
+    let result: unknown
+    try {
+      response = await fetch(new URL(path, origin), {
+        method: 'POST', headers, credentials: 'omit', redirect: 'error', signal: signal ?? null,
+        body: JSON.stringify({ kind, model: '*', data }),
+      })
+      result = await readBody(response, 512 * 1024)
+    } catch (cause) {
+      signal?.throwIfAborted()
+      throw new LlmError('无法连接青狮媒体服务，请稍后重试。', 'TRANSPORT', { cause })
+    }
+    await current('request')
+    if (!response.ok) {
+      const status = response.status
+      const code = z.object({ error: z.object({ code: z.string() }) }).safeParse(result).data?.error.code
+      if (status === 401) {
+        reject()
+        throw new LlmError('媒体凭证已失效，请重新登录。', 'ACCOUNT_TOKEN_INVALID', { status })
+      }
+      if (kind === 'capabilities' && status === 400 && code === 'unsupported_model') return undefined
+      const message = kind === 'asset' ? '参考图上传失败，请确认文件大小及格式。' : '读取模型能力失败，请稍后重试。'
+      throw new LlmError(message, 'UNKNOWN', { status })
+    }
+    if (result === undefined) throw new LlmError('媒体服务响应无效。', 'INVALID_RESPONSE')
+    return result
+  }
+  async function capabilities(signal?: AbortSignal) {
+    const response = await control(undefined, signal)
+    if (response !== undefined) return parseCapabilities(response)
+  }
+  async function asset(data: string, signal?: AbortSignal) {
+    const response = await control(data, signal)
+    const parsed = z.object({ asset: z.string().regex(/^qcasset:[a-f0-9]{64}$/u), expires_in: z.number().positive() }).safeParse(response)
+    if (!parsed.success) throw new LlmError('未收到可用的临时素材编号。', 'INVALID_RESPONSE')
+    return parsed.data.asset
+  }
   async function request(id: string, signal?: AbortSignal, submit?: Submission) {
     if (!/^gm_[a-f0-9]{64}$/u.test(id)) throw new LlmError('媒体任务编号无效。', 'INVALID_RESPONSE')
     await current('request')
@@ -133,6 +189,9 @@ export async function gatewayMedia(keys: ModelKeyCache, baseURL: string, readTok
         throw new LlmError('青狮账号额度不足，无法生成。请充值后重试。', 'ACCOUNT_QUOTA', { status })
       }
       if (status === 429) throw new LlmError('媒体服务繁忙，请稍后重试。', 'RATE_LIMIT', { status })
+      if (status === 409 && code === 'capability_changed') {
+        throw new LlmError('模型能力或价格已更新，未提交。请用 media_capabilities 刷新并重新核对选择。', 'INVALID_RESPONSE', { status })
+      }
       if (code === 'billing_pending') throw unconfirmed(id)
       if (code === 'idempotency_conflict') {
         throw new LlmError('此任务已提交，请用原回执编号查询，避免重复生成。', 'INVALID_RESPONSE', { status })
@@ -168,5 +227,5 @@ export async function gatewayMedia(keys: ModelKeyCache, baseURL: string, readTok
     return response
   }
 
-  return { request, videoContent }
+  return { request, videoContent, capabilities, asset, checkOwner: () => current('request') }
 }

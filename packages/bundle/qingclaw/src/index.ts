@@ -98,7 +98,7 @@ export function apply(ctx: Context, config?: Config): void {
     // Older saved presets load this row in place of the native registry.
     // Keep their inherited-tool policy without mounting global services twice.
     ctx.tools.restrict({ deny: [
-      'audio_generate', 'image_generate', 'video_generate', 'video_get', 'media_get',
+      'audio_generate', 'image_generate', 'video_generate', 'video_get', 'media_get', 'media_capabilities',
       'parse_document', 'transcribe_audio', 'rename_current_session',
     ] })
     return

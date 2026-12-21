@@ -14,6 +14,8 @@ Web 访问 seam 是一个[能力 seam](../glossary.zh.md#capability-seam)，在�
 
 每个 seam 请求只携带一个 `query`。消费方 `dsh-tool-web` 接受必填的 `queries` 数组，并把它扇出为多个独立 seam 请求；单元素数组执行一次搜索。`maxResults` 是消费方自有的上限（`dsh-tool-web` 的 `searchMaxResults` 配置，默认 `10`），通过 seam 传递并在返回时强制执行——如果提供方返回超量，seam 截断 `sources[]` 并设置 `truncated`。`llmProvider` 指明搜索所服务的模型请求的提供方路由；`dsh-tool-web` 把它设为发起调用的 Session 最近一次模型请求的路由。
 
+同一次调用中的每条查询都使用相同的[扩展搜索选项](../../packages/web/web/README.zh.md#extended-search)。`web_search` 将 `include_content`、`original_question` 和 `localization` 分别映射为 `includeContent`、`originalQuestion` 和 `localization`。按地区排序时，仅可使用用户明确提供的 IP 地址。如果选中的提供方未声明 `extendedSearch: true`，请求网页正文或传入任一上下文字段都会在查询发送给提供方之前触发 `WEB_PROVIDER_ERROR`。这些选项不影响 `web_fetch`。
+
 ```ts type-equiv
 /**
  * What one search-capable backend is asked to search. Each request carries one
@@ -22,6 +24,12 @@ Web 访问 seam 是一个[能力 seam](../glossary.zh.md#capability-seam)，在�
  * back by the seam (see {@link WebSearchResult}).
  */
 interface WebSearchRequest {
+  /** Prefer page text over the short search summary. */
+  readonly includeContent?: boolean
+  /** Explicit question supplied for search interpretation. */
+  readonly originalQuestion?: string
+  /** Explicit user-supplied IP for regional ranking. Never infer it. */
+  readonly localization?: string
   readonly query: string
   /**
    * Upper bound on returned sources; the seam truncates to it. Omitted = no
@@ -221,6 +229,13 @@ async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearch
  * @returns false only when the selected provider reports that it cannot authenticate.
  */
 async searchReady(llmProvider?: string): Promise<boolean>
+
+/**
+ * Resolve credential readiness and search options from the same provider without a network call.
+ * @param llmProvider - the provider route id of the model request, when known.
+ * @returns readiness and support for extended search. A selection failure keeps basic search available to report the error.
+ */
+async searchCapabilities(llmProvider?: string): Promise<{ ready: boolean; extendedSearch: boolean }>
 
 /**
  * Retrieve one URL through the selected provider. Resolves the provider at

@@ -29,6 +29,12 @@ declare module '@deepseek-ai/cordis' {
  * back by the seam (see {@link WebSearchResult}).
  */
 export interface WebSearchRequest {
+  /** Prefer page text over the short search summary. */
+  readonly includeContent?: boolean
+  /** Explicit question supplied for search interpretation. */
+  readonly originalQuestion?: string
+  /** Explicit user-supplied IP for regional ranking. Never infer it. */
+  readonly localization?: string
   readonly query: string
   /**
    * Upper bound on returned sources; the seam truncates to it. Omitted = no
@@ -124,6 +130,8 @@ export type WebFetchBody =
  * `id` is a stable string, unique within the search capability kind.
  */
 export interface WebSearchProvider {
+  /** Whether the provider accepts page text, question and localization options. */
+  readonly extendedSearch?: boolean
   readonly id: string
   /** Display name of this provider; consumers display `id` when it is omitted. */
   readonly title?: string

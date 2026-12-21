@@ -167,11 +167,12 @@ export class DocumentReader {
    * @param upload - sends only the requested subset and observes shared cancellation.
    * @param run - host-owned policy, local storage and per-operation measurements.
    * @param signal - cancels this reader independently of concurrent readers.
+   * @param capability - gateway model and revision for isolating completed pages and active reads.
    * @returns the selected pages in source order with per-call cloud and cache counts.
    */
   async read(
     owner: object | undefined, bytes: Uint8Array | PdfInput, args: DocumentArgs,
-    upload: Parameters<typeof readDocument>[3], signal?: AbortSignal, run: OcrRun = {},
+    upload: Parameters<typeof readDocument>[3], signal?: AbortSignal, run: OcrRun = {}, capability?: string,
   ): Promise<OcrDocument> {
     signal?.throwIfAborted()
     const indexes = selection(args)
@@ -196,7 +197,8 @@ export class DocumentReader {
       }
     }
     const key = JSON.stringify([identity, format, run.resume && createHash('sha256').update(run.resume.secret).digest('hex'),
-      args.source ?? 'auto', args.purpose ?? 'text_recognition', args.inspect_images ?? false, args.quality ?? 'fast'])
+      args.source ?? 'auto', args.purpose ?? 'text_recognition', args.inspect_images ?? false, args.quality ?? 'fast',
+      ...(capability ? [capability] : [])])
     const request = key + JSON.stringify([indexes, args.start_page])
     const existing = scope.jobs.get(request)
     if (existing && !existing.controller.signal.aborted) return join(existing, signal)

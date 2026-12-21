@@ -616,6 +616,28 @@ describe('tool-web execution through the real registry', () => {
     await fiber.dispose()
   })
 
+  it('forwards explicit search options to each distinct query on an extended route', async () => {
+    const received: Parameters<WebSearchProvider['search']>[0][] = []
+    const provider: WebSearchProvider = {
+      id: 'extended',
+      extendedSearch: true,
+      available: () => true,
+      search: (request) => {
+        received.push(request)
+        return Promise.resolve({ sources: [], truncated: false })
+      },
+    }
+    const { fiber, call } = await mountTools({ search: provider })
+    const result = await call('web_search', {
+      queries: ['a', 'a', 'b'], include_content: true, original_question: 'public question', localization: '192.0.2.1',
+    })
+    expect(result.isError).toBe(false)
+    expect(received).toEqual(['a', 'b'].map(query => ({
+      query, maxResults: WEB_SEARCH_MAX_RESULTS, includeContent: true, originalQuestion: 'public question', localization: '192.0.2.1',
+    })))
+    await fiber.dispose()
+  })
+
   it('executes web_search with multiple queries concurrently and merges results', async () => {
     const seen: string[] = []
     let releaseFirst: (() => void) | undefined
@@ -1326,6 +1348,33 @@ describe('web tools offered by route readiness', () => {
     const { tools, prompt } = await step()
     expect(tools).toContain('web_search')
     expect(prompt).toContain(searchGuidance)
+  })
+
+  it('offers extended search parameters only on the selected route and only to its Agent', async () => {
+    const routes = ['deepseek-official', 'other']
+    const { ctx, agent, select, create, step } = await compose({
+      providers: [
+        routeProvider('deepseek-official', routes),
+        { ...routeProvider('deepseek-search-api', routes), extendedSearch: true },
+      ],
+    })
+    const peer = await create('web-search-other-agent', { provider: 'other', model: 'test' })
+    const fields = (subject?: Agent) => {
+      const tool = ctx.tools.get('web_search', subject)
+      expect(ctx.tools.getAll(subject).find(t => t.name === 'web_search')).toBe(tool)
+      return Object.keys(tool?.parameters.properties ?? {}).sort()
+    }
+    const extended = ['include_content', 'localization', 'original_question', 'queries']
+    expect(fields()).toEqual(['queries'])
+    expect(fields(agent)).toEqual(['queries'])
+    expect(fields(peer)).toEqual(extended)
+    select('other')
+    await step()
+    expect(fields(agent)).toEqual(extended)
+    select('deepseek-official')
+    await step()
+    expect(fields(agent)).toEqual(['queries'])
+    expect(fields(peer)).toEqual(extended)
   })
 
   it('asks only the provider search() selects', async () => {

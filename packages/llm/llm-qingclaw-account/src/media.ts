@@ -1,6 +1,7 @@
 /** QingClaw video-generation bodies: media slots, argument validation, and data-URL encoding. @module */
 import { Buffer } from 'node:buffer'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
+import type { MediaCapability } from './media-capabilities.ts'
 
 /** Gateway route that accepts one asynchronous video-synthesis task. */
 export const VIDEO_SYNTHESIS_PATH = '/video/api/v1/services/aigc/video-generation/video-synthesis'
@@ -58,7 +59,7 @@ export type MediaType =
 
 /** One `input.media` entry. */
 export interface MediaItem {
-  readonly type: MediaType
+  readonly type: MediaType | 'reference_file' | 'reference_webpage'
   readonly url: string
 }
 
@@ -120,15 +121,18 @@ function stringList(args: object, key: string, max: number): readonly string[] {
   })
 }
 
-function readSeconds(args: object): number {
+function readSeconds(args: object, declared?: MediaCapability): number {
   const value: unknown = Reflect.get(args, 'seconds')
   if (value === undefined || value === null || value === '') return DEFAULT_VIDEO_SECONDS
-  if (value === 'auto') return SMART_DURATION
+  if (value === 'smart' && declared?.fields.seconds) return SMART_DURATION
+  if (value === 'auto') return declared ? DEFAULT_VIDEO_SECONDS : SMART_DURATION
   const numeric = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : Number.NaN
-  if (numeric === SMART_DURATION) return SMART_DURATION
-  if (!Number.isInteger(numeric) || numeric < MIN_VIDEO_SECONDS || numeric > MAX_VIDEO_SECONDS) {
+  if (numeric === SMART_DURATION && !declared) return SMART_DURATION
+  const min = declared?.fields.seconds?.minimum ?? MIN_VIDEO_SECONDS
+  const max = declared?.fields.seconds?.maximum ?? MAX_VIDEO_SECONDS
+  if (!Number.isInteger(numeric) || numeric < min || numeric > max) {
     throw new MediaArgumentError(
-      `seconds must be a whole number from ${MIN_VIDEO_SECONDS} to ${MAX_VIDEO_SECONDS}, or "auto"`,
+      `seconds must be a whole number from ${min} to ${max}, or "auto"`,
     )
   }
   return numeric
@@ -144,7 +148,7 @@ export function resolutionOf(size: string | undefined): VideoResolution {
   if (size === undefined) return DEFAULT_RESOLUTION
   const value = size.trim().toUpperCase()
   const tier = /^(\d{1,5})(P|K)?$/u.exec(value)
-  if (tier && Number(tier[1]) > 0) return tier[1] + (tier[2] ?? 'P')
+  if (tier && Number(tier[1]) > 0) return String(tier[1]) + (tier[2] ?? 'P')
   const dimensions = /^(\d{1,5})[X×](\d{1,5})$/u.exec(value)
   if (dimensions) {
     const shortEdge = Math.min(Number(dimensions[1]), Number(dimensions[2]))
@@ -170,12 +174,34 @@ export function ratioOf(ratio: string | undefined): VideoRatio | undefined {
 }
 
 /**
+ * Keep orientation when the tool receives dimensions rather than a tier.
+ * @param size - explicit dimensions or a named resolution.
+ * @param ratio - optional independent ratio.
+ * @returns The matching ratio, or the separately chosen ratio for named tiers.
+ */
+export function videoRatio(size?: string, ratio?: VideoRatio): VideoRatio | undefined {
+  const dimensions = /^(\d{1,5})[x×](\d{1,5})$/iu.exec(size?.trim() ?? '')
+  if (!dimensions) return ratio
+  const width = Number(dimensions[1])
+  const height = Number(dimensions[2])
+  const inferred = VIDEO_RATIOS.find((candidate) => {
+    if (candidate === 'adaptive') return false
+    const [w, h] = candidate.split(':')
+    return Math.abs(width * Number(h) - height * Number(w)) <= Math.min(Number(w), Number(h))
+  })
+  if (!inferred) throw new MediaArgumentError('该像素尺寸无法转换为支持的宽高比，请指定分辨率档位和 ratio。')
+  if (ratio && inferred !== ratio) throw new MediaArgumentError('size 与 ratio 的宽高比不一致，请选择 ' + inferred + ' 或修改尺寸。')
+  return inferred
+}
+
+/**
  * Read and validate one video-generation call.
  * @param args - lossless model arguments.
+ * @param model - active declaration that determines reference counts and duration.
  * @returns the prompt, duration, resolution, and media references before encoding.
  * @throws {MediaArgumentError} when a required argument is missing, out of range, or mixes task modes.
  */
-export function readVideoArgs(args: unknown): VideoArgs {
+export function readVideoArgs(args: unknown, model?: MediaCapability): VideoArgs {
   if (typeof args !== 'object' || args === null || Array.isArray(args)) {
     throw new MediaArgumentError('video arguments must be an object')
   }
@@ -183,9 +209,9 @@ export function readVideoArgs(args: unknown): VideoArgs {
   if (prompt === undefined) throw new MediaArgumentError('prompt is required')
   const firstFrame = optionalString(args, 'firstFrame')
   const lastFrame = optionalString(args, 'lastFrame')
-  const referenceImages = stringList(args, 'images', MAX_REFERENCE_IMAGES)
-  const referenceVideos = stringList(args, 'videos', MAX_REFERENCE_VIDEOS)
-  const referenceAudios = stringList(args, 'audios', MAX_REFERENCE_AUDIOS)
+  const referenceImages = stringList(args, 'images', model?.fields.images?.maxItems ?? MAX_REFERENCE_IMAGES)
+  const referenceVideos = stringList(args, 'videos', model?.fields.videos?.maxItems ?? MAX_REFERENCE_VIDEOS)
+  const referenceAudios = stringList(args, 'audios', model?.fields.audios?.maxItems ?? MAX_REFERENCE_AUDIOS)
   const frameMode = firstFrame !== undefined || lastFrame !== undefined
   const referenceMode = referenceImages.length > 0 || referenceVideos.length > 0 || referenceAudios.length > 0
   if (frameMode && referenceMode) {
@@ -197,7 +223,7 @@ export function readVideoArgs(args: unknown): VideoArgs {
   const sound = optionalFlag(args, 'sound')
   return {
     prompt,
-    seconds: readSeconds(args),
+    seconds: readSeconds(args, model),
     resolution: resolutionOf(optionalString(args, 'size')),
     ...(ratio === undefined ? {} : { ratio }),
     ...(sound === undefined ? {} : { sound }),

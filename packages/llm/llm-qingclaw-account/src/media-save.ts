@@ -41,7 +41,7 @@ export const mediaOutputProperties = {
   title: { type: 'string', description: 'Optional short descriptive title for the generated file.' },
   output_dir: { type: 'string', description: 'Optional workspace-relative folder. By default save to the active session workspace under 生成素材, organized by media type.' },
   output_path: { type: 'string', description: 'Optional workspace-relative filename for one result. Use only when explicitly requested, and omit output_dir.' },
-}
+} as const
 
 function relativePath(value: unknown): string {
   if (typeof value !== 'string' || !value.trim()) throw new MediaArgumentError('请输入工作区内的有效相对路径。')
@@ -275,7 +275,10 @@ export async function mediaReceipt(
     if (!Array.isArray(result.data) || !result.data.length) throw new Error('媒体服务未返回生成文件。')
     for (const [index, item] of result.data.entries()) {
       if (!record(item)) throw new Error('媒体服务返回了无效的素材文件。')
-      saved.push(await saveItem(work, id, kind, plan, item, index))
+      const file = await saveItem(work, id, kind, plan, item, index)
+      if (kind === 'image' && typeof item.z_index === 'number') {
+        saved.push({ ...file, z_index: item.z_index, name: item.name, bounding_box: item.bounding_box })
+      } else saved.push(file)
     }
     return JSON.stringify({ ...receipt, data: saved })
   } catch (error) {

@@ -967,6 +967,103 @@ it('stops before resending a paid upload after an account change', async () => {
   expect(calls).toEqual(['/auth-api/v0/dsh/model_key', '/auth-api/v0/dsh/tools/asr'])
 })
 
+it('accepts GIF and TIFF OCR fallbacks without uploading local-only requests', async () => {
+  const cloud = vi.fn(() => ({ page_count: 1, pages: [{ index: 0, text: '识别', finish_reason: 'stop' }] }))
+  vi.stubGlobal('fetch', serve(cloud))
+  const { registered } = await mount()
+  const parse = tool(registered, 'parse_document')
+  for (const path of ['example.gif', 'example.tiff', 'example.tif']) {
+    await expect(parse.execute({ path, source: 'local' })).rejects.toThrow()
+    await expect(parse.execute({ path })).resolves.toContain('识别')
+  }
+  expect(cloud).toHaveBeenCalledTimes(3)
+})
+
+it('assigns separate stable orders to WAV windows and reports progress on a cloud rejection', async () => {
+  const ids: (string | null)[] = []
+  const sizes: number[] = []
+  const requests = serve((_url, data) => {
+    const file = data.get('file') as File
+    sizes.push(file.size)
+    if (sizes.length === 2) return new Response('{}', { status: 409 })
+    return { text: 'done' }
+  })
+  vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.body instanceof FormData) ids.push(new Headers(init.headers).get('x-qingclaw-request-id'))
+    return requests(input, init)
+  })
+  const { registered, readBytes } = await mount()
+  readBytes.mockResolvedValue(recording(121))
+  const run = tool(registered, 'transcribe_audio')
+  const exec = { agent: { session: { id: 'speech-session' } }, callId: 'long-call' }
+  const args = { path: 'voice.wav', segment_seconds: 120 }
+  const partial: unknown = JSON.parse(String(await run.execute(args, exec)))
+  expect(partial).toMatchObject({ completed: [{ segment: 1, text: 'done' }], failed_segment: 2, route: 'cloud' })
+  const next: unknown = JSON.parse(String(await run.execute({ ...args, start_segment: 2 }, exec)))
+  expect(next).toMatchObject({ completed: [{ segment: 2, text: 'done' }], next_segment: null })
+  expect(sizes).toEqual([120 * 32000 + 44, 32044, 32044])
+  expect(ids[0]).not.toEqual(ids[1])
+  expect(ids[2]).toEqual(ids[1])
+})
+
+it('keeps a segmented local transcription offline and resumes without rereading completed windows', async () => {
+  const request = vi.fn()
+  vi.stubGlobal('fetch', request)
+  const { registered, readBytes, ctx } = await mount()
+  const { transcribe } = voice(ctx, 'ready')
+  readBytes.mockResolvedValue(recording(9))
+  const run = tool(registered, 'transcribe_audio')
+  const args = { path: 'voice.wav', source: 'local', segment_seconds: 1 }
+  const first: unknown = JSON.parse(String(await run.execute(args)))
+  expect(first).toMatchObject({ next_segment: 9 })
+  const next: unknown = JSON.parse(String(await run.execute({ ...args, start_segment: 9 })))
+  expect(next).toMatchObject({ completed: [{ segment: 9, text: '本地转写' }], next_segment: null })
+  await expect(run.execute({ ...args, start_segment: 10 })).rejects.toThrow('超出')
+  await expect(run.execute({ ...args, segment_seconds: 0 })).rejects.toThrow('segment_seconds')
+  expect(transcribe).toHaveBeenCalledTimes(9)
+  expect(request).not.toHaveBeenCalled()
+})
+
+it('pins all cloud windows to the same account even when a different user signs in during recognition', async () => {
+  const upload = vi.fn(() => {
+    Object.assign(session, { token: 'another-device', userId: 'other' })
+    return { text: 'first' }
+  })
+  vi.stubGlobal('fetch', serve(upload))
+  const { registered, readBytes, session } = await mount()
+  readBytes.mockResolvedValue(recording(2))
+  await expect(tool(registered, 'transcribe_audio').execute({ path: 'call.wav', segment_seconds: 1 }))
+    .rejects.toMatchObject({ code: 'ABORTED' })
+  expect(upload).toHaveBeenCalledOnce()
+})
+
+it('applies the agent’s current OCR declaration to byte limits, modes and page reuse', async () => {
+  let version = 'v1'
+  const cloud = vi.fn(() => ({ page_count: 1, pages: [{ index: 0, text: 'recognized', finish_reason: 'stop' }] }))
+  const grant = serve(cloud)
+  vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+    if (typeof init?.body !== 'string' || !init.body.includes('capabilities')) return grant(input, init)
+    return Promise.resolve(Response.json({ schema_version: 1, models: [], tools: {
+      ocr: { model: 'ocr', version, formats: ['gif'], max_bytes: 100 * 1024 * 1024, fields: { purpose: { enum: ['text_recognition'] } } },
+    } }))
+  })
+  const { registered, readBytes } = await mount()
+  const lookup = tool(registered, 'media_capabilities')
+  const parse = tool(registered, 'parse_document')
+  const exec = { agent: { session: { id: 'document-session' } }, signal: new AbortController().signal }
+  const args = { path: 'sample.gif', source: 'cloud' }
+  await lookup.execute({}, exec)
+  await parse.execute(args, exec)
+  expect(readBytes).toHaveBeenLastCalledWith(expect.anything(), exec.signal, 100 * 1024 * 1024)
+  await expect(parse.execute({ ...args, purpose: 'rich_layout_recognition' }, exec)).rejects.toThrow('OCR')
+  await parse.execute(args, exec)
+  expect(cloud).toHaveBeenCalledTimes(1)
+  version = 'v2'
+  await lookup.execute({}, exec)
+  await parse.execute(args, exec)
+  expect(cloud).toHaveBeenCalledTimes(2)
+})
+
 /** A valid source with a large unreferenced gap before its cross-reference table. */
 async function mountLarge(count: number, size = 500 * 1024 * 1024, profileDir?: string) {
   const context = await mount(profileDir ? { profileDir } : {})

@@ -14,6 +14,8 @@ Search and fetch share no request schema and no business logic, but they are del
 
 Each seam request carries exactly one `query`. The `dsh-tool-web` consumer accepts a required `queries` array and fans it out into separate seam requests; a one-item array performs one search. `maxResults` is a consumer-owned bound (`dsh-tool-web`'s `searchMaxResults` config, default `10`) passed through the seam and enforced on the way back — if a provider over-returns, the seam truncates `sources[]` and sets `truncated`. `llmProvider` names the provider route of the model request a search serves; `dsh-tool-web` sets it to the route of the calling Session's latest model request.
 
+The [extended search options](../../packages/web/web/README.md#extended-search) apply to each query in a call. `web_search` maps `include_content`, `original_question` and `localization` to `includeContent`, `originalQuestion` and `localization`. Only use an IP address the user explicitly supplied for regional ranking. If the selected provider lacks `extendedSearch: true`, requesting page text or sending either context field raises `WEB_PROVIDER_ERROR` before the provider receives the query. These options leave `web_fetch` unchanged.
+
 ```ts type-equiv
 /**
  * What one search-capable backend is asked to search. Each request carries one
@@ -22,6 +24,12 @@ Each seam request carries exactly one `query`. The `dsh-tool-web` consumer accep
  * back by the seam (see {@link WebSearchResult}).
  */
 interface WebSearchRequest {
+  /** Prefer page text over the short search summary. */
+  readonly includeContent?: boolean
+  /** Explicit question supplied for search interpretation. */
+  readonly originalQuestion?: string
+  /** Explicit user-supplied IP for regional ranking. Never infer it. */
+  readonly localization?: string
   readonly query: string
   /**
    * Upper bound on returned sources; the seam truncates to it. Omitted = no
@@ -221,6 +229,13 @@ async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearch
  * @returns false only when the selected provider reports that it cannot authenticate.
  */
 async searchReady(llmProvider?: string): Promise<boolean>
+
+/**
+ * Resolve credential readiness and search options from the same provider without a network call.
+ * @param llmProvider - the provider route id of the model request, when known.
+ * @returns readiness and support for extended search. A selection failure keeps basic search available to report the error.
+ */
+async searchCapabilities(llmProvider?: string): Promise<{ ready: boolean; extendedSearch: boolean }>
 
 /**
  * Retrieve one URL through the selected provider. Resolves the provider at

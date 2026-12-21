@@ -205,7 +205,12 @@ export class WebRuntime extends TypertRemoteService {
    * @returns the provider's results, capped to `request.maxResults`.
    */
   async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
-    const result = await this.selectSearchProvider(request.llmProvider).search(request, signal)
+    const provider = this.selectSearchProvider(request.llmProvider)
+    const { includeContent, originalQuestion, localization, ...basic } = request
+    if ((includeContent || originalQuestion !== undefined || localization !== undefined) && !provider.extendedSearch) {
+      throw new WebError('The selected search provider does not accept extended search parameters.', 'WEB_PROVIDER_ERROR')
+    }
+    const result = await provider.search(provider.extendedSearch ? request : basic, signal)
     return capSources(result, request.maxResults)
   }
 
@@ -218,7 +223,19 @@ export class WebRuntime extends TypertRemoteService {
    * @returns false only when the selected provider reports that it cannot authenticate.
    */
   async searchReady(llmProvider?: string): Promise<boolean> {
-    return await selectedProviderReady(() => this.selectSearchProvider(llmProvider), llmProvider)
+    return (await this.searchCapabilities(llmProvider)).ready
+  }
+
+  /**
+   * Resolve credential readiness and search options from the same provider without a network call.
+   * @param llmProvider - the provider route id of the model request, when known.
+   * @returns readiness and support for extended search. A selection failure keeps basic search available to report the error.
+   */
+  async searchCapabilities(llmProvider?: string): Promise<{ ready: boolean; extendedSearch: boolean }> {
+    let provider: WebSearchProvider
+    try { provider = this.selectSearchProvider(llmProvider) }
+    catch (_selectionFailure) { return { ready: true, extendedSearch: false } }
+    return { ready: await provider.ready?.(llmProvider) ?? true, extendedSearch: provider.extendedSearch === true }
   }
 
   /**

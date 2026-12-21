@@ -8,7 +8,7 @@ import { APP_IDENTITY, attributionHeaders, LlmError } from '@deepseek-ai/dsh-llm
 import type {} from '@deepseek-ai/dsh-deepseek-account'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
 import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
-import type { ToolExecution } from '@deepseek-ai/dsh-tools'
+import type { ToolDefinition, ToolExecution } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import {
@@ -22,12 +22,13 @@ import { listedPricing } from './listed-pricing.ts'
 import { BillingContext } from './billing-context.ts'
 import { registerAccountAdapter } from './gateway-adapter.ts'
 import { Config, plainOptions, resolveOptions } from './config.ts'
-import {
-  dataUrlOf, DEFAULT_VIDEO_SECONDS, imageMediaTypeOf, isHostedReference, MAX_IMAGE_BYTES, mediaKindOf,
-  MediaArgumentError, readVideoArgs, SMART_DURATION,
-} from './media.ts'
-import type { MediaItem, MediaKind, MediaType, VideoArgs } from './media.ts'
-import { fileSpeech } from './file-speech.ts'
+import { MediaArgumentError, type MediaKind } from './media.ts'
+import { argumentFields, readMediaArgs, toolProperties } from './media-capabilities.ts'
+import { mediaDiscovery, type MediaBinding } from './media-discovery.ts'
+import { mediaInput, resolveMedia } from './media-input.ts'
+import { fileSpeech, MAX_RECORDING_BYTES } from './file-speech.ts'
+import { recognitionOptions } from './recognition-capabilities.ts'
+import { segmentedSpeech, speechWindow, type SpeechFileArgs } from './segmented-speech.ts'
 import { gatewayTool } from './gateway-tools.ts'
 import { AccountRequestQueue } from './account-request-queue.ts'
 import { imageResults } from './image-batch.ts'
@@ -267,8 +268,10 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   const website = websiteMedia(ctx, tokens, ctx.fiber.entry?.options.id ?? name, kind => settings()[`${kind}Model`])
+  const toolCapabilities = new WeakMap<object, Record<string, unknown>>()
   const toolRegistry = ctx.get('tools') as {
-    register(definition: Record<string, unknown>): () => void
+    register(definition: Record<string, unknown> | ToolDefinition): () => void
+    include?(source: ReturnType<typeof mediaDiscovery>): () => void
   } | undefined
   if (toolRegistry !== undefined) {
     const images = new AccountRequestQueue(maxConcurrentImages)
@@ -310,16 +313,18 @@ export function apply(ctx: Context, config: Config): void {
       form: FormData,
       exec?: FileToolExecution,
       signal?: AbortSignal,
-      batchOrder?: string,
-      ocrTimeout = config.ocrCloudTimeoutMs,
-      isCurrent?: () => Promise<boolean>,
+      upload?: { index: number; credential: NonNullable<Awaited<ReturnType<typeof gatewayTool>>> }
+        | { order: string | undefined; timeoutMs: number; isCurrent: (() => Promise<boolean>) | undefined },
     ): Promise<Record<string, unknown>> => {
       signal?.throwIfAborted()
-      const end = Date.now() + (path === 'ocr' ? ocrTimeout : 180_000)
+      const segment = upload && 'credential' in upload ? upload : undefined
+      const batch = upload && 'order' in upload ? upload : undefined
+      const isCurrent = batch?.isCurrent
+      const end = Date.now() + (batch?.timeoutMs ?? 180_000)
       if (isCurrent && !await waitForRequest(isCurrent(), signal)) {
         throw new LlmError('QingClaw account changed before PDF upload.', 'ABORTED')
       }
-      const credential = await gatewayTool(keys, tokens, settings().protocol.baseURL, path, signal)
+      const credential = segment?.credential ?? await gatewayTool(keys, tokens, settings().protocol.baseURL, path, signal)
       if (credential === undefined) throw new LlmError('Sign in to QingClaw to use this tool.', 'ACCOUNT_SIGN_IN_REQUIRED')
       // Never mint a new order ID after an ambiguous upload.
       const attribution = billing.tool('tool', exec?.agent?.session, path)
@@ -328,15 +333,16 @@ export function apply(ctx: Context, config: Config): void {
       const requestId = exec?.agent?.session && exec.callId
         ? createHash('sha256').update(JSON.stringify([
           path, exec.agent.session.id, step === undefined ? undefined : attribution['X-QC-Turn'], step, exec.callId,
+          ...(segment ? [segment.index] : []),
         ])).digest('hex')
         : randomUUID()
-      const headers = { ...attribution, 'x-qingclaw-request-id': batchOrder ?? requestId }
+      const headers = { ...attribution, 'x-qingclaw-request-id': batch?.order ?? requestId }
       const { response, text } = await recoverRequest('upload', end - Date.now(), signal, async (attemptSignal, attempt) => {
         try {
           if (isCurrent && !await waitForRequest(isCurrent(), attemptSignal)) {
             throw new LlmError('QingClaw account changed before PDF upload.', 'ABORTED')
           }
-          const result = await credential.post(fetch, form, headers, attemptSignal, attempt > 0)
+          const result = await credential.post(fetch, form, headers, attemptSignal, segment !== undefined || attempt > 0)
           // Do not turn a known rejection into a resend when its error body is truncated.
           const text = result.ok ? await result.text() : await result.text().catch(() => '')
           return { response: result, text }
@@ -379,17 +385,23 @@ export function apply(ctx: Context, config: Config): void {
     const connectMedia = () => gatewayMedia(keys, settings().protocol.baseURL)
     const generate = async (
       gateway: Awaited<ReturnType<typeof gatewayMedia>>, kind: MediaKind, model: string, parameters: Record<string, unknown>,
-      output: MediaOutput, exec?: FileToolExecution, count = 1): Promise<string> => {
-      const work = await mediaWorkspace(exec)
+      output: MediaOutput, work: MediaWorkspace, exec: FileToolExecution, count: number): Promise<string> => {
       const preferred = DEFAULT_MEDIA_OUTPUT_DIRECTORY
-      await checkMediaDestination(work, output, preferred, kind)
-      const submission = { kind, model, parameters, attribution: billing.tool('media', exec?.agent?.session, kind) }
+      const submission = { kind, model, parameters, attribution: billing.tool('media', exec.agent?.session, kind) }
       const destination = { ...work, videoContent: gateway.videoContent }
       const submit = async (id: string) => {
         const result = await gateway.request(id, work.signal, submission)
         return mediaReceipt(destination, result, kind, output, preferred, parameters.prompt ?? parameters.input)
       }
-      if (kind !== 'image') return submit('gm_' + mediaRequestId(exec))
+      if (kind !== 'image') {
+        const id = 'gm_' + mediaRequestId(exec)
+        try {
+          return await submit(id)
+        } catch (cause) {
+          if (!timeoutOf(work.signal, 'MEDIA_SUBMISSION_TIMEOUT')) throw cause
+          throw new LlmError('生成等待超时，请用 media_get 查询 ' + id + '，请勿重新生成。', 'TIMEOUT', { cause })
+        }
+      }
       return imageResults(Array.from({ length: count }, async (_, index) => {
         using _permit = await images.acquire('images', work.signal)
         work.signal.throwIfAborted()
@@ -403,179 +415,64 @@ export function apply(ctx: Context, config: Config): void {
       }), work.signal)
     }
     const fileNameOf = (path: string): string => path.split(/[\\/]/u).pop() || 'upload'
-    /**
-     * Turn one media argument into a reference the gateway fetches or decodes.
-     * @param value - hosted URL, data URL, or local path.
-     * @param type - media slot the value fills.
-     * @param exec - active session and cancellation signal.
-     * @returns the value to send in the request body.
-     */
-    const mediaReference = async (value: string, type: MediaType, exec?: FileToolExecution): Promise<string> => {
-      if (isHostedReference(value)) {
-        if (/^http:/iu.test(value)) throw new MediaArgumentError('参考素材请使用 HTTPS 或 oss:// 地址。')
-        if (/^data:/iu.test(value) && (mediaKindOf(type) !== 'image' || !/^data:image\/(?:png|jpeg|webp|bmp);base64,/u.test(value))) {
-          throw new MediaArgumentError('仅图片参考素材支持 data URL，请使用 JPEG、PNG、WebP 或 BMP 图片。')
-        }
-        return value
-      }
-      if (mediaKindOf(type) !== 'image') {
-        throw new MediaArgumentError(type + ' must be an https or oss:// URL; only images are read from local files')
-      }
-      const mediaType = imageMediaTypeOf(value)
-      if (mediaType === undefined) {
-        throw new MediaArgumentError('image must be an https URL, an oss:// URL, a data URL, or a local .jpg/.png/.webp/.bmp file')
-      }
-      const { files, options } = await sessionFiles(exec)
-      const target = await files.resolve(value, options)
-      return dataUrlOf(await files.readBytes(target, exec?.signal, MAX_IMAGE_BYTES), mediaType)
-    }
-    /**
-     * Resolve every media slot of one call into the array the gateway routes on.
-     * @param call - validated arguments.
-     * @param exec - active session and cancellation signal.
-     * @returns media slots in prompt-reference order.
-     */
-    const collectMedia = async (call: VideoArgs, exec?: FileToolExecution): Promise<MediaItem[]> => {
-      const slots: { type: MediaType; value: string }[] = [
-        ...(call.firstFrame === undefined ? [] : [{ type: 'first_frame' as const, value: call.firstFrame }]),
-        ...(call.lastFrame === undefined ? [] : [{ type: 'last_frame' as const, value: call.lastFrame }]),
-        ...call.referenceImages.map(value => ({ type: 'reference_image' as const, value })),
-        ...call.referenceVideos.map(value => ({ type: 'reference_video' as const, value })),
-        ...call.referenceAudios.map(value => ({ type: 'reference_audio' as const, value })),
-      ]
-      const media: MediaItem[] = []
-      for (const slot of slots) media.push({ type: slot.type, url: await mediaReference(slot.value, slot.type, exec) })
-      return media
-    }
-    const generateVideo = async (args: MediaOutput, exec?: FileToolExecution): Promise<string> => {
-      const call = readVideoArgs(args)
-      const media = await collectMedia(call, exec)
-      const gateway = await connectMedia()
-      const model = await website.model('video', exec?.signal)
-      const seconds = call.seconds === SMART_DURATION ? DEFAULT_VIDEO_SECONDS : call.seconds
-      const explicitSize = 'size' in args && args.size
-      const resolution = explicitSize ? call.resolution : model.resolutions?.[0] ?? call.resolution
-      if (model.resolutions?.length && !model.resolutions.includes(resolution)) {
-        throw new MediaArgumentError('该模型支持的分辨率为 ' + model.resolutions.join('、'))
-      }
-      return generate(gateway, 'video', model.id, { prompt: call.prompt, seconds, resolution, ratio: call.ratio, sound: call.sound, media }, args, exec)
-    }
     const textOutput = {
       schema: { type: 'string' as const },
       render: (_args: unknown, value: string) => [{ type: 'text' as const, text: value }],
     }
+    function definition(kind: MediaKind, binding?: MediaBinding): ToolDefinition {
+      const model = binding?.capability
+      const fields = argumentFields(kind, model)
+      const guidance = {
+        image: 'Generate images with the selected QingClaw model. For different illustrations, issue one call per prompt in the same step without output_path. Include each saved Markdown preview in your reply. Recover unconfirmed images with media_get using their original IDs.',
+        video: 'Create a QingClaw video task with the selected model. Poll the returned id with video_get until completed.',
+        audio: 'Generate speech with the selected QingClaw model. Include the returned Markdown link in your reply.',
+      }
+      const description = model ? ' Selected model ' + model.model + '. ' + model.modes.join(', ')
+        : ' Check media_capabilities before assuming reference or advanced options are unavailable.'
+      const timeout = { image: IMAGE_BATCH_TIMEOUT_MS, video: 60_000, audio: 120_000 }[kind]
+      return {
+        name: kind + '_generate',
+        description: guidance[kind] + description,
+        parameters: {
+          type: 'object', required: [kind === 'audio' ? 'text' : 'prompt'], additionalProperties: false,
+          properties: toolProperties(fields),
+        },
+        output: textOutput,
+        isConcurrencySafe: args => kind === 'image' && typeof args === 'object' && args !== null && !('output_path' in args),
+        // Let the submission report recoverable receipt ids before the generic tool timeout.
+        timeoutMs: timeout + 30_000,
+        execute: async (input, exec) => {
+          const args = readMediaArgs(kind, fields, input)
+          const order = mediaInput(kind, args, model)
+          using batch = deadline(exec.signal, timeout, kind === 'image' ? 'IMAGE_BATCH_TIMEOUT' : 'MEDIA_SUBMISSION_TIMEOUT')
+          const operation = { ...exec, signal: batch.signal }
+          const gateway = binding?.gateway ?? await connectMedia()
+          await gateway.checkOwner()
+          const current = await website.model(kind, batch.signal)
+          if (binding && (current.id !== model?.model || binding.origin !== settings().protocol.baseURL)) {
+            throw new MediaArgumentError('所选模型已更改。请先用 media_capabilities 刷新，再确认模型和参数。')
+          }
+          if (kind === 'video') {
+            const tiers = current.resolutions
+            if (!args.size && tiers?.length) order.parameters.resolution = tiers[0]
+            if (tiers?.length && !tiers.includes(String(order.parameters.resolution))) {
+              throw new MediaArgumentError('该模型支持的分辨率为 ' + tiers.join('、'))
+            }
+          }
+          const work = await mediaWorkspace(operation)
+          await checkMediaDestination(work, args, DEFAULT_MEDIA_OUTPUT_DIRECTORY, kind)
+          const parameters = await resolveMedia(order, kind, work, binding, exec.agent, ctx.get('attachments'))
+          return await generate(gateway, kind, current.id, parameters, args, work, operation, order.count)
+        },
+      }
+    }
+    const source = mediaDiscovery(ctx, { settings, website, connect: connectMedia, definition, toolCapabilities })
     ctx.effect(() => {
       const dispose = [
-        toolRegistry.register({
-          name: 'image_generate',
-          description: 'Generate images with the selected QingClaw model. For different illustrations, issue one call per prompt in the same step without output_path. Use n for variations of one prompt. Include each saved Markdown preview in your reply. Recover unconfirmed images with media_get using their original IDs.',
-          parameters: {
-            type: 'object', required: ['prompt'], additionalProperties: false,
-            properties: {
-              ...mediaOutputProperties,
-              prompt: { type: 'string', description: 'Complete visual description.' },
-              size: { type: 'string', description: 'Image dimensions supported by the selected model; omit to use its default.' },
-              n: { type: 'integer', description: 'Number of images, 1-4.' },
-            },
-          },
-          output: textOutput,
-          // Explicit filenames can collide. Automatic filenames include the per-call receipt ID.
-          isConcurrencySafe: (args: unknown) => typeof args === 'object' && args !== null && !('output_path' in args),
-          // Allow time to return outstanding receipt IDs before the generic timeout replaces the result.
-          timeoutMs: IMAGE_BATCH_TIMEOUT_MS + 30_000,
-          execute: async (args: MediaOutput & { prompt: string; size?: string; n?: number }, exec?: FileToolExecution) => {
-            const count = args.n ?? 1
-            if (!Number.isInteger(count) || count < 1 || count > 4) throw new MediaArgumentError('n must be 1 to 4')
-            if (count > 1 && args.output_path !== undefined) throw new MediaArgumentError('生成多张图片时请使用 output_dir。')
-            using batch = deadline(exec?.signal, IMAGE_BATCH_TIMEOUT_MS, 'IMAGE_BATCH_TIMEOUT')
-            const gateway = await connectMedia()
-            const model = await website.model('image', batch.signal)
-            const input = { prompt: args.prompt, size: args.size, n: 1 }
-            return await generate(gateway, 'image', model.id, input, args, { ...exec, signal: batch.signal }, count)
-          },
-        }),
-        toolRegistry.register({
-          name: 'video_generate',
-          description: 'Create a QingClaw video task with the selected video model. Poll the returned id with video_get until completed. '
-            + 'Pass firstFrame to animate a picture, or images/videos/audios to compose from references.',
-          parameters: {
-            type: 'object',
-            properties: {
-              ...mediaOutputProperties,
-              prompt: {
-                type: 'string',
-                description: 'What the clip shows: subject, action, camera movement, and style. '
-                  + 'Address reference media as "image 1", "video 1", or "audio 1" in send order.',
-              },
-              seconds: {
-                type: 'string',
-                description: 'Whole seconds from 2 to 30, or "auto" to use the default of 5.',
-              },
-              size: {
-                type: 'string',
-                description: 'Output size such as 1280x720; omit to use the model’s first configured resolution.',
-              },
-              ratio: {
-                type: 'string',
-                description: 'Frame ratio: adaptive, 21:9, 16:9, 4:3, 1:1, 3:4, or 9:16. Omit to follow the media.',
-              },
-              sound: {
-                type: 'boolean',
-                description: 'Omit unless an audio track setting was requested and the selected model supports it.',
-              },
-              firstFrame: {
-                type: 'string',
-                description: 'Picture the clip starts from: an https, oss://, or data: URL, or a local image path.',
-              },
-              lastFrame: {
-                type: 'string',
-                description: 'Picture the clip ends on, in the same forms as firstFrame.',
-              },
-              images: {
-                type: 'array',
-                items: { type: 'string' },
-                description: 'Up to 10 reference images: URLs or local image paths.',
-              },
-              videos: {
-                type: 'array',
-                items: { type: 'string' },
-                description: 'Up to 5 reference videos: hosted mp4/mov URLs, 15 seconds in total.',
-              },
-              audios: {
-                type: 'array',
-                items: { type: 'string' },
-                description: 'Up to 5 reference audio tracks: hosted mp3/wav URLs, 15 seconds in total.',
-              },
-            },
-            required: ['prompt'],
-            additionalProperties: false,
-          },
-          output: textOutput,
-          timeoutMs: 60_000,
-          execute: generateVideo,
-        }),
-        toolRegistry.register({
-          name: 'audio_generate',
-          description: 'Generate speech using the selected QingClaw speech model. Include the returned local Markdown link to the saved audio in your response.',
-          parameters: {
-            type: 'object', required: ['text'], additionalProperties: false,
-            properties: {
-              ...mediaOutputProperties,
-              text: { type: 'string', description: 'Text to synthesize.' },
-              voice: { type: 'string', description: 'Optional voice supported by the selected model.' },
-            },
-          },
-          output: textOutput,
-          timeoutMs: 120_000,
-          execute: async (args: MediaOutput & { text: string; voice?: string }, exec?: FileToolExecution) => {
-            const gateway = await connectMedia()
-            const model = await website.model('audio', exec?.signal)
-            return generate(gateway, 'audio', model.id, { input: args.text, voice: args.voice }, args, exec)
-          },
-        }),
+        ...(toolRegistry.include ? [toolRegistry.include(source)] : source.getAll().map(tool => toolRegistry.register(tool))),
         toolRegistry.register({
           name: 'parse_document',
-          description: 'Extract text from PDF (split locally above 20 MiB) or image (up to 20 MiB). Use read for Word. Load office for spreadsheets or slides. Select relevant pages first. Default auto sends unread pages to paid cloud OCR. Report unread, review and unchecked image pages. For full reads follow next_page and next_offset until complete.',
+          description: 'Extract text from PDFs (split locally above 20 MiB) or images. Cloud OCR also accepts GIF, TIFF, DOC(X) and PPT(X) on supported accounts. Non-PDF uploads follow the account limit (up to 100 MiB). Prefer read for Word and office for spreadsheets or slides. Select relevant pages first. Default auto sends unread pages to paid cloud OCR. Report unread, review and unchecked image pages. For full reads follow next_page and next_offset until complete.',
           parameters: {
             type: 'object',
             properties: {
@@ -626,8 +523,12 @@ export function apply(ctx: Context, config: Config): void {
             const input = await files.resolve(args.path, options)
             const save = args.output_path === undefined ? undefined
               : await prepareOcrOutput(files, input, args.output_path, options, ctx.get('sandboxPolicy'), exec?.agent?.session)
-            const bytes = await documentInput(files, input, args.path, exec?.signal)
+            const declared = exec?.agent && toolCapabilities.get(exec.agent)?.ocr
+            const limits = recognitionOptions('ocr', args.source === 'local' ? undefined : declared)
+            const maxBytes = args.source === 'local' ? 100 * 1024 * 1024 : limits.maxBytes
             const pdf = /\.pdf$/iu.test(args.path)
+            const bytes = pdf ? await documentInput(files, input, args.path, exec?.signal)
+              : await files.readBytes(input, exec?.signal, maxBytes)
             const policy = await resolvePolicy(pdf ? args.source ?? 'auto' : 'local')
             const trace = new OcrTrace()
             const record = pdf ? beginOcr(args.source ?? 'auto', !(bytes instanceof Uint8Array), trace, policy.revision,
@@ -636,19 +537,22 @@ export function apply(ctx: Context, config: Config): void {
               const owner = exec?.agent?.session ?? exec?.agent
               const resume = pdf && exec?.agent?.session ? await resumeScope(ctx, exec.agent.session.id) : undefined
               const document = await documents.read(owner, bytes, args, async (payload, signal, _indexes, order) => {
+                limits.check(args.path, payload.byteLength, purpose)
                 const form = new FormData()
                 form.append('file', new Blob([new Uint8Array(payload)]), fileNameOf(args.path))
                 form.append('purpose', purpose)
                 const limit = AbortSignal.timeout(policy.cloudTimeoutMs)
                 const network = signal ? AbortSignal.any([signal, limit]) : limit
                 try {
-                  return await toolRequest('ocr', form, exec, network, order, policy.cloudTimeoutMs, resume?.isCurrent)
+                  return await toolRequest('ocr', form, exec, network, {
+                    order, timeoutMs: policy.cloudTimeoutMs, isCurrent: resume?.isCurrent,
+                  })
                 } catch (error) {
                   signal?.throwIfAborted()
                   if (limit.aborted) throw new LlmError('Cloud OCR timed out. Check the order before retrying.', 'TIMEOUT')
                   throw error
                 }
-              }, exec?.signal, { trace, policy, ...(runtime ? { runtime } : {}), ...(resume ? { resume } : {}) })
+              }, exec?.signal, { trace, policy, ...(runtime ? { runtime } : {}), ...(resume ? { resume } : {}) }, limits.identity)
               options.signal?.throwIfAborted()
               const counts = document.processing
               const partial = counts.unresolved_pages.length > 0 || counts.cloud_ocr_pages === null
@@ -668,20 +572,48 @@ export function apply(ctx: Context, config: Config): void {
             properties: {
               path: { type: 'string', description: 'Local path to the audio file.' },
               source: { type: 'string', enum: ['auto', 'local'], description: 'Use local to prohibit audio uploads. Auto respects the speech provider selection.' },
+              segment_seconds: {
+                type: 'integer', minimum: 1, maximum: 120,
+                description: 'Opt into fixed windows for long PCM16 WAV up to 64 MiB. Prefer 120 seconds. Each cloud segment is billed separately. Keep the same duration when continuing.',
+              },
+              start_segment: {
+                type: 'integer', minimum: 1,
+                description: 'One-based position for segmented WAV. Continue at next_segment with unchanged file and settings. Never automatically retry a failed_segment.',
+              },
             },
             required: ['path'],
             additionalProperties: false,
           },
           output: textOutput,
           timeoutMs: 180_000,
-          execute: async (args: { path: string; source?: 'auto' | 'local' }, exec?: FileToolExecution) => {
+          execute: async (args: SpeechFileArgs, exec?: FileToolExecution) => {
             const signal = exec?.signal
             signal?.throwIfAborted()
             const route = await fileSpeech(ctx, args.source)
             const { files, options } = await sessionFiles(exec)
             const target = await files.resolve(args.path, options)
-            const bytes = await files.readBytes(target, signal, route.maxBytes)
+            const declared = exec?.agent && toolCapabilities.get(exec.agent)?.asr
+            const limits = recognitionOptions('asr', route.recognize ? undefined : declared)
+            const window = speechWindow(args, limits.maxSeconds, limits.maxBytes)
+            const maxBytes = window || route.recognize ? MAX_RECORDING_BYTES : Math.min(route.maxBytes, limits.maxBytes)
+            const bytes = await files.readBytes(target, signal, maxBytes)
+            if (window) {
+              const local = route.recognize
+              let bound: Awaited<ReturnType<typeof gatewayTool>>
+              return segmentedSpeech(bytes, window, local ? 'local' : 'cloud', async (audio, index) => {
+                if (local) return local(audio, signal ?? new AbortController().signal)
+                limits.check('segment.wav', audio.byteLength)
+                bound ??= await gatewayTool(keys, tokens, settings().protocol.baseURL, 'asr', signal)
+                if (!bound) throw new LlmError('Sign in to QingClaw to use this tool.', 'ACCOUNT_SIGN_IN_REQUIRED')
+                const part = new FormData()
+                part.append('file', new Blob([new Uint8Array(audio)]), 'segment.wav')
+                const result = await toolRequest('asr', part, exec, signal, { index, credential: bound })
+                if (typeof result.text !== 'string') throw new LlmError('转写结果缺少文本。', 'INVALID_RESPONSE')
+                return result.text
+              }, signal)
+            }
             if (route.recognize) return route.recognize(bytes, signal ?? new AbortController().signal)
+            limits.check(args.path, bytes.byteLength)
             const form = new FormData()
             form.append('file', new Blob([new Uint8Array(bytes)]), fileNameOf(args.path))
             const result = await toolRequest('asr', form, exec, signal)

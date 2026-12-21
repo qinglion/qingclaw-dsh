@@ -18,15 +18,26 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
  * warning per provider until a check for that provider succeeds.
  * @param ctx - plugin context owning the registration and its listeners.
  * @param tool - Web tool definition.
- * @param ready - whether the provider's Web backend can authenticate for the route; `provider` is undefined when the Agent has no route.
+ * @param ready - whether this route can use the tool, or the specific definition it can use. A missing route passes undefined.
  * @returns the registry holding the tool; `get(tool.name, agent)` reports whether that Agent currently has it.
  */
 export function addWhenRouteReady(
-  ctx: Context, tool: ToolDefinition, ready: (provider: string | undefined) => Promise<boolean>,
+  ctx: Context, tool: ToolDefinition, ready: (provider: string | undefined) => Promise<boolean | ToolDefinition>,
 ): AgentToolRegistry {
   const registry = new AgentToolRegistry()
   ctx.effect(() => registry.register(tool), `tool-web.${tool.name}`)
-  ctx.tools.include(registry)
+  const variants = new WeakMap<object, ToolDefinition>()
+  ctx.tools.include({
+    get(name, scope) {
+      const entry = registry.get(name, scope)
+      return scope && entry ? variants.get(scope) ?? entry : entry
+    },
+    getAll(scope) {
+      const entries = registry.getAll(scope)
+      const variant = scope && variants.get(scope)
+      return variant && entries.length ? [variant] : entries
+    },
+  })
   let closed = false
   ctx.effect(() => () => { closed = true }, `tool-web.${tool.name}.checks`)
   // The latest check for each Agent, keyed by identity so a newer check supersedes it.
@@ -40,7 +51,7 @@ export function addWhenRouteReady(
   const check = async (agent: Agent): Promise<void> => {
     const latest = { provider: agent.model.current()?.provider }
     checks.set(agent, latest)
-    let available = false
+    let available: boolean | ToolDefinition = false
     try {
       available = await ready(latest.provider)
       failing.delete(latest.provider)
@@ -50,7 +61,10 @@ export function addWhenRouteReady(
         report('warn', `tool-web: cannot check whether ${tool.name} is available on provider ${JSON.stringify(latest.provider)} (Session ${agent.id}); Agents on that provider do not see it until a later check succeeds. Check that provider's Web credentials and settings`, error)
       }
     }
-    if (!closed && checks.get(agent) === latest) registry.set(agent, available ? [tool.name] : [])
+    if (closed || checks.get(agent) !== latest) return
+    if (typeof available === 'boolean') variants.delete(agent)
+    else variants.set(agent, available)
+    registry.set(agent, available ? [tool.name] : [])
   }
   const checkInBackground = (agent: Agent): void => {
     check(agent).catch((error: unknown) => { report('error', `tool-web: cannot update ${tool.name} for Session ${agent.id}`, error) })
