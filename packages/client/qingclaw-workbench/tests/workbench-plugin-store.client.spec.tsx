@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
 import { Context } from '@deepseek-ai/cordis'
+import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { workbenchArchive } from '../src/market-source.ts'
+import { WorkbenchPage } from '../src/client/WorkbenchPage.tsx'
+import { NS, zh } from '../src/client/locales.ts'
 import { createWorkbenchPluginStore, needsSignIn, WorkbenchCompatibilityError } from '../src/client/workbench-plugin-store.ts'
 import type { ProEntitlement, WorkbenchActiveInstall, WorkbenchCatalogEntry, WorkbenchInstallResult } from '../src/types.ts'
 
@@ -319,6 +323,44 @@ const licensed = {
   signedIn: () => true,
   entitlement: (): Answer<ProEntitlement> => ({ ok: true, value: { active: true, plan: 'pro', endsAt: null } }),
 }
+
+it('offers and applies the next release on reopening the market without closing the success banner', async () => {
+  let entry = progressEntry
+  let installed = '0.9.0'
+  const { ctx, store, root, updateWorkbench, startWorkbenchInstall } = await mountProgress({
+    ...licensed,
+    catalog: async () => ({ ok: true, value: { entries: [entry], stale: false } }),
+    bundles: async () => ({ ok: true, value: [updateBundle(entry, installed)] }),
+  })
+  updateWorkbench.mockImplementation(async (_name, version) => {
+    installed = version
+    return { ok: true, value: { application: 'applied' } }
+  })
+  const locale = new LocaleRuntime(ctx)
+  locale.setLocale('zh')
+  const unregister = locale.register(NS, 'zh', zh)
+  const open = () => render(<WorkbenchPage pluginStore={store} renderSlot={() => null} openSubscriptionPage={() => {}}
+    t={locale.bind(NS)} />)
+  const clickUpdate = async () => {
+    const button = await screen.findByRole<HTMLButtonElement>('button', { name: zh.updateAll })
+    await waitFor(() => { expect(button.disabled).toBe(false) })
+    fireEvent.click(button)
+    await screen.findByText('已升级 1 个插件')
+  }
+  let page = open()
+  try {
+    await clickUpdate()
+    page.unmount()
+    entry = { ...progressEntry, version: '1.1.0' }
+    page = open()
+    await screen.findByText('Desk · 1.0.0 → 1.1.0')
+    expect(screen.queryByText('已升级 1 个插件')).toBeNull()
+    expect(startWorkbenchInstall).toHaveBeenCalledOnce()
+    await clickUpdate()
+    expect(startWorkbenchInstall).toHaveBeenCalledTimes(2)
+    expect(startWorkbenchInstall).toHaveBeenLastCalledWith(entry.packageName, entry.version, 'update', expect.any(String), '1.0.0')
+  } finally { page.unmount(); unregister(); store.dispose(); root(); await ctx.fiber.dispose() }
+})
 
 it('updates an incompatible installed copy but skips unsupported releases, other sources and non-upgrades', async () => {
   const repair = updateEntry('repair')
@@ -688,7 +730,7 @@ it('admits a batch once, counts cancellations separately, reports restarts and r
     expect(store.updateBatch()).toMatchObject({ completed: 3, failed: [{ id: failed.packageName }], cancelled: 1, restartRequired: true })
     expect(store.snapshot().find(item => item.id === restart.packageName)?.restartRequired).toBe(true)
     expect(updateWorkbench.mock.calls.map(([name]) => name)).toEqual(entries.map(entry => entry.packageName))
-    await store.updateAll()
+    await store.updateAll(store.updateBatch()?.failed)
     expect(updateWorkbench).toHaveBeenCalledTimes(4)
     expect(updateWorkbench).toHaveBeenLastCalledWith(failed.packageName, failed.version, expect.any(String))
     expect(store.updateBatch()).toMatchObject({

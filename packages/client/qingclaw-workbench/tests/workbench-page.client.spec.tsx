@@ -197,13 +197,31 @@ it('updates across filters, shows completed receipts and keeps individual cancel
   expect(store.dismissUpdateBatch).toHaveBeenCalledOnce()
 })
 
+it('offers another plugin discovered mid-update as soon as the running batch finishes', async () => {
+  const target = { ...notes, marketManaged: true, installedVersion: '0.9.0', updateAvailable: true }
+  const next = { ...target, id: media.id, title: media.title, packageName: media.packageName }
+  const { store, page, publish } = setup([target, next])
+  const batch = { targets: [target], startedAt: performance.now(), completed: 0, failed: [], cancelled: 0, restartRequired: false }
+  store.updateBatch.mockReturnValue(batch)
+  page()
+  await screen.findByRole('progressbar', { name: zh.checkingVersion })
+  expect(screen.queryByRole('button', { name: zh.updateAll })).toBeNull()
+  store.updateBatch.mockReturnValue({ ...batch, completed: 1 })
+  publish([{ ...target, installedVersion: target.version, updateAvailable: false }, next])
+  const action = await screen.findByRole<HTMLButtonElement>('button', { name: zh.updateAll })
+  expect(screen.getByText('自媒体工作台 · 0.9.0 → 1.0.0')).toBeTruthy()
+  fireEvent.click(action)
+  expect(store.updateAll).toHaveBeenCalledWith([next])
+})
+
 it('offers refresh instead of retry when no authoritative receipt arrived', async () => {
   const target = { ...notes, marketManaged: true, installedVersion: '0.8.0', updateAvailable: true }
-  const { store, page } = setup([target])
+  const { store, page } = setup([target, { ...target, id: media.id, title: media.title, version: '1.1.0' }])
   store.updateBatch.mockReturnValue({ targets: [target], startedAt: performance.now(), completed: 1,
     failed: [target], unconfirmed: true, cancelled: 0, restartRequired: false })
   page()
   expect(screen.getByText(zh.operationInterrupted)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: zh.updateAll })).toBeNull()
   expect(screen.queryByRole('timer')).toBeNull()
   expect(screen.queryByRole('button', { name: zh.retryFailed })).toBeNull()
   expect(screen.getByRole<HTMLButtonElement>('button', { name: '更新到 1.0.0' }).disabled).toBe(true)
@@ -225,7 +243,7 @@ it('shows a named failure and offers retry only for a still eligible release', a
   const retry = screen.getByRole<HTMLButtonElement>('button', { name: zh.retryFailed })
   await waitFor(() => { expect(retry.disabled).toBe(false) })
   fireEvent.click(retry)
-  expect(store.updateAll).toHaveBeenCalledOnce()
+  expect(store.updateAll).toHaveBeenCalledWith([failed])
   expect(store.availableUpdates).toHaveBeenCalledWith([failed])
   publish([{ ...failed, updateAvailable: false }])
   await waitFor(() => { expect(screen.queryByRole('button', { name: zh.retryFailed })).toBeNull() })

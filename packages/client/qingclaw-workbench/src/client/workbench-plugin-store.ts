@@ -92,7 +92,8 @@ export interface WorkbenchPluginStore {
   install(id: string): Promise<void>
   update(id: string): Promise<void>
   availableUpdates(selection?: readonly UpdateTarget[]): readonly UpdateTarget[]
-  updateAll(): Promise<void>
+  /** Recheck the releases shown by the clicked action, or all eligible updates when omitted. */
+  updateAll(selection?: readonly UpdateTarget[]): Promise<void>
   updateBatch(): WorkbenchUpdateBatch | undefined
   dismissUpdateBatch(): void
   cancel(id: string): Promise<void>
@@ -796,11 +797,11 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     notify()
   }
 
-  async function updateAll(): Promise<void> {
+  async function updateAll(selection?: readonly UpdateTarget[]): Promise<void> {
     if (pending.size || batch?.unconfirmed || (batch && batch.completed < batch.targets.length)) return
     // A retry covers only failures from the previous click. Neither attempt may
     // switch a local source or reinstall something removed during the refresh.
-    const selected = availableUpdates(batch?.failed)
+    const selected = availableUpdates(selection)
     if (!selected.length) return
     const revision = accountRevision
     const initial = { targets: selected, startedAt: performance.now(), completed: 0, failed: [], cancelled: 0,

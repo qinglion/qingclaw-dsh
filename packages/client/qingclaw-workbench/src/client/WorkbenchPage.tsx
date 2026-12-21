@@ -356,21 +356,29 @@ function UpdateElapsed({ startedAt, t }: { startedAt: number; t: TranslateNS<typ
 }
 
 /** All installed updates belong to the profile, independent of the current tab and filters. */
-function WorkbenchUpdates({ pluginStore, items, busy, onUpdate, t }: {
+function WorkbenchUpdates({ pluginStore, items, busy, t }: {
   pluginStore: WorkbenchPluginStore
   items: readonly WorkbenchPluginItem[]
   busy: boolean
-  onUpdate: () => void
   t: TranslateNS<typeof NS>
 }): ReactNode {
-  const batch = pluginStore.updateBatch()
+  const previous = pluginStore.updateBatch()
   const dismiss = useCallback(() => { pluginStore.dismissUpdateBatch() }, [pluginStore])
-  const updates = batch?.targets ?? pluginStore.availableUpdates()
-  if (!updates.length) return null
-  const running = batch && batch.completed < updates.length
+  const running = previous && previous.completed < previous.targets.length
+  const available = running || previous?.unconfirmed ? [] : pluginStore.availableUpdates()
+  // Failed and cancelled releases can still be eligible. Only a different release supersedes their result.
+  const superseded = previous && available.some(item =>
+    !previous.targets.some(target => target.id === item.id && target.version === item.version))
+  const batch = superseded ? undefined : previous
+  const updates = batch?.targets ?? available
   const done = batch && !running
   const failed = batch?.failed ?? []
-  const retryable = done && !batch.unconfirmed && failed.length > 0 && pluginStore.availableUpdates(failed).length > 0
+  const retryable = done && !batch.unconfirmed && failed.length > 0
+  const selection = retryable ? pluginStore.availableUpdates(failed) : available
+  const onUpdate = useCallback(() => {
+    void pluginStore.updateAll(selection).catch(() => { pluginStore.notifyNotice('loadError') })
+  }, [pluginStore, selection])
+  if (!updates.length) return null
   const names = updates.map(item => item.title).join(' · ')
   const single = updates.length === 1 ? updates[0] : undefined
   const current = single && items.find(item => item.id === single.id)
@@ -427,7 +435,7 @@ function WorkbenchUpdates({ pluginStore, items, busy, onUpdate, t }: {
         <span>{batch.completed} / {updates.length}</span>
       </>}
     </div>}
-    {(!batch || retryable) && <Button variant="primary" size="sm" disabled={busy} onClick={onUpdate}
+    {(!batch || retryable) && selection.length > 0 && <Button variant="primary" size="sm" disabled={busy} onClick={onUpdate}
       icon={<IconDownloadOutlineRegular size={14} />}>{t(retryable ? 'retryFailed' : 'updateAll')}</Button>}
     {done && !batch.unconfirmed && <Button variant="ghost" size="sm" aria-label={t('close')} onClick={dismiss}
       icon={<IconCloseOutlineRegular size={15} />} />}
@@ -473,9 +481,6 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, openClientUpd
 
   const refresh = useCallback(() => { void reload() }, [reload])
   const manualRefresh = useCallback(() => { void reload(true) }, [reload])
-  const updateAll = useCallback(() => {
-    void pluginStore.updateAll().catch(() => { pluginStore.notifyNotice('loadError') })
-  }, [pluginStore])
   useEffect(() => {
     // Progress and settlement notifications re-project the store without another Host read.
     const unsubscribe = pluginStore.subscribe(() => { setItems(pluginStore.snapshot()) })
@@ -574,8 +579,7 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, openClientUpd
             icon={<IconRefreshOutlineRegular size={15} />} />
         </div>
       </div>
-      <WorkbenchUpdates pluginStore={pluginStore} items={all} busy={loading || loadFailed || profileBusy} t={t}
-        onUpdate={updateAll} />
+      <WorkbenchUpdates pluginStore={pluginStore} items={all} busy={loading || loadFailed || profileBusy} t={t} />
       {loadFailed && <p className={css.error} role="alert">{t('loadError')}</p>}
       <section className={css.results} id={`${tabsId}-${tab}-panel`} role="tabpanel"
         aria-labelledby={`${tabsId}-${tab}`} aria-busy={loading}>
