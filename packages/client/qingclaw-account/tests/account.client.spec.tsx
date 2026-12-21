@@ -219,11 +219,11 @@ const planProfile = (overrides: Partial<NonNullable<QuotaState['profile']>>): Qu
   ...overrides,
 })
 
-it('shows only available and granted credits in settings and the sidebar while tasks run', () => {
+it('separates active holds from available credits without changing the recharge total', () => {
   const state = { ...signedIn, profile: planProfile({ quotaRemaining: -0.25, quotaHeld: 12.500001 }) }
   const checkDetails = () => {
     expect(screen.getByText('quotaRemaining').nextElementSibling?.textContent).toBe('0')
-    expect(screen.queryByText('quotaHeld')).toBeNull()
+    expect(screen.getByText('quotaHeld').nextElementSibling?.textContent).toBe('13')
     expect(screen.queryByText('quotaBalance')).toBeNull()
     expect(screen.getByText('quotaTotal').nextElementSibling?.textContent).toBe('5,000')
   }
@@ -232,8 +232,10 @@ it('shows only available and granted credits in settings and the sidebar while t
   settings.unmount()
 
   const menu = render(<AccountQuotaAction {...props(state)} />)
-  fireEvent.click(screen.getByRole('button', { name: /quotaRemaining/ }))
+  fireEvent.click(screen.getByRole('button', { name: /quotaRemaining .*quotaHeld 13/ }))
   checkDetails()
+  menu.rerender(<AccountQuotaAction {...props({ ...signedIn, profile: planProfile({ quotaRemaining: 0, quotaHeld: 0.000001 }) })} />)
+  expect(screen.getByText('quotaHeld').nextElementSibling?.textContent).toBe('<1')
   menu.rerender(<AccountQuotaAction {...props({ ...signedIn, profile: planProfile({ quotaHeld: 0 }) })} />)
   expect(screen.queryByText('quotaHeld')).toBeNull()
   expect(screen.queryByText('quotaBalance')).toBeNull()

@@ -4,7 +4,7 @@ import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { USAGE_PAGE_SIZE, type HistoryView, type UsageTask, type UsagePeriod, type UsageQuery, type UsageSummary } from '../usage.ts'
 import { planTier } from './AccountSettingsSection.tsx'
-import { formatCredits } from './formatCredits.ts'
+import { formatCredits, heldCredits } from './formatCredits.ts'
 import type { QuotaState } from './quota-store.ts'
 import { credits, displayName } from './usage-format.ts'
 import type { UsageSessionLookup } from './usage-sessions.ts'
@@ -38,7 +38,7 @@ const periods = {
   today: 'usageToday', yesterday: 'usageYesterday', week: 'usageWeek',
   month: 'usageMonth', previous: 'usagePrevious', all: 'usageAll',
 } as const
-const dimensions = { sessions: 'usageSessions', models: 'usageModels', orders: 'usageOrders' } as const
+const dimensions = { sessions: 'usageTop', models: 'usageModels', orders: 'usageOrders' } as const
 const periodNames = Object.keys(periods) as UsagePeriod[]
 const dimensionNames = Object.keys(dimensions) as Dimension[]
 const timestamp = new Intl.DateTimeFormat(undefined, {
@@ -60,6 +60,7 @@ export function UsageIcon({ size }: PropsRuntime<'settings.section.icon'>) {
 
 function Balance({ profile, openTopUp, t }: Pick<Props, 'openTopUp' | 't'> & { profile: Profile | undefined }) {
   const available = profile?.quotaRemaining
+  const held = heldCredits(profile?.quotaHeld)
   const total = profile?.quotaTotal
   const tier = planTier(profile?.plan, profile?.subscriptionActive)
   // This is the recharge baseline used by the sidebar, independent of the report period.
@@ -78,6 +79,10 @@ function Balance({ profile, openTopUp, t }: Pick<Props, 'openTopUp' | 't'> & { p
       </div>
       <Button variant="primary" onClick={openTopUp}>{t('topUp')}</Button>
     </div>
+    {held && <div className={css.hold}>
+      <span>{t('quotaHeld')} · {held}</span>
+      <small>{t('quotaHeldHint')}</small>
+    </div>}
     {share !== undefined && total != null && <>
       <div className={css.track} aria-hidden="true"><div style={{ width: `${share}%` }} /></div>
       <div className={css.row}>
@@ -88,8 +93,17 @@ function Balance({ profile, openTopUp, t }: Pick<Props, 'openTopUp' | 't'> & { p
   </section>
 }
 
+// Mnemon assigns independent v4 UUIDs to idle reviews and their owners.
+// Match only these two complete formats. Neither identifies the originating conversation.
+const memoryReview = /^mnemon-review-(?:owner-)?v1-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u
+
 function identity(id: string, taskLabel: string | undefined, lookup: UsageSessionLookup, t: Translate) {
   const local = lookup(id)
+  if (memoryReview.test(id)) return {
+    name: t('usageMemoryReview'),
+    detail: local?.title || taskLabel || t('usageStandalone'),
+    openable: false,
+  }
   if (local) return {
     name: local.title || t('usageUntitled'),
     detail: [local.workspace, local.archived && t('usageArchived')].filter(Boolean).join(' · '),
@@ -139,11 +153,21 @@ function Ranking({ name, id, detail, taskLabel, amount, count, total, drill, que
     : <div className={css.ranking}>{content}</div>
 }
 
-const taskLabels = {
-  ocr: 'ledgerOcr', asr: 'ledgerTranscribe', fetch: 'ledgerFetch', search: 'ledgerSearch',
-  memory: 'usageMemory', compact: 'usageCompactTask', title: 'usageTitleTask', subagent: 'usageAgentTask',
-  image: 'usageImageTask', audio: 'usageAudioTask', video: 'usageVideoTask',
-} as const satisfies Record<UsageTask, string>
+function taskName(task: UsageTask, t: Translate): string {
+  switch (task) {
+    case 'ocr': return t('ledgerOcr')
+    case 'asr': return t('ledgerTranscribe')
+    case 'fetch': return t('ledgerFetch')
+    case 'search': return t('ledgerSearch')
+    case 'memory': return t('usageMemory')
+    case 'compact': return t('usageCompactTask')
+    case 'title': return t('usageTitleTask')
+    case 'subagent': return t('usageAgentTask')
+    case 'image': return t('usageImageTask')
+    case 'audio': return t('usageAudioTask')
+    case 'video': return t('usageVideoTask')
+  }
+}
 
 type MatchState = 'idle' | 'reading' | 'failed' | 'large' | HistoryView
 
@@ -169,7 +193,7 @@ function Outside({ report, screen, t, drill, history, reconcile }: ResultsProps)
       count={report.unassignedCount} total={report.chargedMicro} t={t} drill={drill} query={screen.query} unassigned />
     {tasks.length > 0 && <div className={css.subtotals}>
       {tasks.map(row => row.task && <div className={css.row} key={row.task}>
-        <small>{t('usageStandalone')} · {t(taskLabels[row.task])} · {t('usageCalls', { count: row.settledCount.toLocaleString() })}</small>
+        <small>{t('usageStandalone')} · {taskName(row.task, t)} · {t('usageCalls', { count: row.settledCount.toLocaleString() })}</small>
         <small>{credits(row.chargedMicro, t)}</small>
       </div>)}
       {missing > 0 && <div className={css.row}>
@@ -271,7 +295,7 @@ function Orders({ report, screen, t, lookup, drill }: ResultsProps) {
             <button type="button" className={css.link} onClick={() => {
               drill({ view: 'turns', query: { period: screen.query.period ?? 'month', sessionId: row.sessionId }, taskLabel: row.taskLabel })
             }}><bdi>{identity(row.sessionId, row.taskLabel, lookup, t).name}</bdi></button>}
-          {row.task ? <small>{t('usageStandalone')} · {t(taskLabels[row.task])}</small>
+          {row.task ? <small>{t('usageStandalone')} · {taskName(row.task, t)}</small>
             : !row.sessionId && !screen.query.unassigned && <small>{t('usageOther')}</small>}
           {row.turn > 0 && !screen.query.turn && <small>{t('usageTurn', { turn: row.turn })}</small>}
           {(row.inputTokens > 0 || row.cacheReadTokens > 0 || row.outputTokens > 0) && <small>{t('usageTokens', {
@@ -308,6 +332,7 @@ function Results(props: ResultsProps) {
         <small>{t('usageAsOf', { time: timestamp.format(new Date(report.asOf)) })}</small>
       </div>
     </div>
+    {view !== 'overview' && report.settledCount > 1 && <small>{t('usageRounded')}</small>}
     {calls && (query.sessionId || query.unassigned) && !query.model && report.models.length > 1 && <ModelRows {...props} />}
     {report.settledCount === 0 ? <p role="status">{t('ledgerNone')}</p>
       : calls ? <Orders {...props} /> : <Rankings {...props} />}

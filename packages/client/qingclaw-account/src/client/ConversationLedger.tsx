@@ -30,9 +30,14 @@ function UsageSummary({ ledger, title, t }: {
 }) {
   const total = title ? ledger.sessionMicro : ledger.turnMicro
   const models = title ? ledger.sessionModels : ledger.turnModels
-  if (total === null) return <p className={css.scope}>{t('ledgerNone')}</p>
+  const pending = title ? ledger.pendingCount : ledger.turnPendingCount
+  if (total === null) return <p className={css.scope}>{t(pending > 0 ? 'ledgerPending' : 'ledgerNone')}</p>
   return <div className={css.content}>
-    <p className={css.total}>{credits(total, t)}</p>
+    <div className={css.summary}>
+      <p className={css.total}>{credits(total, t)}</p>
+      {!title && <p className={css.scope}>{t('ledgerTurnIncluded')}</p>}
+      {pending > 0 && <p className={css.scope}>{t('ledgerPending')}</p>}
+    </div>
     {models && models.length > 0 && total !== '0' && <ul className={css.groups}>
       {models.map(row => <li key={JSON.stringify([row.model, row.kind])} className={css.group}>
         <div className={css.row}>
@@ -58,44 +63,53 @@ type ReadProps = Omit<EntryProps, 'useAccount'> & {
   automatic: boolean
 }
 
-function receiptLabel(props: ReadProps, ledger: AccountLedger | null | undefined): string {
+function receiptLabels(props: ReadProps, ledger: AccountLedger | null | undefined): { label: string; conversation?: string } {
   const { t, title, automatic } = props
-  const entry = title ? t('ledgerTitle') : t('ledgerViewTurn')
-  if (!automatic || ledger === undefined) return entry
-  if (!ledger) return t('ledgerUnavailable')
+  const entry = t(title ? 'ledgerTitle' : 'ledgerViewTurn')
+  if (!automatic || ledger === undefined) return { label: entry }
+  if (!ledger) return { label: t('ledgerUnavailable') }
   const micro = title ? ledger.sessionMicro : ledger.turnMicro
-  if (micro === null) return entry
-  const label = title ? t('ledgerConversation') : t('ledgerCurrent')
-  return `${label} ${credits(micro, t)}`
+  if (micro === null) return { label: entry }
+  const amount = credits(micro, t)
+  const label = `${t(title ? 'ledgerConversation' : 'ledgerCurrent')} ${amount}`
+  if (title || props.number === 1 || ledger.sessionMicro === null) return { label }
+  const total = credits(ledger.sessionMicro, t)
+  if (amount === total) return { label }
+  return { label, conversation: `${t('ledgerConversation')} ${total}` }
 }
 
 function LedgerButton(props: ReadProps) {
   const { watch, refreshLedger, useReceipts, sessionId, number, title, t, openUsage } = props
-  const [open, setOpen] = useState(false)
+  const [scope, setScope] = useState<'turn' | 'conversation'>()
   const key = ledgerKey(sessionId, number)
   const ledger = useReceipts(rows => rows.get(key))
   // Historical turns read only when opened, never once per row on history replay.
-  const active = props.automatic || open
+  const active = props.automatic || scope !== undefined
   useEffect(() => {
     if (active) return watch(sessionId, number)
     return undefined
   }, [watch, active, sessionId, number])
   const refresh = useCallback(() => { refreshLedger(sessionId, number) }, [refreshLedger, sessionId, number])
-  const close = useCallback(() => { setOpen(false) }, [])
+  const close = useCallback(() => { setScope(undefined) }, [])
+  const switchScope = useCallback(() => {
+    setScope(current => current === 'conversation' ? 'turn' : 'conversation')
+  }, [])
   const showAccount = useCallback(() => { close(); openUsage() }, [close, openUsage])
   function show() {
-    setOpen(true)
+    setScope(title ? 'conversation' : 'turn')
     if (active) refresh()
   }
-  const label = receiptLabel(props, ledger)
-  const dialogTitle = title ? t('ledgerTitle') : t('ledgerTurnTitle', { turn: number })
+  const { label, conversation } = receiptLabels(props, ledger)
+  const showConversation = scope === 'conversation'
+  const dialogTitle = showConversation ? t('ledgerTitle') : t('ledgerTurnTitle', { turn: number })
   return <>
     <button type="button" className={title ? css.header : css.reply}
-      aria-haspopup="dialog" title={label} onClick={show}>
-      {label}
-      {!title && props.automatic && ledger?.turnMicro != null && <span>{t('ledgerDetails')}</span>}
+      aria-haspopup="dialog" title={title ? label : undefined} onClick={show}>
+      <span>{label}</span>{' '}
+      {conversation && <span>{conversation}</span>}{' '}
+      {!title && props.automatic && ledger?.turnMicro != null && <span className={css.details}>{t('ledgerDetails')}</span>}
     </button>
-    {open && <Modal open title={dialogTitle} closeLabel={t('ledgerClose')} onClose={close}
+    {scope && <Modal open title={dialogTitle} closeLabel={t('ledgerClose')} onClose={close}
       className={css.dialog ?? ''} contentClassName={css.scroll ?? ''}
       footer={<>
         <Button variant="outline" disabled={ledger === undefined} onClick={refresh}>{t('refresh')}</Button>
@@ -103,7 +117,10 @@ function LedgerButton(props: ReadProps) {
       </>}>
       {ledger === undefined && <p role="status" className={css.scope}>{t('mediaLoading')}</p>}
       {ledger === null && <p role="status" className={css.scope}>{t('ledgerRetry')}</p>}
-      {ledger && <UsageSummary ledger={ledger} title={title} t={t} />}
+      {ledger && <UsageSummary ledger={ledger} title={showConversation} t={t} />}
+      {conversation && <Button size="sm" className={css.switchScope} onClick={switchScope}>
+        {showConversation ? label : conversation}<span aria-hidden="true">›</span>
+      </Button>}
       <details className={css.session}>
         <summary>{t('ledgerSession')}</summary>
         <span dir="ltr">{sessionId}</span>
@@ -135,7 +152,7 @@ export function ConversationLedger(props: Header) {
 
 /**
  * @param props - completed turn's location and account reader.
- * @returns the current turn's charge or an on-demand link for an older turn.
+ * @returns the latest turn's charge alongside a distinct conversation total, or a link for an older turn.
  */
 export function TurnLedger(props: Tail) {
   const grant = useGrant(props)

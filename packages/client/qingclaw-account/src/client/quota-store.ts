@@ -22,7 +22,7 @@ export interface QuotaStore {
   readonly getSnapshot: () => QuotaState
   /** @param listener - called after every published change. @returns the unsubscribe callback. */
   readonly subscribe: (listener: () => void) => () => void
-  /** Read the account again; a failed read keeps the previous facts. @returns fulfillment after the read settles. */
+  /** Share an active read, retrying once if the Host invalidates it during a refresh. @returns fulfillment after the read settles. */
   readonly refresh: () => Promise<void>
   /** Drop cached facts and ignore any previous profile read. */
   readonly reset: () => void
@@ -38,6 +38,7 @@ const EMPTY: QuotaState = { generation: 0, signedIn: false, profile: undefined, 
 export function createQuotaStore(ctx: Context): QuotaStore {
   let state: QuotaState = EMPTY
   let generation = 0
+  let refreshSequence = 0
   let reading: Promise<void> | undefined
   const listeners = new Set<() => void>()
   const publish = (next: QuotaState): void => {
@@ -51,7 +52,14 @@ export function createQuotaStore(ctx: Context): QuotaStore {
       publish({ ...EMPTY, generation })
       return
     }
-    const result = await ctx.remote.account.getProfile(ctx.accountUi.clientMetadata(ctx.locale.getSnapshot().active))
+    const sequence = refreshSequence
+    const metadata = ctx.accountUi.clientMetadata(ctx.locale.getSnapshot().active)
+    let result = await ctx.remote.account.getProfile(metadata)
+    // A usage change can invalidate the in-flight profile on the Host. Honor a
+    // refresh that joined that read without polling on a missing profile.
+    if (generation === requested && sequence !== refreshSequence && result.ok && result.value === null) {
+      result = await ctx.remote.account.getProfile(metadata)
+    }
     if (generation !== requested || !result.ok || !result.value) return
     const details = result.value
     publish({
@@ -73,6 +81,7 @@ export function createQuotaStore(ctx: Context): QuotaStore {
       publish({ ...EMPTY, generation: ++generation })
     },
     refresh: () => {
+      refreshSequence++
       const requested = generation
       reading ??= read().catch((_readFailed: unknown) => {
         // A failed read keeps the previous facts; the next account frame retries.

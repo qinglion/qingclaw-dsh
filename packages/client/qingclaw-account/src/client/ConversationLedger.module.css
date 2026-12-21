@@ -20,12 +20,15 @@
   text-overflow: ellipsis;
 }
 .reply {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 12px;
   margin-inline-start: -6px;
   text-align: start;
   overflow-wrap: anywhere;
 }
-.reply span {
-  margin-inline-start: 8px;
+.details {
   color: var(--dsw-alias-state-business-primary);
 }
 .header:focus-visible,
@@ -49,6 +52,19 @@
   font-size: 13px;
   line-height: 20px;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.summary {
+  display: grid;
+  gap: 4px;
+}
+.switchScope.switchScope {
+  max-width: 100%;
+  height: auto;
+  min-height: 28px;
+  margin-top: 16px;
+  color: var(--dsw-alias-state-business-primary);
+  white-space: normal;
   overflow-wrap: anywhere;
 }
 .total {

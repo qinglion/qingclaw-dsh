@@ -9,3 +9,13 @@ const wholeCredits = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0
 export function formatCredits(value: number | Intl.StringNumericLiteral): string {
   return wholeCredits.format(value)
 }
+
+/**
+ * Hide inactive reservations and keep small active holds visible in the credit summary.
+ * @param held - Credits currently reserved by the gateway, if reported.
+ * @returns A visible amount for every active hold, including sub-unit holds that round to zero.
+ */
+export function heldCredits(held: number | null | undefined): string | undefined {
+  if (held == null || held <= 0) return undefined
+  return held < 0.5 ? '<1' : formatCredits(held)
+}

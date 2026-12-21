@@ -333,11 +333,12 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     ] }], undefined, qingclawOverlay)
     const { settled } = await sendPrompt(30_000, '股权转让协议审查与修订')
     const session = { session_id: await settled }
-    mockCredits(scaffold!, { quotaRemaining: 7385.6, quotaHeld: 0, quotaTotal: 10_000 })
+    mockCredits(scaffold!, { quotaRemaining: 7385.6, quotaHeld: 85.3, quotaTotal: 10_000 })
     await scaffold!.ctx.settings.update('locale', { preference: 'zh' })
-    const amount = { charged_micro: '2614400000', settled_count: 122 }
+    const review = { session_id: 'mnemon-review-owner-v1-12345678-1234-4123-8123-123456789abc', charged_micro: '14000000' }
+    const amount = { charged_micro: '2628400000', settled_count: 123 }
     const models = [
-      { model: 'deepseek-flash', kind: 'text', charged_micro: '2414400000', settled_count: 96 },
+      { model: 'deepseek-flash', kind: 'text', charged_micro: '2428400000', settled_count: 97 },
       { model: 'tool:ocr', kind: 'parse', charged_micro: '120000000', settled_count: 10 },
       { model: 'tool:search', kind: 'search', charged_micro: '80000000', settled_count: 16 },
     ]
@@ -352,11 +353,15 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
           : i < 26 ? { kind: 'search', model: 'tool:search', units: 1, charged_micro: '5000000' }
             : { kind: 'text', model: 'deepseek-flash', units: 0, charged_micro: '25150000' }),
       }))
+      if (history) orders.push({
+        ...review, turn: 0, step: 1, closed_at: asOf, input_tokens: 2000, cache_read_tokens: 100000, output_tokens: 750,
+        kind: 'text', model: 'deepseek-flash', units: 0,
+      })
       const data = { ...amount, period: params.get('period'), as_of: asOf, orders }
       await route.fulfill({ json: history ? { ...data, recovered: 1 } : {
-        ...data, session_count: 1, total_count: 122, turn_count: 0,
-        unassigned_micro: '12000000', unassigned_count: 1, unassigned_turn_micro: '0', unassigned_turn_count: 0,
-        sessions: [{ ...session, settled_count: 121, charged_micro: '2602400000' }], models, turns: [],
+        ...data, session_count: 2, total_count: 123, turn_count: 0,
+        unassigned_micro: '12000000', unassigned_count: 1, unassigned_turn_micro: review.charged_micro, unassigned_turn_count: 1,
+        sessions: [{ ...session, settled_count: 121, charged_micro: '2602400000' }, { ...review, settled_count: 1 }], models, turns: [],
       } })
     })
     await page.reload({ waitUntil: 'load' })
@@ -366,6 +371,7 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     await page.getByRole('button', { name: '新建会话', exact: true }).last().click({ timeout: 10_000 })
     await original.waitFor({ state: 'hidden', timeout: 10_000 })
     await page.getByRole('button', { name: /^可用额度 · /u }).click({ timeout: 15_000 })
+    expect(await page.getByText('任务暂占', { exact: true }).isVisible()).toBe(true)
     await page.getByText('管理用量', { exact: true }).click()
     const dialog = page.getByRole('dialog', { name: '设置' })
     await dialog.getByRole('heading', { name: '使用情况和计费' }).waitFor({ timeout: 10_000 })
@@ -376,6 +382,10 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     await previous.waitFor({ timeout: 10_000 })
     expect(await previous.textContent()).toContain('2,602 额度')
     expect(await dialog.getByText('7,386', { exact: true }).count()).toBe(1)
+    const hold = dialog.getByText('任务暂占 · 85', { exact: true })
+    const memory = dialog.getByRole('button', { name: /后台记忆复盘/u })
+    const expected = fileURLToPath(new URL('./expected/quota-notice/usage.expected.md', import.meta.url))
+    await compareOrRefreshGolden(expected, [await hold.ariaSnapshot(), await memory.ariaSnapshot()].join('\n'), MODE)
     expect(await dialog.textContent()).not.toMatch(/\d+\.\d+ 额度/u)
     await dialog.getByRole('button', { name: '核对本机历史' }).scrollIntoViewIfNeeded()
     await dialog.getByRole('button', { name: '核对本机历史' }).click()
@@ -384,6 +394,12 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     await conversation.waitFor({ timeout: 10_000 })
     expect(await conversation.textContent()).toContain('股权转让协议')
     expect(await conversation.textContent()).toContain('2,614 额度')
+    expect(await memory.textContent()).toContain('14 额度')
+    await memory.click()
+    await dialog.getByText('调用明细', { exact: true }).waitFor()
+    expect(await dialog.getByRole('button', { name: '打开对话' }).count()).toBe(0)
+    await dialog.getByRole('button', { name: '返回', exact: true }).click()
+    await conversation.waitFor()
     await page.context().route('https://qingclaw.test/**', async (route) => {
       await route.fulfill({ contentType: 'text/html', body: '<div id="quota"></div>' })
     })

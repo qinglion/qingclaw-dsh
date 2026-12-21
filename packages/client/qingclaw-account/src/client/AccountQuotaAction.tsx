@@ -2,7 +2,7 @@
 import { useCallback, useState } from 'react'
 import { Menu, MenuItemButton, QINGCLAW_MARK_INK, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { formatCredits } from './formatCredits.ts'
+import { formatCredits, heldCredits } from './formatCredits.ts'
 import { QuotaMetrics } from './QuotaMetrics.tsx'
 import type { QuotaState } from './quota-store.ts'
 import css from './AccountQuotaAction.module.css'
@@ -30,7 +30,7 @@ export function AccountQuotaAction({ wide, t, useAccount, refresh, openUsage }: 
   const state = useAccount(value => value)
   const profile = state.profile
   if (!state.signedIn || profile === undefined) return null
-  if (profile.quotaRemaining == null && profile.quotaTotal == null) return null
+  if (profile.quotaRemaining == null && profile.quotaTotal == null && !heldCredits(profile.quotaHeld)) return null
   return <QuotaMenu key={profile.id} profile={profile} wide={wide} t={t} refresh={refresh} openUsage={openUsage} />
 }
 
@@ -48,7 +48,9 @@ function QuotaMenu({ profile, wide, t, refresh, openUsage }:
   const remaining = profile.quotaRemaining
   const showAmount = remaining != null && (percent === undefined || (percent === 0 && remaining > 0))
   const share = percent === undefined ? t('quotaUnknown') : `${percent}%`
-  const label = `${t('quotaRemaining')} · ${showAmount ? formatCredits(remaining) : share}`
+  const available = `${t('quotaRemaining')} · ${showAmount ? formatCredits(remaining) : share}`
+  const held = heldCredits(profile.quotaHeld)
+  const label = held ? `${available} · ${t('quotaHeld')} ${held}` : available
   const close = useCallback(() => { setOpen(false) }, [])
   const showUsage = useCallback(() => {
     setOpen(false)

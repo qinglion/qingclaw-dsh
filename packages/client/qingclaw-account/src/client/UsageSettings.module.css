@@ -81,6 +81,15 @@
   letter-spacing: -0.02em;
 }
 .balance .number { font-size: 32px; }
+.hold {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-top: 8px;
+  font-size: 13px;
+}
+.hold > span { font-weight: 500; }
 .badge {
   padding: 1px 8px;
   font-size: 12px;

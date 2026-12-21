@@ -28,7 +28,7 @@
   font-size: 12px;
   line-height: 18px;
 }
-.metrics { display: grid; gap: 8px; margin: 12px 0 0; }
+.metrics { display: grid; gap: 8px; margin: 12px 0 0; overflow-wrap: anywhere; }
 .metrics > div { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
 .metrics dt { color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px; }
 .metrics dd {

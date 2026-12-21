@@ -226,6 +226,71 @@ it('updates a late title and never offers to restore an archived conversation', 
   expect(screen.getByText(zh.usageOpen)).toBeTruthy()
 })
 
+it('keeps reservations out of available and settled usage and removes them when released', async () => {
+  const props = fixture()
+  function view(held?: number) {
+    const profile = { ...account.profile!, quotaHeld: held ?? null, quotaRemaining: 0 }
+    return <UsageSettings {...props} useAccount={select => select({ ...account, profile })} />
+  }
+  const page = render(view(85.3))
+  await screen.findByText(zh.quotaHeldHint)
+  expect(screen.getByText('任务暂占 · 85')).toBeTruthy()
+  expect(screen.getByText('0')).toBeTruthy()
+  expect((await screen.findAllByText('600 额度')).length).toBeGreaterThan(0)
+  page.rerender(view(0.000001))
+  expect(screen.getByText('任务暂占 · <1')).toBeTruthy()
+  for (const held of [0, undefined]) {
+    page.rerender(view(held))
+    expect(screen.queryByText(/任务暂占/)).toBeNull()
+    expect(screen.queryByText(zh.quotaHeldHint)).toBeNull()
+  }
+  expect(props.read).toHaveBeenCalledOnce()
+})
+
+it('labels independent memory reviews in rankings and calls without assigning them to a conversation', async () => {
+  const id = 'mnemon-review-owner-v1-cc55a111-cf78-48ad-b123-0123456789ab'
+  const result = { ...empty, ...text, totalCount: 1, sessionCount: 1, models: [text],
+    sessions: [{ sessionId: id, ...text }], unassignedTurnCount: 1, unassignedTurnMicro: text.chargedMicro,
+    orders: [{ ...text, sessionId: id, turn: 0, step: 1, closedAt: asOf, units: 0,
+      inputTokens: 320, cacheReadTokens: 600, outputTokens: 120 }] }
+  const props = fixture(async () => result)
+  render(<UsageSettings {...props} />)
+  await screen.findByText('后台记忆复盘')
+  expect(screen.queryByText(zh.usageOther)).toBeNull()
+  expect(screen.queryByText(zh.usageMissing)).toBeNull()
+  click(/后台记忆复盘/)
+  await screen.findByText(zh.usageOrders)
+  expect(props.read.mock.lastCall?.[0]).toEqual({ period: 'month', sessionId: id })
+  expect(screen.getByText(zh.usageMemoryReview)).toBeTruthy()
+  expect(screen.queryByText(zh.usageOpen)).toBeNull()
+  click('返回')
+  await screen.findByText(zh.usageTop)
+  click('分析')
+  click('调用明细')
+  click(zh.usageMemoryReview)
+  expect(props.read.mock.lastCall?.[0]).toEqual({ period: 'month', sessionId: id })
+  expect(document.body.innerHTML).not.toContain(id)
+})
+
+it('recognizes only complete Mnemon review identifiers and preserves other task labels', async () => {
+  const ids = [
+    'mnemon-review-v1-cc55a111-cf78-48ad-b123-0123456789ab',
+    'mnemon-review-owner-v1-cc55a111-cf78-48ad-b123-0123456789ab-copy',
+    'mnemon-task-v1-cc55a111-cf78-48ad-b123-0123456789ab',
+  ]
+  const sessions = ids.map((id, i) => ({
+    sessionId: id, settledCount: 1, chargedMicro: '1000000', ...(i === 2 && { taskLabel: '自动整理' }),
+  }))
+  const props = fixture(async () => ({ ...empty, sessionCount: 3, totalCount: 3, settledCount: 3, chargedMicro: '3000000', sessions }))
+  render(<UsageSettings {...props} />)
+  await screen.findByText(zh.usageMemoryReview)
+  expect(screen.getByText(zh.usageMissing)).toBeTruthy()
+  expect(screen.getByText('自动整理')).toBeTruthy()
+  expect(screen.getByText('3 额度')).toBeTruthy()
+  click('分析')
+  expect(screen.getByText(zh.usageRounded)).toBeTruthy()
+})
+
 it('keeps a verified task name through paging and filters without opening a fabricated chat', async () => {
   const id = 'mem-B51-example'
   const taskLabel = '记忆测试 · 完整记忆 · 长对话补测 51'

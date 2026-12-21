@@ -29,12 +29,12 @@ const receipt: AccountLedger = {
   orders: [...turnOrders, { ...order, turn: 1, step: 1, id: 'call-1' }],
 }
 
-function fixture(result: AccountLedger | null = receipt) {
+function fixture(result: AccountLedger | null = receipt, latest = 2) {
   const read = vi.fn(async (_session: LedgerSessionId, _turn: number): Promise<AccountLedger | null> => result)
   const source = createLedgerStore(read)
   const account = { signedIn: true, profile: undefined, usageUrl: '', topUpUrl: '', generation: 0 }
-  const turn = { turn: 2, status: 'closed' } as TurnLocation
-  const timeline = { turnOrder: [1, 2], turns: new Map([[2, turn]]) }
+  const turn = { turn: latest, status: 'closed' } as TurnLocation
+  const timeline = { turnOrder: Array.from({ length: latest }, (_, i) => i + 1), turns: new Map([[latest, turn]]) }
   const sessionSnapshot: { subagent: object | null } = { subagent: null }
   const subscribe = (notify: () => void) => source.subscribe(notify)
   const props = {
@@ -50,11 +50,11 @@ function fixture(result: AccountLedger | null = receipt) {
   return { props, read, source, account, timeline, sessionSnapshot }
 }
 
-it('shares one read and shows only usage in the chosen scope, with no order states or IDs', async () => {
+it('shares one read and explains the selected scope without exposing individual orders', async () => {
   const { read, props } = fixture()
   render(<><ConversationLedger {...props} /><TurnLedger {...props} /></>)
-  await screen.findByRole('button', { name: /本对话已用 1 额度/ })
-  const turn = screen.getByRole('button', { name: /本轮已用 0 额度/ })
+  await screen.findByRole('button', { name: '本对话已用 1 额度' })
+  const turn = screen.getByRole('button', { name: /本轮已用 0 额度 本对话已用 1 额度/ })
   expect(read).toHaveBeenCalledExactlyOnceWith(session, 2)
   fireEvent.click(turn)
   const dialog = within(screen.getByRole('dialog', { name: '第 2 轮用量' }))
@@ -62,20 +62,67 @@ it('shares one read and shows only usage in the chosen scope, with no order stat
   expect(dialog.getByText('1 次')).toBeTruthy()
   expect(dialog.getAllByText('0 额度')).toHaveLength(2)
   expect(dialog.queryByText('1 额度')).toBeNull()
+  expect(dialog.getByText(zh.ledgerTurnIncluded)).toBeTruthy()
+  expect(dialog.getByText(zh.ledgerPending)).toBeTruthy()
   const details = dialog.getByText('会话号')
   expect(details.closest('details')?.open).toBe(false)
   fireEvent.click(details)
   expect(details.closest('details')?.open).toBe(true)
   expect(dialog.getByText(session)).toBeTruthy()
-  expect(document.body.textContent).not.toMatch(/已释放|冻结|待结算|未标|关联|实扣|已扣|积分|已结算|第 4 步|call-|笔|订单/)
+  expect(document.body.textContent).not.toMatch(/已释放|冻结|待结算|未标|关联|实扣|已扣|积分|第 4 步|call-|笔|订单/)
   fireEvent.click(dialog.getByRole('button', { name: '账号账单' }))
   expect(props.openUsage).toHaveBeenCalledOnce()
   expect(screen.queryByRole('dialog')).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: /本对话已用/ }))
+  fireEvent.click(screen.getByRole('button', { name: '本对话已用 1 额度' }))
   expect(screen.getByText('2 次')).toBeTruthy()
-  expect(document.body.textContent).not.toMatch(/已释放|冻结|待结算|未标|关联|实扣|已扣|积分|已结算|第 4 步|call-|笔|订单/)
+  expect(screen.getByText(zh.ledgerPending)).toBeTruthy()
+  expect(screen.queryByText(zh.ledgerTurnIncluded)).toBeNull()
+  expect(document.body.textContent).not.toMatch(/已释放|冻结|待结算|未标|关联|实扣|已扣|积分|第 4 步|call-|笔|订单/)
   fireEvent.click(screen.getByRole('button', { name: '关闭' }))
   expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('pairs the latest turn with the full conversation after automatic continuations', async () => {
+  const { props, read } = fixture({
+    ...receipt, turnMicro: '48250000', sessionMicro: '1249750000', turnPendingCount: 0, pendingCount: 0,
+    turnSettledCount: 3, settledCount: 75, turnTotalCount: 3, totalCount: 75,
+    turnModels: [{ model: 'deepseek-flash', kind: 'text', chargedMicro: '48250000', settledCount: 3 }],
+    sessionModels: [{ model: 'deepseek-flash', kind: 'text', chargedMicro: '1249750000', settledCount: 75 }],
+  }, 4)
+  render(<TurnLedger {...props} />)
+  const latest = await screen.findByRole('button', { name: '本轮已用 48 额度 本对话已用 1,250 额度 查看明细' })
+  expect(read).toHaveBeenCalledExactlyOnceWith(session, 4)
+  fireEvent.click(latest)
+  const dialog = within(screen.getByRole('dialog', { name: '第 4 轮用量' }))
+  expect(dialog.getByText('3 次')).toBeTruthy()
+  expect(dialog.getByText(zh.ledgerTurnIncluded)).toBeTruthy()
+  expect(dialog.queryByText(zh.ledgerPending)).toBeNull()
+  const reads = read.mock.calls.length
+  fireEvent.click(dialog.getByRole('button', { name: '本对话已用 1,250 额度' }))
+  expect(screen.getByRole('dialog', { name: '对话用量' })).toBeTruthy()
+  expect(dialog.getByText('75 次')).toBeTruthy()
+  expect(dialog.queryByText(zh.ledgerTurnIncluded)).toBeNull()
+  fireEvent.click(dialog.getByRole('button', { name: '本轮已用 48 额度' }))
+  expect(screen.getByRole('dialog', { name: '第 4 轮用量' })).toBeTruthy()
+  expect(read).toHaveBeenCalledTimes(reads)
+})
+
+it('omits the conversation amount when both labels round to the same value', async () => {
+  const { props } = fixture({ ...receipt, sessionMicro: '1400000', turnMicro: '1100000' })
+  render(<TurnLedger {...props} />)
+  await screen.findByRole('button', { name: '本轮已用 1 额度 查看明细' })
+})
+
+it('does not present pending-only usage as missing or zero', async () => {
+  const { props } = fixture({
+    ...receipt, turnMicro: null, turnSettledCount: 0, turnTotalCount: 1, turnOrders: [turnOrders[0]!], turnModels: [],
+  })
+  render(<TurnLedger {...props} />)
+  fireEvent.click(screen.getByRole('button', { name: '查看本轮用量' }))
+  await screen.findByText(zh.ledgerPending)
+  expect(screen.queryByText(zh.ledgerNone)).toBeNull()
+  expect(screen.queryByText(zh.ledgerTurnIncluded)).toBeNull()
+  expect(screen.queryByText('0 额度')).toBeNull()
 })
 
 it('shows full tool and model totals for a long review, even when the latest page has only model calls', async () => {
@@ -105,13 +152,13 @@ it('keeps unnumbered background usage in the conversation without exposing attri
   const { props } = fixture({
     ...receipt, unassignedTurnMicro: '382000',
     orders: [...turnOrders, { ...order, turn: 0, purpose: 'title', step: 1, id: 'call-1' }],
-  })
+  }, 1)
   render(<><ConversationLedger {...props} /><TurnLedger {...props} /></>)
-  fireEvent.click(await screen.findByRole('button', { name: /本对话已用 1/ }))
+  fireEvent.click(await screen.findByRole('button', { name: '本对话已用 1 额度' }))
   expect(screen.getByText('2 次')).toBeTruthy()
   expect(screen.queryByText(/未标明轮次|已扣|关联/)).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '关闭' }))
-  fireEvent.click(screen.getByRole('button', { name: /本轮已用 0/ }))
+  fireEvent.click(screen.getByRole('button', { name: '本轮已用 0 额度 查看明细' }))
   expect(screen.getByText('1 次')).toBeTruthy()
   expect(screen.queryByText(/未标明轮次|已扣|关联/)).toBeNull()
 })
@@ -135,6 +182,8 @@ it('reads historical turns only on demand, even when mounting many completed tur
   expect(read).not.toHaveBeenCalled()
   fireEvent.click(screen.getAllByRole('button', { name: '查看本轮用量' })[1]!)
   await screen.findByText('DeepSeek Flash')
+  expect(screen.getByText(zh.ledgerTurnIncluded)).toBeTruthy()
+  expect(screen.queryByText(/本对话已用|1 额度/)).toBeNull()
   expect(read).toHaveBeenCalledExactlyOnceWith(session, 2)
 })
 
