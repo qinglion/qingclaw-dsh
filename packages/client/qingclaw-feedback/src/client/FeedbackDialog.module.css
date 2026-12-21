@@ -49,7 +49,7 @@
 }
 
 .note::placeholder { color: var(--dsw-alias-label-caption); }
-.note:focus-visible { outline: 1px solid var(--dsw-alias-state-business-primary); }
+.note:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); }
 .count { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
 .count, .hint, .preview {
   margin-block: 0;
