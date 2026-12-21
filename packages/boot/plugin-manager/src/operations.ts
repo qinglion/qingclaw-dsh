@@ -1,8 +1,9 @@
 /** Shared profile package operations used by dsh plugin and the running manager. */
 import { once } from 'node:events'
-import { existsSync, readFileSync } from 'node:fs'
+import fs, { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, open, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { execa } from 'execa'
 import { z } from 'zod'
 import type { EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
@@ -200,7 +201,7 @@ async function namedSpecManifest(
   const parsed = parseInstallSpec(spec)
   if (parsed.kind === 'path') {
     const filename = join(parsed.path, 'package.json')
-    return existsSync(filename) ? JSON.parse(readFileSync(filename, 'utf8')) as object : undefined
+    return existsSync(filename) ? JSON.parse(fs.readFileSync(filename, 'utf8')) as object : undefined
   }
   // A named archive keeps its URL source. pnpm view accepts registry versions, not these URLs.
   if (parsed.kind !== 'registry' || (options.expected?.name === parsed.name && parsed.range && /^https?:\/\/.+\.tgz$/u.test(parsed.range))) return undefined
@@ -219,7 +220,7 @@ async function namedSpecManifest(
 
 /** Missing installed packages are repairable; their absence is part of the before/after comparison. */
 function optionalFile(path: string): string | undefined {
-  try { return readFileSync(path, 'utf8') } catch (error) {
+  try { return fs.readFileSync(path, 'utf8') } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
     throw error
   }
@@ -436,11 +437,11 @@ export async function runProfilePnpm(
     const preload = import.meta.url.endsWith('.ts')
       ? new URL('./pnpm-download.ts', import.meta.url)
       : new URL('./pnpm-download.js', import.meta.resolve('@deepseek-ai/dsh-plugin-manager/operations'))
-    // The separate Node process running pnpm cannot read the executable's virtual filesystem.
+    // The executable's virtual filesystem requires a path string and is invisible to pnpm's Node process.
     // The observer imports only Node builtins, so the parent can pass its bytes directly.
     const sea = process.getBuiltinModule('node:sea') as typeof import('node:sea') | undefined
     prefix.unshift('--import', sea?.isSea()
-      ? `data:text/javascript;base64,${readFileSync(preload).toString('base64')}`
+      ? `data:text/javascript;base64,${fs.readFileSync(fileURLToPath(preload)).toString('base64')}`
       : preload.href)
   }
   const child = execa(options.command ?? 'pnpm', [...prefix, ...args.map(arg => anchorPathSpec(arg, context.cwd))], {
