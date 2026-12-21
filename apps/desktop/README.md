@@ -185,7 +185,7 @@ The signed `resources/app.asar/dsh/desktop-runtime.json` binds the shell version
 
 The [Web plugin UI](../../packages/client/ui-plugin-manager/README.md) owns the management interface. Desktop profile initialization and recovery preserve installed plugin files.
 
-Desktop fatal failures use native recovery with Exit, Restart, Disable third-party plugins, back up profile patch, and restart, and Get diagnostic report. See [recovery and diagnostics](docs/diagnostics/README.md) for triggers, report locations and contents, recent operation records, and shutdown limits.
+Choose **Export app diagnostics** in Desktop feedback or the application menu to [save one sanitized TXT report](docs/diagnostics/README.md#export-diagnostics). For fatal failures, native recovery also offers Exit, Restart, Disable third-party plugins, back up profile patch, and restart, and [Show raw crash log](docs/diagnostics/README.md#report-contents) for the raw crash log.
 
 ### Host environment
 
@@ -280,6 +280,8 @@ Use `node apps/desktop/scripts/test-windows-installer.mjs --uninstall-only --com
 ## Updates
 
 On Windows, after an approved download, Desktop rechecks the package checksum and publisher before running a [compatible installer](packaging/README.md#runtime-file-selection) in the background. The workspace stays open while the installer extracts a separate copy. Restart becomes available only after preparation succeeds. Deferring restart keeps the prepared copy for this session. Quitting normally or switching channels cancels it. Older installers still extract after restart approval.
+
+Windows downloads and background preparation use the same verifier. It uses system PowerShell to check the installer’s embedded Authenticode signature, file path and publisher. An invalid signature, a publisher mismatch or an inconclusive check blocks installation. The [diagnostic report](docs/diagnostics/README.md#export-diagnostics) distinguishes launch failure, command failure, invalid output, path mismatch and timeout. The verifier records a timeout and requests termination only when its 60-second timer fires.
 
 On Windows, the downloaded-update confirmation explains that the application closes during installation, reopens automatically, and should not be launched again while updating. An installer restart carrying `--updated` raises and focuses the main window once when startup opens the workspace directly, without enabling always-on-top. Startup into the welcome page discards that request so a later login keeps its normal activation behavior. Ordinary launches and other platforms do not use this foregrounding step.
 

@@ -4,8 +4,11 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { app } from 'electron'
-import electronUpdater, { type AppUpdater, type ProgressInfo, type UpdateInfo, type UpdateCheckResult } from 'electron-updater'
+import electronUpdater, { type AppUpdater, type NsisUpdater, type ProgressInfo, type UpdateInfo, type UpdateCheckResult } from 'electron-updater'
 import { gt, valid } from 'semver'
+import type { ClientDiagnostics } from './client-diagnostics.ts'
+import { UpdateDiagnostics } from './update-diagnostics.ts'
+import { WindowsVerification } from './updates/electron-updater/windows-verification.ts'
 import type { DesktopUpdateState } from './ipc.ts'
 import { DesktopUpdateHttpExecutor } from './updates/electron-updater/http-executor.ts'
 import { installDesktopUpdateProvider } from './updates/electron-updater/provider.ts'
@@ -20,6 +23,8 @@ const { autoUpdater } = electronUpdater
 
 /** Owns one updater target until its download and installation settle. */
 export class DesktopUpdateCoordinator {
+  private readonly diagnostics: UpdateDiagnostics
+  private readonly windows?: WindowsVerification
   private current: DesktopUpdateState = { phase: 'idle' }
   private release: { kind: 'none' } | { kind: 'checked'; info: UpdateInfo }
     | { kind: 'handed-off'; info: UpdateInfo; installer: 'stage' | 'updater' }
@@ -65,6 +70,7 @@ export class DesktopUpdateCoordinator {
    * @param discard - Clears settled library targets and platform resources before another channel is used.
    * @param feedState - Samples current settings config generation, unlock status, and bundled dsh version for feed headers.
    * @param prepare - Starts background extraction only for the packaged Windows updater.
+   * @param history - Optional local operation history, independent of qualification journals.
    */
   constructor(
     private readonly publish: (state: DesktopUpdateState) => DesktopUpdateState,
@@ -82,8 +88,13 @@ export class DesktopUpdateCoordinator {
     },
     private readonly prepare: typeof prepareWindowsStage | undefined =
       process.platform === 'win32' && updater === autoUpdater && app.isPackaged ? prepareWindowsStage : undefined,
+    history?: ClientDiagnostics,
   ) {
+    this.diagnostics = new UpdateDiagnostics(history)
     if (updater === autoUpdater) {
+      if (process.platform === 'win32' && app.isPackaged) {
+        this.windows = new WindowsVerification(updater as NsisUpdater, this.diagnostics)
+      }
       // electron-updater omits this internal transport property from its public declarations.
       // Real-Electron qualification exercises the pinned dependency integration.
       const transportOwner = updater as AppUpdater & { httpExecutor: DesktopUpdateHttpExecutor }
@@ -133,7 +144,9 @@ export class DesktopUpdateCoordinator {
    */
   suspendConfiguration(detail: string, reason: 'startup' | 'cleanup' = 'startup'): void {
     this.configurationError = reason
-    this.setState({ phase: 'error', failedOperation: 'configuration', message: detail })
+    this.diagnostics.begin('configuration')
+    this.setState({ phase: 'error', failedOperation: 'configuration', message: detail,
+      ...this.diagnostics.fail(undefined, 'configuration') })
   }
 
   /**
@@ -159,6 +172,7 @@ export class DesktopUpdateCoordinator {
       if (channel === this.channel && this.configurationError === undefined) return 'unchanged' as const
       await persist()
       this.generation++
+      this.diagnostics.end(undefined, true)
       this.cancellation?.cancel()
       this.preparation?.abort()
       const stage = this.release.kind === 'downloaded' ? this.release.stage : undefined
@@ -216,15 +230,27 @@ export class DesktopUpdateCoordinator {
       if (this.release.kind !== 'checked') throw new Error('desktop update: no checked update is available')
       if (version !== this.candidate) throw new Error('desktop update: download confirmation is stale')
       const { info } = this.release
+      const stale = (): boolean => generation !== this.generation || this.disposed
       const transfer = { generation, received: false }
       this.transfer = transfer
+      this.diagnostics.begin('download', version)
       this.setState({ phase: 'downloading', version, percent: 0 })
       try {
+        if (this.windows) {
+          await this.windows.begin()
+          if (stale()) return this.current
+        }
         const paths = await this.updater.downloadUpdate(this.cancellation)
-        if (generation !== this.generation || this.disposed) return this.current
+        if (stale()) return this.current
         if (!transfer.received) throw new Error('desktop update: platform preparation did not report readiness')
+        if (this.windows) {
+          await this.windows.beforeStage(paths)
+          if (stale()) return this.current
+        }
+        this.diagnostics.end()
         let stage: WindowsUpdateStage | undefined
         if (this.prepare) {
+          this.diagnostics.begin('inspect', version)
           this.preparation = new AbortController()
           if (this.current.phase !== 'verifying') this.setState({ phase: 'verifying', version, percent: 100 })
           stage = await this.prepare(this.updater, paths, info, this.preparation.signal)
@@ -233,12 +259,13 @@ export class DesktopUpdateCoordinator {
             return this.current
           }
         }
+        this.diagnostics.end()
         this.release = { kind: 'downloaded', info, ...(stage && { stage }) }
         if (stage) this.watchStage(stage, generation)
         this.downloadResult?.(true)
         return this.setState({ phase: 'ready', version })
       } catch (error) {
-        if (generation !== this.generation || this.disposed) return this.current
+        if (stale()) return this.current
         this.preparation?.abort()
         this.release = { kind: 'checked', info }
         this.downloadResult?.(false, error instanceof DesktopUpdatePreparationError ? error.kind : 'download_failed')
@@ -275,15 +302,20 @@ export class DesktopUpdateCoordinator {
       if (this.release !== release) throw new HarnessError('desktop update: prepared installer exited', 'DESKTOP_UPDATE_STAGE_FAILED')
     }
     this.installOperation ??= Promise.resolve().then(async () => {
+      this.diagnostics.begin('install', version)
       this.setState({ phase: 'installing', version })
       try {
         assertPrepared()
         const confirmed = await this.beforeRestart(assertPrepared)
         assertPrepared()
-        if (!confirmed) return this.setState({ phase: 'ready', version })
+        if (!confirmed) {
+          this.diagnostics.end(undefined, true)
+          return this.setState({ phase: 'ready', version })
+        }
         const stage = release.kind === 'downloaded' ? release.stage : undefined
         if (stage) await stage.commit()
         this.release = { kind: 'handed-off', info: release.info, installer: stage ? 'stage' : 'updater' }
+        await this.diagnostics.restarting()
         if (stage) app.quit()
         else this.updater.quitAndInstall(true, true)
         return this.current
@@ -311,7 +343,7 @@ export class DesktopUpdateCoordinator {
       if (this.disposed || generation !== this.generation || this.release.kind !== 'downloaded' || this.release.stage !== stage) return
       this.release = { kind: 'checked', info: this.release.info }
       // An active restart owns host recovery and reports the failed handoff.
-      if (this.installOperation === undefined) this.setState(this.failure(error, 'download'))
+      if (this.installOperation === undefined) this.setState(this.failure(error, 'download', 'stage'))
     })
   }
 
@@ -331,8 +363,12 @@ export class DesktopUpdateCoordinator {
     return state
   }
 
-  private failure(error: unknown, failedOperation: 'check' | 'download' | 'install'): DesktopUpdateState {
+  private failure(error: unknown, failedOperation: 'check' | 'download' | 'install', phase?: 'stage'): DesktopUpdateState {
+    const code = error instanceof Error && 'code' in error ? error.code : undefined
+    const verification = code === 'ERR_UPDATER_INVALID_SIGNATURE' || code === 'ERR_UPDATER_SIGNATURE_UNVERIFIABLE'
     return { phase: 'error', ...this.target(), failedOperation,
+      ...this.diagnostics.fail(error, phase ?? failedOperation),
+      ...(verification && { signatureFailure: code === 'ERR_UPDATER_INVALID_SIGNATURE' ? 'invalid' : 'unverified' }),
       message: error instanceof Error ? error.message : String(error),
       ...(failedOperation === 'download' ? downloadFailureDetails(error) : {}),
       ...(error instanceof DesktopUpdatePreparationError ? {
@@ -347,6 +383,7 @@ export class DesktopUpdateCoordinator {
 
   private async doCheck(): Promise<DesktopUpdateState> {
     const generation = this.generation
+    this.diagnostics.begin('check')
     try {
       this.assertLive()
       if (!this.enabled()) throw new Error('desktop update: this application has no packaged update source')
@@ -356,6 +393,7 @@ export class DesktopUpdateCoordinator {
       this.cancellation = result.cancellationToken
       const version = result.updateInfo.version
       if (valid(version) === null) throw new Error('desktop update: feed version is invalid')
+      this.diagnostics.end(version)
       this.release = result.isUpdateAvailable && gt(version, this.currentVersion())
         ? { kind: 'checked', info: result.updateInfo } : { kind: 'none' }
       return this.setState(this.candidate === undefined ? { phase: 'idle' } : { phase: 'available', version })

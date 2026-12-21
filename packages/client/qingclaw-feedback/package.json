@@ -1,6 +1,6 @@
 {
   "name": "@qinglion/dsh-client-ui-qingclaw-feedback",
-  "description": "QingClaw account-menu feedback row with the founder's WeChat QR code",
+  "description": "QingClaw sidebar feedback with a WeChat QR code and desktop diagnostic export",
   "version": "0.3.0-rc.4",
   "publishConfig": {
     "access": "public"

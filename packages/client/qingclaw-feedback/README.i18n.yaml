@@ -3,29 +3,29 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/qingclaw-feedback/README.md
 /:
-  en: 0380651ce5067bcb
-  zh: d5b98c0c1b1b88b9
+  en: ce776c75dc5aebd1
+  zh: d48cdb03f8318844
 /qingclaw-feedback:
   en: 0c7453aa1f5e2707
   zh: 2eb5995764510605
 /qingclaw-feedback/summary:
-  en: 804fb4689227cc2b
-  zh: 8ce8c46b79f431df
+  en: 16db84d5fe948c1f
+  zh: d07fe375f16e8f08
 /qingclaw-feedback/table-of-contents:
   en: af856ba79fe31b8e
   zh: 15b7d1a5d1856de2
 /qingclaw-feedback/use-this-package:
-  en: 5dd328b85786f268
-  zh: be138b503400cfdd
+  en: 331f30e399df130e
+  zh: 181f1aadff9e2aba
 /qingclaw-feedback/model-experience:
-  en: c91a34aad2849ff8
-  zh: 652c473c2e051af8
+  en: 07f233e406db6a48
+  zh: 0a20a658f10c7dc6
 /qingclaw-feedback/model-experience/kv-cache-effect:
   en: ca3015e252db0114
   zh: ebca9253cf15e8e9
 /qingclaw-feedback/known-limitations-and-deferred-work:
-  en: db3eec554cd564ff
-  zh: f35708be0879ed05
+  en: 87745e80d0342d90
+  zh: c71add41b81a754b
 /qingclaw-feedback/known-limitations-and-deferred-work/dev-note:
   en: d80d6cd3bab4ee5e
   zh: 9b889b3294d12153

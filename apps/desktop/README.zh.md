@@ -185,7 +185,7 @@ macOS 上自定义菜单保留 Electron 的标准 Window 菜单及应用隐藏�
 
 [Web 插件 UI](../../packages/client/ui-plugin-manager/README.zh.md)负责管理界面。Desktop profile 初始化和恢复保留已安装插件文件。
 
-Desktop 的致命故障通过原生恢复对话框提供退出、重启、禁用第三方插件并备份 profile patch 后重启，以及获取诊断报告。触发范围、报告位置与内容、近期操作记录和退出限制见[故障恢复与诊断](docs/diagnostics/README.zh.md)。
+在桌面端反馈窗口或应用菜单中选择“导出客户端诊断”，即可[保存一份故障的脱敏 TXT 报告](docs/diagnostics/README.zh.md#export-diagnostics)。发生致命故障时，原生恢复对话框还提供退出、重启、禁用第三方插件并备份 profile patch 后重启，以及[获取原始崩溃日志](docs/diagnostics/README.zh.md#report-contents)。
 
 ### Host 环境
 
@@ -280,6 +280,8 @@ Windows 卸载程序会随应用一起删除 Electron 用户数据目录（`%APP
 ## 更新
 
 Windows 上，用户同意下载后，Desktop 会在下载完成时复核安装包校验和与发布者签名，再启动[支持后台解压的安装器](packaging/README.zh.md#runtime-file-selection)。解压到独立目录期间仍可使用工作区，准备成功后才可确认重启。推迟重启会保留本次运行中准备好的副本。正常退出或切换更新渠道会取消准备并清理副本。旧版安装器仍在确认重启后解压。
+
+Windows 下载和后台准备阶段使用同一个签名验证器。验证器通过系统 PowerShell 检查安装包内嵌的 Authenticode 签名、目标路径和发布者。签名无效、发布者不匹配或无法完成验证都会阻止安装。[诊断报告](docs/diagnostics/README.zh.md#export-diagnostics)区分进程启动失败、命令失败、输出无效、路径不匹配和超时。仅在 60 秒计时器触发后才标记超时并请求终止进程。
 
 Windows 下载完成后的更新确认说明应用会在安装期间关闭、完成后自动打开，并提示期间不要重复启动。安装器携带 `--updated` 重启应用并直接打开工作区时，壳会将主窗口前置并聚焦一次，不启用永久置顶。启动进入欢迎页时会清除此请求，使后续登录保留正常的激活行为。普通启动和其他平台不执行此前置步骤。
 

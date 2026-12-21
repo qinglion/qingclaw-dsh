@@ -1,5 +1,5 @@
 ---
-description: "QingClaw account-menu feedback row with the founder's WeChat QR dialog."
+description: "QingClaw sidebar feedback with a WeChat QR code and desktop diagnostic export."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-QingClaw replaces the account menu's built-in questionnaire row with an in-app dialog showing the founder's WeChat QR code. The plugin occupies the `settings.launcher.feedback` cell at priority -10, so it renders instead of the built-in entry at priority 0 while the account plugin keeps its own entry for every other distribution.
+Use the paper plane in the sidebar footer to open the feedback dialog. Scan the QR code to add the founder on WeChat. On supported desktop builds you can also export a local diagnostic report.
 
 ## Table of Contents
 
@@ -20,14 +20,16 @@ QingClaw replaces the account menu's built-in questionnaire row with an in-app d
 <a id="use-this-package"></a>
 ## Use this package
 
-The account package owns the cell and the launcher focus. Selecting the row dismisses the menu and shows the dialog from the shell overlay, so closing the menu cannot unmount it; closing the dialog by its button, Escape, or the mask returns focus to the account launcher. The QR image ships as a 500 × 500 px WebP package asset, so the dialog reads no network resource.
+The plugin registers the button in `sidebar.footer.action` and the dialog in `shell.overlay`. Closing the dialog with the close button, Escape, or a click outside returns focus to the feedback button. The 500 × 500 px WebP image ships with the package.
 
-The row label, dialog title, hint, close label, and image alternative text come from the `qingclaw.feedback` dictionary; Japanese, Spanish, French, German, Russian, and Portuguese fall back to English. The node half is an empty `apply`, so the Loader loads the row while this package contributes browser presentation only.
+Select **Export app diagnostics** to choose a report and save it on your device. Desktop handles the native dialogs and keeps the report and file path out of the feedback plugin. The report excludes conversations, attachments and credentials. Review it before sharing it manually on WeChat. Nothing is uploaded automatically.
+
+The button stays disabled until the desktop dialog closes. If it fails to open, the feedback dialog prompts you to retry. The `qingclaw.feedback` dictionary supplies all labels in eight languages.
 
 <a id="model-experience"></a>
 ## Model Experience
 
-None, as the feedback row renders local copy and a package asset only.
+None, as opening feedback and exporting a report both run locally.
 
 #### KV Cache effect
 
@@ -38,7 +40,7 @@ No model request prefix changes.
 <a id="known-limitations-and-deferred-work"></a>
 
 - The QR code is a static package asset: changing the contact means replacing `src/client/assets/feedback-qrcode.webp`, and every reader sees the same code.
-- The six non-Chinese, non-English dictionaries fall back to English.
+- Web browsers and desktop versions without the export command show only the QR code and contact instructions.
 
 <a id="dev-note"></a>
 ### Dev Note

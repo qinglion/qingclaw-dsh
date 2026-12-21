@@ -32,7 +32,7 @@ function fakeWindow() {
     isMinimized: () => false, focus: vi.fn(), show: vi.fn(), restore: vi.fn() })
 }
 afterEach(() => { ui?.dispose(); vi.restoreAllMocks(); vi.clearAllMocks(); native.handlers.clear(); vi.useRealTimers() })
-function setup(platform: NodeJS.Platform = 'darwin', beforeSync?: (surface: ReturnType<typeof fakeWindow>) => void) {
+function setup(platform: NodeJS.Platform = 'darwin', beforeSync?: (surface: ReturnType<typeof fakeWindow>) => void, exportDiagnostics?: () => Promise<void>) {
   vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
   native.messageBox.mockImplementation(() => new Promise(() => {}))
   window = fakeWindow()
@@ -47,6 +47,7 @@ function setup(platform: NodeJS.Platform = 'darwin', beforeSync?: (surface: Retu
   const parent = currentParent as () => BrowserWindow
   ui = new DesktopMandatoryUpdateWindow({ overlays: { create }, preload: 'owned', locale: resolveDesktopLocale('zh'),
     allowedPageOrigins: ['https://downloads.example.com'], parent,
+    ...(exportDiagnostics && { exportDiagnostics }),
     policy: () => policy, update: () => update, refresh: async () => {}, download: async () => update, install })
   beforeSync?.(window)
   ui.sync()
@@ -57,6 +58,17 @@ function setup(platform: NodeJS.Platform = 'darwin', beforeSync?: (surface: Retu
   return { view, action, install, owner, policy(next: DesktopPolicyState) { policy = next; ui!.sync() },
     update(next: DesktopUpdateState) { update = next; ui!.sync() } }
 }
+
+it.each(['win32', 'darwin'] as const)('keeps mandatory policy active while exporting on %s', async (platform) => {
+  const exportDiagnostics = vi.fn(async () => {})
+  const f = setup(platform, undefined, exportDiagnostics)
+  f.update({ phase: 'error', failedOperation: 'download', diagnosticId: 'local-only' })
+  await f.action('diagnostics', 'untrusted')
+  expect(exportDiagnostics).toHaveBeenCalledExactlyOnceWith()
+  expect(f.view().policy.blocking).toBe(true)
+  expect(f.view().update.phase).toBe('error')
+  expect(f.install).not.toHaveBeenCalled()
+})
 
 it('releases IPC after the Windows main window has already been destroyed', () => {
   setup('win32')

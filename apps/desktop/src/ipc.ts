@@ -49,6 +49,7 @@ export const DESKTOP_IPC = {
   updatesChannelChanged: 'dsh-desktop:updates-channel-changed',
   updatesStatus: 'dsh-desktop:updates-status',
   mobilePairingOpen: 'qingclaw-desktop:mobile-pairing-open',
+  exportDiagnostics: 'qingclaw-desktop:export-diagnostics',
   updatesOpen: 'dsh-desktop:updates-open',
   updatesPresentation: 'dsh-desktop:updates-presentation',
   nativeThemeSet: 'dsh-desktop:native-theme-set',
@@ -70,6 +71,9 @@ export interface DesktopUpdateState {
   /** Main-owned diagnostics without subprocess output or credentials; hidden until expanded. */
   readonly technicalDetails?: string
   readonly percent?: number
+  /** Local reference for the shell's export dialog. Never accepted from renderers. */
+  readonly diagnosticId?: string
+  readonly signatureFailure?: 'invalid' | 'unverified'
   readonly failedOperation?: 'check' | 'download' | 'install' | 'configuration'
   /** Main-owned preparation cause; UI wording is selected by the active locale. */
   readonly preparationFailure?: DesktopUpdatePreparationFailureKind
@@ -117,6 +121,11 @@ export type CapturePageRegion = (region: DesktopCaptureRegion) => Promise<Uint8A
 /** Product documents cannot supply update versions, package URLs, or installation authorization. */
 export interface DshDesktopProductApi {
   readonly mobilePairing: { open(): Promise<void> }
+  /**
+   * Open the native diagnostics export flow. The renderer cannot supply a path or read the report.
+   * @returns Resolves when the native flow ends, including cancellation.
+   */
+  exportDiagnostics(): Promise<void>
   readonly capturePageRegion: CapturePageRegion
   readonly fileActions: DesktopFileActions
   readonly protocolVersion: 1

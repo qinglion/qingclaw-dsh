@@ -24,6 +24,8 @@ function desktopUpdateFailureKind(state: DesktopUpdateState): DesktopUpdateFailu
  * @returns Localized summary suitable for both a dialog and a tooltip.
  */
 export function desktopUpdateErrorSummary(state: DesktopUpdateState, messages: DesktopMessages): string {
+  if (state.signatureFailure === 'invalid') return messages.updateSignatureInvalid
+  if (state.signatureFailure === 'unverified') return messages.updateSignatureIncomplete
   const kind = desktopUpdateFailureKind(state)
   const summaries: Readonly<Record<DesktopUpdateFailureKind, string>> = {
     configuration: messages.updateConfigurationFailed,

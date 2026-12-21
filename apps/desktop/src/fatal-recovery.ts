@@ -14,6 +14,7 @@ interface RecoveryOperations {
   restart(): void
   /** Reveal an existing report in the system file manager; reject if it is no longer available. */
   revealReport(path: string): Promise<void>
+  exportDiagnostics?(): Promise<void>
   /** Persist the complete diagnostic; resolves with the file path, or `undefined` when nothing was written. */
   writeReport(error: unknown, source: CrashReportSource): Promise<string | undefined>
 }
@@ -81,6 +82,8 @@ export class DesktopFatalRecovery {
         : [messages.exitApplication, messages.restartApplication, messages.disableThirdPartyPlugins]
       const reportButton = this.reportState.kind === 'failed' ? undefined : buttons.length
       if (reportButton !== undefined) buttons.push(messages.getDiagnosticReport)
+      const exportButton = buttons.length
+      if (this.operations.exportDiagnostics) buttons.push(messages.diagnosticCurrent)
       const { response } = await this.operations.show({
         type: 'error',
         title: messages.startupFailed,
@@ -93,6 +96,10 @@ export class DesktopFatalRecovery {
         cancelId: 0,
         noLink: true,
       })
+      if (response === exportButton && this.operations.exportDiagnostics) {
+        await this.operations.exportDiagnostics()
+        continue
+      }
       if (response === reportButton) {
         await this.waitForReport(report)
         if (this.reportState.kind === 'ready') {

@@ -243,6 +243,20 @@ it('writes the report once for the first fatal failure and not for the recovery-
   expect(operations.show.mock.calls[1]![0].detail).toContain(REPORT_PATH)
 })
 
+it('can export a sanitized failure even when the raw crash report could not be written', async () => {
+  const { operations, stopped } = fixture('zh-CN')
+  const exportDiagnostics = vi.fn(async () => {})
+  operations.show.mockResolvedValueOnce({ response: 3, checkboxChecked: false })
+    .mockResolvedValueOnce({ response: 0, checkboxChecked: false })
+  stopped.resolve(undefined)
+  await new DesktopFatalRecovery({ ...operations, exportDiagnostics }).report(new Error('failed'), 'main')
+  expect(operations.show.mock.calls[0]?.[0].buttons?.at(-1)).toBe(operations.messages().diagnosticCurrent)
+  expect(exportDiagnostics).toHaveBeenCalledOnce()
+  expect(operations.show).toHaveBeenCalledTimes(2)
+  expect(operations.revealReport).not.toHaveBeenCalled()
+  expect(operations.restart).not.toHaveBeenCalled()
+})
+
 it('reveals the saved report without stopping the Host or restarting', async () => {
   const { operations, stopped, recovery } = fixture('en', async () => REPORT_PATH)
   operations.show.mockResolvedValueOnce({ response: 3, checkboxChecked: false })

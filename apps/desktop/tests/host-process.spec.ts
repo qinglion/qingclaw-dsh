@@ -197,6 +197,34 @@ ${HTTP_HOST}`)
     } finally { warning.mockRestore() }
   })
 
+  it('projects only current, well-formed service diagnostics and keeps sink errors out of Host control', async () => {
+    const runtime = projectWithHost(`
+const observe = (record, runId = 'c254ab28-97c9-4382-95e6-2db9c66f98c8') => process.send({ type: 'service-diagnostic', runId, record })
+observe({ category: 'ocr', failed: false })
+process.send({ type: 'starting', runId: 'c254ab28-97c9-4382-95e6-2db9c66f98c8' })
+observe({ category: 'ocr', failed: false }, 'c254ab28-97c9-4382-95e6-2db9c66f98c9')
+observe({ category: 'ocr', failed: 'false' })
+observe({ category: 'unknown', failed: false })
+observe({ category: 'ocr', failed: true, durationMs: -3 })
+observe({ category: 'network', failed: true, errorCode: 'private-token' })
+observe({ category: 'network', failed: true, errorCode: 'TRANSPORT', reason: 'private-url' })
+observe({ category: 'ocr', failed: false, durationMs: 310, file: 'private-file' })
+${HTTP_HOST}`)
+    const sink = vi.fn().mockImplementationOnce(() => { throw new Error('private-error') })
+    const warning = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const host = new DesktopHostProcess(process.execPath, runtime, runtime, { onServiceDiagnostic: sink })
+      hosts.push(host)
+      await host.start()
+      expect(sink.mock.calls).toEqual([
+        [{ category: 'network', failed: true, errorCode: 'TRANSPORT' }],
+        [{ category: 'ocr', failed: false, durationMs: 310 }],
+      ])
+      expect(warning).toHaveBeenCalledWith('desktop service diagnostic sink failed')
+      expect(await host.updateTasks('inspect')).toBe(false)
+    } finally { warning.mockRestore() }
+  })
+
   it('correlates authorized file resources and rejects Host denial over private IPC', async () => {
     const host = hostProcess(projectWithHost())
     await host.start()

@@ -46,7 +46,8 @@ function render(view) {
     detail = view.restart === 'stopping-tasks' ? messages.mandatoryStopping : messages.mandatoryRestarting
     status = ''; primary = ''; action = ''
   }
-  const error = localError ?? view.error ?? (configurationError ? messages.updateConfigurationRead
+  const signatureError = { invalid: messages.updateSignatureInvalid, unverified: messages.updateSignatureIncomplete }
+  const error = localError ?? view.error ?? signatureError[update.signatureFailure] ?? (configurationError ? messages.updateConfigurationRead
     : authenticationRequired ? messages.policyLoginRequired : failed
     ? update.failedOperation === 'download' ? messages.mandatoryDownloadFailed
       : update.failedOperation === 'install'
@@ -81,6 +82,9 @@ function render(view) {
   element('refresh').disabled = busy || policy.checking
   element('page').textContent = navigation ? messages.mandatoryReopen : messages.mandatoryPage
   element('page').hidden = !fallback || confirming || policy.page === undefined
+  element('diagnostics').textContent = failed ? messages.diagnosticCurrent : messages.diagnosticExport
+  element('diagnostics').hidden = !fallback || confirming || view.restart !== undefined
+  element('diagnostics').disabled = busy
   element('actions').hidden = [...element('actions').children].every(child => child.hidden)
   element('fallback').hidden = !navigation || !fallback || confirming || policy.page === undefined
   element('browser-message').textContent = navigation?.page === 'failed' ? messages.mandatoryPageFailed : messages.mandatoryOpenHelp
@@ -105,7 +109,7 @@ async function act(action) {
   finally { if (!navigation) busy = false; render(current) }
 }
 
-for (const action of ['refresh', 'page', 'copy', 'later']) element(action).addEventListener('click', () => { void act(action) })
+for (const action of ['refresh', 'page', 'copy', 'later', 'diagnostics']) element(action).addEventListener('click', () => { void act(action) })
 element('update').addEventListener('click', event => {
   if (event.detail <= 1) void act(element('update').dataset.action)
 })

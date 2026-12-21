@@ -261,6 +261,24 @@ it.each(['en', 'zh-CN'])('shows fullscreen recovery guidance directly in the man
   expect(action).not.toHaveBeenCalled()
 })
 
+it.each(['invalid', 'unverified'] as const)('offers separate report export on a mandatory signature failure (%s)', async (signatureFailure) => {
+  const p = page('mandatory-update')
+  const locale = resolveDesktopLocale('zh-CN')
+  const state: MandatoryUpdateView = { locale, deferred: false, policy: { blocking: true, checking: false },
+    update: { phase: 'error', failedOperation: 'download', signatureFailure, version: '1.2.3' } }
+  const action = vi.fn(async () => {})
+  const api: MandatoryUpdateApi = { status: async () => state, action, subscribe: () => () => {} }
+  Object.defineProperty(p.dom.window, 'dshMandatoryUpdate', { value: api })
+  p.run()
+  await expect.poll(() => p.element('diagnostics').hidden).toBe(false)
+  expect(p.element('diagnostics').textContent).toBe(locale.messages.diagnosticCurrent)
+  expect(p.element('error').textContent).toBe(signatureFailure === 'invalid'
+    ? locale.messages.updateSignatureInvalid : locale.messages.updateSignatureIncomplete)
+  p.element('diagnostics').click()
+  expect(action).toHaveBeenCalledExactlyOnceWith('diagnostics', '1.2.3', undefined)
+  expect(p.document.body.classList.contains('visible')).toBe(true)
+})
+
 it('offers configuration recovery from a mandatory update error', async () => {
   const p = page('mandatory-update')
   const locale = resolveDesktopLocale('zh-CN')

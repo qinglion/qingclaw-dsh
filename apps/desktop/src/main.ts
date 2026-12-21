@@ -50,6 +50,8 @@ import { DesktopUpdateCoordinator } from './update-coordinator.ts'
 import { prepareDesktopUpdateWindow } from './update-window.ts'
 import { DesktopCommandManager } from './command-management.ts'
 import { serveWebDocument, forwardWebRequest, removeLegacyHostCookies } from './web-document.ts'
+import { ClientDiagnostics } from './client-diagnostics.ts'
+import { DiagnosticExport } from './diagnostic-export.ts'
 import { DesktopFatalRecovery } from './fatal-recovery.ts'
 import { pruneCrashReports, RendererConsoleTail, writeCrashReport, type CrashReportSource } from './crash-report.ts'
 import { OperationJournal } from './operation-journal.ts'
@@ -102,6 +104,12 @@ const rendererConsole = new RendererConsoleTail()
 // set before ready so the first fatal report already resolves under it.
 app.setAppLogsPath()
 
+let diagnostics: ClientDiagnostics
+let diagnosticExport: DiagnosticExport
+let startupId: string | undefined
+let fatalId: string | undefined
+const startedAt = performance.now()
+
 function currentDesktopLocale(): ReturnType<typeof resolveDesktopLocale> {
   return resolveDesktopLocale(windowsLanguage ?? app.getLocale())
 }
@@ -113,7 +121,10 @@ function quitWithoutConfirmation(): void {
 const recovery = new DesktopFatalRecovery({
   messages: () => currentDesktopLocale().messages,
   show: options => dialog.showMessageBox(options),
-  stop: () => { shuttingDown = true; return stopForRecovery() },
+  stop: async () => {
+    shuttingDown = true
+    await Promise.all([stopForRecovery(), diagnostics.drain()])
+  },
   disablePlugins: async () => {
     const manager = new DesktopProjectManager(resolveDesktopPaths(), runtimeResources())
     const backupPath = await manager.disableAllPlugins()
@@ -122,6 +133,7 @@ const recovery = new DesktopFatalRecovery({
   exit: () => { quitWithoutConfirmation() },
   restart: () => { app.relaunch(); quitWithoutConfirmation() },
   writeReport: (error, source) => persistCrashReport(error, source),
+  exportDiagnostics: () => diagnosticExport.open(undefined, fatalId),
   revealReport: async (path) => { await access(path); shell.showItemInFolder(path) },
 })
 
@@ -152,6 +164,10 @@ async function waitForOperationReports(): Promise<void> {
 }
 
 function persistCrashReport(error: unknown, source: CrashReportSource): Promise<string | undefined> {
+  const id = startupId ?? diagnostics.start('crash')
+  fatalId ??= id
+  diagnostics.record(id, { phase: source, outcome: 'failed', error,
+    ...(startupId && { durationMs: Math.round(performance.now() - startedAt) }) })
   const directory = app.getPath('logs')
   const report = writeCrashReport(directory, {
     operationHistoryPlanned: !shuttingDown && !operationReportsStopping,
@@ -403,6 +419,11 @@ function createWindow(preload: string, show = false, primary = false, platformOr
 }
 
 async function main(): Promise<void> {
+  diagnostics = new ClientDiagnostics(app.getPath('logs'), app.getVersion())
+  diagnosticExport = new DiagnosticExport(diagnostics, currentDesktopLocale, app.getVersion())
+  startupId = diagnostics.start('startup')
+  void diagnostics.resumeRestart().catch(() => { console.warn('desktop diagnostics: restart status unavailable') })
+  const pluginChanges = new Map<string, { id: string; started: number }>()
   const desktopSettings = await readDesktopSettings(app.getPath('userData'), QINGCLAW_DESKTOP_DISTRIBUTION.preserveLegacyNightly)
   const manifest: unknown = JSON.parse(await readFile(join(app.getAppPath(), 'package.json'), 'utf8'))
   const sealedDeployment = app.isPackaged ? qingclawDesktopDeployment(manifest) : undefined
@@ -634,7 +655,28 @@ async function main(): Promise<void> {
         platformView.setSession(next)
         void phoneAccount.setSession(next)
       },
+      onServiceDiagnostic(record) {
+        const id = diagnostics.start(record.category)
+        diagnostics.record(id, { phase: record.category, outcome: record.failed ? 'failed' : 'succeeded',
+          ...(record.durationMs !== undefined && { durationMs: record.durationMs }),
+          ...(record.errorCode && { errorCode: record.errorCode }) })
+      },
       onPluginOperation(record) {
+        const change = record.operation
+        if (change.phase === 'started') {
+          if (pluginChanges.size >= 256) pluginChanges.clear()
+          pluginChanges.set(change.id, { id: diagnostics.start('plugin'), started: performance.now() })
+        } else {
+          const previous = pluginChanges.get(change.id)
+          pluginChanges.delete(change.id)
+          const id = previous?.id ?? diagnostics.start('plugin')
+          if (change.phase === 'settled') {
+            const outcome = change.application === 'failed' || change.application === 'cancelled' ? change.application : 'succeeded'
+            diagnostics.record(id, { phase: change.stage, outcome,
+              ...(previous && { durationMs: Math.round(performance.now() - previous.started) }),
+              ...(change.errorCode && { errorCode: change.errorCode }) })
+          }
+        }
         operationJournal ??= new OperationJournal(join(app.getPath('userData'), 'plugin-operations'), {
           segmentBytes: 256 * 1024, recordBytes: 4096, queuedBytes: 64 * 1024,
         })
@@ -731,6 +773,11 @@ async function main(): Promise<void> {
     if (shown === undefined) {
       shown = ordinaryMessageBox({ type: 'error', title: locale.messages.updateFailedTitle,
         message: desktopUpdateErrorSummary(state, locale.messages),
+        buttons: [locale.messages.updateAcknowledge, locale.messages.diagnosticCurrent], defaultId: 0, cancelId: 0,
+        action: { index: 1, run: async () => {
+          await diagnosticExport.open(currentDialogWindow(), state.diagnosticId)
+          return false
+        } },
         technicalDetails: state.technicalDetails ?? state.message ?? '' }).then(() => {})
       updateErrors.set(state, shown)
     }
@@ -799,6 +846,10 @@ async function main(): Promise<void> {
         await Promise.all([manager.applyRelease(), prepareHostEnvironment()])
       })
       if (backend.host !== undefined) await openInitialWindow()
+      if (backend.host !== undefined && startupId !== undefined) {
+        diagnostics.record(startupId, { phase: 'ready', outcome: 'succeeded', durationMs: Math.round(performance.now() - startedAt) })
+        startupId = undefined
+      }
       if (backend.host !== undefined) updateJournal?.action('workspace-ready')
       // The existing Web document resumes through the boot IPC response.
     })().catch((error: unknown) => {
@@ -886,6 +937,7 @@ async function main(): Promise<void> {
     updateChannel,
     undefined,
     () => ({ configVersion, unlocked: channelState?.unlocked ?? false, bundledDshVersion: readBundledDshVersion() }),
+    undefined, diagnostics,
   )
 
   if (initialChannel.kind === 'error') updates.suspendConfiguration(initialChannel.error.path)
@@ -1107,6 +1159,7 @@ async function main(): Promise<void> {
     assertProductSender(event)
     return updatePresentation(updates.state)
   })
+  ipcMain.handle(DESKTOP_IPC.exportDiagnostics, event => diagnosticExport.open(assertProductSender(event)))
   ipcMain.handle(DESKTOP_IPC.deviceInfo, (event) => {
     assertProductSender(event)
     return readDeviceInfo()
@@ -1271,9 +1324,11 @@ async function main(): Promise<void> {
         if (controller !== undefined) ordinaryDialogs.delete(controller)
         await progress
       }
-    }).catch((error: unknown) => showUpdateFailure({ phase: 'error', failedOperation,
-      message: desktopErrorState(error).message }))
-      .finally(() => { promptOperation = undefined; flushQueuedPolicyAuthentication() })
+    }).catch((error: unknown) => {
+      const diagnosticId = diagnostics.start('update', updates.state.version)
+      diagnostics.record(diagnosticId, { phase: failedOperation, outcome: 'failed', error })
+      return showUpdateFailure({ phase: 'error', failedOperation, diagnosticId, message: desktopErrorState(error).message })
+    }).finally(() => { promptOperation = undefined; flushQueuedPolicyAuthentication() })
     return promptOperation
   }
 
@@ -1399,6 +1454,7 @@ async function main(): Promise<void> {
       enteredWorkspace && !isMandatory(), () => { focusPrimaryWindow() }),
     { type: 'separator' },
     { label: currentDesktopLocale().messages.checkUpdatesMenu, click: () => { void openUpdatePrompt(true) } },
+    { label: currentDesktopLocale().messages.diagnosticExport, click: () => { void diagnosticExport.open(currentDialogWindow()) } },
     ...process.platform === 'darwin' || process.platform === 'win32'
       ? [{ label: currentDesktopLocale().messages.cliCommandMenu, click: () => { void commandManager.show() } }] : [],
     { type: 'separator' },
@@ -1732,6 +1788,7 @@ async function main(): Promise<void> {
       // A restart keeps the room so an already paired phone reconnects without scanning again.
       phoneAccount.close({ preserveRoom: true }),
       stopOperationReports(),
+      diagnostics.drain(),
       Promise.resolve(mandatoryPolicy?.dispose()).then(() => policyAuth?.dispose()),
       backend.close().then(async () => { await operationJournal?.drain(500) }, async (error: unknown) => {
         await operationJournal?.drain(500)
@@ -1805,6 +1862,7 @@ async function main(): Promise<void> {
       preload: fileURLToPath(new URL('./preload-mandatory.cjs', import.meta.url)), locale,
       allowedPageOrigins: policyConfig.allowedPageOrigins, parent: () => mainWindow,
       policy: () => policy.state, update: () => updates.state,
+      exportDiagnostics: () => diagnosticExport.open(mandatoryUI?.confirmationWindow ?? mainWindow, updates.state.diagnosticId),
       refresh: async () => {
         if (channelState?.error !== undefined) await showConfigurationError()
         if (channelState?.error === undefined) await Promise.all([checkPolicyManually(), updateSchedule.check(true)])

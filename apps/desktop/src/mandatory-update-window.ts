@@ -9,7 +9,7 @@ import type { DesktopUpdateOverlay, DesktopUpdateOverlays } from './update-overl
 import { DesktopUpdateAttention } from './update-attention.ts'
 
 /** A renderer action never carries a URL or authorizes a different version. */
-export type MandatoryUpdateAction = 'refresh' | 'download' | 'install' | 'later' | 'page' | 'copy'
+export type MandatoryUpdateAction = 'refresh' | 'download' | 'install' | 'later' | 'page' | 'copy' | 'diagnostics'
 
 /** Combined view rendered as text by the shell-owned page. */
 export interface MandatoryUpdateView {
@@ -39,6 +39,7 @@ export interface MandatoryUpdateWindowOptions {
   readonly parent: () => BrowserWindow | undefined
   readonly policy: () => DesktopPolicyState
   readonly update: () => DesktopUpdateState
+  readonly exportDiagnostics?: () => Promise<void>
   readonly refresh: () => Promise<void>
   readonly download: (version: string) => Promise<DesktopUpdateState>
   readonly install: (version: string) => Promise<DesktopUpdateState>
@@ -78,8 +79,9 @@ export class DesktopMandatoryUpdateWindow {
     ipcMain.handle(MANDATORY_IPC.action, (event, action: unknown, version: unknown, confirmationRevision: unknown) => {
       this.assertSender(event)
       if (!this.options.policy().blocking) throw new Error('desktop policy: no mandatory decision is active')
-      if (typeof action !== 'string' || !['refresh', 'download', 'install', 'later', 'page', 'copy'].includes(action)) throw new Error('desktop policy: invalid action')
+      if (typeof action !== 'string' || !['refresh', 'download', 'install', 'later', 'page', 'copy', 'diagnostics'].includes(action)) throw new Error('desktop policy: invalid action')
       if (['download', 'install', 'later'].includes(action) && typeof version !== 'string') throw new Error('desktop policy: missing confirmed version')
+      if (action === 'diagnostics') return this.options.exportDiagnostics?.()
       if (action === 'page' || action === 'copy') return this.navigate(action)
       if (this.confirmation !== undefined && (action === 'install' || action === 'later')) {
         if (version !== this.confirmation.version || confirmationRevision !== this.confirmation.revision) {
@@ -275,8 +277,9 @@ export class DesktopMandatoryUpdateWindow {
       const policy = this.options.policy()
       const update = this.options.update()
       const destination = desktopPolicyPage(policy.page, this.options.allowedPageOrigins)
-      const actions: readonly ('page' | 'quit')[] = destination === undefined ? ['quit'] : ['page', 'quit']
-      const labels = { page: messages.mandatoryViewDownload, quit: messages.quit }
+      const actions: ('page' | 'quit' | 'diagnostics')[] = destination === undefined ? ['quit'] : ['page', 'quit']
+      if (this.options.exportDiagnostics) actions.push('diagnostics')
+      const labels = { page: messages.mandatoryViewDownload, quit: messages.quit, diagnostics: messages.diagnosticExport }
       const detail = [policy.detail ?? messages.mandatoryDetail,
         ...('version' in update ? [messages.mandatoryVersion.replace('{version}', update.version)] : []),
         ...(this.navigation?.page === 'failed' ? [messages.mandatoryViewPageFailed] : [])].join('\n\n')
@@ -288,6 +291,7 @@ export class DesktopMandatoryUpdateWindow {
         if (controller.signal.aborted) { show(); return }
         if (!valid() || !failed) return
         if (actions[response] === 'quit') app.quit()
+        else if (actions[response] === 'diagnostics') return this.options.exportDiagnostics?.().then(show)
         else if (actions[response] === 'page') {
           if (destination !== desktopPolicyPage(this.options.policy().page, this.options.allowedPageOrigins)) { show(); return }
           void this.navigate('page').then(() => { if (this.navigation?.page === 'failed') show() })

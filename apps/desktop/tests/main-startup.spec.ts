@@ -845,7 +845,7 @@ describe('desktop main startup', () => {
     expect(await invoke(DESKTOP_IPC.updatesStatus, 'app')).toMatchObject({ configurationError: 'channel' })
   })
 
-  it('starts the Host without resolving Kit or writing a diagnostic file', async () => {
+  it('starts the Host without resolving Kit or writing a crash report', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-main-office-'))
     onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
     writeFileSync(join(root, 'app.asar'), 'archive fixture')
@@ -854,7 +854,8 @@ describe('desktop main startup', () => {
     const host = await readyForUpdate()
     await vi.waitFor(() => { expect(harness.analytics.mock.calls.some(([event]) => (event as { eventName: string }).eventName === 'desktop_app_launch')).toBe(true) })
     expect(host.options.primaryRuntime).toBe('test-primary-runtime')
-    expect(existsSync(harness.app.getPath('logs'))).toBe(false)
+    const logs = harness.app.getPath('logs')
+    if (existsSync(logs)) expect(readdirSync(logs).filter(name => name !== 'client-diagnostics')).toEqual([])
     expect(writeCrashReport).not.toHaveBeenCalled()
     expect(harness.dialog.showMessageBox).not.toHaveBeenCalledWith(expect.objectContaining({ title: en.startupFailed }))
   })
@@ -935,7 +936,7 @@ describe('desktop main startup', () => {
     const menu = applicationMenuItems()
     const visible = menu.filter(item => item.visible !== false)
     expect(visible.map(item => item.role === 'quit' ? 'quit' : item.label ?? item.type)).toEqual([
-      messages.aboutMenu, 'separator', messages.settingsMenu, 'separator', messages.checkUpdatesMenu,
+      messages.aboutMenu, 'separator', messages.settingsMenu, 'separator', messages.checkUpdatesMenu, messages.diagnosticExport,
       ...platform === 'linux' ? [] : [messages.cliCommandMenu],
       'separator', ...packaged ? [] : [messages.reloadPageMenu, messages.restartAppHostMenu],
       messages.toggleDevToolsMenu, 'separator',
@@ -1249,10 +1250,29 @@ describe('desktop main startup', () => {
     }
   })
 
+  it('keeps diagnostics in the shell and targets only the displayed update failure', async () => {
+    const { DiagnosticExport } = await import('../src/diagnostic-export.ts')
+    const open = vi.spyOn(DiagnosticExport.prototype, 'open').mockResolvedValue(undefined)
+    await readyForUpdate()
+    await invoke(DESKTOP_IPC.exportDiagnostics, 'app', 'renderer-chosen-path', 'renderer-id')
+    expect(open).toHaveBeenCalledExactlyOnceWith(harness.windows[0])
+    const item = applicationMenuItems().find(entry => entry.label === en.diagnosticExport)
+    const click = item?.click as () => void
+    click()
+    expect(open).toHaveBeenCalledTimes(2)
+    harness.publishUpdate({ phase: 'error', failedOperation: 'download', signatureFailure: 'unverified', diagnosticId: 'this-update' })
+    const prompt = harness.dialog.showMessageBox.mock.lastCall?.[0] as import('../src/update-dialog.ts').UpdateDialogOptions
+    expect(prompt.buttons).toEqual([en.updateAcknowledge, en.diagnosticCurrent])
+    expect(prompt.message).toBe(en.updateSignatureIncomplete)
+    expect(await prompt.action?.run()).toBe(false)
+    expect(open).toHaveBeenLastCalledWith(harness.windows[0], 'this-update')
+  })
+
   it('accepts product IPC only from the current application top frame in the owned main window', async () => {
     await readyForUpdate()
     const sender = harness.windows[0]!.webContents
-    for (const channel of [DESKTOP_IPC.updatesStatus, DESKTOP_IPC.updatesChannelGet, DESKTOP_IPC.deviceInfo]) {
+    const channels = [DESKTOP_IPC.updatesStatus, DESKTOP_IPC.updatesChannelGet, DESKTOP_IPC.deviceInfo, DESKTOP_IPC.exportDiagnostics]
+    for (const channel of channels) {
       const handler = harness.handlers.get(channel)!
       expect(() => handler({ sender, senderFrame: sender.mainFrame })).not.toThrow()
       for (const event of [
@@ -1512,7 +1532,7 @@ describe('desktop main startup', () => {
     expect(() => handler(event, 'application', NaN, 34)).toThrow('invalid popup request')
     const application = handler(event, 'application', 48, 34)
     expect(harness.menu.buildFromTemplate.mock.lastCall![0].map(item => item.label ?? item.type)).toEqual([
-      '关于 青狮龙虾', 'separator', '设置…', 'separator', '检查更新…', '管理 qingclaw 命令…', 'separator', zh.toggleDevToolsMenu, 'separator', '退出',
+      '关于 青狮龙虾', 'separator', '设置…', 'separator', '检查更新…', zh.diagnosticExport, '管理 qingclaw 命令…', 'separator', zh.toggleDevToolsMenu, 'separator', '退出',
     ])
     expect(harness.popup.mock.lastCall![0]).toMatchObject({ window, x: 48, y: 34 })
     expect(harness.popup.mock.lastCall![0].callback).toBeTypeOf('function')
@@ -1560,8 +1580,8 @@ describe('desktop main startup', () => {
       : undefined)
     const application = template[0]!.submenu as MenuItemConstructorOptions[]
     expect(application.filter(item => item.visible !== false).map(describeItem)).toEqual(platform === 'darwin'
-      ? ['about', 'separator', en.settingsMenu, 'separator', en.checkUpdatesMenu, en.cliCommandMenu, 'separator', 'toggleDevTools', 'separator', 'hide', 'hideOthers', 'unhide', 'separator', 'quit']
-      : ['about', 'separator', en.settingsMenu, 'separator', en.checkUpdatesMenu, 'separator', 'toggleDevTools', 'separator', 'quit'])
+      ? ['about', 'separator', en.settingsMenu, 'separator', en.checkUpdatesMenu, en.diagnosticExport, en.cliCommandMenu, 'separator', 'toggleDevTools', 'separator', 'hide', 'hideOthers', 'unhide', 'separator', 'quit']
+      : ['about', 'separator', en.settingsMenu, 'separator', en.checkUpdatesMenu, en.diagnosticExport, 'separator', 'toggleDevTools', 'separator', 'quit'])
     expect(harness.menu.setApplicationMenu).toHaveBeenCalledOnce()
   })
 
@@ -3018,9 +3038,11 @@ describe('desktop main startup', () => {
     await harness.preparing.promise
     harness.prepared.reject(new Error('runtime resources missing'))
     await harness.dialogShown.promise
-    expect(harness.dialog.showMessageBox.mock.calls[0]![0]).toMatchObject({
-      title: 'QingClaw is unavailable', detail: expect.stringContaining('runtime resources missing'),
-      buttons: ['Exit', 'Restart', 'Disable third-party plugins, back up profile patch, and restart', 'Get diagnostic report'],
+    const recovery = harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions
+    expect(recovery.detail).toContain('runtime resources missing')
+    expect(recovery).toMatchObject({
+      title: 'QingClaw is unavailable',
+      buttons: ['Exit', 'Restart', 'Disable third-party plugins, back up profile patch, and restart', 'Show raw crash log', en.diagnosticCurrent],
     })
     expect(harness.windows[0]!.urls).toEqual(['dsh-app://app/'])
   })
@@ -3161,6 +3183,9 @@ describe('desktop main startup', () => {
       allowedAuthOrigins: ['https://login.example.com'], allowedPageOrigins: ['https://downloads.example.com'] }
     vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockImplementation(async () =>
       Response.json({ error: { code: 'UNAUTHENTICATED' } }, { status: 401 })))
+    // Isolate the Worker deadline from the unrelated, real filesystem writer.
+    const { ClientDiagnostics } = await import('../src/client-diagnostics.ts')
+    const drain = vi.spyOn(ClientDiagnostics.prototype, 'drain').mockResolvedValue(true)
     let finishReport!: () => void
     let reportSignal: AbortSignal | undefined
     let workerExited = false
@@ -3190,6 +3215,7 @@ describe('desktop main startup', () => {
       await vi.advanceTimersByTimeAsync(0)
       expect(testAuth.dispose).toHaveBeenCalledOnce()
       expect(reportSignal?.aborted).toBe(true)
+      expect(drain).toHaveBeenCalled()
       expect(quitCompleted).toBe(false)
       if (rejectCleanup) failPolicy(failure)
       else finishPolicy()

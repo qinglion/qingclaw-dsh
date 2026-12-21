@@ -19,6 +19,7 @@ import { createSharedTextureClientExport } from './shared-texture/preload.ts'
 function createProductApi(): DshDesktopProductApi {
   return {
     protocolVersion: 1,
+    exportDiagnostics: async () => { await ipcRenderer.invoke(DESKTOP_IPC.exportDiagnostics) },
     mobilePairing: { open: () => ipcRenderer.invoke(DESKTOP_IPC.mobilePairingOpen) as Promise<void> },
     capturePageRegion: region => ipcRenderer.invoke(DESKTOP_IPC.capturePageRegion, region) as Promise<Uint8Array<ArrayBuffer>>,
     fileActions: {

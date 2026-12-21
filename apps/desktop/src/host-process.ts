@@ -82,6 +82,15 @@ export const QUIT_INSPECTION_DEADLINE_MS = 2_000
 
 const MAX_HOST_DIAGNOSTIC_CHARS = 64 * 1024
 const runIdSchema = z.uuid()
+const serviceDiagnostic = z.object({
+  category: z.enum(['ocr', 'network']),
+  failed: z.boolean(),
+  durationMs: z.int().nonnegative().optional(),
+  errorCode: z.enum([
+    'TRANSPORT', 'TIMEOUT', 'SERVER', 'ETIMEDOUT', 'ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNABORTED',
+    'TOOL_TIMEOUT', 'INVALID_RESPONSE', 'EACCES', 'EPERM', 'ENOENT', 'ENOSPC', 'EIO', 'EROFS', 'UNCLASSIFIED',
+  ]).optional(),
+})
 
 function isOwnedHostUrl(value: unknown): value is string {
   if (typeof value !== 'string') return false
@@ -208,6 +217,8 @@ export interface DesktopHostProcessOptions {
   readonly onPlatformSession?: (session: PlatformSession | null) => void
   /** Diagnostic sink; malformed records are ignored without failing the Host. */
   readonly onPluginOperation?: (record: PluginOperationRecord) => void
+  /** Content-free live observations from the current Host. */
+  readonly onServiceDiagnostic?: (record: z.infer<typeof serviceDiagnostic>) => void
   /** Feature exchanges attached before the spawned Host sends its first message. */
   readonly channels?: readonly DesktopHostChannel[]
 }
@@ -286,6 +297,18 @@ export class DesktopHostProcess {
           catch (_error) {
             // Diagnostic persistence cannot invalidate the Host's business IPC channel.
             console.error('desktop plugin operation diagnostic sink failed')
+          }
+        }
+        return
+      }
+      if (typeof message === 'object' && message !== null && 'type' in message && message.type === 'service-diagnostic') {
+        if (this.runId === undefined || !('runId' in message) || message.runId !== this.runId || !('record' in message)) return
+        const record = serviceDiagnostic.safeParse(message.record)
+        if (record.success) {
+          try { this.options.onServiceDiagnostic?.(record.data) }
+          catch (_error) {
+            // Keep a failing diagnostic sink isolated from Host control messages.
+            console.error('desktop service diagnostic sink failed')
           }
         }
         return

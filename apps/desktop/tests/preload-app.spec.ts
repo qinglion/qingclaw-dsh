@@ -65,6 +65,15 @@ it('opens pairing from the application with no credentials or caller-supplied ar
   expect(electron.ipcRenderer.invoke).toHaveBeenCalledExactlyOnceWith(DESKTOP_IPC.mobilePairingOpen)
 })
 
+it('opens native diagnostics without sending a destination or returning report contents', async () => {
+  vi.stubGlobal('location', new URL('dsh-app://app/'))
+  electron.ipcRenderer.invoke.mockResolvedValueOnce('private-report')
+  await import('../src/preload-app.ts')
+  const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as DshDesktopProductApi
+  await expect(api.exportDiagnostics()).resolves.toBeUndefined()
+  expect(electron.ipcRenderer.invoke).toHaveBeenCalledExactlyOnceWith(DESKTOP_IPC.exportDiagnostics)
+})
+
 it('forwards page capture through the application main-frame bridge', async () => {
   vi.stubGlobal('location', new URL('dsh-app://app/'))
   const png = new Uint8Array([137, 80, 78, 71])
