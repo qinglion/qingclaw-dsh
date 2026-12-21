@@ -14,11 +14,14 @@ const cloud = 'deepseek-asr' as SpeechProviderId
 const distribution = '@deepseek-ai/dsh-qingclaw-bundle'
 
 it.each([
-  { bundles: [distribution], preference: 'auto', expected: local },
-  { bundles: [distribution], preference: cloud, expected: cloud },
-  { bundles: [distribution], preference: local, expected: local },
-  { bundles: ['@deepseek-ai/dsh-web-app'], preference: 'auto', expected: cloud },
-])('selects $expected in $bundles with preference $preference', async ({ bundles, preference, expected }) => {
+  { bundles: [distribution], preference: 'auto', order: undefined, expected: local },
+  { bundles: [distribution], preference: 'auto', order: [cloud, local], expected: local },
+  { bundles: [distribution], preference: 'auto', order: [cloud, 'custom', local], expected: cloud },
+  { bundles: [distribution], preference: cloud, order: [cloud, local], expected: cloud },
+  { bundles: [distribution], preference: local, order: [cloud, local], expected: local },
+  { bundles: ['@deepseek-ai/dsh-web-app'], preference: 'auto', order: undefined, expected: cloud },
+  { bundles: ['@deepseek-ai/dsh-web-app'], preference: 'auto', order: [cloud, local], expected: cloud },
+])('selects $expected in $bundles with preference $preference and order $order', async ({ bundles, preference, order, expected }) => {
   const dir = mkdtempSync(join(tmpdir(), 'qc-speech-order-'))
   const overlays = loadOverlayPatches('test', patch)
   const row = composeEntries([overlays]).find(r => r.id === 'speech-to-text')!
@@ -27,7 +30,7 @@ it.each([
   const name = 'desktop'
   const ctx = await boot('test', base, [
     { insert: [{ ...row, name: 'cordis:speech' }] },
-    ...(preference === 'auto' ? [] : [{ id: 'speech-to-text', config: { defaultProvider: preference } }]),
+    ...(!order ? [] : [{ id: 'speech-to-text', config: { defaultProvider: preference, autoOrder: order, language: 'zh' } }]),
   ], (root) => {
     root.provide('profileContext', {
       name, startedBundles: bundles, dir, patchPath: join(dir, 'cordis.patch.yml'), installAnchor: join(dir, 'package.json'),
@@ -37,10 +40,10 @@ it.each([
   })
   try {
     const speech = ctx.get('speechToText')!
-    speech.register({ info: { id: cloud, name: 'Cloud', location: 'cloud', languages: ['auto'] },
+    speech.register({ info: { id: cloud, name: 'Cloud', location: 'cloud', languages: ['auto', 'zh'] },
       transcribe: async () => { throw new Error('unexpected cloud call') } })
     let prepared = false
-    const remove = speech.register({ info: { id: local, name: 'Installed', location: 'host-local', languages: ['auto'] },
+    const remove = speech.register({ info: { id: local, name: 'Installed', location: 'host-local', languages: ['auto', 'zh'] },
       preparation: {
         snapshot: () => ({ phase: prepared ? 'standby' : 'unprepared' }), subscribe: () => () => {},
         prepare: () => { throw new Error('unexpected download') }, cancel: async () => {},
@@ -49,6 +52,7 @@ it.each([
     expect(speech.snapshot().selection.providerId).toBe(preference === local ? local : cloud)
     prepared = true
     expect(speech.snapshot().selection.providerId).toBe(expected)
+    expect(speech.snapshot().selection.language).toBe(order ? 'zh' : 'auto')
     await remove()
     expect(speech.snapshot().selection.providerId).toBe(preference === local ? local : cloud)
   } finally {

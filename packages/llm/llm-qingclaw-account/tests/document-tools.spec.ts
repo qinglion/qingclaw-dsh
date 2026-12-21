@@ -1,10 +1,13 @@
 /** Document recognition and speech transcription tools: upload, mapping, and failures. */
 import { Buffer } from 'node:buffer'
-import { posix } from 'node:path'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, posix } from 'node:path'
+import type { ProfileContext } from '@deepseek-ai/dsh-app-boot'
 import { Context } from '@deepseek-ai/cordis'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { LlmRuntime } from '@deepseek-ai/dsh-llm'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as QingClawAccount from '../src/index.ts'
 import * as localDocument from '../src/local-document.ts'
 import { readPdfText } from '../src/local-pdf.ts'
@@ -650,7 +653,81 @@ function voice(ctx: Context, phase: string, choice = 'auto') {
   return { resolve, transcribe }
 }
 
+function speechProfile(): ProfileContext {
+  const home = mkdtempSync(join(tmpdir(), 'qingclaw-file-speech-'))
+  onTestFinished(() => { rmSync(home, { recursive: true, force: true }) })
+  const dir = join(home, 'profile')
+  mkdirSync(dir)
+  return {
+    name: 'desktop', home, dir, cwd: dir, patchPath: join(dir, 'cordis.patch.yml'), startedBundles: [],
+    installAnchor: join(home, 'package.json'), overlayPaths: [], telemetryDisabledEnv: undefined,
+  }
+}
+
+function speechOverride(provider: string): string {
+  return `- id: speech-to-text
+  name: '@deepseek-ai/dsh-experimental-speech-to-text'
+  config:
+    defaultProvider: ${provider}
+    language: zh
+`
+}
+
 describe('transcribe_audio', () => {
+  it('honors a saved local choice with no voice bundle after disablement, removal and restart', async () => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const profile = speechProfile()
+    writeFileSync(profile.patchPath, speechOverride('sensevoice-local') + '- id: speech-to-text\n  disabled: true\n')
+    for (const startedBundles of [['@deepseek-ai/dsh-experimental-voice-input-bundle'], []]) {
+      const { registered, ctx, readBytes } = await mount()
+      ctx.provide('profileContext', { ...profile, startedBundles })
+      await expect(tool(registered, 'transcribe_audio').execute({ path: 'private.wav' }))
+        .rejects.toMatchObject({ code: 'LOCAL_ASR_UNAVAILABLE' })
+      expect(readBytes).not.toHaveBeenCalled()
+    }
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('allows cloud use with no saved preference or a later reset and respects profile, home and overlay order', async () => {
+    const fetch = vi.fn(serve(() => ({ text: '云端' })))
+    vi.stubGlobal('fetch', fetch)
+    const profile = speechProfile()
+    const { registered, ctx, readBytes } = await mount()
+    ctx.provide('profileContext', profile)
+    const run = () => tool(registered, 'transcribe_audio').execute({ path: 'call.wav' })
+    await expect(run()).resolves.toBe('云端')
+    writeFileSync(profile.patchPath, speechOverride('sensevoice-local') + speechOverride('auto'))
+    await expect(run()).resolves.toBe('云端')
+    const homePatch = join(profile.home, 'cordis.patch.yml')
+    writeFileSync(homePatch, speechOverride('sensevoice-local'))
+    await expect(run()).rejects.toMatchObject({ code: 'LOCAL_ASR_UNAVAILABLE' })
+    writeFileSync(homePatch, speechOverride('deepseek-asr'))
+    await expect(run()).resolves.toBe('云端')
+    expect(readBytes).toHaveBeenCalledTimes(3)
+    const overlay = join(profile.home, 'launch.patch.yml')
+    writeFileSync(overlay, speechOverride('sensevoice-local'))
+    const restarted = await mount()
+    restarted.ctx.provide('profileContext', { ...profile, overlayPaths: [overlay] })
+    await expect(tool(restarted.registered, 'transcribe_audio').execute({ path: 'call.wav' }))
+      .rejects.toMatchObject({ code: 'LOCAL_ASR_UNAVAILABLE' })
+    expect(restarted.readBytes).not.toHaveBeenCalled()
+  })
+
+  it('does not upload or expose profile contents if a stored choice cannot be read', async () => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const profile = speechProfile()
+    writeFileSync(profile.patchPath, 'unrelated-setting: [synthetic-value')
+    const { registered, ctx, readBytes } = await mount()
+    ctx.provide('profileContext', profile)
+    await expect(tool(registered, 'transcribe_audio').execute({ path: 'call.wav' })).rejects.toMatchObject({
+      code: 'ASR_PREFERENCE_UNAVAILABLE', message: '无法确认语音识别偏好，请检查“语音输入”设置后重试。录音未上传。',
+    })
+    expect(readBytes).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it('pins installed SenseVoice across a long stereo file without requesting gateway credentials', async () => {
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
@@ -725,7 +802,8 @@ describe('transcribe_audio', () => {
     invalid.writeUInt32LE(0xffffffff, 50)
     readBytes.mockResolvedValueOnce(Buffer.from('OggS')).mockResolvedValueOnce(invalid)
     const run = tool(registered, 'transcribe_audio')
-    for (const path of ['voice.ogg', 'corrupt.wav']) await expect(run.execute({ path })).rejects.toThrow('未上传')
+    await expect(run.execute({ path: 'voice.ogg' })).rejects.toThrow(/Ogg.*PCM WAV.*手动切换.*云端.*未上传/)
+    await expect(run.execute({ path: 'corrupt.wav' })).rejects.toThrow('未上传')
     await expect(run.execute({ path: 'voice.wav', source: 'cloud' })).rejects.toMatchObject({ code: 'MEDIA_ARGUMENT_INVALID' })
     expect(transcribe).not.toHaveBeenCalled()
     expect(fetch).not.toHaveBeenCalled()

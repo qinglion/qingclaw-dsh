@@ -631,7 +631,7 @@ export function apply(ctx: Context, config: Config): void {
           execute: async (args: { path: string; source?: 'auto' | 'local' }, exec?: FileToolExecution) => {
             const signal = exec?.signal
             signal?.throwIfAborted()
-            const route = fileSpeech(ctx, args.source)
+            const route = await fileSpeech(ctx, args.source)
             const { files, options } = await sessionFiles(exec)
             const target = await files.resolve(args.path, options)
             const bytes = await files.readBytes(target, signal, route.maxBytes)

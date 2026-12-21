@@ -18,6 +18,9 @@
       "path": "../../../vendor/cordis"
     },
     {
+      "path": "../../boot/app-boot"
+    },
+    {
       "path": "../../settings/settings"
     }
   ]

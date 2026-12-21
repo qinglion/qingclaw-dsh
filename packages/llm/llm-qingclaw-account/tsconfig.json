@@ -48,6 +48,9 @@
       "path": "../../../vendor/schemastery"
     },
     {
+      "path": "../../boot/app-boot"
+    },
+    {
       "path": "../../settings/settings"
     },
     {

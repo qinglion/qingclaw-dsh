@@ -37,7 +37,7 @@ kind: "package-bundle"
 <details>
 <summary>维护者信息 — 点击展开</summary>
 
-静态 `cordis.patch.yml` 添加五个语音条目，设置 `defaultProvider: auto`，并通过 `dshHomePath` 提供本地 Provider 缓存目录。启用青狮 Bundle 时使用 `autoOrder: [sensevoice-local, deepseek-asr]`，其他配置仍然优先使用云端。可选 Bundle 安装使插件管理器能够发现此包，但不会在默认配置中选择它。浏览器贡献拥有其生成 Remote 的挂载；稳定 API Remotes 不导入实验性代码。
+静态 `cordis.patch.yml` 添加五个语音条目，设置 `defaultProvider: auto`，并通过 `dshHomePath` 提供本地 Provider 缓存目录。默认顺序为 `autoOrder: [deepseek-asr, sensevoice-local]`。启用青狮 Bundle 时，语音服务在运行时调换这两项的顺序。此前保存语言时一并写入默认顺序的配置同样生效。可选 Bundle 安装使插件管理器能够发现此包，但不会在默认配置中选择它。浏览器贡献拥有其生成 Remote 的挂载；稳定 API Remotes 不导入实验性代码。
 
 </details>
 

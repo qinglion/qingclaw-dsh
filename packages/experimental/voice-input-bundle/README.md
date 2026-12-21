@@ -37,7 +37,7 @@ Recognition defaults to Automatic. QingClaw profiles prefer local SenseVoice whe
 <details>
 <summary>Maintainer details — click to expand</summary>
 
-The static `cordis.patch.yml` adds the five voice rows, sets `defaultProvider: auto` with `autoOrder: [sensevoice-local, deepseek-asr]` when the QingClaw bundle is active (cloud first otherwise), and supplies the local provider cache directory with `dshHomePath`. Optional-bundle installation makes the package available to management without selecting it in default profiles. The browser contribution owns its generated Remote mount; stable API Remotes do not import experimental code.
+The static `cordis.patch.yml` adds the five voice rows, sets `defaultProvider: auto` with `autoOrder: [deepseek-asr, sensevoice-local]`, and supplies the local provider cache directory with `dshHomePath`. The speech service reverses this default pair for QingClaw at runtime, including profiles that saved it with a language preference. Optional-bundle installation makes the package available to management without selecting it in default profiles. The browser contribution owns its generated Remote mount; stable API Remotes do not import experimental code.
 
 </details>
 

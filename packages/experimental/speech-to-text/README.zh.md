@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用此包
 
-通过[语音输入 Bundle](../voice-input-bundle/README.zh.md)加载，或组合此服务、Provider 与消费者。`defaultProvider` 为必填项，选择确切的注册 id 或 `auto`；Bundle 提供 `auto`，并配置 `autoOrder: [deepseek-asr, sensevoice-local]`。青狮配置使用相反顺序，优先本地。自动选择取 `autoOrder` 中第一个无需准备即可录音（`ready`、`standby` 或 `waking`）的已注册 Provider；没有时取第一个既不是 `unavailable` 也不是 `failed` 的；仍没有时取第一个已注册的 Provider，由它的状态说明拒绝原因。选择在录音前确定，失败后也不会换用其他 Provider。`language` 提供省略的语言提示，未列出该提示的 Provider 收到 `auto`，因此一份保存的提示适用于所有 Provider。请求中指定的提示必须至少被一个已注册的 Provider 列出；保存的提示没有任何已注册 Provider 列出时（例如其 Provider 已移除），按 `auto` 报告和使用。每个 Provider 都必须列出 `auto`。缺失或重复的 Provider、没有 `autoOrder` 的 `auto` 偏好，以及注册保留 id `auto` 的 Provider 都会明确报错。
+通过[语音输入 Bundle](../voice-input-bundle/README.zh.md)加载，或组合此服务、Provider 与消费者。`defaultProvider` 为必填项，选择确切的注册 id 或 `auto`；Bundle 提供 `auto`，并配置 `autoOrder: [deepseek-asr, sensevoice-local]`。青狮配置在运行时仅调换这对默认值的顺序，优先本地。其他识别器列表和手动选择保持不变。自动选择取 `autoOrder` 中第一个无需准备即可录音（`ready`、`standby` 或 `waking`）的已注册 Provider；没有时取第一个既不是 `unavailable` 也不是 `failed` 的；仍没有时取第一个已注册的 Provider，由它的状态说明拒绝原因。选择在录音前确定，失败后也不会换用其他 Provider。`language` 提供省略的语言提示，未列出该提示的 Provider 收到 `auto`，因此一份保存的提示适用于所有 Provider。请求中指定的提示必须至少被一个已注册的 Provider 列出；保存的提示没有任何已注册 Provider 列出时（例如其 Provider 已移除），按 `auto` 报告和使用。每个 Provider 都必须列出 `auto`。缺失或重复的 Provider、没有 `autoOrder` 的 `auto` 偏好，以及注册保留 id `auto` 的 Provider 都会明确报错。
 
 提供方通过 `downloadSources` 公布准备阶段可用的源。`prepare(id, options)` 为单次任务转发可选的 `downloadSource`；提供方校验选择，并拒绝在准备期间改源。省略时沿用提供方策略。下载源选择不属于持久化的识别偏好。
 

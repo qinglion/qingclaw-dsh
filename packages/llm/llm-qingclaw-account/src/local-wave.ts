@@ -20,6 +20,9 @@ function invalidWave(): never {
 /** Read padded RIFF chunks, including metadata that ordinary recorders add before or after the audio. */
 function readPcm(bytes: Uint8Array): Pcm {
   const file = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  if (file.toString('latin1', 0, 4) === 'OggS') {
+    throw new MediaArgumentError('本地识别暂不支持 Ogg。请先转为 16 位 PCM WAV，或在“语音输入”中手动切换至付费云端识别后重试。录音未上传。')
+  }
   if (file.length < HEADER || file.toString('latin1', 0, 4) !== 'RIFF' || file.readUInt32LE(4) !== file.length - 8
     || file.toString('latin1', 8, 12) !== 'WAVE') invalidWave()
   let rate = 0, channels = 0, samples: Buffer | undefined

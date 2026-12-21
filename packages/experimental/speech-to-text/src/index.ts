@@ -3,6 +3,7 @@ import { Context, Service, type Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 // Type-only: the `settings` service that persists `configure()` into this plugin's profile entry, and the Loader's
 // entry and `loader/volatile-update` merges.
+import type {} from '@deepseek-ai/dsh-app-boot'
 import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type {
@@ -52,6 +53,7 @@ export default class SpeechToText extends Service {
     language: z.string().min(1).default('auto').volatile(),
   })
 
+  private readonly autoOrder: readonly string[]
   private readonly providers = new Map<SpeechProviderId, Registration>()
   private readonly listeners = new Set<() => void>()
   private readonly lifetime = new AbortController()
@@ -64,6 +66,12 @@ export default class SpeechToText extends Service {
     if (config.defaultProvider.get() === AUTO && config.autoOrder.length === 0) {
       throw new Error('Automatic speech provider selection requires a non-empty autoOrder')
     }
+    // Settings also persists autoOrder when saving a language. Apply the QingClaw preference to the
+    // stock pair at runtime so older profiles keep their language without rewriting the profile file.
+    const [first, second] = config.autoOrder
+    this.autoOrder = config.autoOrder.length === 2 && first === 'deepseek-asr' && second === 'sensevoice-local'
+      && ctx.get('profileContext')?.startedBundles.includes('@deepseek-ai/dsh-qingclaw-bundle')
+      ? [second, first] : config.autoOrder
     this.entryId = ctx.fiber.entry?.options.id
     ctx.on('loader/volatile-update', () => { this.changed() })
     ctx.effect(() => async () => {
@@ -155,11 +163,11 @@ export default class SpeechToText extends Service {
   private selection(): SpeechSelection {
     const language = this.savedLanguage(), choice = this.config.defaultProvider.get()
     if (choice !== AUTO) return { mode: 'explicit', providerId: choice as SpeechProviderId, language }
-    const registered = this.config.autoOrder.flatMap(id => this.providers.get(id as SpeechProviderId)?.provider ?? [])
+    const registered = this.autoOrder.flatMap(id => this.providers.get(id as SpeechProviderId)?.provider ?? [])
     const phase = (provider: SpeechProvider) => provider.preparation?.snapshot().phase ?? 'ready'
     const chosen = registered.find(provider => RECORDABLE.has(phase(provider)))
       ?? registered.find(provider => !REFUSING.has(phase(provider))) ?? registered[0]
-    return { mode: 'auto', providerId: chosen?.info.id ?? this.config.autoOrder[0] as SpeechProviderId, language }
+    return { mode: 'auto', providerId: chosen?.info.id ?? this.autoOrder[0] as SpeechProviderId, language }
   }
 
   /** The saved language hint, or `auto` when no registered provider lists it, as after its provider is removed. */
