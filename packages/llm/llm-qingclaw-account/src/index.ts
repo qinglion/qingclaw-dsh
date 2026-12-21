@@ -38,6 +38,12 @@ import { DEFAULT_MEDIA_OUTPUT_DIRECTORY } from './media-output-path.ts'
 import { ModelKeyCache } from './model-key.ts'
 import { ModelTokenCache } from './model-token.ts'
 import { recoverRequest, waitForRequest } from './network-recovery.ts'
+import { installOcrPolicy } from './ocr-policy.ts'
+import { resumeScope } from './ocr-resume.ts'
+import { OcrTrace } from './ocr-run.ts'
+import { installOcrSettings } from './ocr-settings.ts'
+import { installOcrDiagnostics } from './ocr-diagnostics.ts'
+import { documentInput } from './pdf-batches.ts'
 import { DocumentReader, type DocumentArgs } from './document-reader.ts'
 import { formatOcrPreview, prepareOcrOutput } from './ocr-output.ts'
 import { installTurnUsageRefresh } from './turn-usage.ts'
@@ -154,6 +160,10 @@ export function apply(ctx: Context, config: Config): void {
   })
   const keys = new ModelKeyCache({ account: ctx.deepseekAccount, timeoutMs: () => settings().modelTokenTimeoutMs })
   const documents = new DocumentReader()
+  const enabled = installOcrSettings(ctx, ctx.fiber.entry?.options.id ?? name, () => config.ocrDiagnostics.get())
+  const beginOcr = installOcrDiagnostics(ctx, enabled)
+  const resolvePolicy = installOcrPolicy(ctx, config.ocrCloudTimeoutMs)
+  const runtime = environment.getFrom('DSH_PRIMARY_RUNTIME', ['process'])?.value
   ctx.effect(() => () => Promise.all([tokens.dispose(), keys.dispose(), documents.dispose()]), 'llm-qingclaw-account: credential caches')
   ctx.on('deepseek-account/signed-out', () => { tokens.clear(); keys.clear(); documents.clear() })
 
@@ -300,9 +310,15 @@ export function apply(ctx: Context, config: Config): void {
       form: FormData,
       exec?: FileToolExecution,
       signal?: AbortSignal,
+      batchOrder?: string,
+      ocrTimeout = config.ocrCloudTimeoutMs,
+      isCurrent?: () => Promise<boolean>,
     ): Promise<Record<string, unknown>> => {
       signal?.throwIfAborted()
-      const end = Date.now() + (path === 'ocr' ? 240_000 : 180_000)
+      const end = Date.now() + (path === 'ocr' ? ocrTimeout : 180_000)
+      if (isCurrent && !await waitForRequest(isCurrent(), signal)) {
+        throw new LlmError('QingClaw account changed before PDF upload.', 'ABORTED')
+      }
       const credential = await gatewayTool(keys, tokens, settings().protocol.baseURL, path, signal)
       if (credential === undefined) throw new LlmError('Sign in to QingClaw to use this tool.', 'ACCOUNT_SIGN_IN_REQUIRED')
       // Never mint a new order ID after an ambiguous upload.
@@ -314,9 +330,12 @@ export function apply(ctx: Context, config: Config): void {
           path, exec.agent.session.id, step === undefined ? undefined : attribution['X-QC-Turn'], step, exec.callId,
         ])).digest('hex')
         : randomUUID()
-      const headers = { ...attribution, 'x-qingclaw-request-id': requestId }
+      const headers = { ...attribution, 'x-qingclaw-request-id': batchOrder ?? requestId }
       const { response, text } = await recoverRequest('upload', end - Date.now(), signal, async (attemptSignal, attempt) => {
         try {
+          if (isCurrent && !await waitForRequest(isCurrent(), attemptSignal)) {
+            throw new LlmError('QingClaw account changed before PDF upload.', 'ABORTED')
+          }
           const result = await credential.post(fetch, form, headers, attemptSignal, attempt > 0)
           // Do not turn a known rejection into a resend when its error body is truncated.
           const text = result.ok ? await result.text() : await result.text().catch(() => '')
@@ -556,7 +575,7 @@ export function apply(ctx: Context, config: Config): void {
         }),
         toolRegistry.register({
           name: 'parse_document',
-          description: 'Extract text from PDF or image. Use read for Word. Load office for spreadsheets or slides. Select relevant pages first. Default auto sends unread pages to paid cloud OCR. Report unread, review and unchecked image pages. For full reads follow next_page and next_offset until complete.',
+          description: 'Extract text from PDF (split locally above 20 MiB) or image (up to 20 MiB). Use read for Word. Load office for spreadsheets or slides. Select relevant pages first. Default auto sends unread pages to paid cloud OCR. Report unread, review and unchecked image pages. For full reads follow next_page and next_offset until complete.',
           parameters: {
             type: 'object',
             properties: {
@@ -564,6 +583,10 @@ export function apply(ctx: Context, config: Config): void {
               pages: {
                 type: 'array', items: { type: 'integer', minimum: 1 }, minItems: 1, uniqueItems: true,
                 description: 'Distinct one-based PDF pages, returned in document order. Omit for all. Only selected pages may be uploaded.',
+              },
+              quality: {
+                type: 'string', enum: ['fast', 'accurate'],
+                description: 'Default fast flags suspect amounts without extra OCR. Use accurate for requested amount checks or a detected discrepancy. In auto this can bill cloud pages.',
               },
               inspect_images: {
                 type: 'boolean',
@@ -596,22 +619,45 @@ export function apply(ctx: Context, config: Config): void {
             additionalProperties: false,
           },
           output: textOutput,
-          timeoutMs: 240_000,
+          timeoutMs: 900_000,
           execute: async (args: DocumentArgs, exec?: FileToolExecution) => {
             const purpose = args.purpose === 'rich_layout_recognition' ? 'rich_layout_recognition' : 'text_recognition'
             const { files, options } = await sessionFiles(exec)
             const input = await files.resolve(args.path, options)
             const save = args.output_path === undefined ? undefined
               : await prepareOcrOutput(files, input, args.output_path, options, ctx.get('sandboxPolicy'), exec?.agent?.session)
-            const bytes = await files.readBytes(input, exec?.signal, 20 * 1024 * 1024)
-            const document = await documents.read(exec?.agent?.session ?? exec?.agent, bytes, args, async (payload, signal) => {
-              const form = new FormData()
-              form.append('file', new Blob([new Uint8Array(payload)]), fileNameOf(args.path))
-              form.append('purpose', purpose)
-              return toolRequest('ocr', form, exec, signal)
-            }, exec?.signal)
-            options.signal?.throwIfAborted()
-            return save === undefined ? formatOcrPreview(document, args.start_offset, args.start_page) : save(document)
+            const bytes = await documentInput(files, input, args.path, exec?.signal)
+            const pdf = /\.pdf$/iu.test(args.path)
+            const policy = await resolvePolicy(pdf ? args.source ?? 'auto' : 'local')
+            const trace = new OcrTrace()
+            const record = pdf ? beginOcr(args.source ?? 'auto', !(bytes instanceof Uint8Array), trace, policy.revision,
+              args.quality === 'accurate' ? 'accurate' : 'fast') : undefined
+            try {
+              const owner = exec?.agent?.session ?? exec?.agent
+              const resume = pdf && exec?.agent?.session ? await resumeScope(ctx, exec.agent.session.id) : undefined
+              const document = await documents.read(owner, bytes, args, async (payload, signal, _indexes, order) => {
+                const form = new FormData()
+                form.append('file', new Blob([new Uint8Array(payload)]), fileNameOf(args.path))
+                form.append('purpose', purpose)
+                const limit = AbortSignal.timeout(policy.cloudTimeoutMs)
+                const network = signal ? AbortSignal.any([signal, limit]) : limit
+                try {
+                  return await toolRequest('ocr', form, exec, network, order, policy.cloudTimeoutMs, resume?.isCurrent)
+                } catch (error) {
+                  signal?.throwIfAborted()
+                  if (limit.aborted) throw new LlmError('Cloud OCR timed out. Check the order before retrying.', 'TIMEOUT')
+                  throw error
+                }
+              }, exec?.signal, { trace, policy, ...(runtime ? { runtime } : {}), ...(resume ? { resume } : {}) })
+              options.signal?.throwIfAborted()
+              const counts = document.processing
+              const partial = counts.unresolved_pages.length > 0 || counts.cloud_ocr_pages === null
+              record?.(partial ? 'partial' : 'ok', document.page_count, counts)
+              return save === undefined ? formatOcrPreview(document, args.start_offset, args.start_page) : await save(document)
+            } catch (error) {
+              record?.(exec?.signal.aborted ? 'cancelled' : 'error', 0)
+              throw error
+            }
           },
         }),
         toolRegistry.register({

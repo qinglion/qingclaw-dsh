@@ -1,4 +1,5 @@
 /** Local PDF text extraction for the QingClaw account document tool. @module */
+import type { OcrRun } from './ocr-run.ts'
 import { fileURLToPath } from 'node:url'
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
 
@@ -11,6 +12,8 @@ export interface LocalPdfPage {
 
 /** Page selection is zero-based. Omit it to read every page. */
 export interface LocalReadOptions {
+  readonly run?: OcrRun
+  readonly quality?: 'fast' | 'accurate'
   readonly indexes?: readonly number[]
   /** Also inspect small graphics and images behind substantial text layers. */
   readonly inspectImages?: boolean
@@ -189,9 +192,19 @@ export async function selectPdfPages(bytes: Uint8Array, indexes: readonly number
     if (!(result instanceof Uint8Array) || result.byteLength === 0) throw new Error('The selected PDF pages could not be exported.')
     return result
   })
+  await verifyPdfSelection(selected, requested.length, signal)
+  return selected
+}
+
+/**
+ * Validate a newly exported PDF before passing the selected pages to a reader.
+ * @param selected - serialized page subset.
+ * @param count - number of authorized source pages.
+ * @param signal - cancels verification when supplied.
+ */
+export async function verifyPdfSelection(selected: Uint8Array, count: number, signal?: AbortSignal): Promise<void> {
   await withPdfDocument(selected, signal, async (pdf) => {
-    if (pdf.numPages !== requested.length) throw new Error('The exported PDF has an unexpected page count.')
+    if (pdf.numPages !== count) throw new Error('The exported PDF has an unexpected page count.')
     await pdf.getPage(pdf.numPages)
   })
-  return selected
 }

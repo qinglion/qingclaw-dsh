@@ -32,6 +32,8 @@ export interface OcrDocument {
     local_ocr_pages: number
     cloud_ocr_pages: number | null
     unresolved_pages: number[]
+    confirmed_cloud_ocr_pages?: number
+    oversized_or_unsplittable_pages?: number[]
     review_pages?: number[]
     unchecked_image_pages?: number[]
     blank_pages?: number[]
@@ -67,9 +69,10 @@ export function processingTotals(pages: OcrPage[], cloudCount: number | null): O
 /**
  * Validate cloud page identity before relating the response to any source pages.
  * @param result - provider response from the account site.
+ * @param quality - whether a suspicious number should interrupt successful page completion.
  * @returns indexed pages with their original cloud metadata and processing totals.
  */
-export function cloudOcrDocument(result: Record<string, unknown>): OcrDocument {
+export function cloudOcrDocument(result: Record<string, unknown>, quality: 'fast' | 'accurate' = 'fast'): OcrDocument {
   const count = result.page_count
   if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 1 || !Array.isArray(result.pages) || result.pages.length !== count) {
     throw new LlmError('OCR page count does not match the returned pages.', 'INVALID_RESPONSE')
@@ -84,7 +87,7 @@ export function cloudOcrDocument(result: Record<string, unknown>): OcrDocument {
     if (issue) {
       parsed.quality = 'review'
       parsed.quality_reason = issue
-      if (reason === 'stop') parsed.finish_reason = 'review'
+      if (reason === 'stop' && (issue !== 'suspicious_number' || quality === 'accurate')) parsed.finish_reason = 'review'
     }
     return parsed
   })
@@ -104,6 +107,32 @@ function previewText(page: OcrPage): string {
     ? page.text_layer + '\n' + page.text : page.text
 }
 
+// A large selection can have more page numbers than the entire preview budget.
+// Keep exact counts and bounded ranges in tool replies. Saved JSON retains every page.
+function coverage(processing: OcrDocument['processing']): Record<string, unknown> {
+  if (JSON.stringify(processing).length < 4_096) return { ...processing }
+  const result: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(processing)) {
+    if (!Array.isArray(value) || value.length === 0) {
+      result[key] = value
+      continue
+    }
+    const ranges: string[] = []
+    let start = 0
+    while (start < value.length && ranges.length < 24) {
+      const first = value[start]
+      if (first === undefined) break
+      let end = first
+      while (value[++start] === end + 1) end++
+      ranges.push(first === end ? String(first) : String(first) + '-' + String(end))
+    }
+    result[key + '_count'] = value.length
+    result[key + '_ranges'] = ranges.join(',')
+    if (start < value.length) result[key + '_ranges_truncated'] = true
+  }
+  return result
+}
+
 /**
  * Return explicit coverage before any potentially truncated text.
  * @param result - indexed document with each page's extraction method.
@@ -117,12 +146,9 @@ export function formatOcrPreview(result: OcrDocument, offset = 0, startPage?: nu
   const info = {
     source_page_count: result.source_page_count ?? result.page_count,
     processed_pages: result.page_count,
-    ...result.processing,
+    ...coverage(result.processing),
   }
   const header = [JSON.stringify(info), result.note].filter(Boolean).join('\n')
-  if (header.length > PREVIEW_LIMIT - 512) {
-    throw new MediaArgumentError('Too many page diagnostics for one preview. Select fewer pages.')
-  }
   const chunks: string[] = []
   let shown = 0
   // Reserve space for a cursor in the first line, which survives downstream tool-result clipping.
@@ -188,12 +214,12 @@ export async function prepareOcrOutput(
 
   return async (result) => {
     if (result.processing.unresolved_pages.length > 0) {
-      throw new LlmError(`The complete output file was not written. ${JSON.stringify(result.processing)} ${result.note ?? 'Some pages have incomplete OCR results.'}`, 'INVALID_RESPONSE')
+      throw new LlmError(`The complete output file was not written. ${JSON.stringify(coverage(result.processing))} ${result.note ?? 'Some pages have incomplete OCR results.'}`, 'INVALID_RESPONSE')
     }
     await files.writeText(output, JSON.stringify(result), { kind: 'createIfAbsent' }, options.signal, policy)
     return JSON.stringify({
       output_path: output.displayPath, page_count: result.page_count,
-      source_page_count: result.source_page_count, processing: result.processing,
+      source_page_count: result.source_page_count, processing: coverage(result.processing),
     })
   }
 }

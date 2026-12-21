@@ -4,7 +4,8 @@
 
 ## 文字、扫描页与表格
 
-1. 先按需调用 `parse_document`，例如 `{"path":"卷宗.pdf","source":"local","pages":[2,3]}`。页码从 1 开始，省略 `pages` 选全部。核查印章或插图时加 `inspect_images: true`。超过工具大小限制时先在本地按页拆分，记录每份与原页的对应关系。
+1. 按需调用 `parse_document`，例如 `{"path":"卷宗.pdf","source":"local","pages":[2,3]}`。页码从 1 开始，省略 `pages` 选全部。核查印章或插图时加 `inspect_images: true`。默认 `quality: "fast"`，疑似金额只提示复核。用户明确要求核对金额或发现疑点并要求复查时，用 `quality: "accurate"` 只重读相关页，自动模式可能按页付费。金额以原件为准。
+   桌面会话可本地分批读取大 PDF，不设固定整份字节上限。拆分支持至多 10,000 页，每批最多 16 页和 20 MiB，按原页码合并结果。检查 `oversized_or_unsplittable_pages`。中断后核对未确认订单，重启后可在原会话用相同文件和参数重试，已完成页可复用。
 2. 若 `truncated` 为真，保持原参数，把 `next_page`、`next_offset` 传给 `start_page`、`start_offset` 续读。大批导入可改用新 `output_path` 保存 JSON，省略续读参数。JSON 的原页索引加 1 才是原文件页码。
 3. 区分空白页、未读页和待复核页。核对 `review_pages`、`unchecked_image_pages` 和疑似只有页眉的扫描页。用 `document_render` 传入 `input`、`pages` 分批核查对应原页。遵循 `parse_document` 的授权及计费规则。默认 `auto` 先在本地提取，未读页可能自动上传并按页计费。要求离线时始终用 `local`，只有用户要求优先云识别时才用 `cloud`。OCR 文字只用于提取，生成带可搜索文字层的 PDF 需另行验证。
 4. 提取表格时先按表头和单位定列。可用 `page.extract_text(extraction_mode="layout")` 辅助对齐，逐列对照原页，复核跨页续行、合并单元格、负号和小数点。保留原文件名、PDF 页码、表名和原表行号，例如「明细.pdf 第 3 页，表 2 第 6 行」。没有印刷行号时说明从该页首行数据起计。跨页相同表头只保留一次，分开记录明细与小计，独立加总复核。看不清的值标注待核，不填零。

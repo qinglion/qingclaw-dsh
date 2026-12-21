@@ -1,5 +1,21 @@
 /** Page-level OCR diagnostics shared by the local and cloud readers. @module */
 
+import type { OcrPage } from './ocr-output.ts'
+
+/**
+ * Re-evaluate advisory templates on a cached local transcript without OCR or billing.
+ * @param page - previously stored original result.
+ * @param patterns - active policy, if any.
+ * @returns the page with the current advisory, preserving independent quality issues.
+ */
+export function refreshAmountHint(page: OcrPage, patterns?: readonly string[]): OcrPage {
+  if (page.source !== 'local_ocr' || (page.quality && page.quality_reason !== 'amount_hint')) return page
+  if (matchesAmountPattern(page.text, patterns)) return { ...page, quality: 'review', quality_reason: 'amount_hint' }
+  if (page.quality_reason !== 'amount_hint') return page
+  const { quality: _quality, quality_reason: _reason, ...rest } = page
+  return rest
+}
+
 function compactText(text: string): string {
   return text.replace(/[\s\p{Cf}]/gu, '')
 }
@@ -26,6 +42,20 @@ function hasRepeatedLabel(text: string, compactLength: number): boolean {
 }
 
 /**
+ * Compare numeric shapes to data-only rules. No server value becomes code, a regex or a paid retry.
+ * @param text - local OCR text.
+ * @param patterns - validated digit masks from the installed policy.
+ * @returns whether a numeric cell matches an extra advisory rule.
+ */
+export function matchesAmountPattern(text: string, patterns?: readonly string[]): boolean {
+  if (!patterns?.length) return false
+  for (const [token] of text.matchAll(/[\d.,%]+/gu)) {
+    if (token.length <= 32 && patterns.includes(token.replace(/\d/gu, '#'))) return true
+  }
+  return false
+}
+
+/**
  * Flag likely failed transcriptions, including runaway lines of the same short label,
  * for review without altering the original text.
  * @param text - one OCR transcript, excluding the native PDF text layer.
@@ -37,6 +67,11 @@ export function ocrIssue(text: string): string | undefined {
   if (compact.includes('\uFFFD') && compact.replaceAll('\uFFFD', '').length <= compact.length * 0.75) {
     return 'replacement_characters'
   }
+
+  // Restrict checks to currency, isolated cells and dated transaction rows.
+  // A clause number in prose can legitimately contain several periods.
+  if (/(?:^[ \t]*|人民币[ \t]*|[¥￥][ \t]*|\d{4}[-/]\d{2}[-/]\d{2}[ \t]+)\d{1,3}(?:,\d{3},|\.\d{3}\.)\d{2}(?:元|[ \t]*$)/mu.test(text)
+    || /^[ \t]*\d{1,3}[.]\d{1,3}%\d+[ \t]*$/mu.test(text)) return 'suspicious_number'
 
   // A failed table can consist almost entirely of generated column labels.
   let labels = 0

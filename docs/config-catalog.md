@@ -6770,6 +6770,10 @@ export interface Config extends Omit<ProtocolConfig, 'models'>, ModelListingConf
   maxSubagentStreams: number
   /** Concurrent image requests shared by all conversations in this plugin instance. */
   maxConcurrentImages: number
+  /** Deadline for a single cloud OCR batch, including credentials and retransmission. */
+  ocrCloudTimeoutMs: number
+  /** Enable content-free OCR counters for cloud-enabled document reads. */
+  ocrDiagnostics: Volatile<boolean>
   /** Website-managed model catalog URL; empty derives it from the inference origin. */
   catalogURL: Volatile<string>
   /** Default image-generation model. */

@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { OcrSettings } from './OcrSettings.tsx'
 import css from './AccountSettingsSection.module.css'
 
 const kinds = ['image', 'video', 'audio'] as const
@@ -73,5 +74,6 @@ export function MediaSettingsSection({ t }: Props) {
     <p className={css.hint}>{t('mediaHint')}</p>
     {kinds.map(kind => <ModelField key={kind} kind={kind} t={t} revision={revision} />)}
     <div className={css.actions}><Button onClick={refresh}>{t('refresh')}</Button></div>
+    <OcrSettings t={t} />
   </section>
 }

@@ -1,6 +1,7 @@
 /** Document recognition and speech transcription tools: upload, mapping, and failures. */
 import { Buffer } from 'node:buffer'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
 import type { ProfileContext } from '@deepseek-ai/dsh-app-boot'
@@ -14,9 +15,11 @@ import { readPdfText } from '../src/local-pdf.ts'
 import * as macOcr from '../src/mac-document-ocr.ts'
 
 const contexts: Context[] = []
+const profiles: string[] = []
 
 afterEach(async () => {
   for (const ctx of contexts.splice(0)) await ctx.fiber.dispose()
+  for (const dir of profiles.splice(0)) await rm(dir, { recursive: true, force: true })
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -46,11 +49,19 @@ function serve(handler: (url: string, body: FormData) => unknown): typeof fetch 
 }
 
 async function mount({
-  sourceText = '%PDF-1.4 synthetic document', catalogURL, readOnly,
-}: { sourceText?: string; catalogURL?: string; readOnly?: boolean } = {}) {
+  sourceText = '%PDF-1.4 synthetic document', profileDir, catalogURL, readOnly, ocrDiagnostics = false, ocrCloudTimeoutMs = 90_000,
+}: {
+  sourceText?: string
+  profileDir?: string
+  catalogURL?: string
+  readOnly?: boolean
+  ocrDiagnostics?: boolean
+  ocrCloudTimeoutMs?: number
+} = {}) {
   const registered: RegisteredTool[] = []
   const ctx = new Context()
   contexts.push(ctx)
+  if (profileDir) ctx.provide('profileContext', { name: 'desktop', dir: profileDir })
   await ctx.plugin(LlmRuntime)
   const session: PlatformSession = {
     origin: 'https://platform.test', token: 'device-session', userId: null, requestHeaders: {},
@@ -66,7 +77,7 @@ async function mount({
     register: (definition: RegisteredTool) => { registered.push(definition); return () => {} },
   })
   await ctx.plugin(QingClawAccount, {
-    baseURL: 'https://gateway.test/v1',
+    baseURL: 'https://gateway.test/v1', ocrDiagnostics, ocrCloudTimeoutMs,
     ...(catalogURL === undefined ? {} : { catalogURL }),
   })
   // Session services can become available after the account plugin has registered its tools.
@@ -77,13 +88,14 @@ async function mount({
     return { displayPath, targetKey: displayPath }
   })
   const readBytes = vi.fn(async () => Buffer.from(sourceText))
-  const stat = vi.fn(async (_target: { targetKey: string }): Promise<{ type: 'file' } | undefined> => undefined)
+  const stat = vi.fn(async (_target: { targetKey: string }): Promise<{ type: 'file'; size?: number; version?: string } | undefined> => undefined)
+  const readByteRange = vi.fn(async (_target: object, _range: { offset: number; length: number }) => new Uint8Array(0))
   const writeText = vi.fn(async (_target: { displayPath: string }, _content: string, _intent: object) => ({
     operation: 'create', version: '1',
   }))
-  ctx.provide('fs', { resolve, readBytes, stat, writeText, sandboxMode: readOnly ? 'read-only' : undefined })
+  ctx.provide('fs', { resolve, readBytes, readByteRange, stat, writeText, sandboxMode: readOnly ? 'read-only' : undefined })
   if (readOnly) ctx.provide('sandboxPolicy', { resolve: () => ({ mode: 'read-only' }) })
-  return { registered, resolve, ensure, stat, writeText, readBytes, ctx, session }
+  return { registered, resolve, ensure, stat, writeText, readBytes, readByteRange, ctx, session }
 }
 
 function tool(registered: RegisteredTool[], name: string): RegisteredTool {
@@ -954,3 +966,172 @@ it('stops before resending a paid upload after an account change', async () => {
   await expect(tool(registered, 'transcribe_audio').execute({ path: 'voice.wav' })).rejects.toMatchObject({ code: 'ABORTED' })
   expect(calls).toEqual(['/auth-api/v0/dsh/model_key', '/auth-api/v0/dsh/tools/asr'])
 })
+
+/** A valid source with a large unreferenced gap before its cross-reference table. */
+async function mountLarge(count: number, size = 500 * 1024 * 1024, profileDir?: string) {
+  const context = await mount(profileDir ? { profileDir } : {})
+  const raw = textPdf(Array.from({ length: count }, (_, i) => 'original-' + String(i + 1)))
+  const start = raw.indexOf('xref\n')
+  // Give the gap a stream length. A long run of PDF whitespace after
+  // an object is legal, but makes a look-ahead scan consume the entire gap.
+  const id = 4 + 2 * count
+  const tail = raw.slice(start).replace('0 ' + String(id) + '\n', '0 ' + String(id + 1) + '\n')
+    .replace('trailer', String(start).padStart(10, '0') + ' 00000 n \ntrailer')
+    .replace('/Size ' + String(id), '/Size ' + String(id + 1))
+  const closing = '\nendstream\nendobj\n'
+  let offset = size - tail.length - closing.length
+  const footer = () => Buffer.from(closing + tail.replace(/startxref\n\d+/u, 'startxref\n' + String(offset + closing.length)))
+  offset = size - footer().length
+  const suffix = footer()
+  const header = (bytes: number) => Buffer.from(raw.slice(0, start) + String(id) + ' 0 obj\n<< /Length '
+    + String(bytes).padStart(10, ' ') + ' >>\nstream\n')
+  const prefix = header(offset - header(0).length)
+  context.stat.mockResolvedValue({ type: 'file', version: 'one', size })
+  context.readByteRange.mockImplementation(async (_, range) => {
+    const result = new Uint8Array(range.length)
+    const begin = range.offset
+    if (begin < prefix.length) result.set(prefix.subarray(begin, begin + result.length))
+    if (begin + result.length > offset) {
+      result.set(suffix.subarray(Math.max(0, begin - offset), begin + result.length - offset), Math.max(0, offset - begin))
+    }
+    return result
+  })
+  return { ...context, parse: tool(context.registered, 'parse_document') }
+}
+
+describe('PDF batch admission, continuity and diagnostics', () => {
+  it('reads the selected original pages of a 500 MiB file without reading the gap or contacting the network', async () => {
+    const { parse, readByteRange, readBytes } = await mountLarge(23)
+    const request = vi.fn()
+    vi.stubGlobal('fetch', request)
+    const result = String(await parse.execute({ path: 'case.pdf', pages: [23, 2], source: 'local' }))
+    expect(result).toContain('Page 2\noriginal-2\n\nPage 23\noriginal-23')
+    expect(JSON.parse(result.split('\n')[0]!)).toMatchObject({ source_page_count: 23, selected_pages: [2, 23] })
+    expect(readByteRange.mock.calls.reduce((n, [, { length }]) => n + length, 0)).toBeLessThan(1024 * 1024)
+    expect(readBytes).not.toHaveBeenCalled()
+    expect(request).not.toHaveBeenCalled()
+  }, 30_000)
+
+  it('rejects an invalid file size or a changed version before any paid operation', async () => {
+    const { parse, stat, readByteRange } = await mountLarge(2)
+    const request = vi.fn()
+    vi.stubGlobal('fetch', request)
+    stat.mockResolvedValueOnce({ type: 'file', version: 'a', size: Number.MAX_SAFE_INTEGER + 1 })
+    await expect(parse.execute({ path: 'case.pdf' })).rejects.toThrow()
+    expect(readByteRange).not.toHaveBeenCalled()
+    stat.mockResolvedValueOnce({ type: 'file', version: 'old', size: 500 * 1024 * 1024 })
+    await expect(parse.execute({ path: 'case.pdf', source: 'cloud' })).rejects.toThrow('PDF changed')
+    expect(request).not.toHaveBeenCalled()
+  }, 30_000)
+
+  it.each([false, true])('resumes only the missing pages with the same order after a restart (%s)', async (restart) => {
+    const dir = restart ? await mkdtemp(join(tmpdir(), 'qc-ocr-host-')) : undefined
+    if (dir) profiles.push(dir)
+    const exec = { agent: { session: { id: 'case-session' } }, callId: 'first' }
+    const opts = { path: 'case.pdf', source: 'cloud' }
+    const sent: string[][] = []
+    const orders: string[] = []
+    const grant = serve(() => { throw new Error('unexpected grant') })
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      if (!(init?.body instanceof FormData)) return grant(input, init)
+      orders.push(new Headers(init.headers).get('x-qingclaw-request-id')!)
+      const file = init.body.get('file') as File
+      expect(file.size).toBeLessThanOrEqual(20 * 1024 * 1024)
+      const labels = (await readPdfText(new Uint8Array(await file.arrayBuffer()))).map(page => page.text)
+      sent.push(labels)
+      if (sent.length === 2) return new Response('', { status: 503 })
+      return Response.json({ page_count: labels.length, pages: labels.map((text, index) => ({ text, index, finish_reason: 'stop' })) })
+    })
+    vi.spyOn(localDocument, 'readLocalDocument').mockImplementation(async (bytes) => {
+      const pages = (await readPdfText(bytes)).map((_, index) => ({
+        index, text: '', source: 'unresolved' as const, finish_reason: 'unresolved',
+      }))
+      return {
+        pages, page_count: pages.length, processing: {
+          text_layer_pages: 0, local_ocr_pages: 0, cloud_ocr_pages: 0, unresolved_pages: pages.map(p => p.index + 1),
+        },
+      }
+    })
+    const first = await mountLarge(35, 24 * 1024 * 1024, dir)
+    const partial = String(await first.parse.execute(opts, exec))
+    expect(JSON.parse(partial.split('\n')[0]!)).toMatchObject({
+      processed_pages: 35, confirmed_cloud_ocr_pages: 16, cloud_ocr_pages: null,
+      unresolved_pages: Array.from({ length: 19 }, (_, i) => i + 17),
+    })
+    expect(sent).toHaveLength(2)
+    if (dir) {
+      contexts.splice(contexts.indexOf(first.ctx), 1)
+      await first.ctx.fiber.dispose()
+      const db = await readFile(join(dir, 'qingclaw-pdf-progress', 'resume-v1.sqlite'))
+      for (const value of ['original-1', 'case.pdf', 'device-session', orders[1]!]) expect(db.includes(value)).toBe(false)
+    }
+    const next = dir ? await mountLarge(35, 24 * 1024 * 1024, dir) : first
+    const retry = String(await next.parse.execute(opts, { agent: { session: restart ? { id: 'case-session' } : exec.agent.session }, callId: 'resume' }))
+    expect(sent.map(batch => batch[0])).toEqual(['original-1', 'original-17', 'original-17', 'original-33'])
+    expect(orders[1]).toBe(orders[2])
+    expect(new Set(orders).size).toBe(3)
+    expect(JSON.parse(retry.split('\n')[0]!)).toMatchObject({
+      cached_pages: Array.from({ length: 16 }, (_, i) => i + 1), cloud_ocr_pages: 19, unresolved_pages: [],
+    })
+    expect(retry).toContain('Page 35\noriginal-35')
+  }, 45_000)
+
+  it('bounds stalled cloud time independently and recovers local text without waiting for the tool deadline', async () => {
+    const grant = serve(() => { throw new Error('unexpected grant') })
+    let aborted = false
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      if (!(init?.body instanceof FormData)) return grant(input, init)
+      return new Promise((_resolve, reject) => init.signal?.addEventListener('abort', () => {
+        aborted = true
+        reject(new DOMException('Timeout', 'TimeoutError'))
+      }))
+    })
+    const { registered } = await mount({ sourceText: textPdf(['safe-local']), ocrCloudTimeoutMs: 1_000 })
+    const preview = String(await tool(registered, 'parse_document').execute({ path: 'weak.pdf', source: 'cloud' }))
+    expect(preview).toContain('safe-local')
+    expect(preview).toContain('"cloud_ocr_pages":null')
+    expect(aborted).toBe(true)
+  })
+
+  it('reports only opt-in counters, never local-only reads, paths, raw errors or extracted text', async () => {
+    const { registered } = await mount({ sourceText: textPdf(['sensitive-body']), ocrDiagnostics: true })
+    const request = vi.fn(async (_url: URL, _init: RequestInit) => new Response(null, { status: 503 }))
+    vi.stubGlobal('fetch', request)
+    const parse = tool(registered, 'parse_document')
+    await parse.execute({ path: 'private-file.pdf', source: 'local' })
+    expect(request).not.toHaveBeenCalled()
+    const preview = await parse.execute({ path: 'private-file.pdf' })
+    expect(preview).toContain('sensitive-body')
+    await vi.waitFor(() => { expect(request).toHaveBeenCalledOnce() })
+    const [url, init] = request.mock.calls[0]!
+    expect(url.href).toBe('https://platform.test/auth-api/v0/dsh/ocr_diagnostics')
+    if (typeof init.body !== 'string') throw new Error('Missing diagnostics body')
+    const { platform, event_id, elapsed_ms, ...fields } = JSON.parse(init.body) as Record<string, unknown>
+    expect(platform).toBeTypeOf('string')
+    expect(event_id).toBeTypeOf('string')
+    expect(elapsed_ms).toBeTypeOf('number')
+    expect(fields).toEqual({
+      policy_revision: 1, quality_mode: 'fast', local_status: 'none', cloud_status: 'none', cached_pages: 0, number_warnings: 0,
+      mode: 'auto', outcome: 'ok', pages: 1, local_pages: 0, cloud_pages: 0, text_pages: 1,
+      review_pages: 0, unresolved_pages: 0, large_pdf: false,
+    })
+  })
+})
+
+it('stops before the next PDF upload when a different login replaces the original grant', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'qc-ocr-host-'))
+  profiles.push(dir)
+  const grant = serve(() => { throw new Error('unexpected grant') })
+  let batches = 0
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+    if (!(init?.body instanceof FormData)) return grant(input, init)
+    batches++
+    Object.assign(session, { token: 'different-session' })
+    const pages = Array.from({ length: 16 }, (_, index) => ({ index, text: 'verified', finish_reason: 'stop' }))
+    return Response.json({ page_count: pages.length, pages })
+  })
+  const { parse, session } = await mountLarge(17, 24 * 1024 * 1024, dir)
+  const exec = { agent: { session: { id: 'case-session' } }, callId: 'first' }
+  await expect(parse.execute({ path: 'case.pdf', source: 'cloud' }, exec)).rejects.toMatchObject({ code: 'ABORTED' })
+  expect(batches).toBe(1)
+}, 45_000)

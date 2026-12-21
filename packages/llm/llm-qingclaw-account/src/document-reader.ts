@@ -1,7 +1,12 @@
 /** Session-owned recognition of authorized file bytes. @module */
 import { createHash } from 'node:crypto'
 import { extname } from 'node:path'
+import { BATCH_PAGES } from './large-pdf.ts'
+import { readPdfBatches, submitPdfOrder, type PdfInput, type PendingBatch } from './pdf-batches.ts'
 import { readDocument } from './document-routing.ts'
+import { refreshAmountHint } from './ocr-quality.ts'
+import { PdfProgress } from './ocr-resume.ts'
+import type { OcrRun } from './ocr-run.ts'
 import { pdfPageCount } from './local-pdf.ts'
 import { MediaArgumentError } from './media.ts'
 import { processingTotals, type OcrDocument, type OcrPage } from './ocr-output.ts'
@@ -9,6 +14,7 @@ import { processingTotals, type OcrDocument, type OcrPage } from './ocr-output.t
 /** Tool arguments. Page numbers are one-based, offsets are zero-based UTF-16 positions. */
 export interface DocumentArgs {
   path: string
+  quality?: 'fast' | 'accurate'
   source?: 'auto' | 'local' | 'cloud'
   purpose?: 'text_recognition' | 'rich_layout_recognition'
   output_path?: string
@@ -36,6 +42,7 @@ interface ReadJob {
 interface SessionReads {
   files: Map<string, CachedFile>
   jobs: Map<string, ReadJob>
+  pending: Map<string, Map<string, PendingBatch>>
 }
 
 const CACHE_BYTES = 8 * 1024 * 1024
@@ -47,6 +54,9 @@ function selection(args: DocumentArgs): number[] | undefined {
   if (args.start_offset !== undefined
     && (!Number.isSafeInteger(args.start_offset) || args.start_offset < 0 || args.output_path !== undefined)) {
     throw new MediaArgumentError('start_offset must be a nonnegative integer for previews without output_path.')
+  }
+  if (args.quality !== undefined && !['fast', 'accurate'].includes(args.quality)) {
+    throw new MediaArgumentError('quality must be fast or accurate.')
   }
   if (args.inspect_images !== undefined && typeof args.inspect_images !== 'boolean') {
     throw new MediaArgumentError('inspect_images must be a boolean.')
@@ -86,7 +96,7 @@ function remember(
   const { pages, page_count, processing, ...receipt } = result
   const file: CachedFile = files.get(key) ?? { total, pages: new Map<number, OcrPage>(), size: 0 }
   for (const page of pages) {
-    if (page.finish_reason !== 'stop' || page.quality === 'review' || file.pages.has(page.index)) continue
+    if (page.finish_reason !== 'stop' || file.pages.has(page.index)) continue
     const size = JSON.stringify(page).length * 2
     if (file.size + size > CACHE_BYTES) continue
     file.pages.set(page.index, page)
@@ -132,6 +142,7 @@ async function join(job: ReadJob, signal?: AbortSignal): Promise<OcrDocument> {
 export class DocumentReader {
   private sessions = new WeakMap<object, SessionReads>()
   private readonly active = new Set<ReadJob>()
+  private largeJob: Promise<void> = Promise.resolve()
 
   /** Invalidate recognized content and cancel work authenticated by the old account. */
   clear(): void {
@@ -154,30 +165,51 @@ export class DocumentReader {
    * @param bytes - original file, read with current permissions.
    * @param args - tool request, including any selected source pages.
    * @param upload - sends only the requested subset and observes shared cancellation.
+   * @param run - host-owned policy, local storage and per-operation measurements.
    * @param signal - cancels this reader independently of concurrent readers.
    * @returns the selected pages in source order with per-call cloud and cache counts.
    */
   async read(
-    owner: object | undefined, bytes: Uint8Array, args: DocumentArgs,
-    upload: Parameters<typeof readDocument>[3], signal?: AbortSignal,
+    owner: object | undefined, bytes: Uint8Array | PdfInput, args: DocumentArgs,
+    upload: Parameters<typeof readDocument>[3], signal?: AbortSignal, run: OcrRun = {},
   ): Promise<OcrDocument> {
     signal?.throwIfAborted()
     const indexes = selection(args)
-    const scope: SessionReads = (owner && this.sessions.get(owner)) ?? { files: new Map(), jobs: new Map() }
+    const scope: SessionReads = (owner && this.sessions.get(owner)) ?? { files: new Map(), jobs: new Map(), pending: new Map() }
     if (owner) this.sessions.set(owner, scope)
-    const key = JSON.stringify([createHash('sha256').update(bytes).digest('hex'), extname(args.path).toLowerCase(),
-      args.source ?? 'auto', args.purpose ?? 'text_recognition', args.inspect_images ?? false])
+    const identity = bytes instanceof Uint8Array ? createHash('sha256').update(bytes).digest('hex') : bytes.key
+    const format = extname(args.path).toLowerCase()
+    // A small scan may still contain hundreds of pages. Give it the same
+    // checkpoint interval without sending it back through the filesystem.
+    if (bytes instanceof Uint8Array && run.resume && format === '.pdf') {
+      const data = bytes
+      const count = await pdfPageCount(data, signal).catch(() => { signal?.throwIfAborted(); return 0 })
+      if (count > BATCH_PAGES) {
+        bytes = {
+          key: identity, size: data.byteLength,
+          read: async (offset, length, current) => {
+            current.throwIfAborted()
+            return new Uint8Array(data.subarray(offset, offset + length))
+          },
+          verify: async (current) => { current.throwIfAborted() },
+        }
+      }
+    }
+    const key = JSON.stringify([identity, format, run.resume && createHash('sha256').update(run.resume.secret).digest('hex'),
+      args.source ?? 'auto', args.purpose ?? 'text_recognition', args.inspect_images ?? false, args.quality ?? 'fast'])
     const request = key + JSON.stringify([indexes, args.start_page])
     const existing = scope.jobs.get(request)
     if (existing && !existing.controller.signal.aborted) return join(existing, signal)
     // Wait only for already running, overlapping reads. Disjoint page ranges run independently.
     const wanted = indexes && new Set(indexes)
     const overlaps = [...scope.jobs.values()].filter(job => job.key === key && !job.controller.signal.aborted
-      && (!wanted || !job.indexes || job.indexes.some(index => wanted.has(index))))
+      && (run.resume !== undefined || !wanted || !job.indexes || job.indexes.some(index => wanted.has(index))))
     const controller = new AbortController()
     const job: ReadJob = {
       key, indexes, controller, readers: 0,
-      result: this.recognize(scope.files, key, bytes, args, indexes, upload, controller.signal, overlaps).finally(() => {
+      result: (bytes instanceof Uint8Array
+        ? this.recognize(scope.files, key, bytes, args, indexes, upload, controller.signal, overlaps, run)
+        : this.large(scope, key, bytes, args, indexes, upload, controller.signal, run)).finally(() => {
         this.active.delete(job)
         if (scope.jobs.get(request) === job) scope.jobs.delete(request)
       }),
@@ -187,34 +219,95 @@ export class DocumentReader {
     return join(job, signal)
   }
 
+  private large(
+    scope: SessionReads, key: string, input: PdfInput, args: DocumentArgs, indexes: number[] | undefined,
+    upload: Parameters<typeof readDocument>[3], signal: AbortSignal, run: OcrRun,
+  ): Promise<OcrDocument> {
+    const read = this.largeJob.then(async () => {
+      signal.throwIfAborted()
+      const disk = await PdfProgress.open(run.resume, key)
+      const pending = disk?.pending ?? scope.pending.get(key) ?? new Map<string, PendingBatch>()
+      scope.pending.set(key, pending)
+      // Retain uncertain orders separately from the page cache. Do not silently evict an active order.
+      try {
+        return await readPdfBatches({
+          input, args, indexes, cached: disk?.pages ?? scope.files.get(key)?.pages, pending, upload, signal, run,
+          checkpoint: (total, pages, settled) => {
+            signal.throwIfAborted()
+            if (disk) disk.save(total, pending, pages, settled)
+            else remember(scope.files, key, total, { pages, page_count: pages.length, processing: processingTotals(pages, 0) }, true)
+          },
+        })
+      } finally {
+        disk?.close()
+        if (disk || !pending.size) scope.pending.delete(key)
+      }
+    })
+    this.largeJob = read.then(() => undefined, () => undefined)
+    return read
+  }
+
   private async recognize(
     files: Map<string, CachedFile>, key: string, bytes: Uint8Array, args: DocumentArgs,
-    indexes: number[] | undefined, upload: Parameters<typeof readDocument>[3], signal: AbortSignal, overlaps: ReadJob[],
+    indexes: number[] | undefined, upload: Parameters<typeof readDocument>[3], signal: AbortSignal, overlaps: ReadJob[], run: OcrRun,
   ): Promise<OcrDocument> {
     if (overlaps.length) {
       await Promise.all(overlaps.map(job => join(job, signal)))
       signal.throwIfAborted()
     }
-    const cached = files.get(key)
     const pdf = extname(args.path).toLowerCase() === '.pdf'
+    const disk = pdf && run.resume ? await PdfProgress.open(run.resume, key) : undefined
+    try {
+      return await this.small(files, key, bytes, args, indexes, upload, signal, run, disk, pdf)
+    } finally {
+      disk?.close()
+    }
+  }
+
+  private async small(
+    files: Map<string, CachedFile>, key: string, bytes: Uint8Array, args: DocumentArgs,
+    indexes: number[] | undefined, upload: Parameters<typeof readDocument>[3], signal: AbortSignal,
+    run: OcrRun, disk: PdfProgress | undefined, pdf: boolean,
+  ): Promise<OcrDocument> {
+    const cached = files.get(key)
+    const restored = disk ? (disk.total ? disk : undefined) : cached
     const start = (args.start_page ?? 1) - 1
     const check = indexes ?? (pdf && start > 0 ? [start] : undefined)
-    const count = check ? await checkedCount(bytes, check, signal) : cached?.total
+    const count = check ? await checkedCount(bytes, check, signal) : restored?.total
     const range = indexes ?? (pdf && start > 0 && count !== undefined
       ? Array.from({ length: count - start }, (_, i) => i + start) : undefined)
-    const requested = range ?? (cached && Array.from({ length: cached.total }, (_, i) => i))
-    const hits = requested?.flatMap(index => cached?.pages.get(index) ?? []) ?? []
-    const missing = requested?.filter(index => !cached?.pages.has(index))
+    const requested = range ?? (restored && Array.from({ length: restored.total }, (_, i) => i))
+    const hits = requested?.flatMap(index => restored?.pages.get(index) ?? [])
+      .map(page => refreshAmountHint(page, run.policy?.amountPatterns)) ?? []
+    const missing = requested?.filter(index => !restored?.pages.has(index))
     const selected = hits.length ? missing : range
     let fresh: OcrDocument | undefined
+    let order: string | undefined
+    const send: typeof upload = !disk ? upload : async (payload, current, subset) => {
+      const group = subset ?? []
+      order = JSON.stringify(group)
+      const prior = disk.pending.get(order)
+      if (!prior && disk.pending.size) throw new MediaArgumentError('Check the previous OCR order before changing page ranges.')
+      return submitPdfOrder(disk.pending, group, () => { disk.save(count ?? 0, disk.pending) },
+        id => upload(payload, current, subset, id))
+    }
     if (missing?.length !== 0) {
-      fresh = await readDocument(bytes, args.path, args.source, upload, signal, {
-        ...(selected ? { indexes: selected } : {}), inspectImages: args.inspect_images === true,
+      fresh = await readDocument(bytes, args.path, args.source, send, signal, {
+        ...(selected ? { indexes: selected } : {}), inspectImages: args.inspect_images === true, quality: args.quality ?? 'fast', run,
       })
     }
     signal.throwIfAborted()
     const pages = [...hits, ...(fresh?.pages ?? [])].sort((a, b) => a.index - b.index)
     const total = count ?? pages.length
+    if (disk && fresh) {
+      let settled: readonly number[] | undefined
+      if (order && fresh.processing.cloud_ocr_pages) {
+        const group = disk.pending.get(order)?.indexes
+        settled = group?.length ? group : fresh.pages.map(page => page.index)
+        disk.pending.delete(order)
+      }
+      disk.save(total, disk.pending, fresh.pages, settled)
+    }
     if (fresh && !fresh.note && fresh.processing.cloud_ocr_pages !== null) {
       remember(files, key, total, fresh, pdf)
     }
@@ -223,6 +316,9 @@ export class DocumentReader {
     if (indexes) processing.selected_pages = indexes.map(index => index + 1)
     // Preserve the original provider receipt only when reusing the whole document.
     const receipt = fresh ?? (!range ? cached?.receipt : undefined)
-    return { ...receipt, pages, page_count: pages.length, ...(range ? { source_page_count: total } : {}), processing }
+    return {
+      ...receipt, pages, page_count: pages.length, ...(range ? { source_page_count: total } : {}), processing,
+      ...(disk?.pending.size && !receipt?.note ? { note: 'Check the previous unconfirmed OCR order before retrying.' } : {}),
+    }
   }
 }

@@ -8,6 +8,21 @@ const args = { path: 'reports/input.png', source: 'cloud' } as const
 const receipt = { page_count: 1, pages: [{ index: 0, text: 'recognized', finish_reason: 'stop' }] }
 
 describe('DocumentReader', () => {
+  it('keeps large diagnostic lists from hiding the preview or changing complete results', () => {
+    const pages = Array.from({ length: 10_000 }, (_, index): OcrPage => ({
+      index, text: 'check', source: 'local_ocr', finish_reason: index % 2 ? 'stop' : 'review',
+    }))
+    const processing = { ...processingTotals(pages, 0), selected_pages: pages.map(page => page.index + 1) }
+    const preview = formatOcrPreview({ pages, page_count: pages.length, processing })
+    expect(preview.length).toBeLessThanOrEqual(7_500)
+    expect(preview).toContain('Page 1\ncheck')
+    expect(JSON.parse(preview.split('\n')[0]!)).toMatchObject({
+      selected_pages_count: 10_000, selected_pages_ranges: '1-10000', unresolved_pages_count: 5000,
+      unresolved_pages_ranges_truncated: true, truncated: true,
+    })
+    expect(processing.unresolved_pages).toHaveLength(5_000)
+  })
+
   it('shares one upload and lets a cancelled caller leave the other reader running', async () => {
     const reader = new DocumentReader()
     const owner = {}

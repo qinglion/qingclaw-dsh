@@ -348,7 +348,7 @@
     },
     {
       "name": "parse_document",
-      "description": "Extract text from PDF or image. Use read for Word. Load office for spreadsheets or slides. Select relevant pages first. Default auto sends unread pages to paid cloud OCR. Report unread, review and unchecked image pages. For full reads follow next_page and next_offset until complete.",
+      "description": "Extract text from PDF (split locally above 20 MiB) or image (up to 20 MiB). Use read for Word. Load office for spreadsheets or slides. Select relevant pages first. Default auto sends unread pages to paid cloud OCR. Report unread, review and unchecked image pages. For full reads follow next_page and next_offset until complete.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -365,6 +365,14 @@
             "minItems": 1,
             "uniqueItems": true,
             "description": "Distinct one-based PDF pages, returned in document order. Omit for all. Only selected pages may be uploaded."
+          },
+          "quality": {
+            "type": "string",
+            "enum": [
+              "fast",
+              "accurate"
+            ],
+            "description": "Default fast flags suspect amounts without extra OCR. Use accurate for requested amount checks or a detected discrepancy. In auto this can bill cloud pages."
           },
           "inspect_images": {
             "type": "boolean",

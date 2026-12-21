@@ -4,9 +4,10 @@ import { readPdfText } from './local-pdf.ts'
 import type { LocalPdfPage, LocalReadOptions } from './local-pdf.ts'
 import { recognizeMacPages } from './mac-document-ocr.ts'
 import { imageMediaTypeOf, MediaArgumentError } from './media.ts'
-import { ocrIssue } from './ocr-quality.ts'
+import { matchesAmountPattern, ocrIssue } from './ocr-quality.ts'
 import { processingTotals } from './ocr-output.ts'
 import type { OcrDocument, OcrPage } from './ocr-output.ts'
+import { recognizeWindowsPages } from './windows-document-ocr.ts'
 
 function embeddedPage(page: LocalPdfPage, index: number): OcrPage {
   const { text, needsOcr } = page
@@ -39,11 +40,16 @@ export async function readLocalDocument(
   }
   const extracted = pdf ? await readPdfText(bytes, signal, options) : [{ text: '', needsOcr: true }]
   const pages = extracted.map((page, offset) => embeddedPage(page, options.indexes?.[offset] ?? offset))
+  const trace = options.run?.trace
   const pending = pages.filter(page => page.source === 'unresolved')
   let note: string | undefined
-  if (pending.length > 0 && process.platform === 'darwin') {
+  if (pending.length > 0 && (process.platform === 'darwin' || process.platform === 'win32')) {
     try {
-      const results = await recognizeMacPages(bytes, pending.map(page => page.index), pdf ? 'pdf' : 'image', signal)
+      const recognize: typeof recognizeMacPages = process.platform === 'win32' ? recognizeWindowsPages : recognizeMacPages
+      const nativeArgs = [bytes, pending.map(page => page.index), pdf ? 'pdf' : 'image', signal] as const
+      const edge = options.run?.policy?.maxRenderEdge
+      const results = edge === undefined ? await recognize(...nativeArgs) : await recognize(...nativeArgs, { maxEdge: edge })
+      trace?.localResult(results.some(page => !page) ? 'partial' : 'ok')
       for (const [offset, page] of pending.entries()) {
         const result = results[offset]
         if (!result) continue
@@ -64,13 +70,19 @@ export async function readLocalDocument(
           page.confidence = result.confidence
           // Vision 2 gave 0.5 for an illegible amount, while Vision 3 also gives
           // 0.5 to clear print (including small stamps).
-          if (result.confidence < 0.5 || (result.revision === 2 && result.confidence === 0.5)) issue ??= 'low_confidence'
+          if (result.confidence < 0.5 || (result.revision === 2 && result.confidence === 0.5)) {
+            if (!issue || issue === 'suspicious_number') issue = 'low_confidence'
+          }
         }
-        if (!issue && layer && layer.replace(/\s/gu, '').includes(result.text.replace(/\s/gu, ''))) {
+        if ((!issue || issue === 'suspicious_number') && layer && layer.replace(/\s/gu, '').includes(result.text.replace(/\s/gu, ''))) {
           issue = 'only_text_layer'
         }
+        if (!issue && matchesAmountPattern(result.text, options.run?.policy?.amountPatterns)) issue = 'amount_hint'
+        if (trace && (issue === 'suspicious_number' || issue === 'amount_hint')) trace.warnings++
         if (issue) {
-          page.finish_reason = 'review'
+          // In fast mode a suspect amount alone never orders another OCR pass.
+          const advisory = issue === 'amount_hint' || (issue === 'suspicious_number' && options.quality !== 'accurate')
+          page.finish_reason = advisory ? 'stop' : 'review'
           page.quality = 'review'
           page.quality_reason = issue
         } else {
@@ -79,9 +91,11 @@ export async function readLocalDocument(
       }
     } catch (error) {
       signal?.throwIfAborted()
+      trace?.localFailure(error)
       note = error instanceof Error ? error.message : 'Local image recognition failed.'
     }
   } else if (pending.length > 0) {
+    trace?.localResult('unsupported')
     note = 'System image recognition is unavailable on this platform. Use an available local reader for the unresolved pages.'
   }
   return {

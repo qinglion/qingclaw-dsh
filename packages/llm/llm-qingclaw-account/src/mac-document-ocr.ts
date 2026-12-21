@@ -2,6 +2,7 @@
 import { execFile } from 'node:child_process'
 import { statfs } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 
 const BATCH_SIZE = 8
 const OUTPUT_LIMIT = 16 * 1024 * 1024
@@ -36,6 +37,7 @@ function isWhite(image) {
 // A batch runs sequentially in its own process. Initialize Vision only for nonblank pages.
 let request
 let preferRevision2 = false
+let maxEdge
 function makeRequest() {
   const next = $.VNRecognizeTextRequest.alloc.init
   if (preferRevision2 && $.VNRecognizeTextRequest.supportedRevisions.containsIndex(2)) next.revision = 2
@@ -72,12 +74,26 @@ function recognizePixels(image) {
   return lines.length ? { text: lines.join('\n'), confidence, revision: Number(request.revision) } : { text: '' }
 }
 
+// The same request and revision must read Chinese and digits before processing a scan.
+let checked = false
+function probeEngine() {
+  const generator = $.CIFilter.filterWithName('CITextImageGenerator')
+  generator.setDefaults
+  generator.setValueForKey($('中文合同 7316'), 'inputText')
+  generator.setValueForKey($('PingFangSC-Regular'), 'inputFontName')
+  generator.setValueForKey($(48), 'inputFontSize')
+  const ink = generator.outputImage
+  const paper = $.CIImage.imageWithColor($.CIColor.colorWithRedGreenBlueAlpha(1, 1, 1, 1))
+    .imageByCroppingToRect($.CGRectInset(ink.extent, -30, -30))
+  return recognizePixels(ink.imageByCompositingOverImage(paper)).text.replace(/\s/g, '')
+}
+
 function recognize(image) {
   if (image.isNil()) throw Error('The image could not be decoded.')
   const size = image.extent.size
   const edge = Math.max(size.width, size.height)
   if (!Number.isFinite(edge) || Math.min(size.width, size.height) <= 0) throw Error('Invalid image dimensions.')
-  const scale = Math.min(1, 3200 / edge)
+  const scale = Math.min(1, maxEdge / edge)
   // Require fully opaque white pixels before any resampling. In particular,
   // don't mistake white lettering on a transparent background for an empty page.
   if (scale === 1 && isWhite(image)) return { text: '', blank: true }
@@ -89,6 +105,10 @@ function recognize(image) {
     return scaled.imageByCompositingOverImage(background)
   }
   const light = scaled.isOpaque ? scaled : flatten(1)
+  if (!checked) {
+    if (probeEngine() !== '中文合同7316') throw Error('Vision failed the Chinese text and number test.')
+    checked = true
+  }
   const first = recognizePixels(light)
   if (first.text) return first
   return scaled.isOpaque ? first : recognizePixels(flatten(0))
@@ -97,7 +117,8 @@ function recognize(image) {
 function run(args) {
   const data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile
   const indexes = JSON.parse(args[1])
-  preferRevision2 = args[2] === '2'
+  maxEdge = Number(args[2])
+  preferRevision2 = args[3] === '2'
   if (args[0] === 'image') {
     const options = $.NSMutableDictionary.alloc.init
     options.setObjectForKey($(true), $.kCIImageApplyOrientationProperty)
@@ -116,7 +137,7 @@ function run(args) {
     const width = rotated ? size.height : size.width
     const height = rotated ? size.width : size.height
     if (!(width > 0 && height > 0)) throw Error('Invalid PDF page dimensions.')
-    const scale = Math.min(3, 3200 / Math.max(width, height))
+    const scale = Math.min(3, maxEdge / Math.max(width, height))
     const pixels = $.NSMakeSize(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)))
     const thumbnail = page.thumbnailOfSizeForBox(pixels, cropBox)
     if (thumbnail.isNil()) throw Error('The PDF page could not be rendered.')
@@ -150,11 +171,12 @@ function runBatch(
   indexes: readonly number[],
   kind: 'pdf' | 'image',
   outputLimit: number,
+  maxEdge: number,
   revision: '2' | 'default',
   signal?: AbortSignal,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', visionScript, kind, JSON.stringify(indexes), revision], {
+    const child = execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', visionScript, kind, JSON.stringify(indexes), String(maxEdge), revision], {
       encoding: 'utf8',
       timeout: 60_000 + indexes.length * 30_000,
       killSignal: 'SIGKILL',
@@ -194,6 +216,7 @@ function isPage(value: unknown): value is MacOcrPage {
  * @param pageIndexes - Zero-based pages in the desired output order. Images have a single page.
  * @param kind - The container type of the supplied data.
  * @param signal - Cancels recognition and terminates the running system process.
+ * @param options - maximum recognition edge in pixels (512–4096). Defaults to 3200.
  * @returns One observation per selected page. Failed pages are null in a partial result.
  * Throws when every selected page failed.
  */
@@ -202,8 +225,13 @@ export async function recognizeMacPages(
   pageIndexes: readonly number[],
   kind: 'pdf' | 'image',
   signal?: AbortSignal,
+  options: { maxEdge?: number } = {},
 ): Promise<(MacOcrPage | null)[]> {
   signal?.throwIfAborted()
+  const maxEdge = options.maxEdge ?? 3200
+  if (!Number.isSafeInteger(maxEdge) || maxEdge < 512 || maxEdge > 4096) {
+    throw new HarnessError('Invalid OCR edge length.', 'OCR_INVALID_REQUEST')
+  }
   if (process.platform !== 'darwin') throw new Error('Apple Vision OCR requires macOS.')
   if (pageIndexes.some(index => !Number.isSafeInteger(index) || index < 0 || (kind === 'image' && index !== 0))) {
     throw new Error('Invalid local OCR page index.')
@@ -219,7 +247,7 @@ export async function recognizeMacPages(
     if (remainingOutput <= 0) throw new OcrOutputLimitError()
     const indexes = pageIndexes.slice(start, start + BATCH_SIZE)
     try {
-      const stdout = await runBatch(bytes, indexes, kind, remainingOutput, revision, signal)
+      const stdout = await runBatch(bytes, indexes, kind, remainingOutput, maxEdge, revision, signal)
       remainingOutput -= Buffer.byteLength(stdout)
       const result: unknown = JSON.parse(stdout)
       if (!Array.isArray(result) || result.length !== indexes.length
