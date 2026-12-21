@@ -222,7 +222,7 @@ const planProfile = (overrides: Partial<NonNullable<QuotaState['profile']>>): Qu
 it('shows only available and granted credits in settings and the sidebar while tasks run', () => {
   const state = { ...signedIn, profile: planProfile({ quotaRemaining: -0.25, quotaHeld: 12.500001 }) }
   const checkDetails = () => {
-    expect(screen.getByText('quotaRemaining').nextElementSibling?.textContent).toBe('-0.25')
+    expect(screen.getByText('quotaRemaining').nextElementSibling?.textContent).toBe('0')
     expect(screen.queryByText('quotaHeld')).toBeNull()
     expect(screen.queryByText('quotaBalance')).toBeNull()
     expect(screen.getByText('quotaTotal').nextElementSibling?.textContent).toBe('5,000')
@@ -240,10 +240,10 @@ it('shows only available and granted credits in settings and the sidebar while t
   expect(screen.getByText('quotaTotal').nextElementSibling?.textContent).toBe('5,000')
 })
 
-it('distinguishes the last microcredit from outstanding usage in settings, the sidebar and the composer', () => {
+it('uses the true balance for warnings even when settings and the sidebar round to zero', () => {
   for (const quotaRemaining of [0.000001, -0.000001]) {
     const state = { ...signedIn, profile: planProfile({ quotaRemaining, quotaHeld: 0 }) }
-    const amount = String(quotaRemaining)
+    const amount = '0'
     const settings = render(<AccountSettingsSection {...props(state)} />)
     expect(screen.getByText('quotaRemaining').nextElementSibling?.textContent).toBe(amount)
     settings.unmount()
@@ -253,7 +253,7 @@ it('distinguishes the last microcredit from outstanding usage in settings, the s
     menu.unmount()
     const banner = render(<AccountQuotaBanner {...props(state)} />)
     if (quotaRemaining > 0) {
-      expect(screen.getByText('quotaBannerLow')).toBeTruthy()
+      expect(screen.getByText('quotaBannerAlmostEmpty')).toBeTruthy()
       expect(screen.getByRole('button', { name: 'quotaBannerAction' })).toBeTruthy()
     } else {
       expect(screen.getByText('quotaBannerEmpty')).toBeTruthy()
@@ -392,8 +392,10 @@ it('saves a media choice independently and reads it back when settings reopens',
   expect(screen.getByLabelText<HTMLSelectElement>('image').value).toBe('')
 })
 
-it('retains exact fractional credit balances after all holds close', () => {
-  const state = { ...signedIn, profile: planProfile({ quotaRemaining: 0.000001, quotaHeld: 0 }) }
+it.each([
+  [0, '0'], [0.499999, '0'], [0.5, '1'], [999.5, '1,000'], [-0.499999, '0'], [-0.5, '-1'], [-1.5, '-2'],
+] as const)('displays a balance of %s as %s whole credits', (quotaRemaining, display) => {
+  const state = { ...signedIn, profile: planProfile({ quotaRemaining, quotaHeld: 0 }) }
   render(<AccountSettingsSection {...props(state)} />)
-  expect(screen.getByText('quotaRemaining').nextElementSibling?.textContent).toBe('0.000001')
+  expect(screen.getByText('quotaRemaining').nextElementSibling?.textContent).toBe(display)
 })

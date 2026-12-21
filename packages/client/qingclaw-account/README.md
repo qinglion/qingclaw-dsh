@@ -64,7 +64,7 @@ No model request prefix changes.
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- Usage and available credits show up to six decimal places. When the available share would round down to 0% or the balance is negative, the sidebar tooltip shows the amount.
+- Credit amounts are rounded to the nearest whole credit for display. Totals use the original charges before rounding. The sidebar tooltip shows the rounded amount for negative balances and positive balances below half a percent. Credit warnings use the unrounded balance.
 - If an older gateway supplies only a partial list, the receipt shows the full amount and links to the account page for details.
 - The composer banner does not know when a native Platform page covers the composer; the account package's own banner tracked that claim internally.
 - The countdown derives from the profile snapshot at render, so a window left idle across midnight keeps the previous day's number until the next account frame or render.

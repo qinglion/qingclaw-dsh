@@ -16,16 +16,16 @@ afterEach(() => { cleanup(); vi.useRealTimers() })
 const session = 'sess-abc' as LedgerSessionId
 const stamp = '2026-12-19T07:04:34.263389+00:00'
 const order = { model: 'deepseek-flash', kind: 'text', turn: 2, step: 2, purpose: 'chat', subtask: false,
-  state: 'settled' as const, closedAt: stamp, id: 'call-2', chargedMicro: '182000' }
+  state: 'settled' as const, closedAt: stamp, id: 'call-2', chargedMicro: '382000' }
 const turnOrders = [
   { ...order, state: 'held' as const, id: 'call-4', closedAt: null, chargedMicro: '0', step: 4 },
   { ...order, state: 'released' as const, id: 'call-3', chargedMicro: '0', step: 3 }, order,
 ]
 const receipt: AccountLedger = {
-  asOf: stamp, sessionMicro: '364000', turnMicro: '182000', pendingCount: 1, turnPendingCount: 1,
+  asOf: stamp, sessionMicro: '764000', turnMicro: '382000', pendingCount: 1, turnPendingCount: 1,
   settledCount: 2, turnSettledCount: 1, totalCount: 4, turnTotalCount: 3, turnOrders,
-  sessionModels: [{ model: 'deepseek-flash', kind: 'text', chargedMicro: '364000', settledCount: 2 }],
-  turnModels: [{ model: 'deepseek-flash', kind: 'text', chargedMicro: '182000', settledCount: 1 }],
+  sessionModels: [{ model: 'deepseek-flash', kind: 'text', chargedMicro: '764000', settledCount: 2 }],
+  turnModels: [{ model: 'deepseek-flash', kind: 'text', chargedMicro: '382000', settledCount: 1 }],
   orders: [...turnOrders, { ...order, turn: 1, step: 1, id: 'call-1' }],
 }
 
@@ -53,15 +53,15 @@ function fixture(result: AccountLedger | null = receipt) {
 it('shares one read and shows only usage in the chosen scope, with no order states or IDs', async () => {
   const { read, props } = fixture()
   render(<><ConversationLedger {...props} /><TurnLedger {...props} /></>)
-  await screen.findByRole('button', { name: /本对话已用 0.364 额度/ })
-  const turn = screen.getByRole('button', { name: /本轮已用 0.182 额度/ })
+  await screen.findByRole('button', { name: /本对话已用 1 额度/ })
+  const turn = screen.getByRole('button', { name: /本轮已用 0 额度/ })
   expect(read).toHaveBeenCalledExactlyOnceWith(session, 2)
   fireEvent.click(turn)
   const dialog = within(screen.getByRole('dialog', { name: '第 2 轮用量' }))
   expect(dialog.getByText('DeepSeek Flash')).toBeTruthy()
   expect(dialog.getByText('1 次')).toBeTruthy()
-  expect(dialog.getAllByText('0.182 额度')).toHaveLength(2)
-  expect(dialog.queryByText('0.364 额度')).toBeNull()
+  expect(dialog.getAllByText('0 额度')).toHaveLength(2)
+  expect(dialog.queryByText('1 额度')).toBeNull()
   const details = dialog.getByText('会话号')
   expect(details.closest('details')?.open).toBe(false)
   fireEvent.click(details)
@@ -91,27 +91,27 @@ it('shows full tool and model totals for a long review, even when the latest pag
     settledCount: 122, turnSettledCount: 122, orders: recent, turnOrders: recent, sessionModels: modelRows, turnModels: modelRows,
   })
   render(<TurnLedger {...props} />)
-  fireEvent.click(await screen.findByRole('button', { name: /本轮已用 2,614.4 额度/ }))
+  fireEvent.click(await screen.findByRole('button', { name: /本轮已用 2,614 额度/ }))
   const dialog = within(screen.getByRole('dialog'))
-  expect(dialog.getByText('2,614.4 额度')).toBeTruthy()
+  expect(dialog.getByText('2,614 额度')).toBeTruthy()
   const groups = dialog.getAllByRole('listitem')
   expect(groups.map(group => group.textContent)).toEqual([
-    'DeepSeek Flash96 次2,414.4 额度', '文档识别10 次120 额度', '联网搜索16 次80 额度',
+    'DeepSeek Flash96 次2,414 额度', '文档识别10 次120 额度', '联网搜索16 次80 额度',
   ])
   expect(dialog.queryByText(/最近|笔|第.*步/)).toBeNull()
 })
 
 it('keeps unnumbered background usage in the conversation without exposing attribution labels', async () => {
   const { props } = fixture({
-    ...receipt, unassignedTurnMicro: '182000',
+    ...receipt, unassignedTurnMicro: '382000',
     orders: [...turnOrders, { ...order, turn: 0, purpose: 'title', step: 1, id: 'call-1' }],
   })
   render(<><ConversationLedger {...props} /><TurnLedger {...props} /></>)
-  fireEvent.click(await screen.findByRole('button', { name: /本对话已用 0.364/ }))
+  fireEvent.click(await screen.findByRole('button', { name: /本对话已用 1/ }))
   expect(screen.getByText('2 次')).toBeTruthy()
   expect(screen.queryByText(/未标明轮次|已扣|关联/)).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '关闭' }))
-  fireEvent.click(screen.getByRole('button', { name: /本轮已用 0.182/ }))
+  fireEvent.click(screen.getByRole('button', { name: /本轮已用 0/ }))
   expect(screen.getByText('1 次')).toBeTruthy()
   expect(screen.queryByText(/未标明轮次|已扣|关联/)).toBeNull()
 })
@@ -121,7 +121,7 @@ it('keeps the known total and account link on an older paginated response', asyn
   const { props } = fixture({ ...legacy, turnTotalCount: 122 })
   render(<TurnLedger {...props} />)
   fireEvent.click(await screen.findByRole('button', { name: /本轮已用/ }))
-  expect(screen.getByText('0.182 额度')).toBeTruthy()
+  expect(screen.getByText('0 额度')).toBeTruthy()
   expect(screen.getByText('在账号账单中查看用量明细')).toBeTruthy()
   expect(screen.queryAllByRole('listitem')).toHaveLength(0)
 })
@@ -147,7 +147,7 @@ it('shows no cached amount or open dialog across account changes', async () => {
   source.clear()
   view.rerender(<TurnLedger {...props} />)
   expect(screen.queryByRole('dialog')).toBeNull()
-  expect(screen.queryByText(/0.182/)).toBeNull()
+  expect(screen.queryByText(/本轮已用/)).toBeNull()
   expect(await screen.findByText('用量暂不可用')).toBeTruthy()
 })
 
@@ -178,12 +178,15 @@ it.each(['signed out', 'subtask', 'open turn'] as const)('does not send a reques
   expect(read).not.toHaveBeenCalled()
 })
 
-it.each([['1', '0.000001'], ['1000000', '1'], ['9007199254740993', '9,007,199,254.740993']])(
-  'displays exact microcredits for %s', async (micro, display) => {
-    const { props } = fixture({ ...receipt, turnMicro: micro })
-    render(<TurnLedger {...props} />)
-    await screen.findByText(new RegExp(display))
-  })
+it.each([
+  ['1', '0'], ['499999', '0'], ['500000', '1'], ['1000000', '1'], ['12500000', '13'],
+  ['999500000', '1,000'], ['9007199254740993', '9,007,199,255'],
+  ['9223372036854499999', '9,223,372,036,854'], ['9223372036854500000', '9,223,372,036,855'],
+])('rounds %s millionths only when displaying the turn charge', async (micro, display) => {
+  const { props } = fixture({ ...receipt, turnMicro: micro })
+  render(<TurnLedger {...props} />)
+  await screen.findByText(`本轮已用 ${display} 额度`)
+})
 
 it('ignores obsolete grants and unmounted views, releases listeners and coalesces simultaneous requests', async () => {
   const deferred = Promise.withResolvers<AccountLedger>()

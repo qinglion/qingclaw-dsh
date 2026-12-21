@@ -1,4 +1,5 @@
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { formatCredits } from './formatCredits.ts'
 
 type Translate = PropsLocale<'qingclaw.account'>['t']
 
@@ -23,18 +24,14 @@ export function displayName(row: { model: string }, t: Translate): string {
   }
 }
 
-// Format validated decimal digits directly. Converting a full balance to
-// Number would lose precision above 2^53 millionths.
-const amountFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 6 })
-
 /**
- * Format a gateway charge without rounding its integer millionths to a floating-point number.
+ * Round the exact gateway total once, even when its millionths exceed the safe integer range.
  * @param digits - gateway charge in integer millionths of a credit.
  * @param t - account dictionary.
- * @returns the exact localized charge, including its unit.
+ * @returns the localized whole-credit amount, including its unit.
  */
 export function credits(digits: string, t: Translate): string {
   const padded = digits.padStart(7, '0')
   const decimal = `${padded.slice(0, -6)}.${padded.slice(-6)}` as Intl.StringNumericLiteral
-  return t('ledgerCredits', { value: amountFormat.format(decimal) })
+  return t('ledgerCredits', { value: formatCredits(decimal) })
 }

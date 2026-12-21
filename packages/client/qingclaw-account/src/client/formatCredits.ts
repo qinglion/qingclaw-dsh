@@ -1,10 +1,11 @@
-/** Credit display shared by account settings and the sidebar. */
+/** Shared by the account balance and gateway receipts. Hide the minus sign on a rounded zero. */
+const wholeCredits = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0, signDisplay: 'negative' })
 
 /**
- * Keep fractional balances and outstanding usage visible down to one microcredit.
- * @param value - signed account credits.
- * @returns grouped credits with up to six decimal places.
+ * Round a credit amount for display, with exact halves rounded away from zero.
+ * @param value - signed balance or the exact decimal representation of a gateway charge.
+ * @returns grouped whole credits without the unit.
  */
-export function formatCredits(value: number): string {
-  return value.toLocaleString(undefined, { maximumFractionDigits: 6 })
+export function formatCredits(value: number | Intl.StringNumericLiteral): string {
+  return wholeCredits.format(value)
 }

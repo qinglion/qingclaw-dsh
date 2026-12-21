@@ -74,8 +74,9 @@ it('shows actual charges across all 121 calls, drills into a paid tool in one tu
   const props = fixture()
   render(<UsageSettings {...props} />)
   expect(await screen.findByText('股权转让协议审查')).toBeTruthy()
-  expect(screen.getByText('5,433.96')).toBeTruthy()
-  expect(screen.getAllByText('600.182 额度').length).toBeGreaterThan(0)
+  expect(screen.getByText('5,434')).toBeTruthy()
+  expect(document.body.textContent).not.toMatch(/\d+\.\d+ 额度/)
+  expect(screen.getAllByText('600 额度').length).toBeGreaterThan(0)
   expect(screen.getByText('调用 120 次')).toBeTruthy()
   click(/股权转让协议审查/)
   await screen.findByText('第 2 轮')
@@ -134,7 +135,7 @@ it('drops outstanding and rendered reports on sign-out and ignores a late respon
   expect(props.openAccount).toHaveBeenCalledOnce()
 })
 
-it('preserves exact microcredits and groups unattributed usage without inventing a conversation', async () => {
+it('rounds large totals and groups unattributed usage without inventing a conversation', async () => {
   const chargedMicro = '9007199254740993'
   const props = fixture(async () => ({
     ...empty, chargedMicro, settledCount: 1, totalCount: 1, unassignedCount: 1, unassignedMicro: chargedMicro,
@@ -142,7 +143,7 @@ it('preserves exact microcredits and groups unattributed usage without inventing
   }))
   render(<UsageSettings {...props} />)
   await screen.findByText('未关联对话的用量')
-  expect(screen.getAllByText('9,007,199,254.740993 额度').length).toBeGreaterThan(0)
+  expect(screen.getAllByText('9,007,199,255 额度').length).toBeGreaterThan(0)
   click(/未关联对话的用量/)
   await screen.findByText('调用明细')
   expect(props.read.mock.lastCall?.[0]).toEqual({ period: 'month', unassigned: true })
@@ -160,9 +161,9 @@ it('reuses an account report when changing dimensions and reads all pages withou
     click('下一页')
     await screen.findByText(`${page} / 7`)
   }
-  expect(screen.getByText('0.182 额度')).toBeTruthy()
+  expect(screen.getByText('0 额度')).toBeTruthy()
   expect(screen.getByText(/普通输入 320 · 缓存读取 600 · 输出 120/)).toBeTruthy()
-  expect(screen.getByText('600.182 额度')).toBeTruthy()
+  expect(screen.getByText('600 额度')).toBeTruthy()
 })
 
 it('lists usage outside conversations only once across multiple conversation pages', async () => {
@@ -300,7 +301,7 @@ it('shows task subtotals within the existing total and aborts old matching on a 
   render(<UsageSettings {...props} />)
   await screen.findByText(zh.usageOutside)
   expect(screen.getByText(/独立任务 · 文档识别/)).toBeTruthy()
-  expect(screen.getByText('0.182 额度')).toBeTruthy()
+  expect(screen.getByText('0 额度')).toBeTruthy()
   click(zh.usageMatchHistory)
   expect(screen.getByText(zh.usageMatching)).toBeTruthy()
   fireEvent.change(screen.getByRole('combobox'), { target: { value: 'week' } })

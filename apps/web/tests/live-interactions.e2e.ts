@@ -374,14 +374,16 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     expect(await dialog.getByRole('button', { name: '账号与余额' }).count()).toBe(0)
     const previous = dialog.getByRole('button', { name: /调用 121 次/u })
     await previous.waitFor({ timeout: 10_000 })
-    expect(await previous.textContent()).toContain('2,602.4')
+    expect(await previous.textContent()).toContain('2,602 额度')
+    expect(await dialog.getByText('7,386', { exact: true }).count()).toBe(1)
+    expect(await dialog.textContent()).not.toMatch(/\d+\.\d+ 额度/u)
     await dialog.getByRole('button', { name: '核对本机历史' }).scrollIntoViewIfNeeded()
     await dialog.getByRole('button', { name: '核对本机历史' }).click()
     await dialog.getByText(/已将 1 次调用归回原对话/u).waitFor({ timeout: 10_000 })
     const conversation = dialog.getByRole('button', { name: /调用 122 次/u })
     await conversation.waitFor({ timeout: 10_000 })
     expect(await conversation.textContent()).toContain('股权转让协议')
-    expect(await conversation.textContent()).toContain('2,614.4')
+    expect(await conversation.textContent()).toContain('2,614 额度')
     await page.context().route('https://qingclaw.test/**', async (route) => {
       await route.fulfill({ contentType: 'text/html', body: '<div id="quota"></div>' })
     })
@@ -394,7 +396,9 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     await dialog.getByRole('button', { name: /第 3 轮/u }).click()
     await dialog.getByText('1 / 7').waitFor()
     expect(await dialog.getByText('7 页').count()).toBe(10)
-    expect(await dialog.getByText('2,614.4 额度', { exact: true }).count()).toBeGreaterThan(0)
+    expect(await dialog.getByText('2,614 额度', { exact: true }).count()).toBeGreaterThan(0)
+    expect(await dialog.getByText('12 额度', { exact: true }).count()).toBe(10)
+    expect(await dialog.textContent()).not.toMatch(/\d+\.\d+ 额度/u)
     await dialog.getByRole('button', { name: '打开对话' }).click()
     await dialog.waitFor({ state: 'detached' })
     await original.waitFor({ timeout: 10_000 })
@@ -403,10 +407,10 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
   }, 120_000)
 
   it.skipIf(MODE === 'record').each([
-    { quotaRemaining: 0.000001, quotaHeld: 0, warning: '0.000001' },
-    { quotaRemaining: 0.05, quotaHeld: 0, warning: '0.05' },
-    { quotaRemaining: 0.050001, quotaHeld: 0, warning: undefined },
-    { quotaRemaining: 0.01, quotaHeld: 0.04, warning: '0.05' },
+    { quotaRemaining: 0.000001, quotaHeld: 0, warning: true },
+    { quotaRemaining: 0.05, quotaHeld: 0, warning: true },
+    { quotaRemaining: 0.050001, quotaHeld: 0, warning: false },
+    { quotaRemaining: 0.01, quotaHeld: 0.04, warning: true },
   ])('accepts a full reply with QingClaw credits of $quotaRemaining and $quotaHeld on hold', async ({ quotaRemaining, quotaHeld, warning }) => {
     const reply = '模拟清单已整理完毕，包含案件摘要、证据目录和待核实事项。'
     await launch(() => [{ kind: 'chunks', chunks: [
@@ -423,12 +427,12 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     await balance.waitFor({ timeout: 15_000 })
     const banner = page.getByRole('status').filter({ hasText: '青狮额度' })
     const topUp = page.getByRole('button', { name: '去充值', exact: true })
-    if (warning === undefined) {
+    if (!warning) {
       expect(await banner.count()).toBe(0)
       expect(await topUp.count()).toBe(0)
     } else {
       await topUp.waitFor({ timeout: 5_000 })
-      expect(await banner.textContent()).toContain(`青狮额度仅剩 ${warning}，仍可继续使用。`)
+      expect(await banner.textContent()).toContain('青狮额度即将用完，仍可继续使用。')
       expect(await topUp.isEnabled()).toBe(true)
     }
     const { settled } = await sendPrompt(30_000, '请整理模拟案件的材料清单。')
@@ -436,7 +440,7 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     expect(turnEndReasons(sessionEvents).at(-1)).toBe('completed')
     await page.getByText(reply, { exact: true }).waitFor({ timeout: 10_000 })
     await balance.click()
-    await page.getByText(String(quotaRemaining), { exact: true }).waitFor({ timeout: 5_000 })
+    await page.locator('dd').filter({ hasText: /^0$/u }).waitFor({ timeout: 5_000 })
     await page.keyboard.press('Escape')
     expect(tripwire.pageErrors).toEqual([])
   }, 120_000)
@@ -518,13 +522,13 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     expect(text).not.toMatch(/充值|已用完|次工具操作/u)
     expect(await page.getByText(reply, { exact: true }).isVisible()).toBe(true)
     await page.getByRole('button', { name: '去充值' }).waitFor({ timeout: 5_000 })
-    expect(await page.getByText('青狮额度仅剩 0.000001，仍可继续使用。').isVisible()).toBe(true)
+    expect(await page.getByText('青狮额度即将用完，仍可继续使用。').isVisible()).toBe(true)
     // Opening the balance menu refreshes the same card without changing
     // the original turn, even when another task now holds every credit.
     readProfile.mockResolvedValue({
       status: 'ready', value: { id: null, name: '演示账号', contact: null, quotaRemaining: 0, quotaHeld: 1, quotaTotal: 1 },
     })
-    await page.getByRole('button', { name: '可用额度 · 0.000001', exact: true }).click()
+    await page.getByRole('button', { name: '可用额度 · 0', exact: true }).click()
     await pause.filter({ hasText: '被其他任务占用' }).waitFor({ timeout: 10_000 })
     expect(await pause.textContent()).not.toMatch(/充值|已用完|可发送“继续”/u)
     expect(await page.getByRole('button', { name: '去充值' }).count()).toBe(0)

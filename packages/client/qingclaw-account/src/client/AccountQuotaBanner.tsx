@@ -42,7 +42,8 @@ export function AccountQuotaBanner({ useAccount, openTopUp, t }: AccountQuotaBan
   if (!warning) return null
   const text = warning.kind === 'empty'
     ? t('quotaBannerEmpty')
-    : t('quotaBannerLow', { remaining: formatCredits(warning.balance) })
+    : warning.balance < 0.5 ? t('quotaBannerAlmostEmpty')
+      : t('quotaBannerLow', { remaining: formatCredits(warning.balance) })
   return <div className={css.bar} role="status">
     <span className={css.quotaText}>{text}</span>
     <button type="button" className={css.action} onClick={() => { openTopUp() }}>
