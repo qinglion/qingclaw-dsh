@@ -12,16 +12,25 @@ export interface OcrRun {
 
 /** Fixed categories prevent operating-system error strings from escaping the device. */
 export class OcrTrace {
+  /** First local recognition failure, or the latest successful status. */
   local: 'none' | 'ok' | 'partial' | 'unsupported' | 'language_missing' | 'self_test_failed' | 'timeout' | 'render_failed' | 'engine_error' = 'none'
+  /** Cloud recognition status for the current document. */
   cloud: 'none' | 'ok' | 'timeout' | 'error' | 'order_conflict' = 'none'
+  /** Count of number warnings encountered during recognition. */
   warnings = 0
 
-  /** Preserve the first failure across later successful batches. */
+  /**
+   * Preserve the first failure across later successful batches.
+   * @param status - normalized status reported for the current batch.
+   */
   localResult(status: typeof this.local): void {
     if (this.local === 'none' || this.local === 'ok') this.local = status
   }
 
-  /** Classify only known native adapter failures. */
+  /**
+   * Classify only known native adapter failures.
+   * @param error - local exception to classify without recording its message.
+   */
   localFailure(error: unknown): void {
     const message = error instanceof Error ? error.message : ''
     if (message.includes('Chinese OCR language pack')) this.localResult('language_missing')

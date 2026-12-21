@@ -69,8 +69,11 @@ export async function resumeScope(ctx: Context, session?: string): Promise<Resum
 
 /** A database is open only for the life of the invocation. */
 export class PdfProgress {
+  /** Results keyed by zero-based page index in the original PDF. */
   readonly pages = new Map<number, OcrPage>()
+  /** Unconfirmed requests whose billing IDs must survive retries. */
   readonly pending = new Map<string, PendingBatch>()
+  /** Original PDF page count, or zero before the first checkpoint. */
   total = 0
   private lastHeader: Uint8Array | undefined
 

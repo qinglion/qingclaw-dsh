@@ -7,13 +7,16 @@ import { waitForRequest } from './network-recovery.ts'
 
 type Outcome = 'ok' | 'partial' | 'error' | 'cancelled'
 
+type Recorder = (outcome: Outcome, pages: number, counts?: OcrDocument['processing']) => void
+type StartRecording = (source: unknown, large: boolean, trace: OcrTrace, revision: number, quality: string) => Recorder | undefined
+
 /**
  * Bind optional recognition counters to the login present when reading starts.
  * @param ctx - account plugin context and lifetime.
  * @param enabled - opt-in switch, off by default.
  * @returns a per-operation recorder. Local-only calls never query credentials.
  */
-export function installOcrDiagnostics(ctx: Context, enabled: () => boolean) {
+export function installOcrDiagnostics(ctx: Context, enabled: () => boolean): StartRecording {
   const active = new Set<Promise<void>>()
   const lifetime = new AbortController()
   ctx.effect(() => async () => {

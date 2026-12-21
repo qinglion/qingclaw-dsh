@@ -69,6 +69,7 @@ export function processingTotals(pages: OcrPage[], cloudCount: number | null): O
 /**
  * Validate cloud page identity before relating the response to any source pages.
  * @param result - provider response from the account site.
+ * @param quality - whether a suspicious number should interrupt successful page completion.
  * @returns indexed pages with their original cloud metadata and processing totals.
  */
 export function cloudOcrDocument(result: Record<string, unknown>, quality: 'fast' | 'accurate' = 'fast'): OcrDocument {
