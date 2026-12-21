@@ -47,7 +47,9 @@ When a turn ends with `ACCOUNT_QUOTA`, the client refreshes the balance. Chat as
 
 A pause card shows progress from successful tool results in the current turn. When available, it lists the last completed task and the next task, counts files written and lets users open up to three recent files. The card reports how many files were read and how many sources the latest search returned, including zero. When there is no task list or file output, it points to any partial reply above. Only when these details are unavailable does it show the number of successful tool calls. The client builds this card locally without sending another model request.
 
-The plan chip reads `plan`, `subscriptionEndsAt`, and `subscriptionActive` from the same profile: a free account shows the upgrade entry, a team account a plain label, and an unknown or missing plan renders nothing. A professional term reads as Pro until ten days remain, then counts down; an ended or inactive term reads as expired. Both plan surfaces open the Platform pricing page and re-read the account when the viewer returns. The licence notice reuses the credit bar and is suppressed while that warning shows, so the composer never stacks two bars.
+The New Session chip reads `plan`, `subscriptionEndsAt`, and `subscriptionActive` from the account profile. Free shows an upgrade arrow on a blue tint. Pro shows a sparkle on a solid blue background. Team shows a purple group icon and has no action. An unknown or missing plan hides the chip.
+
+In the last ten days of a Pro subscription, an amber clock and the days remaining replace the sparkle. An ended or inactive subscription shows an amber warning and a renewal link. Clicking an interactive chip or the renewal button in the licence notice opens the Platform pricing page. The client refreshes the profile on return. A credit warning takes precedence over the licence notice, so only one banner appears above the composer.
 
 <a id="model-experience"></a>
 ## Model Experience

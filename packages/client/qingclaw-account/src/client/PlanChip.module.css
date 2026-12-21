@@ -1,38 +1,63 @@
-/* Plan chip in the New Session options row. */
+/* The options slot cannot shrink. Only wrap the workspace row when it hosts this chip. */
+[data-composer-seat] div:has(> button[aria-haspopup='menu'] ~ div .chip) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
 .chip {
+  --plan-accent: var(--dsw-alias-state-business-primary);
+  --plan-fill: color-mix(in srgb, var(--plan-accent) 12%, var(--dsw-alias-bg-base));
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
-  height: 26px;
-  padding: 0 10px;
-  border: 0.5px solid var(--dsw-alias-border-l1);
+  gap: 4px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--plan-accent) 32%, var(--plan-fill));
   border-radius: 999px;
   corner-shape: round;
-  background: var(--dsw-alias-bg-layer-1);
-  color: var(--dsw-alias-label-secondary);
+  background: var(--plan-fill);
+  color: color-mix(in srgb, var(--plan-accent) 68%, var(--dsw-alias-label-primary));
   font: inherit;
-  font-size: 12px;
-  line-height: 1;
-  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: normal;
+  text-wrap: balance;
+}
+
+.chip > svg {
+  flex: none;
+}
+
+.chip[data-phase='pro'] {
+  --plan-fill: color-mix(in srgb, var(--plan-accent) 86%, var(--dsw-alias-label-primary));
+  border-color: var(--plan-fill);
+  color: var(--dsw-alias-label-primary-inverted);
+}
+
+.chip[data-phase='team'] {
+  --plan-accent: var(--dsw-alias-state-done-primary);
+}
+
+.chip[data-phase='pro-expiring'],
+.chip[data-phase='pro-expired'] {
+  --plan-accent: light-dark(var(--dsw-alias-state-warn-label), var(--dsw-alias-state-warn-primary));
+  color: color-mix(in srgb, var(--plan-accent) 58%, var(--dsw-alias-label-primary));
+}
+
+button.chip {
   cursor: pointer;
 }
+
 button.chip:focus-visible {
   outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
+
 @media (hover: hover) and (pointer: fine) {
   button.chip:hover {
-    color: var(--dsw-alias-label-primary);
-    border-color: var(--dsw-alias-border-l2);
-    background: var(--dsw-alias-interactive-bg-hover);
-  }
-  button.warn:hover {
-    color: var(--dsw-alias-label-primary);
-    border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 60%, transparent);
+    background: color-mix(in srgb, var(--plan-fill) 92%, var(--dsw-alias-label-primary));
+    border-color: var(--plan-accent);
   }
 }
-.warn {
-  border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, transparent);
-  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 10%, transparent);
-  color: var(--dsw-alias-state-warn-primary);
-}
-.static { cursor: default; }

@@ -274,11 +274,18 @@ it('does not show a recharge banner for credits that are temporarily reserved', 
 })
 
 it('shows the plan tier in the New Session row and opens pricing', () => {
-  const openPricing = vi.fn()
-  const free = render(<PlanChip {...props({ ...signedIn, profile: planProfile({ plan: 'free' }) }, { openPricing })} />)
-  fireEvent.click(screen.getByRole('button', { name: 'planChipFree' }))
-  expect(openPricing).toHaveBeenCalledOnce()
-  free.unmount()
+  for (const [label, profile] of [
+    ['planChipFree', planProfile({ plan: 'free' })],
+    ['planPro', planProfile({ plan: 'pro', subscriptionEndsAt: inDays(30) })],
+    ['planChipExpiring', planProfile({ plan: 'pro', subscriptionEndsAt: inDays(5) })],
+    ['planChipExpired', planProfile({ plan: 'pro', subscriptionEndsAt: inDays(-1) })],
+  ] as const) {
+    const openPricing = vi.fn()
+    const chip = render(<PlanChip {...props({ ...signedIn, profile }, { openPricing })} />)
+    fireEvent.click(screen.getByRole('button', { name: label }))
+    expect(openPricing).toHaveBeenCalledOnce()
+    chip.unmount()
+  }
 
   // A team account reads as a plain label: there is nothing to sell it.
   const team = render(<PlanChip {...props({ ...signedIn, profile: planProfile({ plan: 'team' }) })} />)
@@ -286,20 +293,11 @@ it('shows the plan tier in the New Session row and opens pricing', () => {
   expect(screen.getByText('planTeam')).toBeTruthy()
   team.unmount()
 
-  const pro = render(<PlanChip {...props({ ...signedIn, profile: planProfile({ plan: 'pro', subscriptionEndsAt: inDays(30) }) })} />)
-  expect(screen.getByText('planPro')).toBeTruthy()
-  pro.unmount()
-
-  const expiring = render(<PlanChip {...props({ ...signedIn, profile: planProfile({ plan: 'pro', subscriptionEndsAt: inDays(5) }) })} />)
-  expect(screen.getByText('planChipExpiring')).toBeTruthy()
-  expiring.unmount()
-
-  const expired = render(<PlanChip {...props({ ...signedIn, profile: planProfile({ plan: 'pro', subscriptionEndsAt: inDays(-1) }) })} />)
-  expect(screen.getByText('planChipExpired')).toBeTruthy()
-  expired.unmount()
-
-  const signedOutChip = render(<PlanChip {...props(signedOut)} />)
-  expect(signedOutChip.container.textContent).toBe('')
+  for (const state of [signedOut, { ...signedIn, profile: planProfile({ plan: 'unknown' }) }]) {
+    const hidden = render(<PlanChip {...props(state)} />)
+    expect(hidden.container.firstChild).toBeNull()
+    hidden.unmount()
+  }
 })
 
 it('warns before the professional term ends and after it lapses', () => {
