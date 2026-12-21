@@ -614,7 +614,140 @@ describe('parse_document', () => {
   })
 })
 
+/** Synthetic PCM with a one-byte padded metadata chunk, just like a recorder might write. */
+function recording(seconds = 1, rate = 16_000, channels = 1) {
+  const frameSize = channels * 2
+  const bytes = Buffer.alloc(54 + rate * seconds * frameSize, 1)
+  bytes.write('RIFF', 0)
+  bytes.writeUInt32LE(bytes.length - 8, 4)
+  bytes.write('WAVEfmt ', 8)
+  bytes.writeUInt32LE(16, 16)
+  bytes.writeUInt16LE(1, 20)
+  bytes.writeUInt16LE(channels, 22)
+  bytes.writeUInt32LE(rate, 24)
+  bytes.writeUInt32LE(rate * frameSize, 28)
+  bytes.writeUInt16LE(frameSize, 32)
+  bytes.writeUInt16LE(16, 34)
+  bytes.write('JUNK', 36)
+  bytes.writeUInt32LE(1, 40)
+  bytes.write('data', 46)
+  bytes.writeUInt32LE(bytes.length - 54, 50)
+  return bytes
+}
+
+function voice(ctx: Context, phase: string, choice = 'auto') {
+  const local = { id: 'sensevoice-local', location: 'host-local', preparation: { phase } }
+  const cloud = { id: 'deepseek-asr', location: 'cloud', preparation: { phase: 'ready' } }
+  const resolve = vi.fn(({ audio }: { audio: Uint8Array }) => ({ provider: { info: local }, audio, language: 'zh' }))
+  const transcribe = vi.fn(async (_spec: ReturnType<typeof resolve>, _signal: AbortSignal) => ({ text: ' 本地转写 ' }))
+  ctx.provide('speechToText', {
+    snapshot: () => ({
+      selection: { mode: choice === 'auto' ? 'auto' : 'explicit', providerId: choice === 'auto' ? cloud.id : choice },
+      providers: phase === 'absent' ? [cloud] : [cloud, local],
+    }),
+    resolve, transcribe,
+  })
+  return { resolve, transcribe }
+}
+
 describe('transcribe_audio', () => {
+  it('pins installed SenseVoice across a long stereo file without requesting gateway credentials', async () => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const { registered, ctx, readBytes } = await mount()
+    const { resolve, transcribe } = voice(ctx, 'standby')
+    const signal = new AbortController().signal
+    readBytes.mockResolvedValue(recording(121, 44_100, 2))
+    transcribe.mockResolvedValueOnce({ text: '一' }).mockResolvedValueOnce({ text: ' ' }).mockResolvedValueOnce({ text: '三' })
+    await expect(tool(registered, 'transcribe_audio').execute({ path: 'long.wav' }, { signal })).resolves.toBe('一\n三')
+    expect(readBytes).toHaveBeenCalledWith(expect.anything(), signal, 64 * 1024 * 1024)
+    expect(resolve).toHaveBeenCalledOnce()
+    expect(resolve.mock.calls[0]![0]).toHaveProperty('providerId', 'sensevoice-local')
+    expect(transcribe.mock.calls.map(([{ audio, language }, cancellation]) => {
+      expect(cancellation).toBe(signal)
+      expect(language).toBe('zh')
+      const wave = Buffer.from(audio)
+      expect(wave.readUInt16LE(22)).toBe(1)
+      expect(wave.readUInt32LE(24)).toBe(16_000)
+      expect(wave.readUInt32LE(40)).toBe(wave.length - 44)
+      expect(wave.readInt16LE(44)).toBe(257)
+      return (wave.length - 44) / 32_000
+    })).toEqual([60, 60, 1])
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('keeps all samples when cutting in a pause and upsampling a local-only recording', async () => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const { registered, ctx, readBytes } = await mount()
+    const { transcribe } = voice(ctx, 'waking', 'sensevoice-local')
+    const input = recording(62, 8000)
+    input.fill(0, 54 + 58 * 16_000, 54 + 59 * 16_000)
+    readBytes.mockResolvedValue(input)
+    await expect(tool(registered, 'transcribe_audio').execute({ path: 'call.wav', source: 'local' }))
+      .resolves.toBe('本地转写\n本地转写')
+    const lengths = transcribe.mock.calls.map(([{ audio }]) => audio.length - 44)
+    expect(lengths[0]).toBeLessThan(60 * 32_000)
+    expect(lengths[0]! + lengths[1]!).toBe(62 * 32_000)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['unprepared', 'auto'], ['absent', 'auto'], ['ready', 'deepseek-asr'],
+  ])('keeps the gateway available for phase %s and preference %s', async (phase, preference) => {
+    vi.stubGlobal('fetch', serve(() => ({ text: '云端' })))
+    const { registered, ctx, readBytes } = await mount()
+    const { transcribe } = voice(ctx, phase, preference)
+    await expect(tool(registered, 'transcribe_audio').execute({ path: 'voice.ogg' })).resolves.toBe('云端')
+    expect(readBytes).toHaveBeenCalledWith(expect.anything(), undefined, 8 * 1024 * 1024)
+    expect(transcribe).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['disabled', 'auto', 'local'], ['unprepared', 'auto', 'local'], ['unprepared', 'sensevoice-local', 'auto'],
+    ['absent', 'sensevoice-local', 'auto'], ['ready', 'deepseek-asr', 'local'], ['checking', 'auto', 'auto'],
+  ])('blocks upload before reading when %s with preference %s and source %s', async (phase, preference, source) => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const { registered, ctx, readBytes } = await mount()
+    if (phase !== 'disabled') voice(ctx, phase, preference)
+    await expect(tool(registered, 'transcribe_audio').execute({ path: 'secret.wav', source })).rejects.toThrow('未上传')
+    expect(readBytes).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('rejects unsupported audio and corrupt wave headers without silently sending audio to the cloud', async () => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const { registered, ctx, readBytes } = await mount()
+    const { transcribe } = voice(ctx, 'ready')
+    const invalid = recording()
+    invalid.writeUInt32LE(0xffffffff, 50)
+    readBytes.mockResolvedValueOnce(Buffer.from('OggS')).mockResolvedValueOnce(invalid)
+    const run = tool(registered, 'transcribe_audio')
+    for (const path of ['voice.ogg', 'corrupt.wav']) await expect(run.execute({ path })).rejects.toThrow('未上传')
+    await expect(run.execute({ path: 'voice.wav', source: 'cloud' })).rejects.toMatchObject({ code: 'MEDIA_ARGUMENT_INVALID' })
+    expect(transcribe).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('stops on cancellation or a withdrawn provider without uploading earlier chunks', async () => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const { registered, ctx, readBytes } = await mount()
+    const { transcribe } = voice(ctx, 'ready')
+    readBytes.mockResolvedValue(recording(121))
+    transcribe.mockResolvedValueOnce({ text: '一' }).mockRejectedValueOnce(new Error('withdrawn'))
+    const run = tool(registered, 'transcribe_audio')
+    await expect(run.execute({ path: 'voice.wav' })).rejects.toMatchObject({ code: 'LOCAL_ASR_FAILED' })
+    expect(transcribe).toHaveBeenCalledTimes(2)
+    const abort = new AbortController()
+    transcribe.mockImplementationOnce(async () => { abort.abort(); return { text: '一' } })
+    await expect(run.execute({ path: 'voice.wav' }, { signal: abort.signal })).rejects.toMatchObject({ name: 'AbortError' })
+    expect(transcribe).toHaveBeenCalledTimes(3)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it('uploads audio to the inference gateway without a configured catalog URL and returns the transcript', async () => {
     const seen: { url: string; body: FormData }[] = []
     vi.stubGlobal('fetch', serve((url, body) => {

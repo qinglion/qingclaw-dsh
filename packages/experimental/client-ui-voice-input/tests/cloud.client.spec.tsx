@@ -228,6 +228,14 @@ function preferences(initial: SpeechCatalog, signIn = true) {
 
 describe('preferences', () => {
   const cardIds = (): (string | null)[] => [...document.querySelectorAll('[data-speech-provider]')].map(card => card.getAttribute('data-speech-provider'))
+  it('explains a local-first automatic choice when both services are available', () => {
+    preferences(catalog({ cloud: { phase: 'ready' }, local: { phase: 'standby' }, selected: LOCAL }))
+    expect(screen.getByText('当前使用：SenseVoiceSmall (INT8) 本地识别')).toBeTruthy()
+    expect(screen.getByText(zh['selection.autoLocalFirst'])).toBeTruthy()
+    expect(screen.queryByText(zh['selection.autoHelp'])).toBeNull()
+    expect(screen.getByText(zh.cloudBilling)).toBeTruthy()
+  })
+
   it('offers the automatic preference and explains its current choice, cost, and guide', async () => {
     const b = preferences(catalog({ cloud: signedOut, local: { phase: 'unprepared' }, selected: LOCAL }))
     const service = screen.getByLabelText<HTMLSelectElement>(zh.provider)

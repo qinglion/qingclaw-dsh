@@ -3,7 +3,7 @@
       name: '@deepseek-ai/dsh-experimental-speech-to-text'
       config:
         defaultProvider: auto
-        autoOrder: [deepseek-asr, sensevoice-local]
+        autoOrder: !!js "ctx.get('profileContext')?.startedBundles?.includes('@deepseek-ai/dsh-qingclaw-bundle') ? ['sensevoice-local', 'deepseek-asr'] : ['deepseek-asr', 'sensevoice-local']"
     - id: speech-to-text-sensevoice
       name: '@deepseek-ai/dsh-experimental-speech-to-text-sensevoice'
       config:

@@ -4,7 +4,7 @@ import { Button, DisclosureRow, IconChevronDownOutlineRegular, StateDot, type St
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SpeechPreparationState, SpeechProviderId, SpeechProviderView, SpeechSelectionPatch } from '@deepseek-ai/dsh-experimental-speech-to-text/types'
 import type { VoiceInputInjected } from './VoiceInput.tsx'
-import { offeredLanguages, providerLabel, selectedProvider } from './guidance.ts'
+import { canRecord, offeredLanguages, providerLabel, selectedProvider } from './guidance.ts'
 import { MicrophonePicker } from './MicrophonePicker.tsx'
 import { NS } from './locales.ts'
 import css from './VoiceInput.module.css'
@@ -156,6 +156,7 @@ export function VoicePreparation({ useSpeechReadiness, useAccountSignIn, signIn,
   }
   const selected = selectedProvider(catalog)
   const cloud = catalog?.providers.find(provider => provider.location === 'cloud')
+  const localFirst = selected?.location === 'host-local' && canRecord(selected) && canRecord(cloud)
   // Automatic can pick the cloud provider, so its cost and guide show with Automatic as with an explicit cloud choice.
   const cloudBilled = cloud !== undefined && (catalog?.selection.mode === 'auto' || selected?.location === 'cloud')
   // Key order is the menu order: automatic detection, the UI languages, then the remaining recognition languages.
@@ -193,7 +194,7 @@ export function VoicePreparation({ useSpeechReadiness, useAccountSignIn, signIn,
         {props.t(`languageFallback.${selected.location}`, { language: languageNames[catalog.selection.language] ?? catalog.selection.language })}
       </p>}
       <p>{props.t(selected?.location === 'cloud' ? 'cloud' : 'local')}</p>
-      {catalog.selection.mode === 'auto' && <p className={css.metric}>{props.t('selection.autoHelp')}</p>}
+      {catalog.selection.mode === 'auto' && <p className={css.metric}>{props.t(localFirst ? 'selection.autoLocalFirst' : 'selection.autoHelp')}</p>}
       {error && <p role="alert">{props.t('failed', { message: error })}</p>}
     </div>}
     {cards.map(provider => <PreparationCard key={provider.id} provider={provider} connected={readiness.connected}

@@ -576,13 +576,21 @@
     },
     {
       "name": "transcribe_audio",
-      "description": "Transcribe a local WAV or Ogg Opus audio file to text.",
+      "description": "Transcribe audio using the Voice Input preference. Auto prefers installed local SenseVoice (PCM16 WAV up to 64 MiB). With no local model, auto uses paid cloud ASR (WAV or Ogg Opus up to 8 MiB, duration limit varies by service). Local recognition never falls back to cloud, even for unsupported formats.",
       "parameters": {
         "type": "object",
         "properties": {
           "path": {
             "type": "string",
             "description": "Local path to the audio file."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "local"
+            ],
+            "description": "Use local to prohibit audio uploads. Auto respects the speech provider selection."
           }
         },
         "required": [

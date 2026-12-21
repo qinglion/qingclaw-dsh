@@ -27,6 +27,7 @@ import {
   MediaArgumentError, readVideoArgs, SMART_DURATION,
 } from './media.ts'
 import type { MediaItem, MediaKind, MediaType, VideoArgs } from './media.ts'
+import { fileSpeech } from './file-speech.ts'
 import { gatewayTool } from './gateway-tools.ts'
 import { AccountRequestQueue } from './account-request-queue.ts'
 import { imageResults } from './image-batch.ts'
@@ -615,22 +616,29 @@ export function apply(ctx: Context, config: Config): void {
         }),
         toolRegistry.register({
           name: 'transcribe_audio',
-          description: 'Transcribe a local WAV or Ogg Opus audio file to text.',
+          description: 'Transcribe audio using the Voice Input preference. Auto prefers installed local SenseVoice (PCM16 WAV up to 64 MiB). With no local model, auto uses paid cloud ASR (WAV or Ogg Opus up to 8 MiB, duration limit varies by service). Local recognition never falls back to cloud, even for unsupported formats.',
           parameters: {
             type: 'object',
-            properties: { path: { type: 'string', description: 'Local path to the audio file.' } },
+            properties: {
+              path: { type: 'string', description: 'Local path to the audio file.' },
+              source: { type: 'string', enum: ['auto', 'local'], description: 'Use local to prohibit audio uploads. Auto respects the speech provider selection.' },
+            },
             required: ['path'],
             additionalProperties: false,
           },
           output: textOutput,
           timeoutMs: 180_000,
-          execute: async (args: { path: string }, exec?: FileToolExecution) => {
+          execute: async (args: { path: string; source?: 'auto' | 'local' }, exec?: FileToolExecution) => {
+            const signal = exec?.signal
+            signal?.throwIfAborted()
+            const route = fileSpeech(ctx, args.source)
             const { files, options } = await sessionFiles(exec)
             const target = await files.resolve(args.path, options)
-            const bytes = await files.readBytes(target, exec?.signal, 8 * 1024 * 1024)
+            const bytes = await files.readBytes(target, signal, route.maxBytes)
+            if (route.recognize) return route.recognize(bytes, signal ?? new AbortController().signal)
             const form = new FormData()
             form.append('file', new Blob([new Uint8Array(bytes)]), fileNameOf(args.path))
-            const result = await toolRequest('asr', form, exec, exec?.signal)
+            const result = await toolRequest('asr', form, exec, signal)
             return typeof result.text === 'string' ? result.text : ''
           },
         }),

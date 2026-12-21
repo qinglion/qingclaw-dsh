@@ -60,7 +60,7 @@ kind: "package-reference"
 <a id="web-retrieval"></a>
 ## 网页检索
 
-挂载 `ctx.web` 时，插件注册 `qingclaw-tools` 提供方。官网发放账号密钥时明确返回 `direct_tools: true`，搜索和网页读取才直连推理网关的 `/auth-api/v0/dsh/tools/search` 和 `/auth-api/v0/dsh/tools/fetch`。否则搜索、网页读取、云端 OCR 和转写仍由登录的官网转发。每次提交用 `X-QingClaw-Request-Id` 标识计费订单。插件统一整理来源和网页 Markdown，让各模型使用相同的工具卡片。未登录时返回 `WEB_PROVIDER_CREDENTIAL_MISSING`。
+挂载 `ctx.web` 时，插件注册 `qingclaw-tools` 提供方。官网发放账号密钥时明确返回 `direct_tools: true`，搜索和网页读取才直连推理网关的 `/auth-api/v0/dsh/tools/search` 和 `/auth-api/v0/dsh/tools/fetch`。否则搜索、网页读取、云端 OCR 和云端转写仍由登录的官网转发。每次提交用 `X-QingClaw-Request-Id` 标识计费订单。插件统一整理来源和网页 Markdown，让各模型使用相同的工具卡片。未登录时返回 `WEB_PROVIDER_CREDENTIAL_MISSING`。
 
 <a id="document-and-audio-tools"></a>
 ## 文档识别与音频转写
@@ -85,7 +85,11 @@ kind: "package-reference"
 
 同一会话中，工具每次重新检查文件权限和内容摘要，按识别参数复用成功页。`cached_pages` 列出复用页码，全部命中时本次云端识别页数为零。每个会话的内存缓存最多容纳 32 个文件、8 MiB，退出账号时清空。
 
-云端 OCR 和 `transcribe_audio`（音频最大 8 MiB）与搜索使用同一路由规则。断线重传沿用原订单号，账号或密钥变更时停止重传。提交失败后不会切换路径重发。
+`transcribe_audio` 默认沿用“语音输入”的识别器偏好。自动模式下，优先使用已启用且准备好的本地 SenseVoice。未启用、未安装本地模型或明确选择云端时，文件转写使用青狮的付费云端识别。工具不会自行下载模型。要禁止上传音频，可选择本地识别器或传入 `source: "local"`。本地识别出错、无法解码文件或找不到明确指定的本地识别器时，转写会停止。转写文字仍会进入当前对话，可能发送给对话模型。
+
+本地支持 16 位 PCM WAV（单声道或双声道，8–48 kHz，最大 64 MiB）。工具在内存中转换成 16 kHz 单声道，优先在声音较轻处切分，每段最多 60 秒。整次工具调用限时 180 秒。需要本地处理 Ogg Opus 时，请先转为 PCM WAV。
+
+云端 OCR 和云端转写与搜索使用同一路由规则。云端转写会将选定的音频文件上传至青狮网关或官网进行识别（WAV 或 Ogg Opus，最多 8 MiB，时长限制取决于识别服务）。断线重传沿用原订单号，账号或密钥变更时停止重传。提交失败后不会切换路径重发。
 
 <a id="media-tools"></a>
 ## 媒体工具
@@ -123,7 +127,7 @@ kind: "package-reference"
 
 内部请求未指定会话时，只能从发起该请求的智能体取得仍然有效的会话。恢复后的子智能体按可核实的父子关系追溯来源。无法确认原始会话时，请求会携带固定的 `X-QC-Task-Source` 分类。工具和媒体请求还可用 `X-QC-Task-Name` 标记 `ocr`、`asr`、`search`、`fetch`、`image`、`video` 或 `audio`。这些字段不包含会话标题或插件名称。
 
-同一模型步骤在网络中断后复用原 `Idempotency-Key`，仅在确认原请求已释放后才为这一步生成新键。重复订单待结算、已经扣费、状态不明或余额不足时，即使设置了 `always` 也会停止自动重试。OCR 和音频转写在可取得会话及工具调用标识时按会话、步骤、操作和工具调用确定上传编号。新一轮用户请求或独立工具调用仍可能产生费用。
+同一模型步骤在网络中断后复用原 `Idempotency-Key`，仅在确认原请求已释放后才为这一步生成新键。重复订单待结算、已经扣费、状态不明或余额不足时，即使设置了 `always` 也会停止自动重试。云端 OCR 和云端音频转写在可取得会话及工具调用标识时按会话、步骤、操作和工具调用确定上传编号。新一轮用户请求或独立工具调用仍可能产生费用。
 
 设备凭据仅发往当前登录的官网。请求模型目录时使用 `X-DSH-Auth-Token: Bearer <目录 JWT>`，请求聊天推理、直连媒体或直连工具时使用 `Authorization: Bearer <用户网关密钥>`。经官网转发的工具仅向签发凭证的官网发送目录 JWT 作为授权凭据。若额度已用完或被占用，官网无法发放网关密钥时，客户端可用 `X-QingClaw-Receipt-Token` 携带目录 JWT，向网关查询本人回执或下载视频。该凭证不能提交生成任务。向外部站点下载时不会携带这两种凭证。
 
