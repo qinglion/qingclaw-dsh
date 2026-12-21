@@ -9,6 +9,19 @@ export const mobileChatMethods = new Set([
   'session.create', 'session.prompt', 'session.cancel', 'session.history', 'workspace.list',
 ])
 
+/** Opening request for the workspace list cached by the desktop. */
+export const mobileWorkspaceFollow = { endpoint: 'workspace/follow', payload: { args: {} } } as const
+
+/**
+ * Open the recent history and live assistant stream for a paired phone.
+ * @param sessionId - validated session selected on the phone.
+ * @returns the endpoint and named arguments for the Host stream.
+ */
+export function mobileSessionFollow(sessionId: string) {
+  const request = { address: { kind: 'session', sessionId }, maxMessages: 100, assistantStream: true }
+  return { endpoint: 'session/follow', payload: { args: { request } } }
+}
+
 function record(value: unknown): Fields {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Fields : {}
 }
@@ -185,7 +198,7 @@ export async function mobileChatRpc(method: string, payload: unknown, workspaceS
         return await invoke('session/prompt', { request: textPrompt(fields) })
       case 'session.models':
         valid(fields, 'sessionId')
-        return await invoke('session/modelCatalog', {})
+        return await invoke('models/catalog', {})
       case 'session.selectModel': {
         valid(fields, 'sessionId', 'provider', 'model', 'reasoningEffort')
         const request = { sessionId: id(fields, 'sessionId'), provider: id(fields, 'provider'), model: id(fields, 'model'),

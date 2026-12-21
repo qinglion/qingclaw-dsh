@@ -397,6 +397,7 @@ export function gatesForMode(selected: Mode): Gate[] {
           docTypecheckScript: 'doc-typecheck:contracts-ready',
         }),
         pnpmScript('qingclaw-packaging-inputs', 'verify-qingclaw-packaging-inputs', { label: 'QingClaw packaging inputs' }),
+        qingclawRemoteApiGate(),
       ]
     case 'hygiene':
       return [
@@ -566,9 +567,14 @@ function ciStaticGates(options: { ownsBuild: boolean }): Gate[] {
   ]
 }
 
+function qingclawRemoteApiGate(): Gate {
+  return pnpmScript('qingclaw-remote-api', 'verify-qingclaw-remote-api', { needs: ['build'] })
+}
+
 function ciArtifactGates(): Gate[] {
   return [
     ciBuildGate(),
+    qingclawRemoteApiGate(),
     pnpmScript('publint', 'publint', { needs: ['build'] }),
     pnpmScript('node-next-types', 'verify-node-next-types', {
       label: 'node-next types',
@@ -647,6 +653,7 @@ function ciPlaywrightInstallGate(): Gate | undefined {
 function ciBuildOnceGates(): Gate[] {
   return [
     ciArtifactBuildGate(),
+    qingclawRemoteApiGate(),
     pnpmScript('publint', 'publint', { needs: ['build'] }),
     pnpmScript('node-next-types', 'verify-node-next-types', {
       label: 'node-next types',

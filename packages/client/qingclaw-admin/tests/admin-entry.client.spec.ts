@@ -45,6 +45,12 @@ it('registers the admin section only for an administrator and removes it on sign
   })
 }, 120_000)
 
+it('leaves Web remote connection settings available without the native phone action', async ({ start }) => {
+  const c = await start()
+  expect(c.ctx.slots.entries('sidebar.footer.action').some(row => row.options.id === 'qingclaw-connect-phone')).toBe(false)
+  expect(c.ctx.slots.entries('settings.section').filter(row => row.options.id === 'remote-connection')).toHaveLength(1)
+}, 120_000)
+
 it('keeps native phone pairing available to ordinary users alongside their account', async ({ start }) => {
   const open = vi.fn().mockResolvedValue(undefined)
   vi.stubGlobal('dshDesktop', { mobilePairing: { open } })
@@ -55,7 +61,10 @@ it('keeps native phone pairing available to ordinary users alongside their accou
   }))
   c.mock.streams.push('account/watch', { type: 'snapshot', state: signedIn })
   await vi.waitFor(() => { expect(c.mock.remote.account.getProfile).toHaveBeenCalled() })
-  const entry = c.ctx.slots.entries('sidebar.footer.action').find(row => row.options.id === 'qingclaw-connect-phone')
+  expect(c.ctx.slots.entries('settings.section').some(row => row.options.id === 'remote-connection')).toBe(false)
+  const actions = c.ctx.slots.entries('sidebar.footer.action').filter(row => row.options.id === 'qingclaw-connect-phone')
+  expect(actions).toHaveLength(1)
+  const [entry] = actions
   expect(entry?.options.order).toBe(20)
   await (entry?.inject?.() as { openPairing(): Promise<void> }).openPairing()
   expect(open).toHaveBeenCalledOnce()

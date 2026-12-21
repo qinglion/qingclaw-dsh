@@ -195,6 +195,8 @@ macOS and Linux GUI launches inherit only the session manager's environment, wit
 
 ## Develop
 
+QingClaw pairs phones through the website relay. The [Web remote connection panel](../../packages/client/remote-connection/README.md) stays hidden in Desktop. After syncing upstream, run `pnpm run build:artifacts` and then `pnpm run verify-qingclaw-remote-api` at the repository root. Desktop packaging runs the same check before preparing packages. It checks direct Host method names in QingClaw plugins and Desktop bridges, then validates sample phone requests and both follow streams against the generated Host parsers. Verify pairing, model selection and reconnection on a phone separately.
+
 The development application menu offers Reload Page (Cmd+R on macOS, Ctrl+R elsewhere) and Restart App and Host. Restart waits for Host shutdown before relaunching Electron and starting a new Host; neither action rebuilds source files.
 
 `dev:desktop` builds the current Host, client bundles, Web frontend, and Electron shell, projects the built CLI and private Desktop Host packages with their workspace dependencies into a disposable desktop npm project, and launches Electron without resolving dsh from npm:

@@ -195,6 +195,8 @@ macOS 和 Linux 从图形界面启动的程序只继承会话管理器提供的�
 
 ## 开发
 
+青狮龙虾通过官网中继配对手机。桌面端继续隐藏 [Web 远程连接面板](../../packages/client/remote-connection/README.zh.md)。同步上游后，在仓库根目录依次运行 `pnpm run build:artifacts` 和 `pnpm run verify-qingclaw-remote-api`。桌面打包在准备依赖包前也会执行这项检查。它核对青狮插件和桌面端直接调用的 Host 方法名，再用 Host 生成的参数解析器验证手机请求样例和两条订阅流。配对、切换模型和重连仍需在手机上单独验证。
+
 开发环境应用菜单提供“刷新页面”（macOS 为 Cmd+R，其他平台为 Ctrl+R）和“重启应用与 Host”。重启会等待 Host 关闭，再重新启动 Electron 和新的 Host；这两项操作都不会重新构建源码。
 
 `dev:desktop` 会构建当前 Host、客户端 bundle、Web 前端和 Electron 壳，把已构建的 CLI 包、私有 Desktop Host 包及其 workspace 依赖投影为一次性桌面 npm 项目，然后直接启动 Electron；这条路径不从 npm 解析 dsh：
