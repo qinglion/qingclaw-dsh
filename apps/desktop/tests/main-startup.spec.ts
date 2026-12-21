@@ -26,6 +26,9 @@ type InvokeHandler = (event: InvokeEvent, ...args: unknown[]) => unknown
 const fileDrag = vi.hoisted(() => ({ dispose: vi.fn<() => Promise<void>>(), install: vi.fn() }))
 vi.mock('../src/file-drag.ts', () => ({ installDesktopFileDrag: () => { fileDrag.install(); return fileDrag.dispose } }))
 
+const markRestartWindow = vi.hoisted(() => vi.fn())
+vi.mock('../src/windows-restart-window.ts', () => ({ markRestartWindow }))
+
 const sharedTextures = vi.hoisted(() => ({ reset: vi.fn(async () => {}) }))
 vi.mock('../src/shared-texture/main.ts', () => ({
   createDesktopSharedTextures: () => ({ channel: { attach: () => () => false }, reset: sharedTextures.reset, dispose: async () => {} }),
@@ -258,6 +261,7 @@ const harness = await vi.hoisted(async () => {
     set updateState(value: DesktopUpdateState) { updateState = value },
     get prepareUpdate() { return prepareUpdate! },
     set prepareUpdate(value: () => Promise<boolean>) { prepareUpdate = value },
+    assertPrepared: vi.fn<() => void>(),
     get publishUpdate() { return publishUpdate! },
     set publishUpdate(value: (state: DesktopUpdateState) => DesktopUpdateState) { publishUpdate = value },
     get feedStateOnSwitch() { return feedStateOnSwitch },
@@ -415,7 +419,7 @@ vi.mock('../src/update-coordinator.ts', () => ({ DesktopUpdateCoordinator: class
     readonly unlocked: boolean
     readonly bundledDshVersion?: string
   }) | undefined
-  constructor(publish: (state: DesktopUpdateState) => DesktopUpdateState, beforeRestart: () => Promise<boolean>,
+  constructor(publish: (state: DesktopUpdateState) => DesktopUpdateState, beforeRestart: (assertPrepared: () => void) => Promise<boolean>,
     _updater: unknown, _enabled: unknown, _version: unknown, _downloadResult: unknown, channel: 'nightly' | 'stable' | 'develop',
     _discard?: unknown, feedState?: () => {
       readonly configVersion: string
@@ -424,7 +428,7 @@ vi.mock('../src/update-coordinator.ts', () => ({ DesktopUpdateCoordinator: class
     }) {
     this.selectedChannel = channel
     this.feedState = feedState
-    harness.prepareUpdate = beforeRestart
+    harness.prepareUpdate = () => beforeRestart(harness.assertPrepared)
     harness.publishUpdate = publish
   }
   async switchChannel(channel: 'nightly' | 'stable' | 'develop', persist: () => Promise<void>) {
@@ -1815,12 +1819,13 @@ describe('desktop main startup', () => {
     ['win32', [], false],
     ['darwin', ['--updated'], false],
     ['linux', ['--updated'], false],
-  ] as const)('raises the first workspace only for a Windows installer restart (%s, %j)', async (platform, args, raises) => {
+  ] as const)('marks and raises the first visible workspace only for a Windows installer restart (%s, %j)', async (platform, args, raises) => {
     vi.stubGlobal('process', { ...process, platform, argv: ['desktop', ...args] })
     await import('../src/main.ts')
     await harness.preparing.promise
     const window = harness.windows[0]!
     expect(window.moveTop).not.toHaveBeenCalled()
+    expect(markRestartWindow).not.toHaveBeenCalled()
     harness.prepared.resolve()
     await harness.hostStarted.promise
     harness.hosts[0]!.ready.resolve()
@@ -1830,6 +1835,8 @@ describe('desktop main startup', () => {
     expect(window.focus).toHaveBeenCalledTimes(raises ? 1 : 0)
     expect(window.setAlwaysOnTop).not.toHaveBeenCalled()
     if (raises) {
+      expect(markRestartWindow).toHaveBeenCalledExactlyOnceWith(window, join(harness.app.getAppPath(), 'dsh'))
+      expect(window.show.mock.invocationCallOrder[0]).toBeLessThan(markRestartWindow.mock.invocationCallOrder[0]!)
       expect(window.show.mock.invocationCallOrder[0]).toBeLessThan(window.moveTop.mock.invocationCallOrder[0]!)
     }
     window.destroy()
@@ -1839,6 +1846,24 @@ describe('desktop main startup', () => {
     expect(replacement.show).toHaveBeenCalledOnce()
     expect(replacement.moveTop).not.toHaveBeenCalled()
     expect(replacement.setAlwaysOnTop).not.toHaveBeenCalled()
+    expect(markRestartWindow).toHaveBeenCalledTimes(raises ? 1 : 0)
+  })
+
+  it('marks only the visible welcome window when a Windows update restarts at sign-in', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'win32', argv: ['desktop', '--updated'] })
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    const host = harness.hosts[0]!
+    host.fetch.mockResolvedValueOnce(Response.json({ loggedIn: false, hasApiKey: false, writable: true, localePreference: null, themePreference: 'system' }))
+    host.ready.resolve()
+    await invoke(DESKTOP_IPC.boot)
+    const welcome = harness.windows[1]!
+    expect(harness.windows[0]!.show).not.toHaveBeenCalled()
+    expect(welcome.show).toHaveBeenCalledOnce()
+    expect(markRestartWindow).toHaveBeenCalledExactlyOnceWith(welcome, join(harness.app.getAppPath(), 'dsh'))
+    expect(welcome.show.mock.invocationCallOrder[0]).toBeLessThan(markRestartWindow.mock.invocationCallOrder[0]!)
   })
 
   it.each([
@@ -2463,7 +2488,8 @@ describe('desktop main startup', () => {
     harness.shellDialog.isOpen = false
     expect(harness.updateDownload).toHaveBeenCalledExactlyOnceWith('1.0.1-nightly.1', 0)
     expect(harness.updateInstall).not.toHaveBeenCalled()
-    downloading.resolve({ phase: 'ready', version: '1.0.1-nightly.1' })
+    harness.updateState = { phase: 'ready', version: '1.0.1-nightly.1' }
+    downloading.resolve(harness.updateState)
     await Promise.all([action, repeated])
     expect(harness.updateInstall).toHaveBeenCalledExactlyOnceWith('1.0.1-nightly.1', 0)
     await harness.updateCheck()
@@ -2528,6 +2554,15 @@ describe('desktop main startup', () => {
     const host = await readyForUpdate()
     harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 1 })
     await expect(harness.prepareUpdate()).resolves.toBe(false)
+    expect(host.updateTasks.mock.calls).toEqual([['inspect']])
+    expect(host.stop).not.toHaveBeenCalled()
+  })
+
+  it('keeps the current workspace open if the prepared installer exits during confirmation', async () => {
+    const host = await readyForUpdate()
+    harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 0 })
+    harness.assertPrepared.mockImplementationOnce(() => { throw new Error('prepared installer exited') })
+    await expect(harness.prepareUpdate()).rejects.toThrow('prepared installer exited')
     expect(host.updateTasks.mock.calls).toEqual([['inspect']])
     expect(host.stop).not.toHaveBeenCalled()
   })
@@ -2923,8 +2958,10 @@ describe('desktop main startup', () => {
     await harness.preparing.promise
     harness.prepared.reject(new Error('runtime resources missing'))
     await harness.dialogShown.promise
-    expect(harness.dialog.showMessageBox.mock.calls[0]![0]).toMatchObject({
-      title: 'QingClaw is unavailable', detail: expect.stringContaining('runtime resources missing'),
+    const options = harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions
+    expect(options.detail).toContain('runtime resources missing')
+    expect(options).toMatchObject({
+      title: 'QingClaw is unavailable',
       buttons: ['Exit', 'Restart', 'Disable third-party plugins, back up profile patch, and restart', 'Get diagnostic report'],
     })
     expect(harness.windows[0]!.urls).toEqual(['dsh-app://app/'])

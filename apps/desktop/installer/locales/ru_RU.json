@@ -2,7 +2,8 @@
   "nsisLanguage": "RUSSIAN",
   "strings": {
     "INSTALLER_HELPER_BUSY": "Закройте другие окна или сеансы управления компьютером и повторите обновление.",
-    "INSTALLER_UPDATE_WAIT": "Идёт установка обновления. После установки приложение перезапустится автоматически.",
+    "INSTALLER_UPDATE_WAIT": "Установка обновления…",
+    "INSTALLER_UPDATE_STARTING": "Обновление установлено. Запускается новая версия…",
     "INSTALLER_INSTALL": "Установить сейчас",
     "INSTALLER_FINISH": "Готово",
     "INSTALLER_NATIVE_PROGRESS": "Подготовка установки… %d%%",

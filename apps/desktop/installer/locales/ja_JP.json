@@ -2,7 +2,8 @@
   "nsisLanguage": "JAPANESE",
   "strings": {
     "INSTALLER_HELPER_BUSY": "コンピューターを操作中の他のウィンドウやセッションを閉じてから、更新を再試行してください。",
-    "INSTALLER_UPDATE_WAIT": "アップデートをインストールしています。完了するとアプリが自動的に再起動します。",
+    "INSTALLER_UPDATE_WAIT": "アップデートをインストール中…",
+    "INSTALLER_UPDATE_STARTING": "アップデート完了。新しいバージョンを起動中…",
     "INSTALLER_INSTALL": "今すぐインストール",
     "INSTALLER_FINISH": "完了",
     "INSTALLER_NATIVE_PROGRESS": "インストールを準備しています… %d%%",
