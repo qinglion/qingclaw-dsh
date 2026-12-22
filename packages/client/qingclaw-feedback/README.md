@@ -42,7 +42,7 @@ To turn off automatic diagnostics, set `QINGCLAW_AUTO_DIAGNOSTICS=0` and restart
 
 Choose a category and enter up to 2,000 characters. Leave out confidential details. **Send feedback** sends the description and category to the same feedback endpoint under your current account. Keep the random feedback ID for support. If the receipt is unconfirmed, retry without editing to reuse the ID. Closing the dialog discards the draft.
 
-**Include diagnostic logs** is off by default. Select it to attach a local snapshot of the environment and up to 30 failures from the past seven days. Expand the preview before submitting. Clearing the checkbox discards the snapshot. If the snapshot is unavailable, you can still send the description alone.
+**Include diagnostic logs** is off by default. Select it to attach a local snapshot of the environment and up to 30 diagnostic events from the past seven days. Failures take priority. Remaining space can include the last five live reply attempts in this window, with separate records for complete transport and the end of the answer entering the viewport. A random operation ID links the records. These observations contain no reply text, clear on account change and only accompany feedback when selected. Missing records leave delivery unknown. Expand the preview before submitting. Clearing the checkbox discards the snapshot. If the snapshot is unavailable, you can still send the description alone.
 
 **Export app diagnostics** on Desktop saves a local TXT report. The feedback plugin receives neither the saved file nor its path. Review the report before sharing it manually on WeChat.
 

@@ -31,6 +31,7 @@ import type {
 } from './contract/slots.ts'
 import type { ChatSnapshot } from './contract/snapshot.ts'
 import { EMPTY_CHAT_SNAPSHOT } from './contract/snapshot.ts'
+import { observeAssistantReceipt } from './assistant-delivery.ts'
 import { ApprovalCommand } from './chat/ApprovalCommand.tsx'
 import { sessionFilePath } from './file-path.ts'
 import { ChatView } from './chat/ChatView.tsx'
@@ -122,8 +123,12 @@ export function apply(ctx: Context): void {
             // A dispatch in progress keeps calling copied listeners after unsubscription.
             if (!retained()) return
             const { change } = binding.eventSource.getSnapshot()
+            if (change.kind === 'settle-assistant' && change.entry?.event.type === 'assistant/message') {
+              observeAssistantReceipt(ctx, change.entry.event)
+            }
             if (change.kind !== 'append') return
             for (const { event } of change.entries) {
+              if (event.type === 'assistant/message') observeAssistantReceipt(ctx, event)
               if (event.type !== 'turn/end' || event.data.reason.kind !== 'error') continue
               const { code } = event.data.reason.error
               if (quotaNoticeHolds.size > 0 || (code !== 'QUOTA' && code !== 'ACCOUNT_QUOTA')) continue

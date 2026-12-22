@@ -161,6 +161,8 @@ In the session log, the terminal `finish.requestTiming` in each `assistant/attem
 
 For queued subagent requests, subtract `credentialReadyMs` from `subagentAdmittedMs` to get the queue wait. Successful responses with valid limits include `requestedMaxTokens` and `effectiveMaxTokens` together. These are output ceilings, and the provider reports actual usage separately.
 
+The gateway reports separate queue durations in `gatewayAdmissionWaitMs` for capacity and `gatewayQuotaWaitMs` for credit. Zero means no queue, 60,000 ms is the reporting cap and an absent field means unknown. `responseBodyEndMs` records HTTP body completion. An uncompressed event stream with a final standalone `[DONE]` event and a completed HTTP body also records `sseEnd=done`. A random `deliveryOperationId` links the attempt to any separate display observation. Transport completion alone cannot establish that the answer appeared on screen.
+
 Request size counts UTF-8 bytes. Other optional facts include the image count, HTTP status, UUID request identifiers, the validated gateway request ID from `X-QC-Request-ID` in `qcRequestId` and independent header durations `gatewayCostMs` and `upstreamServiceMs`. Local send completion cannot establish when the gateway received the body. Timing records exclude message content, credentials and raw headers.
 
 <a id="dev-note"></a>

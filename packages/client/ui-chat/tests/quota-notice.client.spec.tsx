@@ -6,7 +6,8 @@
 import { syncedConfig } from '@deepseek-ai/dsh-client-test-runtime'
 import { apply as applyMenus, inject as injectMenus } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createAssistantMessage } from '@deepseek-ai/dsh-llm'
 import { act, screen } from '@testing-library/react'
 import { SlotTestRuntime, stubConfigForm, usePinnedBrowserLanguages } from '@deepseek-ai/dsh-client-test-runtime'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
@@ -110,6 +111,41 @@ async function attach(runtime: SlotTestRuntime, descriptor: Awaited<ReturnType<t
   descriptor.resolve(reference.binding)
   return reference
 }
+
+it('publishes only live settled answers and keeps missing transport evidence unknown', async () => {
+  const { runtime, sourceDescriptor } = await bench()
+  const reference = await attach(runtime, sourceDescriptor)
+  const settled = vi.fn()
+  runtime.ctx.on('chat/assistant-settled', settled)
+  const operationId = '10000000-1234-4321-8abc-100000000001'
+  const startedAt = Date.now()
+  const requestTiming = { deliveryOperationId: operationId, startedAt, responseBodyEndMs: 650, sseEnd: 'done' }
+  const answer = (seq: number, kind: 'stop' | 'max-tokens' = 'stop', interrupted = false,
+    timing: Record<string, string | number> = requestTiming): SessionLiveEventEntry => ({
+    type: 'event', event: {
+      type: 'assistant/message', seq: seq as SessionSeq, time: startedAt + seq, surfaceOp: 'append',
+      data: {
+        turn: 1, step: seq + 1, ...(interrupted && { interrupted: true }),
+        message: createAssistantMessage({ source: { provider: 'test', model: 'test' },
+          content: [{ type: 'text', text: 'private reply' }] }),
+        stream: [{ type: 'chunk', time: startedAt, chunk: { type: 'finish', reason: { kind }, requestTiming: timing } }],
+      },
+    },
+  })
+  await runtime.sessions.replaceEvents(SID, [answer(1)])
+  await runtime.sessions.prependEvents(SID, [answer(0)])
+  await runtime.sessions.appendEvent(SID, answer(2, 'max-tokens'))
+  await runtime.sessions.appendEvent(SID, answer(3, 'stop', true))
+  await runtime.sessions.appendEvent(SID, answer(4, 'stop', false, {}))
+  expect(settled).not.toHaveBeenCalled()
+  await runtime.sessions.appendEvent(SID, answer(5, 'stop', false, { ...requestTiming, sseEnd: 'unknown' }))
+  expect(settled.mock.calls).toEqual([[{ operationId, startedAt }]])
+  await runtime.sessions.appendEvent(SID, answer(6))
+  expect(settled.mock.calls[1]).toEqual([{ operationId, startedAt, elapsedMs: 650 }])
+  reference.release()
+  await runtime.sessions.appendEvent(SID, answer(7))
+  expect(settled).toHaveBeenCalledTimes(2)
+})
 
 describe('frame-wide quota notices', () => {
   it('publishes one notice per live append and republishes the latest', async () => {

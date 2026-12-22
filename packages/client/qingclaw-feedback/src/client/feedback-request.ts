@@ -1,7 +1,8 @@
 /** Feedback uses the same authenticated Host transport as the account page. */
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import {
-  diagnosticsSchema, feedbackPath, archivePath, archiveView,
+  diagnosticEventSchema, diagnosticsSchema, feedbackPath, archivePath, archiveView,
   type ArchiveCommand, type ArchiveView, type DiagnosticEvent, type Diagnostics, type Submission,
 } from '../feedback-protocol.ts'
 
@@ -13,7 +14,53 @@ function request(init: RequestInit, path = feedbackPath): Promise<Response> {
   return carrier(url, { ...init, cache: 'no-store', redirect: 'error' })
 }
 
-/** Only error kinds and times survive. No exception, stack or event payload is inspected.
+/** Keep consent-only chat observations separate from the automatic failure path.
+ * @param ctx - Renderer lifetime.
+ * @returns A bounded preview reader and reset operation.
+ */
+function chatEvidence(ctx: Context) {
+  const attempts = new Map<string, { startedAt: number; events: DiagnosticEvent[] }>()
+  let since = Date.now()
+  ctx.on('chat/assistant-settled', ({ operationId, startedAt, elapsedMs }) => {
+    const now = Date.now()
+    if (!Number.isSafeInteger(startedAt) || startedAt < since || startedAt > now
+      || !diagnosticEventSchema.shape.operation_id.unwrap().safeParse(operationId).success
+      || attempts.has(operationId)) return
+    const events: DiagnosticEvent[] = []
+    if (elapsedMs !== undefined && Number.isSafeInteger(elapsedMs) && elapsedMs >= 0) {
+      events.push({
+        at: now, category: 'network', phase: 'network', outcome: 'succeeded',
+        operation_id: operationId, duration_ms: elapsedMs,
+      })
+    }
+    attempts.set(operationId, { startedAt, events })
+    if (attempts.size > 5) {
+      const oldest = attempts.keys().next()
+      if (!oldest.done) attempts.delete(oldest.value)
+    }
+  })
+  ctx.on('chat/assistant-rendered', ({ operationId, startedAt }) => {
+    const attempt = attempts.get(operationId)
+    if (!attempt || attempt.startedAt !== startedAt || attempt.events.some(event => event.phase === 'render')) return
+    attempt.events.push({
+      at: Date.now(), category: 'runtime', phase: 'render', outcome: 'succeeded', operation_id: operationId,
+    })
+  })
+  return {
+    reset() { since = Date.now(); attempts.clear() },
+    read(limit: number, now: number) {
+      const result: DiagnosticEvent[] = []
+      for (const { events, startedAt } of [...attempts.values()].reverse()) {
+        if (startedAt < now - 7 * 86400000 || events.some(event => event.at > now)) continue
+        if (result.length + events.length > limit) break
+        result.unshift(...events)
+      }
+      return result
+    },
+  }
+}
+
+/** Only structured facts survive. No exception, stack or message text is inspected.
  * @param ctx - Client lifetime that owns the listeners.
  * @param nativePreview - Desktop's structured preview, when available. Web uses live Host failures.
  * @returns A reader combining the local Host snapshot with recent renderer failures.
@@ -23,6 +70,7 @@ export function createPreview(
   nativePreview?: () => Promise<unknown>,
 ): (signal: AbortSignal) => Promise<Diagnostics | undefined> {
   const recent: DiagnosticEvent[] = []
+  const chat = chatEvidence(ctx)
   let active = new AbortController()
   let windowStart = 0
   let count = 0
@@ -60,11 +108,13 @@ export function createPreview(
   ctx.on('account-ui/change', (_, reset) => {
     if (!reset) return
     recent.length = count = 0
+    chat.reset()
     active.abort()
     active = new AbortController()
   })
   return async (signal) => {
     try {
+      const account = active.signal
       let payload: unknown
       if (nativePreview) {
         payload = await nativePreview()
@@ -74,11 +124,13 @@ export function createPreview(
         payload = await response.json()
       }
       signal.throwIfAborted()
+      account.throwIfAborted()
       const snapshot = diagnosticsSchema.parse(payload)
       const now = Date.now()
       const events = [...snapshot.events, ...recent].filter(event => event.at <= now && event.at >= now - 7 * 86400000)
         .sort((a, b) => a.at - b.at).slice(-30)
-      return { ...snapshot, events }
+      events.push(...chat.read(30 - events.length, now))
+      return { ...snapshot, events: events.sort((a, b) => a.at - b.at) }
     } catch {
       return undefined
     }

@@ -63,6 +63,7 @@ export function registerChatNodeRenderers(
     },
     inject: (sessionId): AssistantNodeInjected => ({
       resolveFilePath: sessionFilePath(ctx, sessionId),
+      reportRendered: (delivery) => { ctx.emit('chat/assistant-rendered', delivery) },
       fileMentions: (owner, getFileTriggerProps) => ctx.get('chatFileMentions')?.forClosing(owner, sessionId, getFileTriggerProps),
     }),
   }, AssistantNodeView))

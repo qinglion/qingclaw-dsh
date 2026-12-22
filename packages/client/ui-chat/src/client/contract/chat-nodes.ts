@@ -34,6 +34,25 @@ export type ChatNode<Kind extends ChatNodeKind = ChatNodeKind> = {
   }
 }[Kind]
 
+/** Per-attempt correlation for local, content-free delivery observations. */
+export interface AssistantDelivery {
+  readonly operationId: string
+  readonly startedAt: number
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /** A live reply settled. Transport completion is optional. @mode parallel
+     * @param delivery - Random request correlation and optional measured transport completion.
+     */
+    'chat/assistant-settled'(delivery: AssistantDelivery & { readonly elapsedMs?: number }): void
+    /** A settled closing reply intersected the visible document. @mode parallel
+     * @param delivery - Random request correlation without message or account identifiers.
+     */
+    'chat/assistant-rendered'(delivery: AssistantDelivery): void
+  }
+}
+
 /** Final Assistant row payload shared by streaming and settled states. */
 export interface AssistantChatData {
   readonly status: 'running' | 'settled' | 'interrupted'
@@ -43,6 +62,7 @@ export interface AssistantChatData {
   readonly time: number
   readonly usage?: unknown
   readonly finalNode?: AssistantMessageNode
+  readonly delivery?: AssistantDelivery
 }
 
 /** Settled or interrupted Assistant payload with its durable presentation node. */

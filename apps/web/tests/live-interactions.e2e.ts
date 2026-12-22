@@ -199,6 +199,56 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     await settled
   })
 
+  it.skipIf(MODE === 'record')('links reply receipt and visible Markdown only in the opt-in diagnostic preview', async () => {
+    const reply = 'Synthetic closing paragraph'
+    const operationId = '10000000-1234-4321-8abc-100000000001'
+    await launch(() => [{ kind: 'chunks', chunks: [
+      { type: 'block-start', index: 0, blockType: 'text' },
+      { type: 'text-delta', index: 0, text: reply },
+      { type: 'block-end', index: 0, block: { type: 'text', text: reply } },
+      { type: 'usage', usage: { inputTokens: 8, outputTokens: 4 } },
+      { type: 'finish', reason: { kind: 'stop' } },
+    ] }], undefined, {
+      extraOverlayPath: fileURLToPath(new URL('./qingclaw-feedback.overlay.yml', import.meta.url)),
+      extraInstallAnchors: [fileURLToPath(new URL('../../../packages/client/qingclaw-feedback/package.json', import.meta.url))],
+    })
+    const replay = scaffold!.ctx.on('llm/stream', async function* (_request, next) {
+      const startedAt = Date.now()
+      for await (const chunk of next()) {
+        if (chunk.type !== 'finish') yield chunk
+        else yield { ...chunk, requestTiming: { startedAt, deliveryOperationId: operationId, sseEnd: 'done', responseBodyEndMs: 42 } }
+      }
+    })
+    const requests: string[] = []
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname.endsWith('/api/qingclaw-feedback')) requests.push(request.method())
+    })
+    try {
+      const { settled } = await sendPrompt(30_000)
+      await settled
+      await page.locator('[data-text-interaction-source]').getByText(reply, { exact: true }).waitFor({ timeout: 10_000 })
+      await page.getByRole('button', { name: 'Feedback', exact: true }).click()
+      const dialog = page.getByRole('dialog', { name: 'Feedback', exact: true })
+      const attach = dialog.getByRole('checkbox', { name: 'Include diagnostic logs' })
+      expect(await attach.isChecked()).toBe(false)
+      expect(requests).toEqual([])
+      await attach.check()
+      await dialog.locator('summary').click({ timeout: 10_000 })
+      const preview = await dialog.locator('pre').innerText()
+      expect(preview).not.toContain(reply)
+      expect(JSON.parse(preview)).toMatchObject({ events: [
+        { outcome: 'succeeded', phase: 'network', operation_id: operationId, duration_ms: 42 },
+        { outcome: 'succeeded', phase: 'render', operation_id: operationId },
+      ] })
+      await attach.uncheck()
+      expect(await dialog.locator('pre').count()).toBe(0)
+      expect(requests).toEqual(['GET'])
+      expect(tripwire.pageErrors).toEqual([])
+    } finally {
+      replay()
+    }
+  }, 90_000)
+
   it.skipIf(MODE === 'record')('cancels a hung stream deterministically via the readyFile marker', async () => {
     expect(fixtureUserPrompts(await readFile(FIXTURE, 'utf8'))).toEqual([PROMPT])
     let marker = ''
