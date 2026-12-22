@@ -1,7 +1,8 @@
 {
   "nsisLanguage": "GERMAN",
   "strings": {
-    "INSTALLER_UPDATE_WAIT": "Das Update wird installiert. Anschließend startet die App automatisch neu.",
+    "INSTALLER_UPDATE_WAIT": "Update wird installiert…",
+    "INSTALLER_UPDATE_STARTING": "Update installiert. Neue Version wird gestartet…",
     "INSTALLER_INSTALL": "Jetzt installieren",
     "INSTALLER_FINISH": "Fertigstellen",
     "INSTALLER_NATIVE_PROGRESS": "Installation wird vorbereitet… %d%%",

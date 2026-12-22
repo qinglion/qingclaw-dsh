@@ -25,16 +25,35 @@ it('generates Japanese NSIS strings from the same files that select packaged lan
   expect(source).toContain('LangString INSTALLER_INSTALL ${LANG_JAPANESE} "今すぐインストール"')
   expect(source).toContain('LangString INSTALLER_NATIVE_PROGRESS ${LANG_JAPANESE} "インストールを準備しています… %d%%"')
   expect(source).toContain('!ifdef LANG_JAPANESE\n')
-  expect(source.match(/^LangString INSTALLER_UPDATE_WAIT /gmu)).toHaveLength(8)
   expect(source.match(/^LangString INSTALLER_HELPER_BUSY /gmu)).toHaveLength(8)
   expect(source.match(/^LangString /gmu)).toHaveLength(locales.reduce((count, locale) => count + Object.keys(locale.strings).length, 0))
   const japanese = locales.filter(locale => locale.id === 'ja_JP')
   expect(renderInstallerStrings(japanese)).not.toContain('${LANG_ENGLISH}')
 })
 
+it('shows only installation and launch messages in the restart banner', () => {
+  const phases = ['INSTALLER_UPDATE_WAIT', 'INSTALLER_UPDATE_STARTING']
+  const locales = readInstallerLocales()
+  const source = renderInstallerStrings(locales)
+  for (const key of phases) {
+    expect(source.match(new RegExp(`^LangString ${key} `, 'gmu'))).toHaveLength(locales.length)
+  }
+  for (const locale of locales) {
+    const keys = Object.keys(locale.strings).filter(key => key.startsWith('INSTALLER_UPDATE_'))
+    expect(new Set(keys), locale.id).toEqual(new Set(phases))
+    const messages = phases.map(key => locale.strings[key])
+    expect(new Set(messages).size, locale.id).toBe(phases.length)
+    for (const message of messages) expect(message, locale.id).not.toMatch(/[|%\r\n]/u)
+  }
+  expect(locales.find(locale => locale.id === 'zh_CN')?.strings).toMatchObject({
+    INSTALLER_UPDATE_WAIT: '正在安装更新…',
+    INSTALLER_UPDATE_STARTING: '更新已安装，正在启动新版…',
+  })
+})
+
 it('uses the QingClaw product name in every packaged installer locale', () => {
   const root = mkdtempSync(join(tmpdir(), 'qingclaw-installer-brand-'))
-  onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+  onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
   const repository = fileURLToPath(new URL('../../..', import.meta.url))
   for (const path of ['scripts/qingclaw/brand-assets.mjs', 'assets/branding', 'apps/desktop/installer/locales']) {
     cpSync(join(repository, path), join(root, path), { recursive: true })

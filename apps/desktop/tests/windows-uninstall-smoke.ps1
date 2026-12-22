@@ -13,7 +13,8 @@ $expected = Get-Content (Join-Path $PSScriptRoot 'expected/windows-uninstall.jso
 $roaming = [Environment]::GetFolderPath('ApplicationData')
 $local = [Environment]::GetFolderPath('LocalApplicationData')
 $installPath = Join-Path $OutputDirectory 'Uninstall App'
-$homePath = Join-Path $OutputDirectory 'Harness Home'
+# The tilde case must resolve under the profile even when the checkout is on a different drive.
+$homePath = Join-Path $env:USERPROFILE ('Harness Installer Test Home ' + [Guid]::NewGuid().ToString('N'))
 $externalPath = Join-Path $OutputDirectory 'External Project'
 $productDataPath = Join-Path $roaming $ProductName
 # Electron nests user data under the package scope; electron-builder strips the separator from the updater cache name.
@@ -173,13 +174,14 @@ try {
                     if ($timer.Elapsed.TotalSeconds -gt 20) { throw 'Save file picker did not appear' }
                     Start-Sleep -Milliseconds 25
                 } while ($picker -eq [IntPtr]::Zero)
-                $filename = [InstallerCapture]::FindClass($picker, 'Edit')
-                if ($filename -eq [IntPtr]::Zero) { throw 'Save filename control missing' }
-                $savedReport = Join-Path $OutputDirectory ('saved-report-' + [Guid]::NewGuid().ToString('N') + '.txt')
-                while ([InstallerCapture]::ControlText($filename) -ne 'DeepSeek-Harness-uninstall-report.txt') {
+                # The file picker may initialize its search box before its filename field.
+                do {
+                    $filename = [InstallerCapture]::FindClass($picker, 'Edit', 'DeepSeek-Harness-uninstall-report.txt')
+                    if ($filename -ne [IntPtr]::Zero) { break }
                     if ($timer.Elapsed.TotalSeconds -gt 20) { throw 'Save filename initialization did not finish' }
                     Start-Sleep -Milliseconds 25
-                }
+                } while ($true)
+                $savedReport = Join-Path $OutputDirectory ('saved-report-' + [Guid]::NewGuid().ToString('N') + '.txt')
                 [void][InstallerCapture]::SendMessage($filename, 0xC, [IntPtr]::Zero, $savedReport)
                 if ([InstallerCapture]::ControlText($filename) -ne $savedReport) { throw 'Save filename was not set' }
                 [InstallerCapture]::Click([InstallerCapture]::GetDlgItem($picker, 1))
@@ -366,8 +368,8 @@ try {
         if (Test-Path -LiteralPath $link) { Remove-Item -LiteralPath $link -Force }
     }
     [Environment]::SetEnvironmentVariable('DSH_HOME', $originalHome, 'Process')
-    # Only unique test identities below known application-data parents are removed.
-    foreach ($pair in @(@($productDataPath, $roaming), @($scopePath, $roaming), @($cachePath, $local))) {
+    # Only unique test identities below known profile directories are removed.
+    foreach ($pair in @(@($productDataPath, $roaming), @($scopePath, $roaming), @($cachePath, $local), @($homePath, $env:USERPROFILE))) {
         $target = [IO.Path]::GetFullPath($pair[0])
         if ([IO.Path]::GetDirectoryName($target) -ne $pair[1] -or -not ([IO.Path]::GetFileName($target).StartsWith('Harness Installer Test ') -or [IO.Path]::GetFileName($target).StartsWith('@harness-installer-test'))) { throw 'Unexpected fixture cleanup path' }
         if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }

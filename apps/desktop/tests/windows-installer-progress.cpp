@@ -1,10 +1,42 @@
 // Deterministic user-visible progress scenarios; no wall-clock sleeps or file operations.
 #include "../installer/progress.h"
 #include "../installer/extract-progress.h"
+#include "../installer/restart-wait.h"
 #include <cassert>
 #include <cstring>
 
+static void CheckRestartWait() {
+    using restart_status::RestartWait;
+    RestartWait absent;
+    assert(absent.Delay(0) == 45000);
+    assert(absent.Delay(44000) == 1000);
+    assert(absent.Delay(45000) == 0);
+    assert(!absent.ProcessGone(1, 45000));
+    assert(absent.Delay(45000) == 1000);
+    assert(!absent.ProcessGone(1, 46000));
+    assert(absent.ProcessGone(1, 47000));
+
+    // Neither a live application without a window nor repeated snapshot errors extend the deadline.
+    for (int result : {0, -1}) {
+        RestartWait pending;
+        assert(pending.Delay(45050) == 0);
+        assert(!pending.ProcessGone(1, 45050));
+        assert(!pending.ProcessGone(1, 46050));
+        assert(!pending.ProcessGone(result, 47050));
+        assert(!pending.ProcessGone(1, 48050));
+        for (std::uint64_t elapsed = 49050; elapsed < 90000; elapsed += 1000) {
+            assert(!RestartWait::Expired(elapsed));
+            assert(!pending.ProcessGone(result, elapsed));
+        }
+        assert(pending.Delay(89050) == 950);
+        assert(!RestartWait::Expired(89999));
+        assert(RestartWait::Expired(90000));
+        assert(RestartWait::Expired(100000));
+    }
+}
+
 int main() {
+    CheckRestartWait();
     // Progress tokens can cross pipe reads; filenames and stale redraws cannot inflate them.
     const char* stream = "  0%\b\b\b  4%\r 50% 14 - filename99%\r 9%\r 101%\r 100%";
     for (std::size_t block : {1U, 2U, 7U, 128U}) {
