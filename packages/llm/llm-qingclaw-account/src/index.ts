@@ -483,7 +483,7 @@ export function apply(ctx: Context, config: Config): void {
               },
               quality: {
                 type: 'string', enum: ['fast', 'accurate'],
-                description: 'Default fast flags suspect amounts without extra OCR. Use accurate for requested amount checks or a detected discrepancy. In auto this can bill cloud pages.',
+                description: 'Default fast flags suspect amounts without extra OCR. For explicit checks use accurate with only the affected pages. Changing quality can incur new cloud charges.',
               },
               inspect_images: {
                 type: 'boolean',
@@ -504,7 +504,11 @@ export function apply(ctx: Context, config: Config): void {
               },
               output_path: {
                 type: 'string',
-                description: 'New JSON file for complete results of the requested pages with original zero-based indexes. Omit for a bounded preview.',
+                description: 'New JSON file with original zero-based page indexes. By default all requested pages must finish. Omit for a bounded preview.',
+              },
+              allow_partial: {
+                type: 'boolean',
+                description: 'PDF with output_path only. Set true to save available text and page warnings even with unresolved pages. If partial is true, report unresolved_pages and never claim complete extraction.',
               },
               purpose: {
                 type: 'string',
@@ -517,16 +521,20 @@ export function apply(ctx: Context, config: Config): void {
           },
           output: textOutput,
           timeoutMs: 900_000,
-          execute: async (args: DocumentArgs, exec?: FileToolExecution) => {
+          execute: async ({ allow_partial, ...args }: DocumentArgs & { allow_partial?: boolean }, exec?: FileToolExecution) => {
+            const pdf = /\.pdf$/iu.test(args.path)
+            if (allow_partial !== undefined && (typeof allow_partial !== 'boolean' || !pdf || args.output_path === undefined)) {
+              throw new MediaArgumentError('allow_partial must be a boolean and requires a PDF with output_path.')
+            }
             const purpose = args.purpose === 'rich_layout_recognition' ? 'rich_layout_recognition' : 'text_recognition'
             const { files, options } = await sessionFiles(exec)
             const input = await files.resolve(args.path, options)
             const save = args.output_path === undefined ? undefined
-              : await prepareOcrOutput(files, input, args.output_path, options, ctx.get('sandboxPolicy'), exec?.agent?.session)
+              : await prepareOcrOutput(files, input, args.output_path, options,
+                ctx.get('sandboxPolicy'), exec?.agent?.session, allow_partial === true)
             const declared = exec?.agent && toolCapabilities.get(exec.agent)?.ocr
             const limits = recognitionOptions('ocr', args.source === 'local' ? undefined : declared)
             const maxBytes = args.source === 'local' ? 100 * 1024 * 1024 : limits.maxBytes
-            const pdf = /\.pdf$/iu.test(args.path)
             const bytes = pdf ? await documentInput(files, input, args.path, exec?.signal)
               : await files.readBytes(input, exec?.signal, maxBytes)
             const policy = await resolvePolicy(pdf ? args.source ?? 'auto' : 'local')

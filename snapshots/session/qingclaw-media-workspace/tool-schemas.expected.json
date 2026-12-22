@@ -403,7 +403,7 @@
               "fast",
               "accurate"
             ],
-            "description": "Default fast flags suspect amounts without extra OCR. Use accurate for requested amount checks or a detected discrepancy. In auto this can bill cloud pages."
+            "description": "Default fast flags suspect amounts without extra OCR. For explicit checks use accurate with only the affected pages. Changing quality can incur new cloud charges."
           },
           "inspect_images": {
             "type": "boolean",
@@ -430,7 +430,11 @@
           },
           "output_path": {
             "type": "string",
-            "description": "New JSON file for complete results of the requested pages with original zero-based indexes. Omit for a bounded preview."
+            "description": "New JSON file with original zero-based page indexes. By default all requested pages must finish. Omit for a bounded preview."
+          },
+          "allow_partial": {
+            "type": "boolean",
+            "description": "PDF with output_path only. Set true to save available text and page warnings even with unresolved pages. If partial is true, report unresolved_pages and never claim complete extraction."
           },
           "purpose": {
             "type": "string",

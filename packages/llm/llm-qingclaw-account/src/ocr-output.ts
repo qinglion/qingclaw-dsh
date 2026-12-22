@@ -1,4 +1,4 @@
-/** Complete, page-indexed OCR output for downstream document processing. @module */
+/** Page-indexed OCR output for downstream document processing and review. @module */
 import type { FileSystem, FsTarget } from '@deepseek-ai/dsh-fs'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
@@ -182,13 +182,15 @@ export function formatOcrPreview(result: OcrDocument, offset = 0, startPage?: nu
 }
 
 /**
- * Check the destination before a paid request, then create it atomically on a complete response.
+ * Check the destination before a paid request. Create a new file only after recognition returns.
  * @param files - filesystem serving this tool invocation.
  * @param input - resolved document being recognized.
  * @param outputPath - new JSON file requested by the caller.
  * @param options - input and output share the session working directory and cancellation signal.
  * @param policies - standing write policies when the filesystem confines writes.
  * @param session - session whose policy applies to this output.
+ * @param allowPartial - save unresolved PDF pages with their warnings and mark both file and receipt.
+ *   Otherwise any unresolved page prevents the write.
  * @returns a writer producing a compact JSON receipt after the file has been created.
  */
 export async function prepareOcrOutput(
@@ -198,6 +200,7 @@ export async function prepareOcrOutput(
   options: { cwd?: string; signal?: AbortSignal },
   policies: SandboxPolicyService | undefined,
   session: Session | undefined,
+  allowPartial: boolean,
 ): Promise<(result: OcrDocument) => Promise<string>> {
   if (typeof outputPath !== 'string' || outputPath.trim().length === 0) {
     throw new MediaArgumentError('output_path must name a new JSON file.')
@@ -211,14 +214,26 @@ export async function prepareOcrOutput(
   }
   const policy = files.sandboxMode === undefined ? undefined : policies?.resolve(session === undefined ? {} : { session })
   if (policy?.mode === 'read-only') throw new MediaArgumentError('The session is read-only and cannot save OCR output.')
+  const source = allowPartial ? await files.stat(input, options.signal) : undefined
+  if (allowPartial && source?.type !== 'file') throw new MediaArgumentError('Cannot verify the source PDF. Reopen it before continuing.')
 
   return async (result) => {
-    if (result.processing.unresolved_pages.length > 0) {
+    const partial = result.processing.unresolved_pages.length > 0
+    if (partial && !allowPartial) {
       throw new LlmError(`The complete output file was not written. ${JSON.stringify(coverage(result.processing))} ${result.note ?? 'Some pages have incomplete OCR results.'}`, 'INVALID_RESPONSE')
     }
-    await files.writeText(output, JSON.stringify(result), { kind: 'createIfAbsent' }, options.signal, policy)
+    if (source) {
+      const current = await files.stat(input, options.signal)
+      if (current?.type !== 'file' || current.version !== source.version || current.size !== source.size) {
+        throw new MediaArgumentError('The PDF changed while reading. Reopen it before continuing.')
+      }
+    }
+    options.signal?.throwIfAborted()
+    const status = allowPartial ? { partial } : {}
+    const document = allowPartial ? { ...result, ...status } : result
+    await files.writeText(output, JSON.stringify(document), { kind: 'createIfAbsent' }, options.signal, policy)
     return JSON.stringify({
-      output_path: output.displayPath, page_count: result.page_count,
+      output_path: output.displayPath, ...status, page_count: result.page_count,
       source_page_count: result.source_page_count, processing: coverage(result.processing),
     })
   }
