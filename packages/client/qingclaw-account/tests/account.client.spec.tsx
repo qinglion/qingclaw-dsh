@@ -164,7 +164,7 @@ it('asks for the account while signed out and shows credits and plan once signed
   render(<AccountSettingsSection {...props(signedIn)} />)
   expect(screen.getByText('林律师')).toBeTruthy()
   expect(screen.getByText('1,200')).toBeTruthy()
-  expect(screen.getByText('5,000')).toBeTruthy()
+  expect(screen.queryByText('5,000')).toBeNull()
   // The remaining credits are also broken down by grant and by purchase.
   expect(screen.getByText('300')).toBeTruthy()
   expect(screen.getByText('4,700')).toBeTruthy()
@@ -219,39 +219,65 @@ const planProfile = (overrides: Partial<NonNullable<QuotaState['profile']>>): Qu
   ...overrides,
 })
 
-it('separates active holds from available credits without changing the recharge total', () => {
+it('keeps the balance ring stable through overlapping reservations and changes it only on settlement', () => {
+  function view(quotaRemaining: number, quotaHeld: number) {
+    const state = { ...signedIn, profile: planProfile({ quotaRemaining, quotaHeld, quotaTotal: 100 }) }
+    return <AccountQuotaAction {...props(state)} />
+  }
+  const ring = render(view(100, 0))
+  for (const [available, held, expected] of [
+    [91, 9, 100], [97, 3, 100], [93, 7, 100], [88, 12, 100], [92, 8, 100],
+    [0, 100, 100], [10, 90, 100], [5, 90, 95], [-45, 90, 45], [45, 0, 45],
+  ] as const) {
+    ring.rerender(view(available, held))
+    const anchor = screen.getByRole('button', { name: `quotaBalance · ${expected}%` })
+    expect(anchor.querySelector('circle[pathLength]')?.getAttribute('stroke-dasharray')).toBe(`${expected} 100`)
+  }
+})
+
+it('does not infer a balance from a reservation alone', () => {
+  const profile = planProfile({ quotaRemaining: null, quotaHeld: 90 })
+  render(<AccountSettingsSection {...props({ ...signedIn, profile })} />)
+  expect(screen.getByText('quotaBalance').nextElementSibling?.textContent).toBe('quotaUnknown')
+  expect(screen.getByText('quotaHeld').nextElementSibling?.textContent).toBe('90')
+})
+
+it('shows the balance, available credits and active reservations without a fourth total', () => {
   const state = { ...signedIn, profile: planProfile({ quotaRemaining: -0.25, quotaHeld: 12.500001 }) }
   const checkDetails = () => {
     expect(screen.getByText('quotaRemaining').nextElementSibling?.textContent).toBe('0')
     expect(screen.getByText('quotaHeld').nextElementSibling?.textContent).toBe('13')
-    expect(screen.queryByText('quotaBalance')).toBeNull()
-    expect(screen.getByText('quotaTotal').nextElementSibling?.textContent).toBe('5,000')
+    const balance = screen.getByText('quotaBalance')
+    expect(balance.nextElementSibling?.textContent).toBe('12')
+    expect(balance.closest('dl')?.querySelectorAll('dt')).toHaveLength(3)
+    expect(screen.queryByText('quotaTotal')).toBeNull()
   }
   const settings = render(<AccountSettingsSection {...props(state)} />)
   checkDetails()
   settings.unmount()
 
   const menu = render(<AccountQuotaAction {...props(state)} />)
-  fireEvent.click(screen.getByRole('button', { name: /quotaRemaining .*quotaHeld 13/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'quotaBalance · 12' }))
   checkDetails()
   menu.rerender(<AccountQuotaAction {...props({ ...signedIn, profile: planProfile({ quotaRemaining: 0, quotaHeld: 0.000001 }) })} />)
   expect(screen.getByText('quotaHeld').nextElementSibling?.textContent).toBe('<1')
   menu.rerender(<AccountQuotaAction {...props({ ...signedIn, profile: planProfile({ quotaHeld: 0 }) })} />)
   expect(screen.queryByText('quotaHeld')).toBeNull()
-  expect(screen.queryByText('quotaBalance')).toBeNull()
-  expect(screen.getByText('quotaTotal').nextElementSibling?.textContent).toBe('5,000')
+  expect(screen.queryByText('quotaRemaining')).toBeNull()
+  expect(screen.getByText('quotaBalance').nextElementSibling?.textContent).toBe('1,200')
+  expect(screen.queryByText('quotaTotal')).toBeNull()
 })
 
-it('uses the true balance for warnings even when settings and the sidebar round to zero', () => {
+it('keeps tiny credits and debt distinct from zero in the menu, account and warning', () => {
   for (const quotaRemaining of [0.000001, -0.000001]) {
     const state = { ...signedIn, profile: planProfile({ quotaRemaining, quotaHeld: 0 }) }
-    const amount = '0'
+    const amount = quotaRemaining > 0 ? '<1' : '-0.000001'
     const settings = render(<AccountSettingsSection {...props(state)} />)
-    expect(screen.getByText('quotaRemaining').nextElementSibling?.textContent).toBe(amount)
+    expect(screen.getByText('quotaBalance').nextElementSibling?.textContent).toBe(amount)
     settings.unmount()
     const menu = render(<AccountQuotaAction {...props(state)} />)
-    fireEvent.click(screen.getByRole('button', { name: `quotaRemaining · ${amount}` }))
-    expect(screen.getByText('quotaRemaining').nextElementSibling?.textContent).toBe(amount)
+    fireEvent.click(screen.getByRole('button', { name: `quotaBalance · ${amount}` }))
+    expect(screen.getByText('quotaBalance').nextElementSibling?.textContent).toBe(amount)
     menu.unmount()
     const banner = render(<AccountQuotaBanner {...props(state)} />)
     if (quotaRemaining > 0) {
@@ -395,9 +421,9 @@ it('saves a media choice independently and reads it back when settings reopens',
 })
 
 it.each([
-  [0, '0'], [0.499999, '0'], [0.5, '1'], [999.5, '1,000'], [-0.499999, '0'], [-0.5, '-1'], [-1.5, '-2'],
-] as const)('displays a balance of %s as %s whole credits', (quotaRemaining, display) => {
+  [0, '0'], [0.499999, '<1'], [0.5, '1'], [999.5, '1,000'], [-0.499999, '-0.499999'], [-0.5, '-1'], [-1.5, '-2'],
+] as const)('displays a balance of %s as %s without hiding the sign', (quotaRemaining, display) => {
   const state = { ...signedIn, profile: planProfile({ quotaRemaining, quotaHeld: 0 }) }
   render(<AccountSettingsSection {...props(state)} />)
-  expect(screen.getByText('quotaRemaining').nextElementSibling?.textContent).toBe(display)
+  expect(screen.getByText('quotaBalance').nextElementSibling?.textContent).toBe(display)
 })

@@ -111,7 +111,7 @@
   border-radius: inherit;
   background: var(--dsw-alias-state-business-primary);
 }
-.balance .track { margin: 16px 0 8px; height: 6px; }
+.balance .track { margin-top: 16px; height: 6px; }
 .balance .track > * { background: var(--dsw-alias-label-primary); }
 .metadata { display: grid; gap: 6px; text-align: end; font-size: 13px; }
 .ranking {

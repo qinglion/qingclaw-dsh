@@ -10,6 +10,19 @@ export function formatCredits(value: number | Intl.StringNumericLiteral): string
   return wholeCredits.format(value)
 }
 
+const fractionalDebt = new Intl.NumberFormat(undefined, { maximumFractionDigits: 6 })
+
+/**
+ * Preserve the sign of a live balance that would otherwise display as zero.
+ * @param balance - signed account balance in credits.
+ * @returns Positive amounts below half a credit as <1 and small debts to gateway precision.
+ */
+export function formatBalance(balance: number): string {
+  if (balance > 0 && balance < 0.5) return '<1'
+  if (balance < 0 && balance > -0.5) return fractionalDebt.format(balance)
+  return formatCredits(balance)
+}
+
 /**
  * Hide inactive reservations and keep small active holds visible in the credit summary.
  * @param held - Credits currently reserved by the gateway, if reported.
@@ -17,5 +30,5 @@ export function formatCredits(value: number | Intl.StringNumericLiteral): string
  */
 export function heldCredits(held: number | null | undefined): string | undefined {
   if (held == null || held <= 0) return undefined
-  return held < 0.5 ? '<1' : formatCredits(held)
+  return formatBalance(held)
 }
