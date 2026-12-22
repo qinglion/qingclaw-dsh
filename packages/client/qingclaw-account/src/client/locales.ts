@@ -362,7 +362,7 @@ export const zh: Record<AccountKey, string> = {
   planBannerExpiring: '专业版将于 {days} 天后到期，续费后不中断',
   planBannerExpired: '专业版已到期，续费后恢复专业功能',
   planBannerAction: '续费',
-  quotaBannerEmpty: '青狮额度已用完，第三方模型仍可用。充值时会先抵扣超出的额度。',
+  quotaBannerEmpty: '青狮额度已用完，第三方模型仍可用。',
   quotaBannerLow: '青狮额度仅剩 {remaining}，仍可继续使用。',
   quotaBannerAlmostEmpty: '青狮额度即将用完，仍可继续使用。',
   quotaBannerAction: '去充值',

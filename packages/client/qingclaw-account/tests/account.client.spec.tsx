@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /** The QingClaw account page, its first-run prompt and their registrations. */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, vi } from 'vitest'
 import { usePinnedBrowserLanguages } from '@deepseek-ai/dsh-client-test-runtime'
 import { ClientRoster, createClientTest, webApp } from '@deepseek-ai/dsh-client-test-runtime/src/assembly/index.ts'
@@ -344,7 +344,7 @@ it('offers a top-up on low balances as well as exhausted balances', () => {
     ...signedIn,
     profile: planProfile({ quotaRemaining: 0 }),
   }, { openTopUp })} t={key => key === 'quotaBannerEmpty' || key === 'quotaBannerAction' ? zh[key] : key} />)
-  expect(screen.getByRole('status').textContent).toContain('青狮额度已用完，第三方模型仍可用。充值时会先抵扣超出的额度。')
+  expect(within(screen.getByRole('status')).getByText('青狮额度已用完，第三方模型仍可用。')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '去充值' }))
   expect(openTopUp).toHaveBeenCalledOnce()
   empty.unmount()
