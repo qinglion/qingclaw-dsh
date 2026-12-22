@@ -161,6 +161,8 @@ PDF 整份文件不设固定字节上限。超过 20 MiB 时按需分段读取�
 
 子智能体请求的排队时长为 `subagentAdmittedMs` 减去 `credentialReadyMs`，没有排队时省略前者。成功响应提供有效的输出上限时，记录请求上限 `requestedMaxTokens` 和网关实际放行的上限 `effectiveMaxTokens`。实际用量以供应商回执为准。
 
+网关分别报告并发排队时长 `gatewayAdmissionWaitMs` 和额度排队时长 `gatewayQuotaWaitMs`。0 表示未入队，记录上限为 60,000 毫秒，缺失表示未知。`responseBodyEndMs` 记录收完 HTTP 响应体的时刻。未压缩的事件流以单独的 `[DONE]` 事件结束且响应体收完时，客户端还会记录 `sseEnd=done`。每次请求生成一个随机的 `deliveryOperationId`，供客户端关联单独采集的显示记录。仅凭传输完成无法判断回复是否出现在屏幕上。
+
 请求体字节数按 UTF-8 计算。计时记录还可包含图片数、HTTP 状态码、UUID 格式的请求标识、从 `X-QC-Request-ID` 校验后写入 `qcRequestId` 的网关请求标识，以及响应头报告的独立耗时 `gatewayCostMs` 和 `upstreamServiceMs`。本机发完请求体的时间无法证明网关何时收完。计时记录不包含消息内容、凭据或原始请求头。
 
 <a id="dev-note"></a>

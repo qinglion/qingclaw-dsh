@@ -84,3 +84,59 @@ describe('QingClaw transport milestones', () => {
     }
   })
 })
+
+describe('QingClaw queue and delivery evidence', () => {
+  it.each(['-1', '1.2', '60001', '4, 9', '0001', 'private', undefined])('omits unsupported wait values (%s)', async (raw) => {
+    const headers = new Headers()
+    if (raw) headers.set('x-qc-quota-wait-ms', raw)
+    headers.set('x-qc-admission-wait-ms', '0')
+    using fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 429, headers }))
+    const timing = new AccountRequestTiming()
+    await timing.fetch('https://gateway.qingclaw.test/test', {})
+    const fields = finish(timing)
+    expect(fetchSpy).toHaveBeenCalledOnce()
+    expect(fields?.gatewayAdmissionWaitMs).toBe(0)
+    expect(fields).not.toHaveProperty('gatewayQuotaWaitMs')
+    expect(fields).not.toHaveProperty('sseEnd')
+    expect(fields).not.toHaveProperty('responseBodyEndMs')
+  })
+
+  it('requires a complete HTTP response and a standalone terminal frame on the same connection', async () => {
+    const ended = channel('undici:request:trailers')
+    const before = ended.hasSubscribers
+    const server = createServer((req, res) => {
+      res.setHeader('X-QC-Quota-Wait-Ms', '60000')
+      res.setHeader('X-QC-Admission-Wait-Ms', '49')
+      res.setHeader('Content-Type', req.url === '/json' ? 'application/json' : 'text/event-stream; charset=utf-8')
+      res.write('data: private\r\n\r\n')
+      if (req.url === '/partial') res.end('data: [DONE]\n')
+      else if (req.url === '/inline') res.end('data: text\ndata: [DONE]\n\n')
+      else if (req.url === '/late') res.end('data: [DONE]\n\nmore')
+      else {
+        res.write('data: [DO')
+        setImmediate(() => { res.end('NE]\r\n\r\n') })
+      }
+    })
+    try {
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('no test port')
+      const ids = await Promise.all(['complete', 'json', 'partial', 'inline', 'late'].map(async (path) => {
+        const timing = new AccountRequestTiming()
+        const response = await timing.fetch('http://127.0.0.1:' + address.port + '/' + path, {})
+        await response.text()
+        const fields = finish(timing)
+        expect(fields).toMatchObject({ gatewayQuotaWaitMs: 60000, gatewayAdmissionWaitMs: 49 })
+        expect(fields?.responseBodyEndMs).toBeGreaterThanOrEqual(Number(fields?.firstBodyChunkMs))
+        expect(fields?.sseEnd).toBe(path === 'complete' ? 'done' : undefined)
+        expect(JSON.stringify(fields)).not.toContain('private')
+        return fields?.deliveryOperationId
+      }))
+      expect(new Set(ids).size).toBe(5)
+      expect(ended.hasSubscribers).toBe(before)
+    } finally {
+      server.closeAllConnections()
+      server.close()
+    }
+  })
+})

@@ -105,6 +105,8 @@ Preference menus restore focus to their trigger without scrolling before publish
 <a id="completed-turn-footer"></a>
 ## Completed-turn footer
 
+For a retained live conversation, `chat/assistant-settled` identifies a normally completed reply by its random operation ID. The event carries transport duration only when both the stream terminator and HTTP body end were observed. `chat/assistant-rendered` reports when the final element of a closing reply’s Markdown enters a visible document’s viewport. This observation cannot establish whether someone read the answer. Consumers correlate the events by operation ID and start time and ignore visibility events without a live settlement.
+
 Artifact extensions can subscribe to one Turn and Node kind through `ChatNodeStore.turnDataSource`. The source includes hidden Nodes and exposes their business data in anchor order. Membership updates incrementally; only observed collections materialize ordered arrays, and unrelated Turns or kinds do not notify them.
 
 The completed-turn action footer follows the recorded Turn end. Its action row starts 20px below preceding prose or extension content. Actions remain visible only on the latest Turn when its final visible content is a reply; other endings and historical Turns reveal actions on hover or keyboard focus. Devices without hover keep actions visible. An unavailable branch action opens its explanation on click or tap without creating a branch.

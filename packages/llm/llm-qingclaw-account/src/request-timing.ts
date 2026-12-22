@@ -1,7 +1,9 @@
 /** Attempt-local milestones for QingClaw chat requests. Never retain message bodies or raw headers. */
 import { Buffer } from 'node:buffer'
+import { randomUUID } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
+import { ResponseEnd } from './response-end.ts'
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -22,7 +24,9 @@ function tokenLimit(value: string | null): number | undefined {
 /** Offsets use one monotonic clock. Only startedAt is a Unix timestamp in milliseconds. */
 export class AccountRequestTiming {
   private readonly start = performance.now()
-  private readonly fields: Record<string, number | string> = { startedAt: Date.now() }
+  private readonly fields: Record<string, number | string> = { startedAt: Date.now(), deliveryOperationId: randomUUID() }
+  private terminal = new ResponseEnd()
+  private uncompressedSse = false
   private unsubscribe?: () => void
 
   /**
@@ -30,7 +34,7 @@ export class AccountRequestTiming {
    * @param phase - elapsed time field for this event.
    */
   mark(phase: 'credentialReadyMs' | 'subagentAdmittedMs' | 'historyReadyMs' | 'payloadReadyMs' | 'fetchStartMs' | 'responseHeadersMs'
-    | 'sendHeadersMs' | 'bodySentMs' | 'firstBodyChunkMs' | 'firstBlockMs' | 'firstTextMs' | 'totalMs'): void {
+    | 'sendHeadersMs' | 'bodySentMs' | 'firstBodyChunkMs' | 'responseBodyEndMs' | 'firstBlockMs' | 'firstTextMs' | 'totalMs'): void {
     this.fields[phase] ??= Math.round(performance.now() - this.start)
   }
 
@@ -65,6 +69,11 @@ export class AccountRequestTiming {
   async fetch(input: RequestInfo | URL, init: RequestInit): Promise<Response> {
     if (typeof init.body === 'string') this.fields.requestBytes = Buffer.byteLength(init.body)
     this.mark('fetchStartMs')
+    this.terminal = new ResponseEnd()
+    this.uncompressedSse = false
+    delete this.fields.responseBodyEndMs
+    delete this.fields.gatewayAdmissionWaitMs
+    delete this.fields.gatewayQuotaWaitMs
     let response: Response
     try {
       response = await this.dispatch(input, init)
@@ -74,7 +83,13 @@ export class AccountRequestTiming {
     }
     this.mark('responseHeadersMs')
     this.fields.httpStatus = response.status
+    for (const [name, key] of [['x-qc-admission-wait-ms', 'gatewayAdmissionWaitMs'], ['x-qc-quota-wait-ms', 'gatewayQuotaWaitMs']] as const) {
+      const raw = response.headers.get(name)
+      if (raw && /^(?:0|[1-9]\d{0,4})$/u.test(raw) && Number(raw) <= 60_000) this.fields[key] = Number(raw)
+    }
     if (response.ok) {
+      this.uncompressedSse = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() === 'text/event-stream'
+        && (response.headers.get('content-encoding') ?? 'identity').toLowerCase() === 'identity'
       const requested = tokenLimit(response.headers.get('x-qc-requested-max-tokens'))
       const effective = tokenLimit(response.headers.get('x-qc-effective-max-tokens'))
       if (requested !== undefined && effective !== undefined && effective <= requested) {
@@ -104,6 +119,7 @@ export class AccountRequestTiming {
     const sent = channel('undici:request:bodySent')
     const headers = channel('undici:request:headers')
     const received = channel('undici:request:bodyChunkReceived')
+    const ended = channel('undici:request:trailers')
     let request: unknown
     const capture = (event: unknown) => { request ??= requestOf(event) }
     const onSending = (event: unknown) => { if (request && requestOf(event) === request) this.mark('sendHeadersMs') }
@@ -112,6 +128,12 @@ export class AccountRequestTiming {
     const onData = (event: unknown) => {
       if (request && requestOf(event) === request) {
         this.mark('firstBodyChunkMs')
+        if (isObject(event) && event.chunk instanceof Uint8Array) this.terminal.accept(event.chunk)
+      }
+    }
+    const onEnd = (event: unknown) => {
+      if (request && requestOf(event) === request) {
+        this.mark('responseBodyEndMs')
         this.close()
       }
     }
@@ -121,11 +143,13 @@ export class AccountRequestTiming {
       sent.unsubscribe(onSent)
       headers.unsubscribe(onHeaders)
       received.unsubscribe(onData)
+      ended.unsubscribe(onEnd)
     }
     sending.subscribe(onSending)
     sent.subscribe(onSent)
     headers.subscribe(onHeaders)
     received.subscribe(onData)
+    ended.subscribe(onEnd)
     created.subscribe(capture)
     try {
       return fetch(input, init)
@@ -155,6 +179,9 @@ export class AccountRequestTiming {
     if (chunk.type !== 'finish') return chunk
     this.close()
     this.mark('totalMs')
+    if (this.uncompressedSse && this.terminal.complete && this.fields.responseBodyEndMs !== undefined) {
+      this.fields.sseEnd = 'done'
+    }
     return { ...chunk, requestTiming: { ...this.fields } }
   }
 }

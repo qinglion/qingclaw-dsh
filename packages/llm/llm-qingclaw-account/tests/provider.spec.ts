@@ -1,6 +1,7 @@
 /** QingClaw provider composition, catalog fallback, and short-token failure boundaries. */
 import { Buffer } from 'node:buffer'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
@@ -739,6 +740,42 @@ async function savedImage(ctx: Context, provider: string, model: string, data?: 
 }
 
 describe('QingClaw account provider', () => {
+  it('keeps protocol completion distinct from a model stop through the account adapter', async () => {
+    const send = globalThis.fetch
+    const body = await completionStream().text()
+    let includeEnd = true
+    const server = createServer((_req, res) => {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream', 'X-QC-Admission-Wait-Ms': '0', 'X-QC-Quota-Wait-Ms': '83',
+      })
+      res.end(includeEnd ? body : body.slice(0, body.indexOf('data: [DONE]')))
+    })
+    try {
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('no test port')
+      const { ctx } = await mount(async (input, init) => {
+        const path = new URL(new Request(input, init).url).pathname
+        if (path === '/auth-api/v0/dsh/model_key') return keyGrant(1)
+        if (path === '/auth-api/v0/dsh/model_token') return grant(jwt(1))
+        if (path === '/auth-api/v0/dsh/models') return new Response(null, { status: 404 })
+        if (path !== '/test/v1/chat/completions') throw new Error('unexpected path')
+        return send('http://127.0.0.1:' + address.port)
+      }, undefined, undefined, false, true)
+      const first = await recordedFinish(ctx)
+      expect(first?.reason.kind).toBe('stop')
+      expect(first?.requestTiming).toMatchObject({ gatewayAdmissionWaitMs: 0, gatewayQuotaWaitMs: 83, sseEnd: 'done' })
+      includeEnd = false
+      const next = await recordedFinish(ctx)
+      expect(next?.requestTiming?.responseBodyEndMs).toBeGreaterThanOrEqual(0)
+      expect(next?.requestTiming).not.toHaveProperty('sseEnd')
+      expect(next?.requestTiming?.deliveryOperationId).not.toBe(first?.requestTiming?.deliveryOperationId)
+    } finally {
+      server.closeAllConnections()
+      server.close()
+    }
+  })
+
   it('keeps per-attempt milestones in the recorded finish and out of the payload and replay state', async () => {
     const id = '76b30c3d-7ad1-423d-ae41-47949fdfaf86'
     let bytes = 0
@@ -775,7 +812,7 @@ describe('QingClaw account provider', () => {
       requestedMaxTokens: 8192, effectiveMaxTokens: 4096,
     })
     expect(Object.keys(timing ?? {}).sort()).toEqual([
-      ...phases, 'startedAt', 'firstBlockType', 'requestId', 'requestBytes', 'httpStatus', 'imageCount', 'gatewayCostMs',
+      ...phases, 'startedAt', 'deliveryOperationId', 'firstBlockType', 'requestId', 'requestBytes', 'httpStatus', 'imageCount', 'gatewayCostMs',
       'requestedMaxTokens', 'effectiveMaxTokens',
     ].sort())
     expect(timing?.startedAt).toBeGreaterThan(0)

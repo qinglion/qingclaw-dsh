@@ -6,6 +6,7 @@ import type {
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-llm-retry/types'
 import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
+import { assistantDelivery } from '../assistant-delivery.ts'
 import type { AssistantChatData } from '../contract/chat-nodes.ts'
 import { CHAT_SYNTHETIC_SEQ_OFFSETS, chatNode } from './common.ts'
 import {
@@ -269,6 +270,7 @@ function projectAssistant(context: ConversationNodeContext<AssistantState>): Ass
   const state = context.state ?? fallbackState(context)
   if (state === undefined) return undefined
   const settled = finalNode(state, context)
+  const delivery = state.final?.event.type === 'assistant/message' ? assistantDelivery(state.final.event) : undefined
   const blocks = settled?.blocks ?? compactBlocks(state.blocks)
   const visible = settled === undefined ? state.visibleBlocks > 0 : hasVisibleContent(blocks)
   const status = settled?.interrupted === true
@@ -289,6 +291,7 @@ function projectAssistant(context: ConversationNodeContext<AssistantState>): Ass
       time,
       ...state.usage === undefined ? {} : { usage: state.usage },
       ...settled === undefined ? {} : { finalNode: settled },
+      ...delivery === undefined ? {} : { delivery: { operationId: delivery.operationId, startedAt: delivery.startedAt } },
     },
   }
 }
