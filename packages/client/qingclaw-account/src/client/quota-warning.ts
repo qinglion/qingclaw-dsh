@@ -17,6 +17,7 @@ export function reservedBalance(profile: QuotaProfile): { available: number; hel
 }
 
 /**
+ * Count reserved credits until the gateway settles the work.
  * @param profile - one website snapshot, including pending reservations when supported.
  * @returns The signed balance after settled usage. Missing available credit stays unknown.
  */
@@ -26,9 +27,10 @@ export function accountBalance(profile: QuotaProfile | undefined): number | unde
 }
 
 /**
+ * Cap the percentage at 100% and display 0% when both the balance and baseline are zero.
  * @param balance - settled account balance, including credits reserved by running work.
  * @param total - credit baseline after the last top-up.
- * @returns An unrounded percentage for both the sidebar and the usage page.
+ * @returns The unrounded percentage, or undefined for missing or negative inputs or a positive balance with a zero baseline.
  */
 export function balancePercent(balance: number | undefined, total: number | null | undefined): number | undefined {
   if (balance == null || balance < 0 || total == null || total < 0) return undefined

@@ -9,7 +9,10 @@ export class ResponseEnd {
   private cr = false
   private emptyLine = true
 
-  /** @param bytes - raw HTTP body bytes from the request-scoped Undici observer. */
+  /**
+   * Feed chunks in wire order so a terminal frame can span multiple chunks.
+   * @param bytes - raw HTTP body bytes from the request-scoped Undici observer.
+   */
   accept(bytes: Uint8Array): void {
     for (const byte of bytes) {
       if (this.cr && byte !== 10) this.matched = -1
