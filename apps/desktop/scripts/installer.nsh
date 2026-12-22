@@ -359,7 +359,6 @@ ManifestDPIAware true
   ${If} $ConfirmedRestart != 1
     Call dshRemoveCommittedBackup
   ${EndIf}
-  !insertmacro CloseRestartBanner
   ${If} $0 == 1
     SetErrors
   ${Else}

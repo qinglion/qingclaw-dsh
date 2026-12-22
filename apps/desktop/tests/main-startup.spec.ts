@@ -28,6 +28,9 @@ type BeforeRestart = ConstructorParameters<typeof DesktopUpdateCoordinator>[1]
 const fileDrag = vi.hoisted(() => ({ dispose: vi.fn<() => Promise<void>>(), install: vi.fn() }))
 vi.mock('../src/file-drag.ts', () => ({ installDesktopFileDrag: () => { fileDrag.install(); return fileDrag.dispose } }))
 
+const markRestartWindow = vi.hoisted(() => vi.fn(() => true))
+vi.mock('../src/windows-restart-window.ts', () => ({ markRestartWindow }))
+
 const sharedTextures = vi.hoisted(() => ({ reset: vi.fn(async () => {}) }))
 vi.mock('../src/shared-texture/main.ts', () => ({
   createDesktopSharedTextures: () => ({ channel: { attach: () => () => false }, reset: sharedTextures.reset, dispose: async () => {} }),
@@ -1919,12 +1922,13 @@ describe('desktop main startup', () => {
     ['win32', [], false],
     ['darwin', ['--updated'], false],
     ['linux', ['--updated'], false],
-  ] as const)('raises the first workspace only for a Windows installer restart (%s, %j)', async (platform, args, raises) => {
+  ] as const)('marks and raises the first visible workspace only for a Windows installer restart (%s, %j)', async (platform, args, raises) => {
     vi.stubGlobal('process', { ...process, platform, argv: ['desktop', ...args] })
     await import('../src/main.ts')
     await harness.preparing.promise
     const window = harness.windows[0]!
     expect(window.moveTop).not.toHaveBeenCalled()
+    expect(markRestartWindow).not.toHaveBeenCalled()
     harness.prepared.resolve()
     await harness.hostStarted.promise
     harness.hosts[0]!.ready.resolve()
@@ -1934,15 +1938,99 @@ describe('desktop main startup', () => {
     expect(window.focus).toHaveBeenCalledTimes(raises ? 1 : 0)
     expect(window.setAlwaysOnTop).not.toHaveBeenCalled()
     if (raises) {
+      expect(markRestartWindow).toHaveBeenCalledExactlyOnceWith(window, join(harness.app.getAppPath(), 'dsh'))
+      expect(window.show.mock.invocationCallOrder[0]).toBeLessThan(markRestartWindow.mock.invocationCallOrder[0]!)
       expect(window.show.mock.invocationCallOrder[0]).toBeLessThan(window.moveTop.mock.invocationCallOrder[0]!)
     }
     window.destroy()
-    harness.app.emit('second-instance')
+    harness.app.emit('second-instance', {}, ['desktop'])
     const replacement = harness.windows[1]!
     await replacement.shown.promise
     expect(replacement.show).toHaveBeenCalledOnce()
     expect(replacement.moveTop).not.toHaveBeenCalled()
     expect(replacement.setAlwaysOnTop).not.toHaveBeenCalled()
+    expect(markRestartWindow).toHaveBeenCalledTimes(raises ? 2 : 0)
+    if (raises) expect(markRestartWindow).toHaveBeenLastCalledWith(replacement, join(harness.app.getAppPath(), 'dsh'))
+  })
+
+  it.each([
+    ['win32', ['--updated'], true],
+    ['win32', [], false],
+    ['linux', ['--updated'], false],
+    ['darwin', ['--updated'], false],
+  ] as const)('handles an installer launch after the workspace opened (%s, %j)', async (platform, args, marks) => {
+    vi.stubGlobal('process', { ...process, platform, argv: ['desktop'] })
+    await readyWorkspace()
+    const window = harness.windows[0]!
+    expect(markRestartWindow).not.toHaveBeenCalled()
+    window.minimized = true
+    window.show.mockClear()
+    harness.app.emit('second-instance', {}, ['desktop', ...args])
+    expect(window.restore).toHaveBeenCalledOnce()
+    expect(window.show).toHaveBeenCalledOnce()
+    expect(window.focus).toHaveBeenCalledOnce()
+    expect(window.moveTop).not.toHaveBeenCalled()
+    expect(markRestartWindow).toHaveBeenCalledTimes(marks ? 1 : 0)
+    if (marks) {
+      expect(markRestartWindow).toHaveBeenCalledWith(window, join(harness.app.getAppPath(), 'dsh'))
+      expect(window.show.mock.invocationCallOrder[0]).toBeLessThan(markRestartWindow.mock.invocationCallOrder[0]!)
+    }
+  })
+
+  it('retains an installer request through startup and retries a failed mark at the next show', async () => {
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    const window = harness.windows[0]!
+    harness.app.emit('second-instance', {}, ['desktop', '--updated'])
+    harness.app.emit('second-instance', {}, ['desktop'])
+    expect(window.show).not.toHaveBeenCalled()
+    expect(markRestartWindow).not.toHaveBeenCalled()
+    markRestartWindow.mockReturnValueOnce(false)
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    harness.hosts[0]!.ready.resolve()
+    await window.shown.promise
+    expect(markRestartWindow).toHaveBeenCalledExactlyOnceWith(window, join(harness.app.getAppPath(), 'dsh'))
+    harness.app.emit('second-instance', {}, ['desktop'])
+    expect(markRestartWindow).toHaveBeenCalledTimes(2)
+    harness.app.emit('second-instance', {}, ['desktop', '--updated'])
+    expect(markRestartWindow).toHaveBeenCalledTimes(2)
+    expect(window.moveTop).not.toHaveBeenCalled()
+  })
+
+  it('waits for the replacement workspace to load before handling a second installer launch', async () => {
+    await readyWorkspace()
+    harness.windows[0]!.destroy()
+    harness.app.emit('second-instance', {}, ['desktop'])
+    const replacement = harness.windows[1]!
+    harness.app.emit('second-instance', {}, ['desktop', '--updated'])
+    expect(replacement.show).not.toHaveBeenCalled()
+    expect(markRestartWindow).not.toHaveBeenCalled()
+    await replacement.shown.promise
+    expect(markRestartWindow).toHaveBeenCalledExactlyOnceWith(replacement, join(harness.app.getAppPath(), 'dsh'))
+  })
+
+  it.each([true, false])('marks only the visible welcome window at sign-in (installer first=%s)', async (first) => {
+    vi.stubGlobal('process', { ...process, platform: 'win32', argv: first ? ['desktop', '--updated'] : ['desktop'] })
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    const host = harness.hosts[0]!
+    host.fetch.mockResolvedValueOnce(Response.json({ loggedIn: false, hasApiKey: false, writable: true, localePreference: null, themePreference: 'system' }))
+    host.ready.resolve()
+    await invoke(DESKTOP_IPC.boot)
+    const welcome = harness.windows[1]!
+    expect(harness.windows[0]!.show).not.toHaveBeenCalled()
+    expect(welcome.show).toHaveBeenCalledOnce()
+    if (!first) {
+      expect(markRestartWindow).not.toHaveBeenCalled()
+      harness.app.emit('second-instance', {}, ['desktop', '--updated'])
+      expect(welcome.focus).toHaveBeenCalledOnce()
+      expect(harness.windows[0]!.show).not.toHaveBeenCalled()
+    }
+    expect(markRestartWindow).toHaveBeenCalledExactlyOnceWith(welcome, join(harness.app.getAppPath(), 'dsh'))
+    expect(welcome.show.mock.invocationCallOrder[0]).toBeLessThan(markRestartWindow.mock.invocationCallOrder[0]!)
   })
 
   it.each([
@@ -1978,7 +2066,7 @@ describe('desktop main startup', () => {
     expect(harness.dialog.showMessageBox).not.toHaveBeenCalled()
     expect(window.hide).toHaveBeenCalledOnce()
     await host.stopping.promise
-    harness.app.emit('second-instance')
+    harness.app.emit('second-instance', {}, ['desktop'])
     expect(window.show).not.toHaveBeenCalled()
     expect(window.focus).not.toHaveBeenCalled()
     host.exited.resolve()
@@ -2002,7 +2090,7 @@ describe('desktop main startup', () => {
     harness.trays[0]!.emit('click')
     expect(window.show).toHaveBeenCalledOnce()
     expect(window.focus).toHaveBeenCalled()
-    harness.app.emit('second-instance')
+    harness.app.emit('second-instance', {}, ['desktop'])
     expect(window.show).toHaveBeenCalledTimes(2)
     // Locale changes relabel the tray together with the application menu.
     const relabels = harness.trays[0]!.setContextMenu.mock.calls.length

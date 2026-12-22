@@ -72,7 +72,8 @@ it('waits for the staged update decision before stopping or replacing the applic
 it('launches the promoted app directly only for a non-elevated stage and falls back on launch failure', () => {
   const result = directoryInstallSection(section)
   expect(result).toContain([
-    'Push $R9',
+    '!insertmacro RestartBannerLaunching',
+    '  Push $R9',
     '  StrCpy $R9 0',
     '  ${If} $DshStaged == 1',
     '  ${AndIfNot} ${UAC_IsAdmin}',
@@ -91,6 +92,7 @@ it('launches the promoted app directly only for a non-elevated stage and falls b
     '    !insertmacro copyFile "$EXEPATH" "$LOCALAPPDATA\\${APP_INSTALLER_STORE_FILE}"',
     '  ${EndIf}',
     '  Call dshRemoveCommittedBackup',
+    '  !insertmacro FinishRestartBanner',
   ].join('\n'))
 })
 

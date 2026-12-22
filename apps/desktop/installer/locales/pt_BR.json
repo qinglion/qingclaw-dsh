@@ -1,7 +1,8 @@
 {
   "nsisLanguage": "PORTUGUESEBR",
   "strings": {
-    "INSTALLER_UPDATE_WAIT": "Instalando a atualização. O aplicativo será reiniciado automaticamente ao concluir.",
+    "INSTALLER_UPDATE_WAIT": "Instalando a atualização…",
+    "INSTALLER_UPDATE_STARTING": "Atualização instalada. Iniciando a nova versão…",
     "INSTALLER_INSTALL": "Instale agora",
     "INSTALLER_FINISH": "Concluir",
     "INSTALLER_NATIVE_PROGRESS": "Preparando a instalação… %d%%",

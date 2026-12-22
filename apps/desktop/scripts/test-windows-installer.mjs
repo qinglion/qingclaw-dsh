@@ -93,29 +93,17 @@ try {
     await writeFile(join(output, 'render-results.log'), renderResults.join(''))
   }
   await execute(cleanupTest, [join(output, 'ui', `cleanup-${id}`)], childOptions)
-  const payloadSource = join(output, 'payload.nsi')
-  await writeFile(payloadSource, `Unicode true
-RequestExecutionLevel user
-ManifestDPIAware true
-Name "${productName}"
-OutFile "${join(payload, `${productName}.exe`)}"
-SilentInstall silent
-Section
-  FileOpen $0 "$EXEDIR\\launched.txt" w
-  FileWrite $0 "launched"
-  FileClose $0
-  MessageBox MB_OK "Installer test application is running."
-SectionEnd
-`)
+  const payloadSource = join(appRoot, 'tests', 'fixtures', 'restart-status-owner.nsi')
+  const payloadExe = join(payload, `${productName}.exe`)
   const compiler = await getMakeNsisPath()
-  await execute(compiler.path, ['/V2', payloadSource], { ...childOptions, env: { ...childOptions.env, ...compiler.env } })
-  if (sign) await sign({ path: join(payload, `${productName}.exe`), hash: 'sha256', isNest: false })
+  await execute(compiler.path, ['/V2', `/DPAYLOAD_EXE=${payloadExe}`, `/DPAYLOAD_NAME=${productName}`, payloadSource],
+    { ...childOptions, env: { ...childOptions.env, ...compiler.env } })
+  if (sign) await sign({ path: payloadExe, hash: 'sha256', isNest: false })
   if (!uninstallOnly && !process.argv.includes('--compile-only')) {
     const owner = join(output, 'restart-status-owner.exe')
     await execute(compiler.path, ['/V2', `/DOWNER_EXE=${owner}`,
       `/DBANNER_INCLUDE=${join(appRoot, 'scripts', 'restart-banner.nsh')}`,
-      `/DSTATUS_DLL=${join(output, 'ui', 'window-frame.dll')}`,
-      join(appRoot, 'tests', 'fixtures', 'restart-status-owner.nsi')],
+      `/DSTATUS_DLL=${join(output, 'ui', 'window-frame.dll')}`, payloadSource],
     { ...childOptions, env: { ...childOptions.env, ...compiler.env } })
     if (sign) await sign({ path: owner, hash: 'sha256', isNest: false })
     await execute('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',

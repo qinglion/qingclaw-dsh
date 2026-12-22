@@ -1,13 +1,28 @@
 !ifndef BUILD_UNINSTALLER
-Var RestartStatusJob
+Var RestartStatusOwner
 !endif
 
-!macro CloseRestartBanner
-  ${If} $RestartStatusJob != ""
-  ${AndIf} $RestartStatusJob != 0
-    System::Call 'kernel32::CloseHandle(p $RestartStatusJob)'
-    StrCpy $RestartStatusJob 0
+!macro RestartBannerLaunching
+  ${If} $RestartStatusOwner != ""
+  ${AndIf} $RestartStatusOwner != 0
+    System::Call '$PLUGINSDIR\window-frame.dll::InstallerRestartLaunching(p $RestartStatusOwner) v ?c'
   ${EndIf}
+!macroend
+
+!macro ReleaseRestartBanner Finish
+  ${If} $RestartStatusOwner != ""
+  ${AndIf} $RestartStatusOwner != 0
+    System::Call '$PLUGINSDIR\window-frame.dll::InstallerCloseRestartStatus(p $RestartStatusOwner, i ${Finish}) v ?c'
+    StrCpy $RestartStatusOwner 0
+  ${EndIf}
+!macroend
+
+!macro CloseRestartBanner
+  !insertmacro ReleaseRestartBanner 0
+!macroend
+
+!macro FinishRestartBanner
+  !insertmacro ReleaseRestartBanner 1
 !macroend
 
 !macro ShowRestartBanner
@@ -20,9 +35,9 @@ Var RestartStatusJob
   Push $1
   Push $2
   StrCpy $1 0
-  StrCpy $2 "$(INSTALLER_UPDATE_WAIT)"
-  System::Call '$PLUGINSDIR\window-frame.dll::InstallerStartRestartStatus(w "$EXEPATH", w "$InstallerTheme", i $LANGUAGE, w r2) p.r1 ?c'
-  StrCpy $RestartStatusJob $1
+  StrCpy $2 "$(INSTALLER_UPDATE_WAIT)|$(INSTALLER_UPDATE_STARTING)"
+  System::Call '$PLUGINSDIR\window-frame.dll::InstallerStartRestartStatus(w "$EXEPATH", w "$INSTDIR\${APP_EXECUTABLE_FILENAME}", w "$InstallerTheme", i $LANGUAGE, w r2) p.r1 ?c'
+  StrCpy $RestartStatusOwner $1
   Pop $2
   Pop $1
   ${If} $0 == 1

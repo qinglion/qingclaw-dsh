@@ -7,6 +7,7 @@ import { DesktopUpdateSettings, type DesktopUpdateConfigVersion } from './update
 import { isDesktopUpdateChannel } from './settings-file.ts'
 import type { ProductEventMap, ProductEvent } from '@deepseek-ai/dsh-client-product-analytics/types'
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
+import { markRestartWindow } from './windows-restart-window.ts'
 import { readFileSync } from 'node:fs'
 import { access, readFile, writeFile } from 'node:fs/promises'
 import { join, win32 } from 'node:path'
@@ -494,8 +495,14 @@ async function main(): Promise<void> {
     if (failure?.status === 'rejected') throw failure.reason
   }
   let enteredWorkspace = false
-  // NSIS passes --updated when it launches the application after installation.
-  let raiseAfterUpdate = process.platform === 'win32' && process.argv.includes('--updated')
+  let raiseAfterUpdate = launchedAfterUpdate
+  // A replacement window can still be loading even after an earlier workspace was shown.
+  const primaryWindows = new WeakMap<BrowserWindow, 'shown' | 'marked'>()
+  const primaryShown = (window: BrowserWindow): void => {
+    if (primaryWindows.get(window) === 'marked') return
+    const marked = restartRequested && markRestartWindow(window, resources.dsh)
+    primaryWindows.set(window, marked ? 'marked' : 'shown')
+  }
   let shellInstallerOwnsQuit = false
   let requireCleanStop = false
   let updateStoppedHost = false
@@ -1657,6 +1664,7 @@ async function main(): Promise<void> {
     if (process.platform === 'win32') window.setBackgroundColor(chromeFallbackFill())
     if (activate) window.show()
     else window.showInactive()
+    primaryShown(window)
     const wasInWorkspace = enteredWorkspace
     enteredWorkspace = true
     if (!wasInWorkspace) refreshApplicationMenu()
@@ -1680,6 +1688,7 @@ async function main(): Promise<void> {
     if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) {
       if (!welcomeWindow.isVisible()) void track('auth_page_view', {})
       welcomeWindow.show()
+      primaryShown(welcomeWindow)
       welcomeWindow.focus()
       return Promise.resolve()
     }
@@ -1732,7 +1741,10 @@ async function main(): Promise<void> {
         else app.quit()
       })
       if (isQuitting() || recovery.active || enteredWorkspace) window.close()
-      else mainWindow?.hide()
+      else {
+        mainWindow?.hide()
+        primaryShown(window)
+      }
     })().finally(() => { openingWelcome = undefined })
     return openingWelcome
   }
@@ -1755,7 +1767,11 @@ async function main(): Promise<void> {
   }
   focusPrimaryWindow = () => {
     if (quitting) return
-    if (isMandatory()) { mandatoryUI?.focus(); return }
+    if (isMandatory()) {
+      mandatoryUI?.focus()
+      if (mainWindow && enteredWorkspace && primaryWindows.has(mainWindow)) primaryShown(mainWindow)
+      return
+    }
     const window = welcomeWindow ?? mainWindow
     if (window === undefined || window.isDestroyed()) {
       try { createMainWindow() } catch (error) { reportFatal(error, 'main'); return }
@@ -1763,9 +1779,10 @@ async function main(): Promise<void> {
       return
     }
     // Startup and sign-out select the visible window before activation may reveal the workspace.
-    if (window === mainWindow && !enteredWorkspace) return
+    if (!primaryWindows.has(window) || (window === mainWindow && !enteredWorkspace)) return
     if (window.isMinimized()) window.restore()
     window.show()
+    primaryShown(window)
     window.focus()
   }
 
@@ -1900,7 +1917,14 @@ async function main(): Promise<void> {
   publishUpdate(updateState)
 }
 
-const ownsDesktopInstance = claimDesktopSingleInstance(app, () => { focusPrimaryWindow() })
+// NSIS can launch after the user opened Desktop, including before main() selected a window.
+const isInstallerRestart = (argv: readonly string[]): boolean => process.platform === 'win32' && argv.includes('--updated')
+const launchedAfterUpdate = isInstallerRestart(process.argv)
+let restartRequested = launchedAfterUpdate
+const ownsDesktopInstance = claimDesktopSingleInstance(app, (argv) => {
+  restartRequested ||= isInstallerRestart(argv)
+  focusPrimaryWindow()
+})
 
 if (ownsDesktopInstance) void app.whenReady().then(main).catch(async (error: unknown) => {
   const message = error instanceof Error ? error.message : String(error)

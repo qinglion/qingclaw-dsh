@@ -85,12 +85,12 @@ public static class InstallerCapture {
         return result;
     }
 
-    public static IntPtr FindClass(IntPtr parent, string name) {
+    public static IntPtr FindClass(IntPtr parent, string name, string expectedText = null) {
         IntPtr result = IntPtr.Zero;
         EnumChildWindows(parent, delegate(IntPtr child, IntPtr unused) {
             var kind = new StringBuilder(128);
             GetClassName(child, kind, kind.Capacity);
-            if (kind.ToString() == name) result = child;
+            if (kind.ToString() == name && (expectedText == null || ControlText(child) == expectedText)) result = child;
             return result == IntPtr.Zero;
         }, IntPtr.Zero);
         return result;

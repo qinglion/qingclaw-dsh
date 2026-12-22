@@ -51,7 +51,8 @@ Call DshAwaitStageCommit`)
   result = replaceOnce(result, '!insertmacro installApplicationFiles', 'Call dshPromoteDirectories\nIfErrors 0 +3\n  SetErrorLevel 2\n  Quit')
   // A staged per-user update already knows the promoted executable. Elevated launches
   // still need the shell to run the app with the interactive user's privileges.
-  result = replaceOnce(result, '!insertmacro StartApp\n', `Push $R9
+  result = replaceOnce(result, '!insertmacro StartApp\n', `!insertmacro RestartBannerLaunching
+  Push $R9
   StrCpy $R9 0
   \${If} $DshStaged == 1
   \${AndIfNot} \${UAC_IsAdmin}
@@ -70,6 +71,7 @@ Call DshAwaitStageCommit`)
     ${cacheInstaller}
   \${EndIf}
   Call dshRemoveCommittedBackup
+  !insertmacro FinishRestartBanner
 `)
   result = replaceOnce(result, '!ifdef UNINSTALLER_ICON\n  File /oname=uninstallerIcon.ico "${UNINSTALLER_ICON}"\n!endif\n', '')
   // The staging macro uses the upstream installer macro, including its signed uninstaller.
