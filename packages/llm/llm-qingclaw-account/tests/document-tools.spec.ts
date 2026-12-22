@@ -142,6 +142,65 @@ function mixedLocalResult() {
 }
 
 describe('parse_document', () => {
+  it('saves unresolved PDF pages with original indexes and warnings only on explicit request', async () => {
+    const sourceText = textPdf(['a', 'b', 'c', 'd', 'e'])
+    const { registered, stat, writeText } = await mount({ sourceText })
+    stat.mockImplementation(async target => target.targetKey.endsWith('.pdf') ? { type: 'file', version: 'v1' } : undefined)
+    const parse = tool(registered, 'parse_document')
+    const args = { path: 'scan.pdf', source: 'local', pages: [5, 1, 3], output_path: 'review.json' }
+    const pages = [
+      { index: 0, text: 'a', source: 'text_layer', finish_reason: 'stop' },
+      {
+        index: 2, text: 'uncertain', text_layer: 'c', source: 'local_ocr', finish_reason: 'review',
+        confidence: 0.3, quality: 'review', quality_reason: 'low_confidence',
+      },
+      { index: 4, text: '', source: 'unresolved', finish_reason: 'unresolved' },
+    ] as const
+    vi.spyOn(localDocument, 'readLocalDocument').mockResolvedValue({
+      page_count: 3, pages: [...pages],
+      processing: { text_layer_pages: 1, local_ocr_pages: 1, cloud_ocr_pages: 0, unresolved_pages: [3, 5], review_pages: [3] },
+    })
+    await expect(parse.execute(args)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+    await expect(parse.execute({ ...args, allow_partial: false })).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+    expect(writeText).not.toHaveBeenCalled()
+    const receipt = await parse.execute({ ...args, allow_partial: true })
+    const summary = {
+      partial: true, page_count: 3, source_page_count: 5,
+      processing: { selected_pages: [1, 3, 5], unresolved_pages: [3, 5], review_pages: [3] },
+    }
+    expect(JSON.parse(String(receipt))).toMatchObject({ ...summary, output_path: '/default/review.json' })
+    expect(writeText).toHaveBeenCalledOnce()
+    expect(writeText.mock.calls[0]![2]).toEqual({ kind: 'createIfAbsent' })
+    expect(JSON.parse(writeText.mock.calls[0]![1])).toMatchObject({ ...summary, pages })
+  })
+
+  it('marks a completed selection as complete only in the opted-in format and reuses the same pages', async () => {
+    const { registered, stat, writeText } = await mount({ sourceText: textPdf(['a', 'b']) })
+    stat.mockImplementation(async target => target.targetKey.endsWith('.pdf') ? { type: 'file', version: 'v1' } : undefined)
+    const parse = tool(registered, 'parse_document')
+    const args = { path: 'book.pdf', source: 'local', pages: [2] }
+    const exec = { agent: {} }
+    const strict = await parse.execute({ ...args, output_path: 'full.json' }, exec)
+    expect(JSON.parse(String(strict))).not.toHaveProperty('partial')
+    expect(JSON.parse(writeText.mock.calls[0]![1])).not.toHaveProperty('partial')
+    const receipt = await parse.execute({ ...args, allow_partial: true, output_path: 'review.json' }, exec)
+    const expected = { partial: false, source_page_count: 2, processing: { cached_pages: [2], unresolved_pages: [] } }
+    expect(JSON.parse(String(receipt))).toMatchObject(expected)
+    expect(JSON.parse(writeText.mock.calls[1]![1])).toMatchObject(expected)
+  })
+
+  it('stops an opted-in export if the original PDF changes or the operation is cancelled', async () => {
+    const { registered, stat, writeText } = await mount({ sourceText: textPdf(['a']) })
+    const parse = tool(registered, 'parse_document')
+    const args = { path: 'book.pdf', source: 'local', allow_partial: true, output_path: 'review.json' }
+    stat.mockResolvedValueOnce(undefined).mockResolvedValueOnce({ type: 'file', version: 'a' })
+      .mockResolvedValue({ type: 'file', version: 'b' })
+    await expect(parse.execute(args)).rejects.toThrow('PDF changed')
+    stat.mockResolvedValueOnce(undefined)
+    await expect(parse.execute(args, { signal: AbortSignal.abort() })).rejects.toMatchObject({ name: 'AbortError' })
+    expect(writeText).not.toHaveBeenCalled()
+  })
+
   it('reads a noncontiguous PDF range in source order and saves original indexes with a selected-page receipt', async () => {
     const sourceText = textPdf(['one', 'two', 'three', 'four'])
     const { registered, writeText } = await mount({ sourceText })
@@ -272,6 +331,8 @@ describe('parse_document', () => {
     for (const bad of [{ pages: [] }, { pages: '1' }, { pages: [0] }, { pages: [1, 1] }, { pages: [1.1] }, { pages: [2] },
       { path: 'img.png', pages: [1] }, { start_offset: -1 }, { start_offset: 1, output_path: 'out.json' },
       { start_page: 0 }, { start_page: 2 }, { pages: [1], start_page: 2 }, { start_page: 1, output_path: 'out.json' },
+      { allow_partial: true }, { allow_partial: 'true', output_path: 'out.json' },
+      { path: 'img.png', allow_partial: true, output_path: 'out.json' },
       { inspect_images: 1 }, { purpose: 'wrong' }]) {
       await expect(parse.execute({ path: 'doc.pdf', source: 'cloud', ...bad })).rejects.toMatchObject({ code: 'MEDIA_ARGUMENT_INVALID' })
     }
@@ -592,12 +653,12 @@ describe('parse_document', () => {
     expect(writeText).not.toHaveBeenCalled()
   })
 
-  it('rejects a read-only session before charging for OCR output', async () => {
+  it.each([false, true])('rejects a read-only session before charging for OCR output (allow_partial=%s)', async (allow_partial) => {
     const request = vi.fn(serve(() => ({})))
     vi.stubGlobal('fetch', request)
     const { registered, writeText } = await mount({ readOnly: true })
 
-    await expect(tool(registered, 'parse_document').execute({ source: 'cloud', path: 'book.pdf', output_path: 'book.json' }))
+    await expect(tool(registered, 'parse_document').execute({ source: 'cloud', path: 'book.pdf', output_path: 'book.json', allow_partial }))
       .rejects.toThrow('The session is read-only')
     expect(request).not.toHaveBeenCalled()
     expect(writeText).not.toHaveBeenCalled()
