@@ -228,20 +228,28 @@ it('updates a late title and never offers to restore an archived conversation', 
 
 it('keeps reservations out of available and settled usage and removes them when released', async () => {
   const props = fixture()
-  function view(held?: number) {
-    const profile = { ...account.profile!, quotaHeld: held ?? null, quotaRemaining: 0 }
+  function view(held?: number, available = 0) {
+    const profile = { ...account.profile!, quotaHeld: held ?? null, quotaRemaining: available }
     return <UsageSettings {...props} useAccount={select => select({ ...account, profile })} />
   }
   const page = render(view(85.3))
-  await screen.findByText(zh.quotaHeldHint)
+  await screen.findByText(zh.pauseReserved)
+  expect(screen.getByRole('heading', { name: '账户余额' })).toBeTruthy()
+  expect(screen.getByText('85')).toBeTruthy()
+  expect(screen.getByText('当前可用 · 0')).toBeTruthy()
   expect(screen.getByText('任务暂占 · 85')).toBeTruthy()
-  expect(screen.getByText('0')).toBeTruthy()
+  expect(screen.queryByText(/总额度|10,000/u)).toBeNull()
   expect((await screen.findAllByText('600 额度')).length).toBeGreaterThan(0)
+  page.rerender(view(850, 9150))
+  expect(screen.getByText('10,000')).toBeTruthy()
+  expect(screen.getByText('剩余 100%')).toBeTruthy()
+  expect(screen.getByText('当前可用 · 9,150')).toBeTruthy()
+  expect(screen.getByText(zh.quotaHeldHint)).toBeTruthy()
   page.rerender(view(0.000001))
   expect(screen.getByText('任务暂占 · <1')).toBeTruthy()
   for (const held of [0, undefined]) {
     page.rerender(view(held))
-    expect(screen.queryByText(/任务暂占/)).toBeNull()
+    expect(screen.queryByText(/任务暂占|当前可用|总额度/u)).toBeNull()
     expect(screen.queryByText(zh.quotaHeldHint)).toBeNull()
   }
   expect(props.read).toHaveBeenCalledOnce()

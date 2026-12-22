@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { TurnPauseOwnerProps } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { QuotaState } from './quota-store.ts'
@@ -21,15 +22,28 @@ type WorkPauseProps = PropsRuntime<'conversation.chat.turn-pause'>
 export function WorkPause({ matched, t, useAccount }: WorkPauseProps) {
   const { code, advice, progress, openFile } = matched
   const { completed, total, lastDone, next, files, fileCount, readCount, latestSources, hasReply, tools } = progress
-  const profile = useAccount(state => state.profile)
+  const { profile, generation } = useAccount(state => state)
+  let waiting = code === 'ACCOUNT_QUOTA_HELD'
+  // A cached profile may predate this refusal. Only a hold followed by an
+  // explicit release on the same grant supports a manual retry suggestion.
+  const [heldGeneration, setHeldGeneration] = useState<number>()
+  if (waiting && (profile?.quotaHeld ?? 0) > 0 && heldGeneration !== generation) setHeldGeneration(generation)
   let guidance = advice
-  if (code === 'ACCOUNT_QUOTA' && profile?.quotaRemaining != null) {
-    if (profile.quotaRemaining > 0) guidance = t('pauseResume')
-    else if ((reservedBalance(profile)?.balance ?? 0) > 0) guidance = t('pauseReserved')
+  if (profile?.quotaRemaining != null) {
+    const released = heldGeneration === generation && profile.quotaHeld === 0
+    if (waiting && released) {
+      waiting = false
+      guidance = t(profile.quotaRemaining > 0 ? 'pauseResume' : 'quotaBannerEmpty')
+    } else if (!waiting && profile.quotaRemaining > 0) {
+      guidance = t('pauseResume')
+    } else if (!waiting && (reservedBalance(profile)?.balance ?? 0) > 0) {
+      waiting = true
+      guidance = t('pauseReserved')
+    }
   }
   const hasDetails = total > 0 || fileCount > 0 || readCount > 0 || latestSources !== undefined || hasReply
   return <section className={css.card} role="status">
-    <strong>{code === 'ACCOUNT_QUOTA_HELD' ? t('pauseWaiting') : t('pauseTitle')}</strong>
+    <strong>{t(waiting ? 'pauseWaiting' : 'pauseTitle')}</strong>
     {total > 0 && <span>{t('pauseProgress', { done: completed, total })}</span>}
     {lastDone && <div><span className={css.label}>{t('pauseDone')}</span>{lastDone}</div>}
     {next && <div><span className={css.label}>{t('pauseNext')}</span>{next}</div>}

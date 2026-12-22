@@ -4,7 +4,8 @@ import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { USAGE_PAGE_SIZE, type HistoryView, type UsageTask, type UsagePeriod, type UsageQuery, type UsageSummary } from '../usage.ts'
 import { planTier } from './AccountSettingsSection.tsx'
-import { formatCredits, heldCredits } from './formatCredits.ts'
+import { formatBalance, heldCredits } from './formatCredits.ts'
+import { accountBalance, balancePercent } from './quota-warning.ts'
 import type { QuotaState } from './quota-store.ts'
 import { credits, displayName } from './usage-format.ts'
 import type { UsageSessionLookup } from './usage-sessions.ts'
@@ -59,37 +60,34 @@ export function UsageIcon({ size }: PropsRuntime<'settings.section.icon'>) {
 }
 
 function Balance({ profile, openTopUp, t }: Pick<Props, 'openTopUp' | 't'> & { profile: Profile | undefined }) {
+  const balance = accountBalance(profile)
   const available = profile?.quotaRemaining
   const held = heldCredits(profile?.quotaHeld)
-  const total = profile?.quotaTotal
   const tier = planTier(profile?.plan, profile?.subscriptionActive)
-  // This is the recharge baseline used by the sidebar, independent of the report period.
-  const share = available != null && total != null && total > 0 && available >= 0 && available <= total
-    ? available / total * 100 : undefined
+  const share = balancePercent(balance, profile?.quotaTotal)
   return <section className={css.balance}>
     <div className={css.row}>
       <div>
         <div className={css.line}>
-          <h3>{t('quotaRemaining')}</h3>
+          <h3>{t('quotaBalance')}</h3>
           {tier && <span className={css.badge}>{t(tier === 'pro' ? 'planPro' : tier === 'team' ? 'planTeam' : 'planFree')}</span>}
           {tier && tier !== 'free' && profile?.subscriptionEndsAt &&
             <small>{t('planEndsAt', { date: profile.subscriptionEndsAt.slice(0, 10) })}</small>}
         </div>
-        <div className={css.number}>{available == null ? t('quotaUnknown') : formatCredits(available)}</div>
+        <div className={css.line}>
+          <div className={css.number}>{balance === undefined ? t('quotaUnknown') : formatBalance(balance)}</div>
+          {share !== undefined && <small>{t('usageRemaining', { percent: share > 0 && Math.round(share) === 0 ? '<1' : Math.round(share) })}</small>}
+        </div>
       </div>
       <Button variant="primary" onClick={openTopUp}>{t('topUp')}</Button>
     </div>
     {held && <div className={css.hold}>
+      {available != null && <span>{t('quotaRemaining')} · {formatBalance(Math.max(0, available))}</span>}
       <span>{t('quotaHeld')} · {held}</span>
-      <small>{t('quotaHeldHint')}</small>
+      <small>{available != null && available <= 0 && balance !== undefined && balance > 0
+        ? t('pauseReserved') : t('quotaHeldHint')}</small>
     </div>}
-    {share !== undefined && total != null && <>
-      <div className={css.track} aria-hidden="true"><div style={{ width: `${share}%` }} /></div>
-      <div className={css.row}>
-        <small>{t('quotaTotal')} · {formatCredits(total)}</small>
-        <small>{t('usageRemaining', { percent: share > 0 && Math.round(share) === 0 ? '<1' : Math.round(share) })}</small>
-      </div>
-    </>}
+    {share !== undefined && <div className={css.track} aria-hidden="true"><div style={{ width: `${share}%` }} /></div>}
   </section>
 }
 

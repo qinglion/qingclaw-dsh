@@ -2,7 +2,8 @@
 import { useCallback, useState } from 'react'
 import { Menu, MenuItemButton, QINGCLAW_MARK_INK, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { formatCredits, heldCredits } from './formatCredits.ts'
+import { formatBalance, heldCredits } from './formatCredits.ts'
+import { accountBalance, balancePercent } from './quota-warning.ts'
 import { QuotaMetrics } from './QuotaMetrics.tsx'
 import type { QuotaState } from './quota-store.ts'
 import css from './AccountQuotaAction.module.css'
@@ -34,23 +35,15 @@ export function AccountQuotaAction({ wide, t, useAccount, refresh, openUsage }: 
   return <QuotaMenu key={profile.id} profile={profile} wide={wide} t={t} refresh={refresh} openUsage={openUsage} />
 }
 
-/** Credit share of the recharge total; a recharge resets the denominator and refills the numerator. */
-function quotaPercent(remaining: number | null | undefined, total: number | null | undefined): number | undefined {
-  if (remaining == null || remaining < 0 || total == null || total < 0) return undefined
-  if (total === 0) return remaining === 0 ? 0 : undefined
-  return Math.min(100, Math.round(remaining / total * 100))
-}
-
 function QuotaMenu({ profile, wide, t, refresh, openUsage }:
   Pick<AccountQuotaActionProps, 'wide' | 't'> & { profile: NonNullable<QuotaState['profile']>; refresh: () => Promise<void>; openUsage: () => void }) {
   const [open, setOpen] = useState(false)
-  const percent = quotaPercent(profile.quotaRemaining, profile.quotaTotal)
-  const remaining = profile.quotaRemaining
-  const showAmount = remaining != null && (percent === undefined || (percent === 0 && remaining > 0))
-  const share = percent === undefined ? t('quotaUnknown') : `${percent}%`
-  const available = `${t('quotaRemaining')} · ${showAmount ? formatCredits(remaining) : share}`
-  const held = heldCredits(profile.quotaHeld)
-  const label = held ? `${available} · ${t('quotaHeld')} ${held}` : available
+  const balance = accountBalance(profile)
+  const share = balancePercent(balance, profile.quotaTotal)
+  const percent = share === undefined ? undefined : Math.round(share)
+  const showAmount = balance !== undefined && (percent === undefined || (percent === 0 && balance > 0))
+  const percentLabel = percent === undefined ? t('quotaUnknown') : `${percent}%`
+  const label = `${t('quotaBalance')} · ${showAmount ? formatBalance(balance) : percentLabel}`
   const close = useCallback(() => { setOpen(false) }, [])
   const showUsage = useCallback(() => {
     setOpen(false)
