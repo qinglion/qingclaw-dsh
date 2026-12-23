@@ -42,12 +42,13 @@ const SHARED_EXTERNAL_PACKAGE = 'zod'
 export const MAX_RESOLUTION_WORK_UNITS = 1_762_475
 
 /**
- * The account plugin resolves the optional app-boot peer once per release for local speech settings.
- * The dual-release layout measured 393 packages per release and 3926 internal edges
- * in 383.86 s on macOS arm64 with Node 24.22.3.
+ * Each release resolves the account provider's session projection peer and
+ * the QingClaw bundle's compaction and token meter peers. The layout check
+ * measured 393 packages per release and 3932 internal edges after 253 s
+ * on the Linux x64 CI runner with Node 24.22.3.
  * Keep the distribution at its measured size, subject to the upstream ceiling.
  */
-export const QINGCLAW_RESOLUTION_WORK_UNITS = Math.min(393 * 3926, MAX_RESOLUTION_WORK_UNITS)
+export const QINGCLAW_RESOLUTION_WORK_UNITS = Math.min(393 * 3932, MAX_RESOLUTION_WORK_UNITS)
 
 /**
  * Measured npm seconds per resolution work unit on the reference host: 180.66 s
