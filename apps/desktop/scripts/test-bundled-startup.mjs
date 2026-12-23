@@ -40,7 +40,7 @@ const unused = undefined
 export {
   unused as BrowserWindow, unused as Menu, unused as Notification, unused as Tray,
   unused as WebContentsView, unused as clipboard, unused as dialog, unused as ipcMain,
-  unused as nativeImage, unused as nativeTheme, unused as powerMonitor, unused as safeStorage,
+  unused as nativeImage, unused as nativeTheme, unused as powerMonitor, unused as powerSaveBlocker, unused as safeStorage,
   unused as session, unused as sharedTexture, unused as shell, unused as systemPreferences,
 }
 

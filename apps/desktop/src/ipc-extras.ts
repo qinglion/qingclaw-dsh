@@ -1,7 +1,8 @@
-/** Distribution-only IPC channels for page capture, the application badge and macOS Dock menu. */
+/** Distribution-only IPC channels for power, page capture, the application badge and macOS Dock menu. */
 import type { DesktopDockSession } from '@deepseek-ai/dsh-client-ui-session-status/types'
 import { app, ipcMain, Menu, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { DESKTOP_IPC, MAX_DOCK_SESSIONS, SCHEME } from './ipc.ts'
+import { installPreventSleep } from './prevent-sleep.ts'
 import { capturePageRegion } from './page-capture.ts'
 import { DesktopAppBadge } from './app-badge.ts'
 import { dockMenuTemplate } from './dock-menu.ts'
@@ -50,6 +51,7 @@ export function installQingclawExtras(deps: ExtrasDeps): {
   clear(): void
   hasWindowTitle(): boolean
 } {
+  installPreventSleep(deps)
   const badge = new DesktopAppBadge()
   let count = 0
   let rows: readonly DesktopDockSession[] = []

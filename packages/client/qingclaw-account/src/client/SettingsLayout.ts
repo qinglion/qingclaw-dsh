@@ -3,6 +3,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import { settingsMessages } from './SettingsLayoutLocale.ts'
+import { DesktopPreventSleepSource, type DesktopPreventSleepBridge } from './desktop-prevent-sleep-source.ts'
+import { PreventSleepRow, type PreventSleepRowInjected } from './PreventSleepRow.tsx'
 import { SettingsHeader, SettingsLink, type SettingsHeaderInjected } from './SettingsLayoutHeader.tsx'
 
 const NS = 'qingclaw.settings'
@@ -47,6 +49,20 @@ function sectionIndex(ctx: Context): SettingsHeaderInjected['hooks']['sections']
  */
 export function installSettingsLayout(ctx: Context): (id: string) => boolean {
   ctx.effect(() => ctx.locale.register(NS, settingsMessages), 'qingclaw-account: settings navigation')
+  const desktop = (globalThis as typeof globalThis & {
+    dshDesktop?: { protocolVersion: number; preventSleep?: DesktopPreventSleepBridge }
+  }).dshDesktop
+  if (desktop?.protocolVersion === 1 && desktop.preventSleep !== undefined) {
+    const sleep = new DesktopPreventSleepSource(desktop.preventSleep)
+    ctx.effect(() => () => { sleep.dispose() }, 'qingclaw-account: desktop sleep preference')
+    ctx.slots.inject('settings.general.item', () => ctx.slots.register({
+      name: 'settings.general.item', id: 'qingclaw-prevent-sleep', order: 20, locale: NS,
+      inject: (): PreventSleepRowInjected => ({
+        hooks: { preventSleep: sleep.store },
+        request: (enabled) => { void sleep.request(enabled) },
+      }),
+    }, PreventSleepRow))
+  }
   const sections = sectionIndex(ctx)
   let open: ((id: string) => void) | undefined
   const openSection = (id: string): boolean => {

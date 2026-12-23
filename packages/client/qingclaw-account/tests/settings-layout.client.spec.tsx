@@ -10,6 +10,8 @@ import platformManifest from '@qinglion/dsh-client-ui-qingclaw-platform/package.
 import * as account from '../src/client/index.ts'
 import accountManifest from '../package.json' with { type: 'json' }
 import { installSettingsLayout } from '../src/client/SettingsLayout.ts'
+import { settingsMessages } from '../src/client/SettingsLayoutLocale.ts'
+import type { DesktopPreventSleepBridge, DesktopPreventSleepState } from '../src/client/desktop-prevent-sleep-source.ts'
 
 usePinnedBrowserLanguages('zh')
 
@@ -63,9 +65,70 @@ it('opens usage directly and restores focus after returning, leaving the native 
   fireEvent.click(screen.getByRole('button', { name: '账号菜单' }))
   fireEvent.click(screen.getByRole('menuitem', { name: '设置' }))
   expect(screen.getByRole('searchbox', { name: '搜索设置' })).toBeTruthy()
+  expect(screen.queryByRole('switch', { name: settingsMessages.zh['preventSleep.title'] })).toBeNull()
   fireEvent.keyDown(document, { key: 'Escape' })
   expect(screen.queryByRole('dialog')).toBeNull()
 }, 240_000)
+
+it('shows one Desktop sleep switch, keeps confirmed values and retries read, save and system failures', async ({ start }) => {
+  const initial = Promise.withResolvers<DesktopPreventSleepState>()
+  const get = vi.fn<DesktopPreventSleepBridge['get']>().mockReturnValueOnce(initial.promise)
+  const set = vi.fn<DesktopPreventSleepBridge['set']>()
+  const unsubscribe = vi.fn()
+  let emit!: (state: DesktopPreventSleepState) => void
+  const preventSleep: DesktopPreventSleepBridge = {
+    get, set, onChanged(listener) { emit = listener; return unsubscribe },
+  }
+  vi.stubGlobal('dshDesktop', { protocolVersion: 1, preventSleep })
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  const client = await start()
+  await client.unload('@deepseek-ai/dsh-client-ui-settings-models')
+  fireEvent.click(screen.getByRole('button', { name: '账号菜单' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: '设置' }))
+  const group = within(screen.getByRole('region', { name: '常规' }))
+  const toggle = group.getByRole('switch', { name: '防止系统休眠', description: settingsMessages.zh['preventSleep.description'] })
+  const retry = () => fireEvent.click(group.getByRole('button', { name: '重试' }))
+  expect(toggle.hasAttribute('disabled')).toBe(true)
+  await act(async () => { initial.reject(new Error('unavailable')) })
+  expect(group.getByRole('alert').textContent).toBe(settingsMessages.zh['preventSleep.read'])
+  get.mockResolvedValueOnce({ revision: 1, enabled: false, error: 'read' })
+  await act(async () => { retry() })
+  expect(toggle.hasAttribute('disabled')).toBe(true)
+  expect(set).not.toHaveBeenCalled()
+  get.mockResolvedValueOnce({ revision: 2, enabled: false })
+  await act(async () => { retry() })
+  expect(toggle.hasAttribute('disabled')).toBe(false)
+  expect(toggle.getAttribute('aria-checked')).toBe('false')
+  const saving = Promise.withResolvers<DesktopPreventSleepState>()
+  set.mockReturnValueOnce(saving.promise)
+  fireEvent.click(toggle)
+  fireEvent.click(toggle)
+  expect(set).toHaveBeenCalledExactlyOnceWith(true)
+  expect(toggle.hasAttribute('disabled')).toBe(true)
+  await act(async () => { saving.reject(new Error('write failed')) })
+  expect(toggle.getAttribute('aria-checked')).toBe('false')
+  expect(group.getByRole('alert').textContent).toBe(settingsMessages.zh['preventSleep.save'])
+  set.mockResolvedValueOnce({ revision: 3, enabled: true, error: 'apply' })
+  await act(async () => { retry() })
+  expect(set).toHaveBeenLastCalledWith(true)
+  expect(toggle.getAttribute('aria-checked')).toBe('true')
+  expect(group.getByRole('alert').textContent).toBe(settingsMessages.zh['preventSleep.apply'])
+  set.mockResolvedValueOnce({ revision: 4, enabled: true })
+  await act(async () => { retry() })
+  expect(set).toHaveBeenLastCalledWith(true)
+  expect(group.queryByRole('alert')).toBeNull()
+  act(() => { emit({ revision: 5, enabled: true, error: 'apply' }) })
+  set.mockResolvedValueOnce({ revision: 6, enabled: false })
+  await act(async () => { fireEvent.click(toggle) })
+  expect(set).toHaveBeenLastCalledWith(false)
+  expect(toggle.getAttribute('aria-checked')).toBe('false')
+  expect(group.queryByRole('alert')).toBeNull()
+  vi.stubGlobal('dshDesktop', { protocolVersion: 2, preventSleep })
+  await client.reload(owner)
+  await client.flush()
+  expect(unsubscribe).toHaveBeenCalledOnce()
+  expect(client.ctx.slots.entries('settings.general.item').some(entry => entry.options.id === 'qingclaw-prevent-sleep')).toBe(false)
+}, 60_000)
 
 it('searches the active locale, respects IME composition and clears a query before closing', async ({ start, mock }) => {
   const client = await start()

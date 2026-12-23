@@ -8,6 +8,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { DESKTOP_IPC, MAX_DOCK_SESSIONS, SCHEME, type DshDesktopProductApi, type DesktopUpdatePresentation } from './ipc.ts'
 import { QINGCLAW_DESKTOP_DISTRIBUTION } from './distribution.ts'
 import { PLATFORM_IPC } from './platform-ipc.ts'
+import { createQingClawPreloadExtras } from './qingclaw-preload-extras.ts'
 import { markDocumentPlatform, syncWindowFullscreen } from './preload-platform.ts'
 import { syncNativeTheme } from './preload-theme.ts'
 import { syncWindowsAppearance } from './preload-windows.ts'
@@ -22,6 +23,7 @@ function createProductApi(): DshDesktopProductApi {
     previewFeedbackDiagnostics: () => ipcRenderer.invoke(DESKTOP_IPC.previewFeedbackDiagnostics) as Promise<unknown>,
     exportDiagnostics: async () => { await ipcRenderer.invoke(DESKTOP_IPC.exportDiagnostics) },
     mobilePairing: { open: () => ipcRenderer.invoke(DESKTOP_IPC.mobilePairingOpen) as Promise<void> },
+    ...createQingClawPreloadExtras(),
     capturePageRegion: region => ipcRenderer.invoke(DESKTOP_IPC.capturePageRegion, region) as Promise<Uint8Array<ArrayBuffer>>,
     fileActions: {
       save: request => ipcRenderer.invoke(DESKTOP_IPC.fileSave, request) as Promise<FileSaveResult>,
