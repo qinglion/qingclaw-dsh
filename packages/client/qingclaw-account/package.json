@@ -1,7 +1,7 @@
 {
   "name": "@qinglion/dsh-client-ui-qingclaw-account",
   "description": "QingClaw credit quota banner and sidebar quota control, composed from upstream slots",
-  "version": "0.3.0-rc.4",
+  "version": "0.3.0-rc.5",
   "publishConfig": {
     "access": "public"
   },

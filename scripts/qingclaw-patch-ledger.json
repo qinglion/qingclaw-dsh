@@ -1,6 +1,6 @@
 {
-  "upstreamTag": "dsh-v0.3.0-rc.4",
-  "base": "c3a6ea175ea2e34870ed22edac4b77df06467397",
+  "upstreamTag": "dsh-v0.3.0-rc.5",
+  "base": "eeda5a52162f877e505fb195361f0f3798a7da30",
   "entries": [
     {
       "glob": "apps/desktop/installer/**",
