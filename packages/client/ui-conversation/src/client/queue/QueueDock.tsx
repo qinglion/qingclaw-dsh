@@ -11,6 +11,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { InboxState } from '@deepseek-ai/dsh-agent/types'
 import type { QueueAction } from '@deepseek-ai/dsh-api-session-controller/types'
+import { isVisibleQueueItem } from '../input/submission-policy.ts'
 import type { MessageId } from '@deepseek-ai/dsh-llm/types'
 import type { UserTextFacts } from '../index.ts'
 import { NS } from '../locales.ts'
@@ -116,9 +117,11 @@ export function QueueDock({
   const queue = useMemo(() => {
     const rows = inbox?.['next-turn'] ?? EMPTY_QUEUE
     const inChat = new Set(pendingSubmissions.filter(item => item.placement === 'transcript').map(item => item.requestId))
-    return inChat.size === 0 ? rows : rows.filter(({ source }) => (
-      source.kind !== 'user' || !('rpcId' in source) || !inChat.has(source.rpcId)
-    ))
+    return rows.filter((item) => {
+      if (!isVisibleQueueItem(item)) return false
+      const { source } = item
+      return source.kind !== 'user' || !('rpcId' in source) || !inChat.has(source.rpcId)
+    })
   }, [inbox, pendingSubmissions])
   const pendingQueue = useMemo(() => {
     const admitted = new Set(queue.flatMap(({ source }) => (

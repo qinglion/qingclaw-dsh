@@ -15,8 +15,8 @@ import type {
   AssistantMessageNode, ChatFlowHookContext, ChatFlowOwnerProps, ChatFlowSlotProps,
   ChatNode, ChatNodeHookContext, ChatNodeOwnerProps, ChatSnapshot, UserActionOwnerProps, UserBeforeOwnerProps,
   ChatViewSlotProps, CommandNode, CompactionSummaryNode, ContextMessageNode, ConversationNode,
-  LegacyConversationSlice, ModelRetryNode, StartedToolCall, SteeringMessageNode,
-  ToolCallBlock, ToolResultNode, TurnErrorNode, TurnMaxTokensNode,
+  LegacyConversationSlice, ModelRetryNode, OutputPauseOwnerProps, StartedToolCall, SteeringMessageNode,
+  ToolCallBlock, ToolResultNode, TurnErrorNode, TurnMaxTokensNode, TurnPauseOwnerProps,
   TranscriptViewMode, UserContentInput, UserMessageNode,
 } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {
@@ -272,6 +272,7 @@ declare const userChainDispatch: PropsRenderSlots<'conversation.chat.user.before
 type UserChainRenderer = typeof userChainDispatch<'conversation.chat.user.before'>
 type UserChainState = { readonly renderer: UserChainRenderer | undefined }
 type HarnessStandardProps = ChatViewSlotProps & PropsRenderFactories & Pick<React.ComponentProps<typeof AssistantNodeView>, 'fileMentions'>
+  & Pick<React.ComponentProps<typeof TurnProcessNodeView>, 'useOutputPauseAvailable'>
 
 function isImageOwner(owner: object): owner is MessageImagesOwnerProps {
   return 'images' in owner && Array.isArray(owner.images)
@@ -335,6 +336,13 @@ function HarnessChatNode({
   }), [standard, hookContext])
   const { renderSlot: _rootRenderSlot, __renders: _rootRenders, ...shared } = standard
   const nodeProps = { ...shared, ...owner, ...hooks }
+  const renderPause: PropsRenderSlots<'conversation.chat.turn-pause' | 'conversation.chat.output-pause'>['renderSlotChain'] =
+    (name, owner, options) => {
+      const pause = owner as TurnPauseOwnerProps | OutputPauseOwnerProps
+      return pause.resumeTurn === undefined
+        ? options?.fallback ?? null
+        : <span data-testid="pause-probe">{name}:{pause.code}:{pause.resumeTurn}</span>
+    }
   switch (owner.node.kind) {
     case 'user':
       return <UserMessageNodeView {...nodeProps} node={owner.node} renderSlotChain={renderUserChain} renderSlot={renderUserActions} />
@@ -353,9 +361,9 @@ function HarnessChatNode({
     case 'model-retry':
       return <RetryNodeView {...nodeProps} node={owner.node} />
     case 'turn-error':
-      return <TurnErrorNodeView {...nodeProps} node={owner.node} renderSlotChain={(_key, _owner, options) => options?.fallback ?? null} />
+      return <TurnErrorNodeView {...nodeProps} node={owner.node} renderSlotChain={renderPause} />
     case 'turn-max-tokens':
-      return <TurnMaxTokensNodeView {...nodeProps} node={owner.node} />
+      return <TurnMaxTokensNodeView {...nodeProps} node={owner.node} renderSlotChain={renderPause} />
     case 'inherited-history':
       return <InheritedHistoryNodeView {...nodeProps} node={owner.node} />
     case 'turn-process':
@@ -547,6 +555,7 @@ function makeHarness(
     usePanelInfo: selector => selector({ activePanelId: null }),
     sessionId: SID,
     useSession: bindSnapshotSelector(session.source),
+    useOutputPauseAvailable: bindSnapshotSelector(createSnapshotStore(true)),
     useChat: bindSnapshotSelector(chatSource.source),
     useChatNode,
     useChatNodeBottom: bindKeyedSnapshotSelector(key => chatSource.source.getSnapshot().nodes.bottomSource(key)),
@@ -564,9 +573,10 @@ function makeHarness(
     ),
     useWorkspaces: emptyWorkspaces(),
     ...allowAllAccess,
-    useProjection: (key: string) => {
+    useProjection: (key: string, selector?: (state: InboxState | undefined) => boolean) => {
       const inbox = useTestSession(snapshot => snapshot.testInbox)
-      return key === 'inbox' ? inbox : outlineValue
+      if (key === 'inbox') return selector ? selector(inbox) : inbox
+      return outlineValue
     },
     useInput: (() => { throw new Error('unused') }),
     inputActions: {
@@ -2886,6 +2896,59 @@ describe('ChatView', () => {
     expect(notice.querySelector('[data-state="warning"]')).not.toBeNull()
     expect(notice.querySelector('code')).toBeNull()
     expect(within(notice).queryByText('本轮运行失败')).toBeNull()
+  })
+
+  it('offers a saved answer only while its account turn is ready for continuation', () => {
+    const snapshot = (next = false) => chatSnapshotFixture({
+      nodes: [user(1, 'hi'), assistant(2, 'answer'), turnMaxTokens(3), ...next ? [userInTurn(4, 'next', 2)] : []],
+      turnTimings: new Map([[1, { startTime: 1_000, endTime: 20_000 }]]),
+      turnEnds: new Map([[1, 3]]),
+      turnEndReasons: new Map([[1, { kind: 'max-tokens' }]]),
+      outputPauses: new Set([1]),
+    })
+    const h = makeHarness({ chat: snapshot() })
+    const available = createSnapshotStore(true)
+    Object.assign(h.props, { useOutputPauseAvailable: bindSnapshotSelector(available) })
+    const view = render(<h.ChatView {...h.props} />)
+    expect(turnProcessControl(view.container)?.textContent).toBe('本轮进度')
+    expect(view.getByText('answer')).toBeTruthy()
+    expect(view.getByTestId('pause-probe').textContent).toBe('conversation.chat.output-pause:OUTPUT_LIMIT:1')
+    expect(view.getAllByRole('status').map(row => row.textContent)).toEqual(['本轮进度'])
+    expect(view.container.textContent).not.toMatch(/截断|token 上限/)
+    act(() => { available.set(false) })
+    expect(view.getByText('已达到输出 token 上限')).toBeTruthy()
+    expect(view.queryByTestId('pause-probe')).toBeNull()
+    act(() => { available.set(true) })
+    expect(view.getByTestId('pause-probe')).toBeTruthy()
+    act(() => { h.setSession({ pendingSubmissions: [{
+      requestId: 'new' as never, placement: 'transcript', time: 21_000, text: 'next', attachments: [],
+    }] }) })
+    expect(view.queryByTestId('pause-probe')).toBeNull()
+    act(() => { h.setSession({ pendingSubmissions: [], running: true }) })
+    expect(view.queryByTestId('pause-probe')).toBeNull()
+    act(() => { h.setSession({ running: false }); h.set({ chat: snapshot(true) }) })
+    expect(view.queryByTestId('pause-probe')).toBeNull()
+    expect(view.getByText('answer')).toBeTruthy()
+    expect(view.container.textContent).not.toMatch(/截断|token 上限/)
+  })
+
+  it.each(['ACCOUNT_QUOTA', 'ACCOUNT_QUOTA_HELD'])('gates the %s resume action on access and queued inputs', (code) => {
+    const progress = { files: [], fileCount: 0, tools: 1, readCount: 0, completed: 0, total: 0, hasReply: false }
+    const failure = { ...turnError(2, code), progress }
+    const h = makeHarness({ nodes: [user(1, 'hi'), failure] })
+    const view = render(<h.ChatView {...h.props} />)
+    expect(view.getByTestId('pause-probe').textContent).toBe(`conversation.chat.turn-pause:${code}:1`)
+    act(() => { h.setSession({ testInbox: { 'next-step': [], 'next-turn': [{
+      id: 'pending' as never, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'next' }],
+    }] } }) })
+    expect(view.queryByTestId('pause-probe')).toBeNull()
+    act(() => { h.setSession({ testInbox: { 'next-step': [], 'next-turn': [] } }) })
+    expect(view.getByTestId('pause-probe')).toBeTruthy()
+    const readOnly = makeHarness({ nodes: [user(1, 'hi'), failure] })
+    Object.assign(readOnly.props, { useAccess: (endpoint: string) => endpoint !== 'session/prompt' })
+    view.unmount()
+    const denied = render(<readOnly.ChatView {...readOnly.props} />)
+    expect(denied.queryByTestId('pause-probe')).toBeNull()
   })
 
   it('renders the max-tokens notice with localized guidance, distinct from turn errors', () => {

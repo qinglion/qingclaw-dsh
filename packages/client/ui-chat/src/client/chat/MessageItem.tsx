@@ -8,7 +8,7 @@ import {
   InspectButton, JsonBlock, StateDot,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
-  ChatNodeOwnerProps, ChatNodeViewProps, ChatViewSlotProps, UserContentAttachment, UserContentData, UserContentInput,
+  ChatNodeOwnerProps, ChatNodeViewProps, ChatViewSlotProps, OutputPauseInjected, UserContentAttachment, UserContentData, UserContentInput,
 } from '../contract/slots.ts'
 import type { ModelRetryNode, TurnErrorNode, UserMessageNode } from '../contract/snapshot.ts'
 import { isAccountPause } from '../contract/turn-process.ts'
@@ -482,21 +482,52 @@ export const RetryNodeView = memo(function RetryNodeView({ node, inspectRequest,
   return <ModelRetryItem node={current} waiting={waiting} failed={failed} grouped={stepRunsGrouped === true} inspect={inspect} t={t} />
 })
 
+type PauseHooks = Pick<ChatNodeViewProps<'turn-error'>, 'useAccess' | 'useChat' | 'useProjection' | 'useSession'>
+
+/** A queued continuation owns the task before its next turn appears in the timeline. */
+function usePauseState({ useAccess, useChat, useProjection, useSession }: PauseHooks, turn: number) {
+  const latest = useChat(snapshot => snapshot.timeline.turnOrder.at(-1) === turn)
+  const busy = useSession(session => session.running || session.pendingSubmissions.length > 0)
+  const writable = useSession(session => session.openState === 'open' && !session.removed && !session.subagent)
+  const allowed = useAccess('session/prompt')
+  const queued = useProjection('inbox', inbox => !!inbox && (inbox['next-step'].length > 0 || inbox['next-turn'].length > 0))
+  if (!latest || busy || queued) return 'hidden'
+  if (!allowed || !writable) return 'readonly'
+  return 'resume'
+}
+
 /** Terminal turn-error keyed Chat renderer. */
-export const TurnErrorNodeView = memo(function TurnErrorNodeView({
-  node, t, openFile, renderSlotChain,
-}: ChatNodeViewProps<'turn-error'> & Pick<PropsRenderSlots<'conversation.chat.turn-pause'>, 'renderSlotChain'>) {
+export const TurnErrorNodeView = memo(function TurnErrorNodeView(
+  props: ChatNodeViewProps<'turn-error'> & Pick<PropsRenderSlots<'conversation.chat.turn-pause'>, 'renderSlotChain'>,
+) {
+  const { node, t, openFile, renderSlotChain } = props
+  const pause = usePauseState(props, node.data.turn)
   const fallback = <TurnErrorItem node={node.data} t={t} />
   const { code, progress } = node.data
   if (!isAccountPause(code) || !progress) return fallback
+  if (pause === 'hidden') return null
   return renderSlotChain('conversation.chat.turn-pause', {
     code, progress, openFile, advice: failureMessage(node.data.message, code, t),
+    ...pause === 'resume' ? { resumeTurn: node.data.turn } : {},
   }, { fallback })
 })
 
 /** Max-tokens turn-end notice keyed Chat renderer. */
-export const TurnMaxTokensNodeView = memo(function TurnMaxTokensNodeView({ t }: ChatNodeViewProps<'turn-max-tokens'>) {
-  return <TurnMaxTokensItem t={t} />
+export const TurnMaxTokensNodeView = memo(function TurnMaxTokensNodeView(
+  props: ChatNodeViewProps<'turn-max-tokens'> & InjectFace<OutputPauseInjected>
+    & Pick<PropsRenderSlots<'conversation.chat.output-pause'>, 'renderSlotChain'>,
+) {
+  const { node, t, renderSlotChain, useOutputPauseAvailable, useTurnData } = props
+  const available = useOutputPauseAvailable(value => value)
+  const outputPause = useTurnData('turn-tail')?.outputPause
+  const pause = usePauseState(props, node.data.turn)
+  if (!available || !outputPause) return <TurnMaxTokensItem t={t} />
+  if (pause === 'hidden') return null
+  const advice = t('message.continuation.saved')
+  return renderSlotChain('conversation.chat.output-pause', {
+    code: 'OUTPUT_LIMIT', advice,
+    ...pause === 'resume' ? { resumeTurn: node.data.turn } : {},
+  }, { fallback: <div role="status">{advice}</div> })
 })
 
 /** Explicit unknown-surface keyed Chat renderer. */

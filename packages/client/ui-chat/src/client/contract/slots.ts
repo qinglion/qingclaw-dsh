@@ -105,12 +105,30 @@ export interface ReasoningContentInput {
   readonly labels?: MarkdownLabels
 }
 
+/** The account provider ID is shared by distributions with and without guided recovery. */
+export interface OutputPauseInjected {
+  hooks: {
+    /** A live handler can offer continuation after an output limit. */
+    outputPauseAvailable: ObservableSnapshot<boolean>
+  }
+}
+
 /** A stopped account turn, with localized advice and its confirmed work. */
 export interface TurnPauseOwnerProps {
   readonly code: 'ACCOUNT_QUOTA' | 'ACCOUNT_QUOTA_HELD'
+  /** Current resumable turn in this Session. The Host rechecks it before accepting work. */
+  readonly resumeTurn?: number
   readonly advice: string
   readonly progress: import('../conversation-nodes/turn-progress.ts').TurnProgress
   readonly openFile: ChatNodeOwnerProps['openFile']
+}
+
+/** Localized advice and a continuation option for an account response at its output limit. */
+export interface OutputPauseOwnerProps {
+  readonly code: 'OUTPUT_LIMIT'
+  readonly advice: string
+  /** Present only while the latest turn can accept a continuation. */
+  readonly resumeTurn?: number
 }
 
 /** Owner currency of one quota notice offered to the frame-wide chain. */
@@ -489,6 +507,12 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
       kind: 'chain'
       scope: 'session'
       owner: TurnPauseOwnerProps
+    }
+    /** Account-specific actions for a response at its output limit. */
+    'conversation.chat.output-pause': {
+      kind: 'chain'
+      scope: 'session'
+      owner: OutputPauseOwnerProps
     }
     /**
      * Message-source decoration owned and rendered by the user Node entry.

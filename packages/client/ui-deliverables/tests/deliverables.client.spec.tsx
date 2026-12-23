@@ -10,7 +10,8 @@ import { contextMenuHook, responsiveHooks, themeHooks } from '@deepseek-ai/dsh-c
 import { renderFileActions } from './file-actions.tsx'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { Context } from '@deepseek-ai/cordis'
-import { cleanup, fireEvent, render, within } from '@testing-library/react'
+import { keyedObservableHook } from '../../ui-renderer/src/client/bindings.tsx'
+import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionLiveEventEntry, SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import {
@@ -33,7 +34,7 @@ import { ChangesSummaryStore } from '../src/client/changes-summary.ts'
 import { changesSummaryUrl, type ChangesSummary } from '../src/changes.ts'
 import { PresentedOpenController } from '../src/client/present-open.ts'
 import {
-  basename, changesForClosing, deliverablesDefinition, presentedForClosing, producedFileMentions, producedForClosing,
+  basename, deliverablesDefinition, presentedForClosing, producedFileMentions, producedForClosing,
   selectProducedFiles, type DeliverablesTurnData,
 } from '../src/client/turn-deliverables.ts'
 import { apply, inject } from '../src/client/index.ts'
@@ -290,7 +291,7 @@ describe('produced-file Turn data', () => {
     const data = deliverablesOf(value)
     const paths = producedForClosing(data)
     expect(paths).toEqual([path])
-    const delivered = presentedForClosing(tailOwner(data, 5))
+    const delivered = presentedForClosing(data)
     const opened = vi.fn()
     const mentions = producedFileMentions([...new Set([...paths, ...delivered.map(file => file.path)])], opened, target => target)
     mentions.resolve('report.txt')?.open()
@@ -574,12 +575,9 @@ describe('announced changes Turn data', () => {
       changesEvent(5),
       at(6, 'turn/start', { turn: 2 }),
     ])
-    const owner = tailOwner(deliverablesOf(value), 4)
-    expect(changesForClosing(owner)).toEqual({ seq: 5 })
-    expect(selectDeliverables(owner)).toEqual({ changes: { seq: 5 }, presented: [] })
-    expect(changesForClosing(tailOwner(deliverablesOf(value, 2), 8))).toBeNull()
-    expect(selectDeliverables(tailOwner(deliverablesOf(value, 2), 8))).toBeNull()
-    expect(changesForClosing(tailOwner(undefined, 8))).toBeNull()
+    expect(selectDeliverables(deliverablesOf(value))).toEqual({ changes: { seq: 5 }, presented: [] })
+    expect(selectDeliverables(deliverablesOf(value, 2))).toBeNull()
+    expect(selectDeliverables(undefined)).toBeNull()
   })
 
   it('preserves Turn data identity across unrelated appends', () => {
@@ -1030,11 +1028,11 @@ describe('presented files', () => {
       at(4, 'turn/end', { turn: 1 }),
       at(5, 'turn/start', { turn: 2 }),
     ])
-    expect(presentedForClosing(tailOwner(deliverablesOf(value), 4))).toMatchObject([
+    expect(presentedForClosing(deliverablesOf(value))).toMatchObject([
       { path: 'report.docx', seq: 3, index: 0, description: 'Updated report' },
       { path: 'notes.md', seq: 2, index: 2 },
     ])
-    expect(selectDeliverables(tailOwner(deliverablesOf(value, 2), 9))).toBeNull()
+    expect(selectDeliverables(deliverablesOf(value, 2))).toBeNull()
   })
 
   it('keeps deliveries recorded after the closing reply', () => {
@@ -1044,7 +1042,7 @@ describe('presented files', () => {
       at(4, 'turn/end', { turn: 1 }),
     ])
     // The closing reply at seq 2 shares the step that called present, and no later step wrote text.
-    expect(selectDeliverables(tailOwner(deliverablesOf(value), 2))?.presented)
+    expect(selectDeliverables(deliverablesOf(value))?.presented)
       .toMatchObject([{ path: 'report.docx', seq: 3, index: 0, description: 'Final report' }])
   })
 
@@ -1055,7 +1053,7 @@ describe('presented files', () => {
     ])
     const preview = vi.fn()
     const owner = tailOwner(deliverablesOf(value), 3, preview)
-    const matched = selectDeliverables(owner)!
+    const matched = selectDeliverables(deliverablesOf(value))!
     const props = openProps()
     props.openPresented.mockResolvedValue({ kind: 'opened' })
     const view = render(<Deliverables {...props} matched={matched} openFile={owner.openFile} sessionId={brandString<SessionId>('child-session')} t={makeTranslate(en)} />)
@@ -1096,7 +1094,7 @@ it.each([{}, { turn: '1', callId: 'bad', files: [] },
     at(5, 'workspace/changes', { turn: 1 }),
   ])
   const owner = tailOwner(deliverablesOf(value), 6)
-  const matched = selectDeliverables(owner)!
+  const matched = selectDeliverables(deliverablesOf(value))!
   const summaries = new ChangesSummaryStore()
   summaries.state.set({ [changesSummaryUrl(brandString<SessionId>('session'), 5)]: { turn: 1, cwd: '/workspace', files: [{ path: 'a.txt', display: 'a.txt', added: 1, deleted: 0 }], total: 1, added: 1, deleted: 0 } })
   const view = render(<Deliverables {...openProps(new PresentedOpenController(), summaries)} matched={matched} openFile={owner.openFile} sessionId={brandString<SessionId>('session')} t={makeTranslate(en)} />)
@@ -1178,18 +1176,36 @@ it('loads desktop information once the tail renders and not again while it is kn
   expect(props.reloadPresentedHost).toHaveBeenCalledOnce()
 })
 
-it('contributes file artifacts to the tail list only for turns with deliveries', () => {
-  const owner = tailOwner(undefined, 3)
+it('shows deliveries and changes announced after the turn ends without remounting the tail', () => {
+  const value = assembler([at(1, 'turn/start', { turn: 1 }), at(2, 'turn/end', { turn: 1 })])
+  const { timeline } = value.snapshot('test') as TimelineSnapshot
+  const sessionId = brandString<SessionId>('session')
+  const summaries = new ChangesSummaryStore()
+  summaries.state.set({ [changesSummaryUrl(sessionId, 4)]: {
+    turn: 1, cwd: '/workspace', files: [{ path: 'a.txt', display: 'a.txt', added: 1, deleted: 0 }],
+    total: 1, added: 1, deleted: 0,
+  } })
   const props: Parameters<typeof DeliverablesTail>[0] = {
     ...standardProps,
-    ...openProps(),
-    ...owner,
-    sessionId: brandString<SessionId>('session'),
+    ...openProps(new PresentedOpenController(), summaries),
+    ...tailOwner(deliverablesOf(value), 2),
+    useTurnDeliverables: keyedObservableHook(key =>
+      timeline.turns.get(Number(key))?.data.source('deliverables')) as Parameters<typeof DeliverablesTail>[0]['useTurnDeliverables'],
+    sessionId,
     t: makeTranslate(en),
   }
   const view = render(<DeliverablesTail {...props} />)
   expect(view.container.innerHTML).toBe('')
-  const withFile = tailOwner({ produced: [], presented: [{ path: 'report.md', seq: 2, index: 0 }] }, 3)
-  view.rerender(<DeliverablesTail {...props} {...withFile} />)
+  act(() => {
+    value.append(at(3, 'deliverables/presented', { turn: 1, callId: 'present', files: [{ path: 'report.md' }] }))
+    value.flush()
+  })
+  expect(view.getByText('report.md')).toBeTruthy()
+  expect(view.container.querySelector('[data-changed-files]')).toBeNull()
+  act(() => {
+    value.append(changesEvent(4))
+    value.flush()
+  })
+  expect(view.getByText('Edited a.txt')).toBeTruthy()
   expect(view.getByText('report.md')).toBeTruthy()
 })

@@ -11,6 +11,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
  */
 import './file-actions.ts'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-connection/client'
 import type { ChatFileMentions } from '@deepseek-ai/dsh-client-ui-chat/client'
@@ -24,7 +25,7 @@ import { ChangesDiffStore } from './changes-diff.ts'
 import { ChangesSummaryStore } from './changes-summary.ts'
 import { PresentedOpenController } from './present-open.ts'
 import { PresentRow } from './PresentRow.tsx'
-import { DeliverablesTail, type DeliverablesInjected } from './Deliverables.tsx'
+import { DeliverablesTail, type DeliverablesTailInjected } from './Deliverables.tsx'
 import { ReviewTab, type ReviewInjected } from './ReviewTab.tsx'
 import { CHANGES_REVIEW_ID, changesReviewDefinition } from './review-definition.ts'
 import { createReviewStore } from './review-store.ts'
@@ -68,7 +69,11 @@ export function apply(ctx: ClientContext): void {
       id: '@deepseek-ai/dsh-client-ui-deliverables',
       locale: NS,
       children: { 'deliverables.file.actions': { kind: 'list', scope: 'session' } },
-      inject: (): DeliverablesInjected => ({
+      inject: (sessionId: SessionId): DeliverablesTailInjected => ({
+        keyedHooks: {
+          turnDeliverables: turn => ctx.uiConversation.binding(sessionId).target('chat').getSnapshot()
+            ?.timeline.turns.get(Number(turn))?.data.source('deliverables'),
+        },
         hooks: { changesDiff: diffs.state, presentedOpen: opener.state, presentedHost: opener.host, changesSummary: summaries.state,
           showCodeDiff: ctx.configForms.developerTools.enabled },
         loadChangesDiff: (sessionId, seq, index) => diffs.load(sessionId, seq, index),
@@ -106,11 +111,12 @@ export function apply(ctx: ClientContext): void {
   const mentions: ChatFileMentions = {
     forClosing(owner, _sessionId, getFileTriggerProps) {
       const paths = selectProducedFiles(owner)
-      const presented = presentedForClosing(owner)
+      const data = owner.turn.data.get('deliverables')
+      const presented = presentedForClosing(data)
       if (paths === null && presented.length === 0) return undefined
       return producedFileMentions([...new Set([...paths ?? [], ...presented.map(file => file.path)])], owner.openFile,
         path => t('presented.previewButton', { name: path }),
-        owner.turn.data.get('deliverables')?.produced,
+        data?.produced,
         getFileTriggerProps)
     },
   }

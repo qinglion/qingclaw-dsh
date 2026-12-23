@@ -25,7 +25,8 @@ import { installSettingsLayout } from './SettingsLayout.ts'
 import { UsageIcon, UsageSettings, type UsageInjected } from './UsageSettings.tsx'
 import { createUsageSessions } from './usage-sessions.ts'
 import { createLedgerStore } from './ledger-store.ts'
-import { createQuotaStore } from './quota-store.ts'
+import { continueWork } from './continue-work.ts'
+import { createPauseVisibility, createQuotaStore } from './quota-store.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { 'qingclaw.account': AccountKey }
@@ -171,15 +172,24 @@ export function apply(ctx: Context): void {
     name: 'conversation.hero.options', id: 'qingclaw-account-plan', order: 10, locale: NS,
     inject: (): PlanChipInjected => ({ hooks, openPricing }),
   }, PlanChip))
+  const pauses = createPauseVisibility()
   ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
     name: 'conversation.input.dock', id: 'qingclaw-account-quota', locale: NS,
-    inject: (): AccountQuotaBannerInjected => ({ hooks, openTopUp }),
+    inject: (): AccountQuotaBannerInjected => ({ hooks: { ...hooks, pauses }, openTopUp }),
   }, AccountQuotaBanner))
-  ctx.slots.inject('conversation.chat.turn-pause', () => ctx.slots.register({
-    name: 'conversation.chat.turn-pause', priority: -10, locale: NS,
-    select: owner => owner,
-    inject: (): WorkPauseInjected => ({ hooks }),
-  }, WorkPause))
+  const controls = {
+    showPause: pauses.showPause,
+    openTopUp,
+    refresh: async () => { await quota.refresh(); return quota.getSnapshot() },
+    resume: continueWork,
+  }
+  for (const name of ['conversation.chat.turn-pause', 'conversation.chat.output-pause'] as const) {
+    ctx.slots.inject(name, () => ctx.slots.register({
+      name, priority: -10, locale: NS,
+      select: owner => owner,
+      inject: (): WorkPauseInjected => ({ hooks, controls }),
+    }, WorkPause))
+  }
   ctx.slots.inject('shell.quota-notice', () => ctx.slots.register({
     name: 'shell.quota-notice', priority: -10,
     select: owner => owner.code === 'ACCOUNT_QUOTA' ? owner.dismiss : null,

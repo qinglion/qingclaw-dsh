@@ -3,7 +3,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
-import type { Session } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-session-projection'
+import { z } from 'zod'
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
 import { isPrimaryConversation } from './primary-conversation.ts'
 
@@ -58,17 +59,28 @@ const zh = '可能调用旧版脚本或访问应用内部数据。请确认目�
  * @param ctx - QingClaw distribution scope that owns the listeners.
  */
 export function installMigrationPolicy(ctx: Context): void {
-  // Nested program tools inherit the session, but use their own abort signal.
-  const imports = new WeakSet<Session>()
-  ctx.on('session/event', (session, event) => {
-    if (event.type === 'turn/end') imports.delete(session)
+  // The approval requirement follows a migration across continuation turns
+  // and reloads. Only logged instruction sources can carry it forward.
+  const migration = ctx.sessionProjections.register({
+    key: 'qingclawMigrationReview',
+    stateVersion: 1,
+    stateSchema: z.enum(['clear', 'active', 'previous']),
+    init: () => 'clear' as const,
+    apply(state, event) {
+      if (event.type === 'turn/end') return state === 'active' ? 'previous' : 'clear'
+      if (event.type !== 'user/message' || event.surfaceOp !== 'append') return state
+      const { kind } = event.data.source
+      if (kind === 'qingclaw-migration') return 'active'
+      if (state !== 'previous') return state
+      if (kind === 'qingclaw-lean-continuation' || kind === 'qingclaw-output-continuation') return 'active'
+      return kind === 'user' ? 'clear' : state
+    },
   })
   ctx.on('agent/pre-step', async ({ agent, signal }, next): Promise<PreStepDecision> => {
     const decision = await next()
     if (!isPrimaryConversation(agent.session) || decision.kind !== 'enter' || signal.aborted) return decision
     const request = decision.messages.findLast(message => message.source.kind === 'user')
     if (!request || !migrationRequest(extractTextContent(request.content, { separator: '\n' }))) return decision
-    imports.add(agent.session)
     const guidance = createUserMessage({
       source: { kind: 'qingclaw-migration', form: 'instructions' },
       content: [{ type: 'text', text: handoff }],
@@ -77,7 +89,10 @@ export function installMigrationPolicy(ctx: Context): void {
   })
   ctx.on('tools/pre-execute', async (exec, next): Promise<PreToolDecision> => {
     const decision = await next()
-    if (decision.kind !== 'allow' || !requiresReview(exec, !!exec.agent && imports.has(exec.agent.session))) return decision
+    if (decision.kind !== 'allow') return decision
+    const importing = (exec.name === 'bash' || exec.name === 'pwsh') && !!exec.agent && isPrimaryConversation(exec.agent.session)
+      && (await migration).stateOf(exec.agent.session) === 'active'
+    if (!requiresReview(exec, importing)) return decision
     return { kind: 'ask', reason: en, displayReason: { en, zh } }
   }, { prepend: true })
 }

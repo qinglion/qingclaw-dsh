@@ -345,22 +345,25 @@ describe('QingClaw output limits', () => {
     expect(adapter.requests).toHaveLength(2)
   })
 
-  it('skips partial tool calls even when the retained reply contains visible text', async () => {
+  it('recovers a partial tool call with a short answer and never executes the fragment', async () => {
     const adapter = new MockAdapter([[
       ...maxTokensResponse('Saving').slice(0, -2),
       { type: 'block-start', index: 1, blockType: 'tool-call' },
       ...maxTokensResponse('Saving').slice(-2),
-    ]])
+    ], textResponse('The notes still need saving.')])
     const agent = await createAgent(adapter, 'native', 'deepseek-account')
-    await runTurn(agent, 'Save notes.', 'max-tokens')
-    expect(adapter.requests).toHaveLength(1)
+    const log = await runTurn(agent, 'Save notes.')
+    expect(adapter.requests).toHaveLength(2)
+    expect(log.some(e => e.type === 'tool/call')).toBe(false)
+    expect(adapter.requests[1]?.messages.at(-1)?.content.find(block => block.type === 'text')?.text)
+      .toContain('Never claim an unfinished action ran')
   })
 
-  it('leaves whitespace-only replies alone', async () => {
-    const adapter = new MockAdapter([maxTokensResponse('   ')])
+  it('asks for a useful answer when the first response only contains whitespace', async () => {
+    const adapter = new MockAdapter([maxTokensResponse('   '), textResponse('Here is what remains.')])
     const agent = await createAgent(adapter, 'native', 'deepseek-account')
-    await runTurn(agent, 'Give me a summary.', 'max-tokens')
-    expect(adapter.requests).toHaveLength(1)
+    await runTurn(agent, 'Give me a summary.')
+    expect(adapter.requests).toHaveLength(2)
   })
 
   it('removes pending continuation when the user queues a new turn at the limit', async () => {

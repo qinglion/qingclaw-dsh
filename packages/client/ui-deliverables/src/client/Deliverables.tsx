@@ -9,7 +9,7 @@ import type { PresentedOpenController } from './present-open.ts'
 import type { ChangesDiffStore } from './changes-diff.ts'
 import type { ChangesSummaryStore } from './changes-summary.ts'
 import { ChangedFiles } from './ChangedFiles.tsx'
-import { changesForClosing, presentedForClosing, type ChangesTurnData, type PresentedPath } from './turn-deliverables.ts'
+import { presentedForClosing, type ChangesTurnData, type DeliverablesTurnData, type PresentedPath } from './turn-deliverables.ts'
 import type { NS } from './locales.ts'
 import { changesSummaryUrl, type ChangesReviewCoordinates, type ChangesSummary } from '../changes.ts'
 import { presentedFileUrl } from '../presented.ts'
@@ -19,6 +19,13 @@ import css from './Deliverables.module.css'
 interface DeliverablesMatch { changes: ChangesTurnData | null; presented: readonly PresentedPath[] }
 
 const COLLAPSED_PRESENTED_COUNT = 4
+
+/** File records may arrive after a failed turn ends. Subscribe to this turn even when it has no files yet. */
+export interface DeliverablesTailInjected extends DeliverablesInjected {
+  keyedHooks: {
+    turnDeliverables: (turn: string) => ObservableSnapshot<Readonly<DeliverablesTurnData> | undefined> | undefined
+  }
+}
 
 /** Summary reads, native-open callbacks, and shared gesture status supplied by the plugin. */
 export interface DeliverablesInjected {
@@ -63,12 +70,12 @@ function PresentedFileRow({ file, openFile, ...rest }:
 
 /**
  * Claim turns with a change announcement or declared files.
- * @param owner - closing turn.
+ * @param data - latest file records for this turn.
  * @returns matched announcement and deliveries, or null for a turn with neither.
  */
-export function selectDeliverables(owner: TurnTailOwnerProps): DeliverablesMatch | null {
-  const changes = changesForClosing(owner)
-  const presented = presentedForClosing(owner)
+export function selectDeliverables(data: Readonly<DeliverablesTurnData> | undefined): DeliverablesMatch | null {
+  const changes = data?.changes ?? null
+  const presented = presentedForClosing(data)
   return changes === null && presented.length === 0 ? null : { changes, presented }
 }
 
@@ -77,8 +84,8 @@ export function selectDeliverables(owner: TurnTailOwnerProps): DeliverablesMatch
  * @param props - closing Turn, file actions, and localized copy.
  * @returns file rows, or null when the Turn declares none.
  */
-export function DeliverablesTail(props: PropsRuntime<'conversation.chat.turnTail'> & PropsLocale<typeof NS> & InjectFace<DeliverablesInjected> & PropsRenderSlots<'deliverables.file.actions'>) {
-  const matched = selectDeliverables(props)
+export function DeliverablesTail(props: PropsRuntime<'conversation.chat.turnTail'> & PropsLocale<typeof NS> & InjectFace<DeliverablesTailInjected> & PropsRenderSlots<'deliverables.file.actions'>) {
+  const matched = selectDeliverables(props.useTurnDeliverables(String(props.turn.turn)))
   return matched === null ? null : <Deliverables {...props} matched={matched} />
 }
 

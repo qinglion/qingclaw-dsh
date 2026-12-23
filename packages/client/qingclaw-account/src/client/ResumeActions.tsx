@@ -1,0 +1,112 @@
+/** The latest pause owns an explicit choice. Reading the balance never starts paid work. */
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale, SessionIdOf } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { continueWork } from './continue-work.ts'
+import type { QuotaState } from './quota-store.ts'
+import { accountBalance, quotaWarning } from './quota-warning.ts'
+import css from './ResumeActions.module.css'
+
+/** Actions bound to the current account by the plugin. */
+export interface ResumeControls {
+  readonly openTopUp: () => void
+  readonly refresh: () => Promise<QuotaState>
+  readonly resume: typeof continueWork
+  readonly showPause: (session: SessionIdOf) => () => void
+}
+
+type Props = PropsLocale<'qingclaw.account'> & {
+  sessionId: SessionIdOf
+  turn: number
+  account: QuotaState
+  waiting: boolean
+  controls: ResumeControls
+}
+
+type Balance = 'ready' | 'waiting' | 'empty' | 'unknown'
+type Decision = { kind: Balance; account: QuotaState; checkedTopUp?: boolean } | { kind: 'accepted' | 'stale' | 'unavailable' }
+type Action = 'checking' | 'sending'
+
+function availability({ profile }: QuotaState, requireRelease = false): Balance {
+  if (requireRelease && profile?.quotaHeld !== 0) return 'waiting'
+  const total = accountBalance(profile)
+  if (total === undefined || profile?.quotaRemaining == null) {
+    return (profile?.quotaHeld ?? 0) > 0 ? 'waiting' : 'unknown'
+  }
+  if (total <= 0) return 'empty'
+  return profile.quotaRemaining > 0 ? 'ready' : 'waiting'
+}
+
+function guidance(balance: Balance, account: QuotaState, low: boolean) {
+  if (balance === 'empty') return (accountBalance(account.profile) ?? 0) < 0 ? 'resumeDebt' : 'resumeEmpty'
+  if (balance === 'waiting') return 'resumeWaiting'
+  if (balance === 'unknown') return 'resumeCheckFailed'
+  return low ? 'resumeLow' : 'resumeHint'
+}
+
+/**
+ * @param props - the paused turn and the current grant. The parent keys this component by both.
+ * @returns A balance check, a top-up link or one deliberate continuation, as the account allows.
+ */
+export function ResumeActions({ sessionId, turn, waiting, account, controls, t }: Props) {
+  const [decision, setDecision] = useState<Decision>()
+  const [pending, setPending] = useState<Action>()
+  const current = useRef<AbortController | undefined>(undefined)
+  useEffect(() => controls.showPause(sessionId), [controls, sessionId])
+  useEffect(() => () => { current.current?.abort() }, [])
+  const confirmed = decision && 'account' in decision && decision.account === account ? decision.kind : undefined
+  const balance = confirmed ?? (waiting ? 'waiting' : availability(account))
+  const uncertain = decision?.kind === 'unavailable'
+  const empty = !uncertain && balance === 'empty'
+  const run = useCallback(async (action: Action) => {
+    if (current.current) return
+    const request = new AbortController()
+    current.current = request
+    setPending(action)
+    try {
+      if (action === 'checking') {
+        const next = await controls.refresh()
+        if (request.signal.aborted) return
+        // A failed read leaves the shared snapshot unchanged. Never treat it as a release.
+        const kind = next === account ? 'unknown' : availability(next, waiting)
+        setDecision({ kind, account: next, checkedTopUp: empty })
+      } else {
+        const kind = await controls.resume(sessionId, turn, request.signal)
+        if (request.signal.aborted) return
+        setDecision(kind === 'waiting' || kind === 'empty' ? { kind, account } : { kind })
+      }
+    } catch {
+      if (request.signal.aborted) return
+      if (action === 'checking') setDecision({ kind: 'unknown', account })
+      else setDecision({ kind: 'unavailable' })
+    } finally {
+      current.current = undefined
+      if (!request.signal.aborted) setPending(undefined)
+    }
+  }, [account, controls, empty, sessionId, turn, waiting])
+  const submit = useCallback(() => { void run('sending') }, [run])
+  const refresh = useCallback(() => { void run('checking') }, [run])
+  if (decision?.kind === 'accepted') return <span>{t('resumeAccepted')}</span>
+  if (decision?.kind === 'stale') return <span>{t('resumeStale')}</span>
+  const busy = pending !== undefined
+  const ready = balance === 'ready' && !uncertain
+  const low = ready && quotaWarning(account.profile)?.kind === 'low'
+  // Keep the buttons in place while emphasizing another check over paying twice.
+  const checked = empty && decision?.kind === 'empty' && decision.checkedTopUp
+  const offerTopUp = empty && !checked
+  const hint = uncertain ? 'resumeUnconfirmed' : checked ? 'resumeStillEmpty' : guidance(balance, account, low)
+  return <>
+    <span>{t(hint)}</span>
+    <div className={css.actions} aria-busy={busy}>
+      {ready && <Button variant="primary" disabled={busy} onClick={submit}>
+        {t(pending === 'sending' ? 'resumeSending' : low ? 'resumeUseBalance' : 'resumeAction')}
+      </Button>}
+      {(low || empty) && <Button variant={offerTopUp ? 'primary' : 'outline'} disabled={busy} onClick={controls.openTopUp}>
+        {t('topUp')}
+      </Button>}
+      {!ready && <Button variant={offerTopUp ? 'outline' : 'primary'} disabled={busy} onClick={refresh}>
+        {t(pending === 'checking' ? 'resumeChecking' : offerTopUp ? 'resumeAfterTopUp' : 'resumeCheck')}
+      </Button>}
+    </div>
+  </>
+}

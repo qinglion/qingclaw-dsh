@@ -1,6 +1,38 @@
 /** Account facts the credit surfaces read, refreshed from the account service. */
 import type { Context } from '@deepseek-ai/cordis'
 import type { AccountProfile } from '@deepseek-ai/dsh-deepseek-account/types'
+import type { HostObservable, SessionIdOf } from '@deepseek-ai/dsh-client-ui-slots/client'
+
+type PauseVisibility = HostObservable<ReadonlyMap<SessionIdOf, number>> & {
+  showPause: (session: SessionIdOf) => () => void
+}
+
+/**
+ * Track mounted recovery cards to avoid a second credit notice in the same session.
+ * @returns Per-session card counts and a registration function that returns its own cleanup.
+ */
+export function createPauseVisibility(): PauseVisibility {
+  const listeners = new Set<() => void>()
+  let counts = new Map<SessionIdOf, number>()
+  function update(session: SessionIdOf, change: number) {
+    const next = (counts.get(session) ?? 0) + change
+    counts = new Map(counts)
+    if (next > 0) counts.set(session, next)
+    else counts.delete(session)
+    for (const listener of listeners) listener()
+  }
+  return {
+    getSnapshot: (): ReadonlyMap<SessionIdOf, number> => counts,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    showPause: (session: SessionIdOf) => {
+      update(session, 1)
+      return () => { update(session, -1) }
+    },
+  }
+}
 
 /** One read of the account facts a credit surface needs. */
 export interface QuotaState {
@@ -52,6 +84,9 @@ export function createQuotaStore(ctx: Context): QuotaStore {
       publish({ ...EMPTY, generation })
       return
     }
+    // A grant is enough to recheck credits even if the first profile request fails.
+    const { topUpUrl, usageUrl } = snapshot.view.links
+    if (!state.signedIn) publish({ generation, signedIn: true, profile: undefined, topUpUrl, usageUrl })
     const sequence = refreshSequence
     const metadata = ctx.accountUi.clientMetadata(ctx.locale.getSnapshot().active)
     let result = await ctx.remote.account.getProfile(metadata)
@@ -66,8 +101,7 @@ export function createQuotaStore(ctx: Context): QuotaStore {
       generation,
       signedIn: true,
       profile: details.status === 'ready' ? details.value : undefined,
-      topUpUrl: snapshot.view.links.topUpUrl,
-      usageUrl: snapshot.view.links.usageUrl,
+      topUpUrl, usageUrl,
     })
   }
   return {

@@ -59,11 +59,14 @@ function primary(session: Session): boolean {
 
 const actions = new Set(['write', 'edit', 'apply_patch', 'image_generate', 'video_generate', 'audio_generate'])
 
+// The QingClaw bundle supplies this instruction only after the user approves a continuation.
+const approvedContinuation = 'qingclaw-lean-continuation'
+
 function bareRetry(message: RequestMessage | undefined): boolean {
   if (message?.role !== 'user') return false
   // Manual retry is contributed by the optional session controller.
   const kind: string | undefined = message.source?.kind
-  if (kind === 'retry') return true
+  if (kind === 'retry' || kind === approvedContinuation) return true
   const [only] = message.content
   return message.source?.kind === 'user' && message.content.length === 1 && only?.type === 'text'
     && /^(?:继续|接着做|continue|resume)[。.!！\s]*$/iu.test(only.text.trim())
@@ -113,7 +116,7 @@ export function installHistoryRecovery(ctx: Context, provider: string): (session
   ctx.inject(['sessionProjections'], async (scope) => {
     const handle = await scope.sessionProjections.register({
       key: 'qingclawHistoryRecovery',
-      stateVersion: 2,
+      stateVersion: 3,
       stateSchema,
       init: () => initial(false),
       apply(state, event): HistoryRecovery {
@@ -131,11 +134,24 @@ export function installHistoryRecovery(ctx: Context, provider: string): (session
             return { ...state, through: state.last }
           }
         }
-        if (event.type === 'user/message' && state.issue && !state.resume && event.surfaceOp === 'append'
-          && ['user', 'retry'].includes(event.data.source.kind)) {
-          return { ...state, resume: event.data.id }
+        if (event.type === 'user/message') {
+          const kind: string = event.data.source.kind
+          // The button already supplies guidance. Keep the replay guard even
+          // when a length limit ended the previous turn without an error.
+          if (event.surfaceOp === 'append' && kind === approvedContinuation) {
+            return { ...state, issue: null, repeated: false, resume: event.data.id }
+          }
+          const manual = kind === 'user' || kind === 'retry'
+          if (state.issue && !state.resume && event.surfaceOp === 'append' && manual) {
+            return { ...state, resume: event.data.id }
+          }
+          // Internal context can follow an approved continuation in the same
+          // step. Only a new user request may change that task before turn/end.
+          if (state.resume && (state.issue !== null || manual)) {
+            return { ...state, issue: null, repeated: false, resume: null }
+          }
         }
-        if ((event.type === 'assistant/message' && state.issue && !state.resume) || (event.type === 'user/message' && state.resume)) {
+        if (event.type === 'assistant/message' && state.issue && !state.resume) {
           return { ...state, issue: null, repeated: false, resume: null }
         }
         if (event.type !== 'turn/end') return state

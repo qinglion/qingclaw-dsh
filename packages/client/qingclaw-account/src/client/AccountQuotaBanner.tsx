@@ -1,6 +1,6 @@
 /** Credit banner beside the composer, mounted from the conversation input dock. */
 import { useEffect } from 'react'
-import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { HostObservable, InjectFace, PropsLocale, PropsRuntime, SessionIdOf } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { QuotaState } from './quota-store.ts'
 import { formatCredits } from './formatCredits.ts'
 import { quotaWarning } from './quota-warning.ts'
@@ -9,7 +9,10 @@ import css from './AccountNotice.module.css'
 /** Account facts the banner reads; every value arrives through the injected hook. */
 export interface AccountQuotaBannerInjected {
   /** Shared quota facts. */
-  readonly hooks: { readonly account: HostObservable<QuotaState> }
+  readonly hooks: {
+    readonly account: HostObservable<QuotaState>
+    readonly pauses: HostObservable<ReadonlyMap<SessionIdOf, number>>
+  }
   /** Show the deployment's top-up page. */
   readonly openTopUp: () => void
 }
@@ -36,10 +39,11 @@ export function AccountQuotaNotice({ matched: dismiss, refresh }: { matched: () 
  * @param props - composer geometry, quota hook and localized copy.
  * @returns the banner, or null while no credit warning applies.
  */
-export function AccountQuotaBanner({ useAccount, openTopUp, t }: AccountQuotaBannerProps) {
+export function AccountQuotaBanner({ sessionId, useAccount, usePauses, openTopUp, t }: AccountQuotaBannerProps) {
   const profile = useAccount(state => state.profile)
+  const covered = usePauses(sessions => sessions.has(sessionId))
   const warning = quotaWarning(profile)
-  if (!warning) return null
+  if (covered || !warning) return null
   const text = warning.kind === 'empty'
     ? t('quotaBannerEmpty')
     : warning.balance < 0.5 ? t('quotaBannerAlmostEmpty')

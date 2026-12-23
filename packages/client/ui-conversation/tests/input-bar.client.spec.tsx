@@ -993,6 +993,17 @@ describe('Enter semantics', () => {
     expect(busyMeta.sink).toHaveBeenCalledWith('steer with cmd', [], 'steer', expect.any(AbortSignal), expect.any(Function))
   })
 
+  it('keeps Stop available while internal recovery is queued and never offers to steer it', () => {
+    const hidden = { ...row('recovery'), source: { kind: 'qingclaw-output-continuation', form: 'instructions' } as never }
+    const b = bench({ running: true, queue: [hidden], steerQueue: vi.fn() })
+    expect(b.placeholder).not.toBe(zh['placeholder.steerQueue'])
+    fireEvent.keyDown(b.textarea, { key: 'Enter', metaKey: true })
+    expect(b.steerQueue).not.toHaveBeenCalled()
+    expect(b.button.getAttribute('aria-label')).toBe('停止生成')
+    fireEvent.click(b.button)
+    expect(b.stop).toHaveBeenCalledTimes(1)
+  })
+
   it('empty-draft Cmd/Ctrl+Enter steers the whole queue instead of submitting', () => {
     const steerQueue = vi.fn()
     const queue = [row('q-1'), row('q-2')]

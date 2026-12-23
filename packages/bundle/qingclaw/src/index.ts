@@ -20,6 +20,8 @@ import { installReadCoverage } from './read-coverage.ts'
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     'qingclaw-word-preview': { kind: 'qingclaw-word-preview'; form: 'notice'; summary: string }
+    'qingclaw-lean-continuation': { kind: 'qingclaw-lean-continuation'; form: 'instructions' }
+    'qingclaw-brief-delivery': { kind: 'qingclaw-brief-delivery'; form: 'instructions' }
     'qingclaw-output-continuation': { kind: 'qingclaw-output-continuation'; form: 'instructions' }
     'qingclaw-followup': { kind: 'qingclaw-followup'; form: 'instructions' }
     'qingclaw-migration': { kind: 'qingclaw-migration'; form: 'instructions' }
@@ -85,6 +87,8 @@ export function applyQingclawWebPolicy(ctx: Context, agentContext: Context, _sco
 export interface Config {
   /** Support the scoped Chat row saved in profiles before 0.3.0-rc.4. */
   chatToolsOnly?: boolean
+  /** Maximum code points retained at either end of an older tool result on explicit continuation. */
+  continuationExcerptChars?: number
 }
 
 /**
@@ -108,7 +112,9 @@ export function apply(ctx: Context, config?: Config): void {
   installMigrationPolicy(ctx)
   installScriptOutcome(ctx)
   installSessionRename(ctx)
-  const continuing = installOutputContinuation(ctx)
+  const excerptChars = config?.continuationExcerptChars ?? 512
+  if (!Number.isSafeInteger(excerptChars) || excerptChars <= 0) throw new RangeError('continuationExcerptChars must be a positive integer')
+  const skipReview = installOutputContinuation(ctx, excerptChars)
   // The stopping hook also runs for terminal tools and output limits. Only a
   // normal model answer can request a checklist review.
   const answeredTurn = new WeakMap<Session, number>()
@@ -118,7 +124,7 @@ export function apply(ctx: Context, config?: Config): void {
     if (event.type === 'step/end' || event.type === 'turn/end') checklistSteps.delete(session)
     if (event.type !== 'assistant/message') return
     const { message, stream, turn } = event.data
-    if (!continuing.has(session) && lastAssistantStreamChunk(stream, 'finish')?.reason.kind === 'stop'
+    if (!skipReview.has(session) && lastAssistantStreamChunk(stream, 'finish')?.reason.kind === 'stop'
       && !message.content.some(block => block.type === 'tool-call')) {
       answeredTurn.set(session, turn)
     } else {

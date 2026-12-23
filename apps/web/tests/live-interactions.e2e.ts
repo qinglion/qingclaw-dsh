@@ -15,7 +15,7 @@ import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
-import type { Browser, Page } from 'playwright'
+import type { Browser, Locator, Page } from 'playwright'
 import { chromium } from 'playwright'
 import { afterEach, describe, expect, it, onTestFailed, onTestFinished, vi } from 'vitest'
 import type { AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
@@ -76,6 +76,36 @@ function mockCredits(world: WebScaffold, credits: { quotaRemaining: number; quot
   ]
   onTestFinished(() => { mocks.forEach((mock) => { mock.mockRestore() }) })
   return readProfile
+}
+
+function watchContinuations(page: Page) {
+  const submissions: string[] = []
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname.endsWith('/api/qingclaw/continue')) submissions.push(request.method())
+  })
+  return submissions
+}
+
+async function checkRecoveryCard(card: Locator, guidance: string, actions: string[]) {
+  expect(await card.locator('details, summary').count()).toBe(0)
+  expect(await card.ariaSnapshot()).toBe([
+    '- status:',
+    '  - strong: 进度已保存',
+    `  - text: ${guidance}`,
+    ...actions.map(label => `  - button "${label}"`),
+  ].join('\n'))
+  const topUp = card.page().getByRole('button', { name: '去充值', exact: true })
+  expect(await topUp.count()).toBe(actions.includes('去充值') ? 1 : 0)
+  const layout = await card.evaluate((element) => {
+    const targets = Array.from(element.querySelectorAll('button'))
+    return {
+      heights: targets.map(target => target.getBoundingClientRect().height),
+      overflow: [element, ...targets, document.documentElement].some(node => node.scrollWidth > node.clientWidth),
+    }
+  })
+  expect(layout.overflow).toBe(false)
+  expect(layout.heights).toHaveLength(actions.length)
+  for (const height of layout.heights) expect(height).toBeGreaterThanOrEqual(44)
 }
 
 function toolStep(name: string, input: object, reply?: string): ReplayEntry {
@@ -139,7 +169,7 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
   async function launch(
     buildOverride?: (sidecarHome: string) => ReplayOverrideDoc,
     retryPolicy?: RetryPolicyConfig,
-    overlays?: Pick<LaunchOptions, 'extraOverlayPath' | 'extraInstallAnchors'>,
+    overlays?: Pick<LaunchOptions, 'extraOverlayPath' | 'extraInstallAnchors' | 'replayProviders'>,
   ): Promise<void> {
     sessionEvents = []
     let overridePath: string | undefined
@@ -540,6 +570,75 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     expect(await translated.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   }, 120_000)
 
+  it.skipIf(MODE === 'record').each([
+    { balance: 3, automatic: false },
+    { balance: 55, automatic: true },
+  ])('resumes a QingClaw answer in the same chat without a limit notice (automatic=$automatic)', async ({ balance, automatic }) => {
+    const part = '已核对证据目录。'
+    const answer = '还需要补充原件的签收日期。'
+    function reply(text: string, kind: 'stop' | 'max-tokens'): ReplayEntry {
+      return { kind: 'chunks', chunks: [
+        { type: 'block-start', index: 0, blockType: 'text' },
+        { type: 'text-delta', index: 0, text },
+        { type: 'block-end', index: 0, block: { type: 'text', text } },
+        { type: 'usage', usage: { inputTokens: 8, outputTokens: 24 } },
+        { type: 'finish', reason: { kind } },
+      ] }
+    }
+    const file = '证据目录.md'
+    const evidence = automatic ? [] : [
+      toolStep('read', { file_path: file }),
+      toolStep('todo_write', { todos: [{ content: '核对证据目录', status: 'completed' }] }),
+    ]
+    await launch(() => [...evidence, reply(part, 'max-tokens'), reply(answer, 'stop')], undefined, {
+      extraOverlayPath: [qingclawOverlay.extraOverlayPath, fileURLToPath(new URL('./qingclaw-continuation.overlay.yml', import.meta.url))],
+      extraInstallAnchors: [...qingclawOverlay.extraInstallAnchors,
+        fileURLToPath(new URL('../../../packages/bundle/qingclaw/package.json', import.meta.url))],
+      replayProviders: [{
+        id: 'deepseek-account', name: 'QingClaw',
+        models: [{ id: 'deepseek-v4-flash', name: 'DeepSeek-V4-Flash', contextWindow: 128_000 }],
+      }],
+    })
+    if (!automatic) await writeFile(join(scaffold!.workspaceCwd, 'workspace', file), '材料签收页，日期待核实。\n'.repeat(250))
+    const submissions = watchContinuations(page)
+    mockCredits(scaffold!, { quotaRemaining: balance, quotaTotal: 100, quotaHeld: 0 })
+    const account = scaffold!.ctx.deepseekAccount
+    const grant = vi.spyOn(account, 'getPlatformSession').mockResolvedValue({
+      origin: 'https://qingclaw.com', token: 'fixture', userId: null, requestHeaders: {},
+    })
+    onTestFinished(() => { grant.mockRestore() })
+    await scaffold!.ctx.settings.update('locale', { preference: 'zh' })
+    await page.reload({ waitUntil: 'load' })
+    await page.getByRole('button', { name: /^账户余额 · /u }).waitFor({ timeout: 15_000 })
+    await page.locator('[data-composer-input][contenteditable="true"]').first().waitFor({ timeout: 15_000 })
+    const { settled } = await sendPrompt(30_000, '帮我核对证据目录，列出缺项。')
+    const session = await settled
+    const pause = page.getByRole('status').filter({ hasText: '进度已保存' })
+    if (!automatic) {
+      const proceed = pause.getByRole('button', { name: '用剩余额度继续', exact: true })
+      await proceed.waitFor({ timeout: 10_000 })
+      await checkRecoveryCard(pause, '额度不多了，可能不够做完。', ['用剩余额度继续', '去充值'])
+      expect(await page.locator('body').innerText()).not.toMatch(/截断|输出上限|max-tokens|output limit/ui)
+      await page.reload({ waitUntil: 'load' })
+      await proceed.waitFor({ timeout: 15_000 })
+      expect(submissions).toEqual([])
+      const resumed = scaffold!.whenTurnSettled(30_000)
+      await proceed.click()
+      expect(await resumed).toBe(session)
+    }
+    await page.getByText(answer, { exact: true }).waitFor({ timeout: 10_000 })
+    expect(submissions).toEqual(automatic ? [] : ['POST'])
+    expect(turnEndReasons(sessionEvents)).toEqual(['max-tokens', 'completed'])
+    if (!automatic) {
+      expect(sessionEvents.filter(event => event.type === 'compaction/prune')).toHaveLength(1)
+      expect(sessionEvents.filter(event => event.type === 'tool/call')).toHaveLength(2)
+    }
+    expect(await page.getByText(part, { exact: true }).isVisible()).toBe(true)
+    expect(await pause.count()).toBe(0)
+    expect(await page.locator('body').innerText()).not.toMatch(/截断|输出上限|max-tokens|The user chose to continue/ui)
+    expect(tripwire.pageErrors).toEqual([])
+  }, 120_000)
+
   it.skipIf(MODE === 'record').each(['ACCOUNT_QUOTA', 'ACCOUNT_QUOTA_HELD'])(
     'shows QingClaw account guidance for %s on the original turn and after reload', async (code) => {
       await launch(() => ({
@@ -567,23 +666,39 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
       const readProfile = mockCredits(scaffold!, credits)
       await page.setViewportSize({ width: 390, height: 844 })
       await page.reload({ waitUntil: 'load' })
-      await pause.waitFor({ timeout: 15_000 })
-      expect(await pause.ariaSnapshot()).toBe(persistedPause)
+      const saved = page.getByRole('status').filter({ hasText: /Progress saved|进度已保存/u })
+      const held = code === 'ACCOUNT_QUOTA_HELD'
+      await saved.getByRole('button', { name: held ? 'Check again' : 'Check after top-up' }).waitFor({ timeout: 15_000 })
       await scaffold!.ctx.settings.update('locale', { preference: 'zh' })
-      const guidance = code === 'ACCOUNT_QUOTA'
-        ? '青狮额度已用完，请充值后继续。充值时会先抵扣超出的额度。'
-        : '青狮额度暂时被其他任务占用，请稍后重试。'
-      await pause.filter({ hasText: guidance }).waitFor({ timeout: 10_000 })
-      expect(await pause.textContent()).not.toContain('模型提供商')
+      const guidance = held ? '其他任务正在使用额度，请稍后再查。' : '额度已用完，充值会先抵扣超出的额度。'
+      await saved.filter({ hasText: guidance }).waitFor({ timeout: 10_000 })
+      expect(await saved.textContent()).not.toContain('模型提供商')
       expect(await page.getByText('处理失败', { exact: true }).count()).toBe(0)
       expect(readProfile).toHaveBeenCalled()
-      const topUp = page.getByRole('button', { name: '去充值', exact: true })
-      if (code === 'ACCOUNT_QUOTA_HELD') {
-        expect(await pause.textContent()).not.toContain('充值')
-        expect(await topUp.count()).toBe(0)
-      } else {
-        await topUp.waitFor({ timeout: 10_000 })
+      await checkRecoveryCard(saved, guidance, held ? ['重新查询'] : ['去充值', '已充值，查额度'])
+      const submissions = watchContinuations(page)
+      if (!held) {
+        await page.context().route('https://qingclaw.test/**', async (route) => {
+          await route.fulfill({ contentType: 'text/html', body: '<div id="quota"></div>' })
+        })
+        const opened = page.context().waitForEvent('page', { timeout: 10_000 })
+        await saved.getByRole('button', { name: '去充值', exact: true }).click()
+        const purchase = await opened
+        await purchase.waitForURL('https://qingclaw.test/usage#quota', { timeout: 10_000 })
+        await purchase.close()
+        await page.bringToFront()
+        await saved.getByRole('button', { name: '已充值，查额度' }).click()
+        await saved.filter({ hasText: '暂无额度，已充值请稍后再查。' }).waitFor({ timeout: 10_000 })
+        await checkRecoveryCard(saved, '暂无额度，已充值请稍后再查。', ['去充值', '重新查询'])
       }
+      readProfile.mockResolvedValue({
+        status: 'ready', value: { id: null, name: '演示账号', contact: null, quotaRemaining: 50, quotaHeld: 0, quotaTotal: 100 },
+      })
+      await saved.getByRole('button', { name: '重新查询' }).click()
+      await saved.getByRole('button', { name: '继续处理', exact: true }).waitFor({ timeout: 10_000 })
+      await checkRecoveryCard(saved, '继续处理会消耗额度。', ['继续处理'])
+      expect(submissions).toEqual([])
+      expect(turnEndReasons(sessionEvents)).toHaveLength(1)
       expect(tripwire.pageErrors).toEqual([])
     }, 120_000,
   )
@@ -605,33 +720,35 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     expect(search).toHaveBeenCalledOnce()
     const pause = page.getByRole('status').filter({ hasText: '本次工作已暂停' })
     await pause.filter({ hasText: '额度已用完' }).waitFor({ timeout: 10_000 })
+    expect(await pause.locator('details, summary').count()).toBe(0)
+    expect(await pause.textContent()).not.toMatch(/查看进度|已读取|搜索返回|工具操作|部分答复/u)
     const readProfile = mockCredits(scaffold!, { quotaRemaining: 0.000001, quotaHeld: 0 })
+    await scaffold!.ctx.settings.update('ui-theme', { preference: 'light' })
+    await page.setViewportSize({ width: 390, height: 844 })
     await page.reload({ waitUntil: 'load' })
-    await pause.filter({ hasText: '当前已有可用额度' }).waitFor({ timeout: 15_000 })
+    const saved = page.getByRole('status').filter({ hasText: '进度已保存' })
+    await saved.getByRole('button', { name: '用剩余额度继续' }).waitFor({ timeout: 15_000 })
     expect(readProfile).toHaveBeenCalled()
-    const text = await pause.textContent()
-    expect(text).toContain('可发送“继续”')
-    expect(text).toContain('已读取 1 个文件')
-    expect(text).toContain('最近一次搜索返回 0 条来源')
-    expect(text).toContain('本轮已有部分答复，可在上方查看。')
-    expect(text).not.toMatch(/充值|已用完|次工具操作/u)
+    await checkRecoveryCard(saved, '额度不多了，可能不够做完。', ['用剩余额度继续', '去充值'])
     expect(await page.getByText(reply, { exact: true }).isVisible()).toBe(true)
-    await page.getByRole('button', { name: '去充值' }).waitFor({ timeout: 5_000 })
-    expect(await page.getByText('青狮额度即将用完，仍可继续使用。').isVisible()).toBe(true)
+    expect(await saved.getByRole('button', { name: '去充值' }).isEnabled()).toBe(true)
+    expect(await page.getByText('青狮额度即将用完，仍可继续使用。').count()).toBe(0)
+    await scaffold!.ctx.settings.update('ui-theme', { fontSize: 17 })
+    await expect.poll(() => saved.evaluate(card => getComputedStyle(card).fontSize)).toBe('17px')
+    await checkRecoveryCard(saved, '额度不多了，可能不够做完。', ['用剩余额度继续', '去充值'])
+    await page.setViewportSize({ width: 1680, height: 1000 })
     // Opening the balance menu refreshes the same card without changing
     // the original turn, even when another task now holds every credit.
     readProfile.mockResolvedValue({
       status: 'ready', value: { id: null, name: '演示账号', contact: null, quotaRemaining: 0, quotaHeld: 1, quotaTotal: 1 },
     })
     await page.getByRole('button', { name: '账户余额 · <1', exact: true }).click()
-    const waiting = page.getByRole('status').filter({ hasText: '等待其他任务结算' })
-    await waiting.filter({ hasText: '被其他任务占用' }).waitFor({ timeout: 10_000 })
-    expect(await waiting.textContent()).not.toMatch(/充值|已用完|可发送“继续”/u)
-    expect(await page.getByRole('button', { name: '去充值' }).count()).toBe(0)
+    await saved.filter({ hasText: '其他任务正在使用额度，请稍后再查。' }).waitFor({ timeout: 10_000 })
+    await checkRecoveryCard(saved, '其他任务正在使用额度，请稍后再查。', ['重新查询'])
     expect(tripwire.pageErrors).toEqual([])
   }, 120_000)
 
-  it.skipIf(MODE === 'record')('shows finished QingClaw work and the next task after credits run out', async () => {
+  it.skipIf(MODE === 'record')('shows finished QingClaw work in the chat file card after credits run out', async () => {
     const file = '案件摘要及证据目录核对记录（模拟材料第一版）.md'
     const content = '本次演示使用模拟材料，待核对证据目录。'
     await launch(() => [
@@ -646,38 +763,36 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     const { settled } = await sendPrompt(30_000, '请先整理模拟案件摘要，再核对证据目录。')
     await settled
     expect(await readFile(join(scaffold!.workspaceCwd, 'workspace', file), 'utf8')).toBe(content)
-    const pause = page.getByRole('status').filter({ hasText: '本次工作已暂停' })
+    const pause = page.getByRole('status').filter({ hasText: /本次工作已暂停|进度已保存/u })
     await pause.waitFor({ timeout: 5_000 })
-    const checkProgress = async () => {
-      expect(await page.getByText('处理失败', { exact: true }).count()).toBe(0)
-      const text = await pause.textContent()
-      expect(text).toContain('已写入 1 个文件')
-      expect(text).toContain('任务进度 1/2')
-      expect(text).toMatch(/已完成.*整理案件摘要/u)
-      expect(text).toMatch(/下一步.*核对证据目录/u)
-      expect(text).not.toContain(content)
-      expect(text).not.toContain('ACCOUNT_QUOTA')
-      expect(await pause.getByRole('button', { name: file }).isVisible()).toBe(true)
-    }
-    await checkProgress()
-    mockCredits(scaffold!, { quotaRemaining: -0.000001, quotaHeld: 0 })
+    expect(await page.getByText('处理失败', { exact: true }).count()).toBe(0)
+    expect(await pause.locator('details, summary, button').count()).toBe(0)
+    expect(await pause.textContent()).not.toMatch(/查看进度|已写入|任务进度|整理案件摘要|核对证据目录|ACCOUNT_QUOTA/u)
+    // The change summary can arrive after the failed turn closes, before any reload or sidebar navigation.
+    const reviewFile = page.locator('[data-changed-files]').getByRole('button', { name: `查看 ${file} 的改动`, exact: true })
+    await reviewFile.waitFor({ timeout: 10_000 })
+    await page.locator('[data-sidebar-right-expand]').click({ timeout: 8_000 })
+    const sidebar = page.locator('[data-rightbar-col]')
+    await sidebar.locator('[data-sidebar-right-guide-entry="files"]').click({ timeout: 8_000 })
+    await sidebar.locator('[data-files-navigator]').getByRole('button', { name: file, exact: true }).click({ timeout: 8_000 })
+    await sidebar.getByText(content, { exact: true }).waitFor({ timeout: 8_000 })
+    await page.getByRole('button', { name: '收起右侧边栏', exact: true }).click({ timeout: 8_000 })
+    await page.locator('[data-sidebar-right-expand]').waitFor({ timeout: 8_000 })
+    mockCredits(scaffold!, { quotaRemaining: 0, quotaHeld: 0 })
     await scaffold!.ctx.settings.update('ui-theme', { preference: 'dark' })
     await page.setViewportSize({ width: 390, height: 844 })
     await page.reload({ waitUntil: 'load' })
-    await pause.waitFor({ timeout: 15_000 })
-    await checkProgress()
-    await page.getByRole('button', { name: '去充值', exact: true }).waitFor({ timeout: 10_000 })
+    await pause.filter({ hasText: '额度已用完，充值后可继续。' }).waitFor({ timeout: 15_000 })
+    await checkRecoveryCard(pause, '额度已用完，充值后可继续。', ['去充值', '已充值，查额度'])
+    await reviewFile.waitFor({ timeout: 10_000 })
+    await scaffold!.ctx.settings.update('ui-theme', { fontSize: 17 })
+    await expect.poll(() => pause.evaluate(card => getComputedStyle(card).fontSize)).toBe('17px')
+    await checkRecoveryCard(pause, '额度已用完，充值后可继续。', ['去充值', '已充值，查额度'])
     expect(await page.getByText(content, { exact: true }).isVisible()).toBe(false)
-    const openFile = pause.getByRole('button', { name: file })
-    expect(await pause.evaluate(card => card.scrollWidth <= card.clientWidth)).toBe(true)
-    expect(await openFile.evaluate(button => button.scrollWidth <= button.clientWidth
-      && button.clientHeight > 1.5 * Number.parseFloat(getComputedStyle(button).lineHeight))).toBe(true)
-    await openFile.focus()
-    await page.keyboard.press('Shift+Tab')
-    expect(await openFile.evaluate(button => button === document.activeElement)).toBe(false)
-    await page.keyboard.press('Tab')
-    expect(await openFile.evaluate(button => button.matches(':focus-visible'))).toBe(true)
-    await page.keyboard.press('Enter')
+    await reviewFile.press('Enter')
+    const review = page.locator('[data-changes-review]')
+    await review.locator('[data-review-tool="open-file"]').click({ timeout: 10_000 })
+    await review.waitFor({ state: 'hidden', timeout: 6_000 })
     await page.getByText(content, { exact: true }).waitFor({ timeout: 6_000 })
     expect(tripwire.pageErrors).toEqual([])
   }, 120_000)

@@ -7,6 +7,7 @@ import {
   createSnapshotStore, type SnapshotStore,
 } from '@deepseek-ai/dsh-client-store'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
+import type { InboxState } from '@deepseek-ai/dsh-agent/types'
 import type {
   BusyEnterBehavior, ComposerSubmitGesture, InputSubmitMode,
 } from '../contract/composer-submission.ts'
@@ -14,6 +15,16 @@ import { BUSY_ENTER_FIELD, DEFAULT_BUSY_ENTER_BEHAVIOR } from '../../submission-
 import type { ConversationSettings } from '../../submission-settings.ts'
 
 export { DEFAULT_BUSY_ENTER_BEHAVIOR } from '../../submission-settings.ts'
+
+/**
+ * Keep automatic and confirmed recovery instructions out of queue controls.
+ * @param item - a queued message, including its original producer.
+ * @returns whether the composer may display or steer this message.
+ */
+export function isVisibleQueueItem(item: InboxState['next-turn'][number]): boolean {
+  const kind: string = item.source.kind
+  return kind !== 'qingclaw-output-continuation' && kind !== 'qingclaw-lean-continuation'
+}
 
 /**
  * Resolve one submission gesture against the busy-Enter preference. Plain

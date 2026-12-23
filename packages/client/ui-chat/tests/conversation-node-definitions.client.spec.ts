@@ -662,6 +662,22 @@ describe('built-in conversation node Definitions', () => {
       .toMatchObject({ content: [], source: { kind: 'retry' } })
   })
 
+  it.each(['qingclaw-output-continuation', 'qingclaw-lean-continuation'])('keeps %s compact without an Inbox claim', (kind) => {
+    const instruction = (id: string, source: string) => ({
+      ...textMessage(id, 'internal instructions'), source: { kind: source, form: 'instructions' },
+    })
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      at(3, 'user/message', instruction('continuation', kind), { surfaceOp: 'append' }),
+      at(4, 'user/message', instruction('guidance', 'qingclaw-brief-delivery'), { surfaceOp: 'append' }),
+    ])
+    const current = snapshot(value)
+    expect(node(current, 'turn-trigger')).toMatchObject({ anchorSeq: 3, data: { source: { kind } } })
+    expect(node(current, 'context')).toBeUndefined()
+    expect(node(current, 'unknown')).toBeUndefined()
+  })
+
   it.each(['replay', 'live', 'prepend'] as const)('classifies waking Inbox messages through %s', (mode) => {
     const notice = { ...textMessage('notice', 'scheduled work'), source: { kind: 'schedule' } }
     const human = textMessage('human', 'user task')
@@ -3298,6 +3314,24 @@ describe('built-in conversation node Definitions', () => {
     expect((node(snapshot(value), 'model-retry')?.data as RetryChatData).failed).toBe(true)
   })
 
+  it.each([
+    ['max-tokens', true],
+    ['completed', undefined],
+  ] as const)('marks an account response for continuation only at the output limit (%s)', (kind, expected) => {
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      at(3, 'assistant/message', {
+        turn: 1, step: 1,
+        message: { ...assistantMessage('a1', 'partial'), source: { kind: 'model', provider: 'deepseek-account', model: 'test' } },
+      }, { surfaceOp: 'append' }),
+      at(4, 'step/end', { turn: 1, step: 1 }),
+      at(5, 'turn/end', { turn: 1, reason: { kind } }),
+    ])
+    const tail = node(snapshot(value), 'turn-tail')?.data as TurnTailChatData
+    expect(tail.outputPause).toBe(expected)
+  })
+
   it('materializes a max-tokens notice and keeps completed and error turns clean', () => {
     const value = assembler([
       at(1, 'turn/start', { turn: 1 }),
@@ -3314,6 +3348,7 @@ describe('built-in conversation node Definitions', () => {
     // The tail stays the turn's last node so its branch action survives; the
     // notice slots between the truncated closing Assistant and the tail.
     const tail = node(snapshot(value), 'turn-tail')
+    expect((tail?.data as TurnTailChatData).outputPause).toBeUndefined()
     expect(notice?.anchorSeq).toBeLessThan(tail?.anchorSeq ?? Number.NEGATIVE_INFINITY)
     expect(notice?.anchorSeq).toBeGreaterThan(3)
 

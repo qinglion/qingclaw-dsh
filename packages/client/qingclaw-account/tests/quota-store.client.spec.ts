@@ -1,8 +1,9 @@
 import { Context } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import type { AccountDetails } from '@deepseek-ai/dsh-deepseek-account/types'
+import type { SessionIdOf } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { createQuotaStore } from '../src/client/quota-store.ts'
+import { createPauseVisibility, createQuotaStore } from '../src/client/quota-store.ts'
 
 type ProfileResult = { ok: true; value: AccountDetails['profile'] | null }
 
@@ -24,6 +25,28 @@ function fixture() {
   })
   return { getProfile, quota: createQuotaStore(ctx) }
 }
+
+it('yields only the current session banner until the last recovery card unmounts', () => {
+  const pauses = createPauseVisibility()
+  const here = 'here' as SessionIdOf
+  const other = 'other' as SessionIdOf
+  const close = pauses.showPause(here)
+  const closeSecond = pauses.showPause(here)
+  expect(pauses.getSnapshot().has(other)).toBe(false)
+  close()
+  expect(pauses.getSnapshot().has(here)).toBe(true)
+  closeSecond()
+  expect(pauses.getSnapshot().has(here)).toBe(false)
+})
+
+it('keeps balance refresh available after a failed first profile read on a stored grant', async () => {
+  const { getProfile, quota } = fixture()
+  getProfile.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(ready(0))
+  await quota.refresh()
+  expect(quota.getSnapshot()).toMatchObject({ signedIn: true, profile: undefined })
+  await quota.refresh()
+  expect(quota.getSnapshot().profile?.quotaRemaining).toBe(50)
+})
 
 it('reads the released hold when a usage update invalidates an outstanding profile read', async () => {
   const { getProfile, quota } = fixture()
