@@ -363,10 +363,12 @@ it.each([
   expect(sent[4]!.messages.at(-1)?.content).toBe(fresh)
   expect(execute).toHaveBeenCalledTimes(2)
   expect(agent.session.deriveMessages().find(message => message.id === id)?.content).toEqual([{ type: 'text', text: original }])
-  expect(sent.map(request => request.messages.filter(message => message.role === 'tool').map(({ content }) =>
-    content === original ? 'original' : content === fresh ? 'fresh'
-      : content === original.slice(6000, 12000) ? 'page 2'
-        : typeof content === 'string' && content.includes('qingclaw_recall_search') && !content.includes('saved-marker') ? 'preview' : 'unexpected')))
+  expect(sent.map(request => request.messages.filter(message => message.role === 'tool').map(({ content }) => {
+    if (content === original) return 'original'
+    if (content === fresh) return 'fresh'
+    if (content === original.slice(6000, 12000)) return 'page 2'
+    return typeof content === 'string' && content.includes('qingclaw_recall_search') && !content.includes('saved-marker') ? 'preview' : 'unexpected'
+  })))
     .toMatchInlineSnapshot(`
       [
         [],

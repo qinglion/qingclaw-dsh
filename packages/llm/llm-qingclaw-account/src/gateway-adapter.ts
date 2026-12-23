@@ -273,10 +273,11 @@ async function * accountChunks(
         const error = providerError(body ?? { error: { message: `QingClaw model request failed (${response.status})` } },
           response.status, response.headers)
         // An upstream quota message is not evidence about the user's wallet.
-        failure = error.code === QUOTA_EXCEEDED_CODE
-          ? LlmError.fromFailure({ ...error.failure, code: response.status === 429 ? 'RATE_LIMIT' : 'INVALID_RESPONSE',
+        failure = error
+        if (error.code === QUOTA_EXCEEDED_CODE) {
+          failure = LlmError.fromFailure({ ...error.failure, code: response.status === 429 ? 'RATE_LIMIT' : 'INVALID_RESPONSE',
             message: '模型服务暂不可用，请稍后重试。' }, { cause: error })
-          : error
+        }
         const receipt = gatewayError.safeParse(body).data
         const code = receipt?.error.code
         const held = (response.status === 402 || response.status === 429) && code === 'ACCOUNT_QUOTA_HELD'

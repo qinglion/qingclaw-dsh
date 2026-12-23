@@ -140,7 +140,9 @@ export function installHistoryRecovery(ctx: Context, provider: string): (session
         }
         if (event.type !== 'turn/end') return state
         const { reason } = event.data
-        const issue = reason.kind === 'error' ? classify(reason.error) : reason.kind === 'interrupted' ? 'interrupted' : null
+        let issue: Issue | null = null
+        if (reason.kind === 'error') issue = classify(reason.error)
+        else if (reason.kind === 'interrupted') issue = 'interrupted'
         const affected = reason.kind === 'interrupted' || (reason.kind === 'error' && historyFailures.has(reason.error.code))
         return {
           ...state,
