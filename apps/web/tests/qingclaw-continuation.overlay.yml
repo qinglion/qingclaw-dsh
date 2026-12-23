@@ -1,0 +1,11 @@
+# Exercise the actual local resume route with a keyless replay adapter.
+- id: agent-default-model
+  config:
+    provider: deepseek-account
+    model: deepseek-v4-flash
+- insert:
+    - id: qingclaw-distribution
+      name: '@deepseek-ai/dsh-qingclaw-bundle'
+
+- id: llm-deepseek-account
+  disabled: true

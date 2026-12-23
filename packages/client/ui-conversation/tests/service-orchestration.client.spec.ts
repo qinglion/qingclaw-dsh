@@ -1022,9 +1022,10 @@ describe('InputHub queue steering (empty-draft accelerated Enter)', () => {
     content: [{ type: 'text', text: id }],
   })
 
-  it('steers every queued row in FIFO order and leaves steering rows alone', async () => {
+  it('steers visible rows in FIFO order and leaves recovery and steering rows alone', async () => {
     const b = await bench()
-    await b.runtime.sessions.setProjection('s1', 'inbox', { 'next-turn': [row('q-1'), row('q-3')], 'next-step': [row('q-2')] })
+    const hidden = { ...row('recovery'), source: { kind: 'qingclaw-lean-continuation', form: 'instructions' } }
+    await b.runtime.sessions.setProjection('s1', 'inbox', { 'next-turn': [row('q-1'), hidden, row('q-3')], 'next-step': [row('q-2')] })
     b.shell.steerQueue()
     await vi.waitFor(() => {
       expect(b.updateQueue).toHaveBeenCalledTimes(2)

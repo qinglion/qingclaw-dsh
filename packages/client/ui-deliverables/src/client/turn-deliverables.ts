@@ -244,23 +244,14 @@ export const deliverablesDefinition: ConversationNodeDefinition<DeliverablesStat
 }
 
 /**
- * The turn's latest change announcement.
- * @param owner - closing turn.
- * @returns the announcement, or null when the Host recorded none.
- */
-export function changesForClosing(owner: TurnTailOwnerProps): ChangesTurnData | null {
-  return owner.turn.data.get('deliverables')?.changes ?? null
-}
-
-/**
  * Select the latest declaration of each path in the closing turn, including
  * declarations recorded after the closing reply.
- * @param owner - closing turn.
+ * @param data - latest file records for this turn.
  * @returns replayable deliveries in first-seen path order.
  */
-export function presentedForClosing(owner: TurnTailOwnerProps): PresentedPath[] {
+export function presentedForClosing(data: Readonly<DeliverablesTurnData> | undefined): PresentedPath[] {
   const files = new Map<string, PresentedPath>()
-  for (const file of owner.turn.data.get('deliverables')?.presented ?? []) files.set(file.path, file)
+  for (const file of data?.presented ?? []) files.set(file.path, file)
   return [...files.values()]
 }
 

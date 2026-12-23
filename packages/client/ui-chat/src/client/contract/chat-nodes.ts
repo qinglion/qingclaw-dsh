@@ -127,6 +127,8 @@ export interface TurnTailChatData {
   readonly branchUnavailable: boolean
   /** Exact per-Turn accounting; absent when the loaded evidence is incomplete. */
   readonly tokenUsage?: TurnTokenUsage
+  /** The last account response reached its output limit. */
+  readonly outputPause?: true
 }
 
 /** Turn-level process disclosure projected before the finalized answer. */

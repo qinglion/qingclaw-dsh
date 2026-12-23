@@ -196,6 +196,20 @@ describe('QueueDock', () => {
     },
   )
 
+  it.each(['qingclaw-output-continuation', 'qingclaw-lean-continuation'])('hides only %s queue instructions', (kind) => {
+    const hidden = { ...row('recovery', 'Internal instructions'), source: { kind, form: 'instructions' } as UserMessage['source'] }
+    const snap = snapshotWith([hidden])
+    const source = liveSession(snap)
+    const view = render(<QueueDock {...kitFor(snap)} useSession={source.useSession} useProjection={source.useProjection} />)
+    expect(view.container.querySelector('[data-queue-dock]')).toBeNull()
+    // Match the durable producer only. Even identical user text remains a normal queue task.
+    act(() => { source.push(snapshotWith([hidden, row('user', kind)])) })
+    expect(view.getByText(kind)).toBeTruthy()
+    expect(view.container.textContent).not.toContain('Internal instructions')
+    expect(view.container.querySelectorAll('[data-queue-dock] li')).toHaveLength(1)
+    expect(view.queryByRole('button', { name: /条排队消息/ })).toBeNull()
+  })
+
   it('renders null while the queue is empty', () => {
     const snap = snapshotWith([])
     const source = liveSession(snap)

@@ -137,9 +137,14 @@ export const messageDefinition: ConversationNodeDefinition<MessageNode> = {
   buildViewNode: (context) => {
     if (context.state === undefined) return null
     const location = contextLocation(context)
-    if (context.state.kind === 'context' && context.start?.event.type === 'user/message'
-      && context.start.event.data.source.kind === 'retry' && context.start.event.data.content.length === 0) {
-      return chatNode(context, 'turn-trigger', context.state.seq, context.state, { location, groupTree: 'input' })
+    if (context.state.kind === 'context' && context.start?.event.type === 'user/message') {
+      // A paged replay can lack the Inbox claim. Recovery instructions still stay out of Chat.
+      const kind: string = context.start.event.data.source.kind
+      if (kind === 'qingclaw-brief-delivery') return null
+      if (kind === 'qingclaw-output-continuation' || kind === 'qingclaw-lean-continuation'
+        || (kind === 'retry' && context.start.event.data.content.length === 0)) {
+        return chatNode(context, 'turn-trigger', context.state.seq, context.state, { location, groupTree: 'input' })
+      }
     }
     const waking = context.state.kind === 'context'
       && context.start?.event.type === 'user/message'

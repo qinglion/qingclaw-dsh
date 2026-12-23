@@ -1,6 +1,7 @@
 import { memo } from 'react'
 import { IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { ChatNodeViewProps } from '../contract/slots.ts'
+import type { InjectFace } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { ChatNodeViewProps, OutputPauseInjected } from '../contract/slots.ts'
 import { isAccountPause, turnProcessAlwaysOpen } from '../contract/turn-process.ts'
 import { formatRunDuration } from './message-chrome.ts'
 import a11yCss from './accessibility.module.css'
@@ -8,8 +9,10 @@ import css from './TurnProcessNodeView.module.css'
 
 /** Settled Turn duration and process disclosure above its content. */
 export const TurnProcessNodeView = memo(function TurnProcessNodeView({
-  node, turnProcess, t,
-}: ChatNodeViewProps<'turn-process'>) {
+  node, turnProcess, t, useTurnData, useOutputPauseAvailable,
+}: ChatNodeViewProps<'turn-process'> & InjectFace<OutputPauseInjected>) {
+  const outputPause = useTurnData('turn-tail')?.outputPause
+  const guidedPause = useOutputPauseAvailable(available => available && outputPause === true)
   if (turnProcess === undefined) throw new Error('turn-process node requires Turn process owner state')
   const open = !turnProcess.foldable || turnProcess.open
   const turn = node.location.kind === 'turn' || node.location.kind === 'step'
@@ -18,11 +21,12 @@ export const TurnProcessNodeView = memo(function TurnProcessNodeView({
   if (turn?.status !== 'closed') return null
   const canCollapse = turnProcess.foldable && turnProcess.hasContent && !turnProcessAlwaysOpen(node)
   const reason = turn.end?.data.reason
-  const stopped = reason?.kind === 'aborted' || reason?.kind === 'interrupted'
-  const status = stopped ? t('message.stopped')
-    : reason?.kind !== 'error' ? undefined
-      : isAccountPause(reason.error.code) ? t('message.turnProcess.paused')
-        : t('message.turnProcess.failed')
+  let status: string | undefined
+  if (reason?.kind === 'aborted' || reason?.kind === 'interrupted') status = t('message.stopped')
+  else if (reason?.kind === 'error') {
+    const paused = isAccountPause(reason.error.code)
+    status = t(paused ? 'message.turnProcess.paused' : 'message.turnProcess.failed')
+  } else if (guidedPause) status = t('message.turnProcess.progress')
   const elapsedMs = turn.start === undefined || turn.end === undefined ? undefined
     : Math.max(1000, turn.end.time - turn.start.time)
   const duration = elapsedMs === undefined || status !== undefined ? undefined : formatRunDuration(elapsedMs, t)

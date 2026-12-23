@@ -42,6 +42,10 @@ export function turnTriggerDetails(node: ContextMessageNode): {
   let title: ChatKey = 'message.trigger.request'
   let icon: TurnTriggerIcon = 'request'
   switch (kind) {
+    case 'qingclaw-output-continuation':
+      return { title: 'message.continuation.auto', icon: 'continue', compact: true }
+    case 'qingclaw-lean-continuation':
+      return { title: 'message.continuation.lean', icon: 'continue', compact: true }
     case 'retry':
       if (node.content.length === 0) return { title: 'message.continuation.requested', icon: 'continue', compact: true }
       break

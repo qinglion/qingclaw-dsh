@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, expect, vi } from 'vitest'
 import { usePinnedBrowserLanguages } from '@deepseek-ai/dsh-client-test-runtime'
 import { ClientRoster, createClientTest, webApp } from '@deepseek-ai/dsh-client-test-runtime/src/assembly/index.ts'
-import type { GlobalStandardProps, SessionStandardProps } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { GlobalStandardProps, SessionIdOf, SessionStandardProps } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { InputZone } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { QuotaNoticeOwnerProps } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { QuotaState } from '../src/client/quota-store.ts'
@@ -17,6 +17,7 @@ import { AccountSettingsSection, planTier } from '../src/client/AccountSettingsS
 import { MediaSettingsSection } from '../src/client/MediaSettingsSection.tsx'
 import { PlanChip } from '../src/client/PlanChip.tsx'
 import { PlanExpiryBanner } from '../src/client/PlanExpiryBanner.tsx'
+import { WorkPause } from '../src/client/WorkPause.tsx'
 import * as platformPlugin from '@qinglion/dsh-client-ui-qingclaw-platform/client'
 import platformManifest from '@qinglion/dsh-client-ui-qingclaw-platform/package.json' with { type: 'json' }
 import * as plugin from '../src/client/index.ts'
@@ -59,6 +60,7 @@ function props(state: QuotaState, overrides: Partial<Record<string, unknown>> = 
     // The standard seats are framework-supplied; these specs drive the components directly.
     ...({} as GlobalStandardProps & SessionStandardProps),
     useAccount: <T,>(select: (value: QuotaState) => T): T => select(state),
+    usePauses: <T,>(select: (sessions: ReadonlyMap<SessionIdOf, number>) => T): T => select(new Map()),
     t: (key: string) => key,
     signIn: vi.fn(async () => undefined),
     signOut: vi.fn(async () => undefined),
@@ -86,6 +88,8 @@ it('registers the account page over the shipped one, the credit surfaces, and th
   const c = await start()
   await waitFor(() => {
     expect(c.ctx.slots.entries('conversation.chat.turnTail').some(entry => entry.options.id === 'qingclaw-turn-ledger')).toBe(true)
+    expect(c.ctx.slots.entries('conversation.chat.turn-pause')[0]?.component).toBe(WorkPause)
+    expect(c.ctx.slots.entries('conversation.chat.output-pause')[0]?.component).toBe(WorkPause)
     expect(c.ctx.slots.entries('conversation.session.header.actions').some(entry => entry.options.id === 'qingclaw-session-ledger')).toBe(true)
     expect(c.ctx.slots.entries('conversation.input.dock').some(entry => entry.options.id === 'qingclaw-account-quota')).toBe(true)
     expect(c.ctx.slots.entries('conversation.input.dock').some(entry => entry.options.id === 'qingclaw-account-plan-expiry')).toBe(true)

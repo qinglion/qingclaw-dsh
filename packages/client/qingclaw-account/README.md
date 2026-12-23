@@ -55,9 +55,13 @@ The conversation title and latest completed reply share a usage query. After the
 
 Within a conversation, work without a turn number contributes only to its total. The latest turn and open details can refresh up to three times, after 2, 5 and 15 seconds, when tasks have reserved credits. Manual refresh remains available. Changing accounts or leaving the view cancels further checks.
 
-When a turn ends with `ACCOUNT_QUOTA`, the client refreshes the balance. Chat asks users to top up their QingClaw credits to continue and explains that a top-up first covers any outstanding usage. For `ACCOUNT_QUOTA_HELD`, Chat asks users to wait. If the card observes a reservation and then a confirmed release on the same account, it suggests a manual retry when credits remain or a top-up if the balance is exhausted. On an earlier pause, an available balance replaces the top-up prompt with a suggestion to send “Continue”. If all remaining credits are reserved, Chat suggests waiting. Third-party providers keep their own quota guidance. At 5% or less of the credits granted since the last top-up, the composer shows the remaining balance and an optional top-up button. Users can keep working while credits are available. The calculation includes credits reserved by tasks. If tasks hold all remaining credits, the banner stays hidden. A zero or negative balance including reservations triggers the exhausted credit notice.
+Opening the card, returning from the top-up page and checking the balance make no model request. A confirmed continuation sends the session ID and turn number to the [QingClaw bundle](../../bundle/qingclaw/README.md) for validation. If the client loses the acknowledgement, it asks the user to check the latest message.
 
-A pause card shows progress from successful tool results in the current turn. When available, it lists the last completed task and the next task, counts files written and lets users open up to three recent files. The card reports how many files were read and how many sources the latest search returned, including zero. When there is no task list or file output, it points to any partial reply above. Only when these details are unavailable does it show the number of successful tool calls. The client builds this card locally without sending another model request.
+When work pauses, the card shows the current status, a short explanation and the available actions. Saved files remain accessible in the conversation. Users with permission to send messages can choose **Continue**. With low credits the card offers **Use remaining credits** or **Top up** and warns that the task may need more credits. Continuing consumes credits.
+
+The client checks the balance after `ACCOUNT_QUOTA` and on return from the top-up page. A top-up covers outstanding usage first. Choose **Check after top-up** to verify the balance. If no credits are available yet, **Check again** becomes the primary action. Use **Check again** for `ACCOUNT_QUOTA_HELD` or an unknown balance. Checking the balance does not resume work. Users confirm once credits are available. Older turns and read-only views have no continuation button.
+
+The composer offers a top-up when the balance falls to 5% or less of the last top-up baseline and credits are still available. The balance includes reservations. A zero or negative balance triggers the exhausted credit notice. The composer hides its credit banner while the current session shows recovery actions or other tasks hold all remaining credits. Third-party providers keep their own quota guidance.
 
 The New Session chip reads `plan`, `subscriptionEndsAt`, and `subscriptionActive` from the account profile. Free shows an upgrade arrow on a blue tint. Pro shows a sparkle on a solid blue background. Team shows a purple group icon and has no action. An unknown or missing plan hides the chip.
 
@@ -66,11 +70,11 @@ In the last ten days of a Pro subscription, an amber clock and the days remainin
 <a id="model-experience"></a>
 ## Model Experience
 
-None, as both credit surfaces read account facts and render local copy only.
+None, as this plugin displays account data and sends the selected turn to the Host without constructing model messages.
 
 #### KV Cache effect
 
-No model request prefix changes.
+A confirmed continuation can shorten earlier tool results in the model input while preserving the original conversation. This may change the cached prefix. Savings depend on the history.
 
 ## Known Limitations and Deferred Work
 

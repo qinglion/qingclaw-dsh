@@ -138,6 +138,8 @@ describe('Chat apply wiring', () => {
       const row = b.runtime.slots.entries('conversation.chat.node').find(entry => entry.options.key === 'turn-error')!
       expect(row.inject).toBeUndefined()
       expect(row.children).toEqual({ 'conversation.chat.turn-pause': { kind: 'chain', scope: 'session' } })
+      const output = b.runtime.slots.entries('conversation.chat.node').find(entry => entry.options.key === 'turn-max-tokens')
+      expect(output?.children).toEqual({ 'conversation.chat.output-pause': { kind: 'chain', scope: 'session' } })
     } finally {
       await b.runtime.dispose()
     }

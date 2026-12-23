@@ -246,21 +246,67 @@ it.each([
   expect((await agent.session.readEvents()).at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
 })
 
-it('protects each completed action across two failures and honors the next explicit instruction', async () => {
-  const writes = (...targets: string[]) => Promise.resolve(completionStream([{ tool_calls: targets.map((path, index) => ({
-    index, id: 'call-' + index, type: 'function', function: { name: 'write', arguments: JSON.stringify({ path }) },
-  })) }], 'tool_calls'))
-  const failure = () => Promise.resolve(Response.json({ error: { code: 'payload_too_large' } }, { status: 413 }))
-  const { ctx, agent, bodies } = await recoveryHarness([
-    writes('a.txt', 'b.txt'), failure(), writes('b.txt'), failure(), writes('a.txt', 'b.txt'), 'success',
-    writes('b.txt'), 'success',
-  ])
+const writes = (...targets: string[]) => Promise.resolve(completionStream([{ tool_calls: targets.map((path, index) => ({
+  index, id: 'call-' + String(index), type: 'function', function: { name: 'write', arguments: JSON.stringify({ path }) },
+})) }], 'tool_calls'))
+
+function recordWrites(ctx: Context) {
   const saved: string[] = []
   ctx.tools.register(defineTool({
     name: 'write', description: 'Write a file.', parameters: { path: { type: 'string', required: true } },
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
     execute: async ({ path }) => { saved.push(path); return 'saved' },
   }))
+  return saved
+}
+
+it.each(['ACCOUNT_QUOTA', 'ACCOUNT_QUOTA_HELD', 'max-tokens'] as const)(
+  'blocks only previously completed writes in an approved continuation after %s', async (reason) => {
+    const pause = reason === 'max-tokens' ? completionStream(undefined, 'length')
+      : Response.json({ error: { code: reason } }, { status: 402 })
+    const { ctx, agent, requests } = await recoveryHarness([
+      writes('a.txt'), Promise.resolve(pause), writes('a.txt', 'b.txt'), 'success', writes('a.txt'), 'success',
+    ])
+    const saved = recordWrites(ctx)
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Write both files.' }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    expect((await agent.session.readEvents()).at(-1)).toMatchObject({
+      type: 'turn/end', data: { reason: reason === 'max-tokens' ? { kind: reason } : { kind: 'error', error: { code: reason } } },
+    })
+    expect(requests).toHaveLength(2)
+    expect(saved).toEqual(['a.txt'])
+    // Internal reminders may be appended after the button's instruction in the same step.
+    ctx.on('agent/pre-step', async ({ messages }, next) => {
+      const decision = await next()
+      if (decision.kind === 'reject' || reason === 'ACCOUNT_QUOTA'
+        || messages[0]?.source.kind !== 'qingclaw-lean-continuation') return decision
+      const text = reason === 'max-tokens' ? 'Answer briefly.' : 'Current time: 12:00.'
+      const reminder = createUserMessage({
+        content: [{ type: 'text', text }],
+        source: reason === 'max-tokens' ? { kind: 'qingclaw-brief-delivery', form: 'instructions' }
+          : { kind: 'time-context', form: 'snapshot', sections: [{ name: 'time-context', text }] },
+      })
+      return { ...decision, messages: [...decision.messages, reminder] }
+    })
+    agent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'Continue from verified progress.' }],
+      source: { kind: 'qingclaw-lean-continuation', form: 'instructions' },
+    }))
+    await agent.whenIdle()
+    expect(saved).toEqual(['a.txt', 'b.txt'])
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Rewrite a.txt.' }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    expect(saved).toEqual(['a.txt', 'b.txt', 'a.txt'])
+  },
+)
+
+it('protects each completed action across two failures and honors the next explicit instruction', async () => {
+  const failure = () => Promise.resolve(Response.json({ error: { code: 'payload_too_large' } }, { status: 413 }))
+  const { ctx, agent, bodies } = await recoveryHarness([
+    writes('a.txt', 'b.txt'), failure(), writes('b.txt'), failure(), writes('a.txt', 'b.txt'), 'success',
+    writes('b.txt'), 'success',
+  ])
+  const saved = recordWrites(ctx)
   for (const text of ['Write both files.', '继续', '继续！', '重写第二个文件']) {
     agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
     await agent.whenIdle()

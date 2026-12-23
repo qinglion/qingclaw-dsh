@@ -2,7 +2,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
-import { SessionId, type SessionOrigin } from '@deepseek-ai/dsh-session'
+import { buildSessionHeader, SessionId, type SessionOrigin } from '@deepseek-ai/dsh-session'
 import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
@@ -95,6 +95,46 @@ it('gives the import path before work starts, pauses the migration script and le
   expect((await a.run('检查另一个普通项目。'))?.isError).toBe(false)
   expect(request).toHaveBeenCalledOnce()
   expect(a.agent.session.snapshotEvents().filter(e => e.type === 'user/message' && e.data.source.kind === 'qingclaw-migration')).toHaveLength(1)
+})
+
+it('keeps migration approvals on confirmed continuation after restore, without extending them to the next task', async () => {
+  const { ctx, make, approval, executed } = await harness()
+  const request = approval()
+  const route = Promise.withResolvers<(request: Request) => Promise<Response>>()
+  ctx.provide('connection', { fetch: { register(value: { path: string; fetch: (request: Request) => Promise<Response> }) {
+    if (value.path === '/api/qingclaw/continue') route.resolve(value.fetch)
+    return () => {}
+  } } })
+  ctx.provide('deepseekAccount', {
+    getPlatformSession: async () => ({ token: 'test', origin: 'https://qingclaw.com' }),
+    refreshUsage: async () => {},
+    getProfile: async () => ({ status: 'ready', value: { quotaRemaining: 1, quotaTotal: 100 } }),
+  })
+  const { agent, adapter } = await make('deepseek-account',
+    [{ type: 'finish', reason: { kind: 'error', failure: { code: 'ACCOUNT_QUOTA', message: 'Quota' } } }],
+    toolCallResponse('paused', 'bash', script), textResponse('Stopped.'),
+    toolCallResponse('new', 'bash', script), textResponse('Done.'))
+  agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: migrate }] }))
+  await agent.whenIdle()
+  const sessionId = SessionId('restored')
+  const data = await ctx.sessionData.create(buildSessionHeader(sessionId), { seed: await agent.session.readEvents() })
+  const restored = await ctx.agents.createFromData(data, {
+    mode: 'restore', agentOptions: { provider: 'deepseek-account', model: 'model' },
+  })
+  onTestFinished(() => restored.dispose())
+  const post = await route.promise
+  const response = await post(new Request('http://localhost/api/qingclaw/continue', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId, turn: 1 }),
+  }))
+  expect(await response.json()).toEqual({ status: 'accepted' })
+  await restored.agent.whenIdle()
+  expect(request).toHaveBeenCalledOnce()
+  expect(executed).not.toHaveBeenCalled()
+  expect(adapter.requests[1]?.messages.filter(m => m.source?.kind === 'qingclaw-migration')).toHaveLength(1)
+  restored.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '检查普通项目' }] }))
+  await restored.agent.whenIdle()
+  expect(request).toHaveBeenCalledOnce()
+  expect(executed).toHaveBeenCalledOnce()
 })
 
 it('requires approval even when a nested program invokes a script with its own signal', async () => {

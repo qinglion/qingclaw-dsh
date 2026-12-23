@@ -26,6 +26,7 @@ import type { InputSubmitMode } from '../contract/composer-submission.ts'
 import type { PopupDismissFace } from './facade.ts'
 import { SessionInputShell } from './facade.ts'
 import { reportMessageSubmission } from './submission-analytics.ts'
+import { isVisibleQueueItem } from './submission-policy.ts'
 import { readConversationDraft } from '../stores.ts'
 
 /** Structural command face for per-session popup resolution. */
@@ -374,7 +375,7 @@ export class InputHub implements SessionInputResolver {
   }
 
   /**
-   * Submit every still-pending queued message through QueueDock Steer, in FIFO
+   * Submit every visible queued message through QueueDock Steer, in FIFO
    * request order — the same operation as the queue dock's per-row button.
    * An Agent stopping before a command (`session/steer-unavailable`) or a row already
    * claimed by the agent (`session/queue-item-not-found`) converges silently, while a
@@ -390,6 +391,7 @@ export class InputHub implements SessionInputResolver {
     const queued = inbox?.['next-turn'] ?? []
     if (queued.length === 0) return
     for (const item of queued) {
+      if (!isVisibleQueueItem(item)) continue
       const result = await session.updateQueue(item.id, { kind: 'steer' })
       if (result.ok) continue
       if (result.error.code === 'session/steer-unavailable' || result.error.code === 'session/queue-item-not-found') return

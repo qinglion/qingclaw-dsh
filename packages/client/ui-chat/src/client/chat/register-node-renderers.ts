@@ -26,6 +26,11 @@ export function registerChatNodeRenderers(
   performanceUsage: ObservableSnapshot<PerformanceUsageMode>,
 ): void {
   const injectCompaction = compactionRows(ctx)
+  const outputPauseAvailable: ObservableSnapshot<boolean> = {
+    getSnapshot: () => ctx.slots.entriesOfSlot('conversation.chat.output-pause').length > 0,
+    subscribe: listener => ctx.slots.subscribe('conversation.chat.output-pause', listener),
+  }
+  const injectOutputPause = () => ({ hooks: { outputPauseAvailable } })
   ctx.effect(() => ctx.slots.registerFactory({
     name: 'conversation.chat.reasoning.content',
     scope: 'root',
@@ -86,10 +91,13 @@ export function registerChatNodeRenderers(
       name: 'conversation.chat.node', key: 'turn-error', locale: NS,
       children: { 'conversation.chat.turn-pause': { kind: 'chain', scope: 'session' } },
     }, TurnErrorNodeView))
+  ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
+    name: 'conversation.chat.node', key: 'turn-max-tokens', locale: NS,
+    inject: injectOutputPause,
+    children: { 'conversation.chat.output-pause': { kind: 'chain', scope: 'session' } },
+  }, TurnMaxTokensNodeView))
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(
-    { name: 'conversation.chat.node', key: 'turn-max-tokens', locale: NS }, TurnMaxTokensNodeView))
-  ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(
-    { name: 'conversation.chat.node', key: 'turn-process', locale: NS }, TurnProcessNodeView))
+    { name: 'conversation.chat.node', key: 'turn-process', locale: NS, inject: injectOutputPause }, TurnProcessNodeView))
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
     name: 'conversation.chat.node',
     key: 'turn-tail',

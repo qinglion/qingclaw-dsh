@@ -25,6 +25,17 @@ function trigger(source: unknown): ChatNode<'turn-trigger'> {
 
 describe('Turn trigger notices', () => {
   it.each([
+    ['qingclaw-output-continuation', '已自动接续'],
+    ['qingclaw-lean-continuation', '已从上次进度继续'],
+  ])('shows only the continuation receipt for %s', (kind, title) => {
+    const node = trigger({ kind, form: 'instructions' })
+    const view = render(<TurnTriggerNodeView node={node} t={makeTranslate(zh)} />)
+    expect(view.getByText(title)).toBeDefined()
+    expect(view.queryByRole('button')).toBeNull()
+    expect(view.container.textContent).not.toContain('Recorded notification')
+  })
+
+  it.each([
     [en, 'Requested to continue generation'],
     [zh, '已请求继续生成'],
   ])('shows an empty retry as a compact continuation receipt', (locale, title) => {

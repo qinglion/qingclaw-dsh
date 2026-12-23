@@ -4160,6 +4160,8 @@ export type Config = LocalConfig
 export interface Config {
   /** Support the scoped Chat row saved in profiles before 0.3.0-rc.4. */
   chatToolsOnly?: boolean
+  /** Maximum code points retained at either end of an older tool result on explicit continuation. */
+  continuationExcerptChars?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-qingclaw-bundle -->

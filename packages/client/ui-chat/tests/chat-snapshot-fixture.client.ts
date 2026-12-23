@@ -310,6 +310,8 @@ export function chatSnapshotFixture(input: {
   readonly turnEnds?: LegacyConversationSlice['turnEnds']
   /** End reasons by turn; absent turns end `completed`. */
   readonly turnEndReasons?: ReadonlyMap<number, TurnEndReason>
+  /** Turns whose final account response reached its output limit. */
+  readonly outputPauses?: ReadonlySet<number>
   /** Per-turn usage buckets; production derives these from session events. */
   readonly turnUsages?: ReadonlyMap<number, TurnTokenUsage> | undefined
 } = {}, previous?: ChatSnapshot): ChatSnapshot {
@@ -509,6 +511,7 @@ export function chatSnapshotFixture(input: {
         || preceding?.kind !== 'assistant-step'
         || (preceding.data as ReturnType<typeof assistantData>).finalNode.seq !== closing.finalNode.seq,
       ...tokenUsage === undefined ? {} : { tokenUsage },
+      ...input.outputPauses?.has(turnNumber) ? { outputPause: true as const } : {},
     }
     dataStore.set('turn-tail', tailData)
     nodes.push({
