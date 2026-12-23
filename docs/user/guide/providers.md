@@ -26,6 +26,8 @@ An editable, nonempty key draft has an eye button. Select **Show secret** to che
 
 QingClaw vision models can reopen images through `read_image`. The client groups reviewed file reads in fours and keeps the most recent full and partial batches. Earlier batches use local read-only paths. A new question keeps earlier non-temporary images inline through retries until the assistant replies or calls a tool. Sending just “continue” or “继续” leaves batching active. Set `imageReadBatchSize` to zero in the QingClaw account plugin to disable batching. This setting leaves direct uploads unchanged.
 
+On a standalone “continue” or “继续”, or an automatic retry after a confirmed upload interruption, the client can send smaller previews of reviewed file images it can reopen. Each such preview defaults to at most 128 KiB. Ask the model to reread an image for finer detail. Set `imageReadPreviewBytes` to zero to disable smaller previews.
+
 In QingClaw, existing OpenClacky users can choose **OpenClacky** under **Add model provider** and save their API key. The composer lists the available Claude, GPT and Gemini models. If an older conversation shows **Select a model**, choose a model before sending your next message.
 
 ## Add a custom model API

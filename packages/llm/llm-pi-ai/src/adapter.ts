@@ -464,18 +464,21 @@ export class PiAiAdapter extends LlmAdapter {
    * Stream through the configured adapter, optionally binding a gateway's per-request transport.
    * @param options - messages and generation settings for this call.
    * @param transport - request-scoped SDK credential, HTTP transport, and payload hook.
+   * @param imageByteLimits - optional tighter raw byte limits by attachment for this call only.
    * @returns the provider-neutral stream for this configuration generation.
    */
   stream(
     options: GenerateOptions, transport?: Pick<SimpleStreamOptions, 'apiKey' | 'fetch' | 'onPayload'>,
+    imageByteLimits?: ReadonlyMap<string, number>,
   ): AsyncIterable<StreamChunk> {
-    return this.streamWithSnapshot(options, this.current(), transport)
+    return this.streamWithSnapshot(options, this.current(), transport, imageByteLimits)
   }
 
   private async * streamWithSnapshot(
     options: GenerateOptions,
     snapshot: PiAiSnapshot,
     transport?: Pick<SimpleStreamOptions, 'apiKey' | 'fetch' | 'onPayload'>,
+    imageByteLimits?: ReadonlyMap<string, number>,
   ): AsyncIterable<StreamChunk> {
     if (options.stop !== undefined) {
       throw new LlmError('llm-pi-ai does not support GenerateOptions.stop', 'UNSUPPORTED_OPTION')
@@ -532,6 +535,7 @@ export class PiAiAdapter extends LlmAdapter {
           maxRequestImages: profile.maxRequestImages,
           imageOffloadCountQuantum: profile.imageOffloadCountQuantum,
           requestImagePolicy: resolveImageRequestBudget(model, profile),
+          ...imageByteLimits === undefined ? {} : { imageByteLimits },
         }, onReplayDegrade, updates.systemPromptUpdate === 'in-history', prefixDigests)
       const manualThinking = model.reasoning && reasoning !== undefined && reasoning !== 'off'
         && (model as Model<'anthropic-messages'>).compat?.forceAdaptiveThinking !== true

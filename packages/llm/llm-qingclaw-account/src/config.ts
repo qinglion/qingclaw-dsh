@@ -20,6 +20,7 @@ export const DEFAULT_MODEL_TOKEN_TIMEOUT_MS = 30_000
 const DEFAULT_SUBAGENT_STREAMS = 3
 const DEFAULT_IMAGE_CONCURRENCY = 4
 const DEFAULT_IMAGE_READ_BATCH_SIZE = 4
+const DEFAULT_IMAGE_READ_PREVIEW_BYTES = 128 * 1024
 
 /** QingClaw account route configuration; authentication comes from the account service. */
 export interface Config extends Omit<ProtocolConfig, 'models'>, ModelListingConfig {
@@ -31,6 +32,8 @@ export interface Config extends Omit<ProtocolConfig, 'models'>, ModelListingConf
   maxSubagentStreams: number
   /** Replace older reviewed image reads in batches. Zero keeps normal file reads inline. */
   imageReadBatchSize: number
+  /** Per-image byte cap for reviewed file previews on upload recovery or explicit continuation. Zero disables it. */
+  imageReadPreviewBytes: number
   /** Concurrent image requests shared by all conversations in this plugin instance. */
   maxConcurrentImages: number
   /** Deadline for a single cloud OCR batch, including credentials and retransmission. */
@@ -60,6 +63,7 @@ export const Config = z.object({
   modelTokenTimeoutMs: z.number().min(Number.MIN_VALUE).max(MAX_TIMER_DELAY_MS)
     .default(DEFAULT_MODEL_TOKEN_TIMEOUT_MS).volatile(),
   maxSubagentStreams: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_SUBAGENT_STREAMS),
+  imageReadPreviewBytes: z.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_IMAGE_READ_PREVIEW_BYTES),
   imageReadBatchSize: z.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_IMAGE_READ_BATCH_SIZE),
   maxConcurrentImages: z.number().step(1).min(1).max(4).default(DEFAULT_IMAGE_CONCURRENCY),
   ocrCloudTimeoutMs: z.number().step(1).min(1).max(180_000).default(90_000),
@@ -76,6 +80,7 @@ export type Options = Omit<ProtocolOptions, 'models'> & ModelListingOptions & {
   modelTokenTimeoutMs?: number
   maxSubagentStreams?: number
   imageReadBatchSize?: number
+  imageReadPreviewBytes?: number
   maxConcurrentImages?: number
   ocrCloudTimeoutMs?: number
   ocrDiagnostics?: boolean
@@ -99,6 +104,8 @@ export interface ResolvedOptions {
   readonly maxSubagentStreams: number
   /** Number of reviewed file reads in each batch retained or replaced together. */
   readonly imageReadBatchSize: number
+  /** Encoded bytes per recoverable preview during continuation. */
+  readonly imageReadPreviewBytes: number
   /** Concurrent image submissions and downloads across conversations. */
   readonly maxConcurrentImages: number
   /** Default image-generation model. */
@@ -150,7 +157,7 @@ export function resolveOptions(options: Options, environment?: LaunchEnvironment
     modelsTimeoutMs: _timeout, modelsMaxAgeMs: _maxAge, modelOverrides = {},
     modelTokenTimeoutMs = DEFAULT_MODEL_TOKEN_TIMEOUT_MS, catalogURL = '',
     ocrCloudTimeoutMs: _ocrDeadline, ocrDiagnostics: _ocrDiagnostics,
-    imageReadBatchSize = DEFAULT_IMAGE_READ_BATCH_SIZE,
+    imageReadBatchSize = DEFAULT_IMAGE_READ_BATCH_SIZE, imageReadPreviewBytes = DEFAULT_IMAGE_READ_PREVIEW_BYTES,
     maxSubagentStreams = DEFAULT_SUBAGENT_STREAMS, maxConcurrentImages = DEFAULT_IMAGE_CONCURRENCY,
     imageModel = '', videoModel = '', audioModel = '', ...protocolOptions
   } = options
@@ -162,6 +169,9 @@ export function resolveOptions(options: Options, environment?: LaunchEnvironment
   }
   if (!Number.isSafeInteger(imageReadBatchSize) || imageReadBatchSize < 0) {
     throw /* plain-error: The batch size must satisfy the plugin schema. */ new Error('llm-qingclaw-account: imageReadBatchSize must be a nonnegative safe integer')
+  }
+  if (!Number.isSafeInteger(imageReadPreviewBytes) || imageReadPreviewBytes < 0) {
+    throw /* plain-error: The preview limit must satisfy the plugin schema. */ new Error('llm-qingclaw-account: imageReadPreviewBytes must be a nonnegative safe integer')
   }
   if (!Number.isInteger(maxConcurrentImages) || maxConcurrentImages < 1 || maxConcurrentImages > 4) {
     throw /* plain-error: The image limit must satisfy the plugin schema. */ new Error('llm-qingclaw-account: maxConcurrentImages must be an integer from 1 to 4')
@@ -187,6 +197,7 @@ export function resolveOptions(options: Options, environment?: LaunchEnvironment
     modelTokenTimeoutMs,
     maxSubagentStreams,
     imageReadBatchSize,
+    imageReadPreviewBytes,
     maxConcurrentImages,
     imageModel,
     videoModel,

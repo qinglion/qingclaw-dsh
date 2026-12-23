@@ -12,7 +12,7 @@ import { providerError } from '@deepseek-ai/dsh-llm-deepseek'
 import type { ResolvedDeepSeekOptions } from '@deepseek-ai/dsh-llm-deepseek'
 import { createPiAiAdapterForProfile } from '@deepseek-ai/dsh-llm-pi-ai'
 import type { PiAiAdapter, PiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
-import { projectDocumentPreviews } from '@qinglion/dsh-qingclaw-document-previews'
+import { projectDocumentPreviews, reviewedImageLimits } from '@qinglion/dsh-qingclaw-document-previews'
 import { z } from 'zod'
 import { type BillingContext, validBillingSession } from './billing-context.ts'
 import { DEFAULT_BASE_URL } from './config.ts'
@@ -37,6 +37,7 @@ interface AccountTransport {
   subagents: AccountRequestQueue
   vision: boolean
   imageReadBatchSize: number
+  imageReadPreviewBytes: number
   images?: WeakMap<object, AccountImageTransport>
 }
 
@@ -44,6 +45,7 @@ interface AccountDirectory<C extends ResolvedDeepSeekOptions> {
   providerName: string
   maxSubagentStreams: number
   imageReadBatchSize: number
+  imageReadPreviewBytes: number
   options(): C
   connect(signal?: AbortSignal): Promise<C>
   admit(connection: C, model: string): void
@@ -70,7 +72,10 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
   const images = new WeakMap<object, AccountImageTransport>()
   const transport = (connection: C, model: string): AccountTransport => {
     const vision = connection.models.find(item => item.id === model)?.inputModalities?.includes('image') === true
-    const route = { ctx, keys, billing, subagents, vision, imageReadBatchSize: directory.imageReadBatchSize }
+    const route = {
+      ctx, keys, billing, subagents, vision,
+      imageReadBatchSize: directory.imageReadBatchSize, imageReadPreviewBytes: directory.imageReadPreviewBytes,
+    }
     if (model === 'deepseek-flash' && connection.baseURL === DEFAULT_BASE_URL) return { ...route, images }
     return route
   }
@@ -228,6 +233,9 @@ async function * accountChunks(
   options.signal?.throwIfAborted()
   const { stop, ...request } = options
   const messages = accountHistory(route, request)
+  const imageLimits = route.vision && request.purpose === undefined && route.imageReadBatchSize > 0
+    ? reviewedImageLimits(route.ctx, messages, request.tools, payment.order.retryingUpload, route.imageReadPreviewBytes)
+    : undefined
   timing.mark('historyReadyMs')
   let failure: LlmError | undefined
   const chunks = adapter.stream({
@@ -294,7 +302,7 @@ async function * accountChunks(
       }
       return response
     },
-  })
+  }, imageLimits)
   for await (const chunk of chunks) {
     if (chunk.type === 'finish' && chunk.reason.kind === 'error') {
       if (failure) throw failure

@@ -53,6 +53,7 @@ The listing's `default` entry becomes the deployment default only while the save
 |---|---|---|
 | `baseURL` | `https://api.qingclaw.com/v1` | OpenAI-compatible API root |
 | `imageReadBatchSize` | `4` | In vision chats, the client sends read-only attachment paths to the configured inference gateway in place of older non-temporary image reads, in batches of four by default. Zero disables this substitution without changing how temporary images or user uploads are handled. |
+| `imageReadPreviewBytes` | `131072` | Encoded byte limit per reviewed file preview on a standalone “continue” or “继续” or an automatic retry after confirmed upload interruption. Zero or disabled batching turns this off. |
 | `modelTokenTimeoutMs` | `30,000` | Deadline for one Platform model-token exchange |
 | `modelsTimeoutMs` | `5,000` | Deadline for one model-listing request |
 | `modelsMaxAgeMs` | `600,000` | Model-listing refresh interval; `0` refreshes on access only |
@@ -161,6 +162,8 @@ Chat, direct media and tool requests report temporary holds with HTTP 429 (forme
 In normal retry mode, each model step counts the time spent on failed QingClaw account requests with `TIMEOUT`, `TRANSPORT`, `SERVER` or `RATE_LIMIT` errors. Once the sum of their `totalMs` values minus local queue waits reaches five minutes, the client returns the last error without scheduling another automatic retry. This check runs after a failure, so an active request can run longer. Backoff delays do not count. A change of provider or model before this check also stops automatic retries of the old request. A new step or a manual retry in a new turn starts a fresh count. Explicit `always` mode keeps its own policy for these transport failures.
 
 When the chat gateway returns HTTP 408 with `request_body_timeout` or HTTP 400 with `invalid_request_body`, it stopped reading the upload before creating an order. If the response has neither `X-QC-Request-ID` nor an order state, the client can retry the current model request once with the same key. It keeps completed tool results. This limit also applies in `always` mode. A response carrying either order field stops the retry and prompts the user to check usage.
+
+With batching enabled, reviewed non-temporary file images that remain inline can use smaller previews when the current `read_image` tool can reopen them. The encoder may reduce quality or dimensions. Direct uploads, pending reads and fresh reads keep the usual model limits, including all occurrences of the same attachment. The session retains the original attachment.
 
 In normal mode, `ACCOUNT_UPLOAD_INTERRUPTED` counts toward the same five-minute budget as transport errors. The retry policy must allow both `TIMEOUT` and `TRANSPORT` or explicitly allow `ACCOUNT_UPLOAD_INTERRUPTED`. Other HTTP 400 and 408 responses retain their existing handling.
 

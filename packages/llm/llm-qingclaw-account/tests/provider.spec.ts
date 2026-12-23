@@ -1331,6 +1331,62 @@ describe('QingClaw account provider', () => {
     return { ctx, requests, source, attachment, dataURL }
   }
 
+  it('keeps reviewed pixels on a smaller upload retry and restores full quality on a new question', async () => {
+    const calls: { key: string | null; imageBytes: number[] }[] = []
+    const file = '/work/review.png'
+    const { ctx } = await mount(async (input, init) => {
+      const request = new Request(input, init)
+      switch (new URL(request.url).pathname) {
+        case '/auth-api/v0/dsh/model_key': return keyGrant(1)
+        case '/auth-api/v0/dsh/model_token': return grant(jwt(1))
+        case '/auth-api/v0/dsh/models': return Response.json({ data: [{ id: 'qwen-plus', input_modalities: ['text', 'image'] }] })
+        case '/auth-api/v0/dsh/model/usage': return new Response('ok')
+        case '/test/v1/chat/completions': break
+        default: throw new Error('Unexpected route ' + request.url)
+      }
+      const { messages } = await request.json() as ChatCompletionRequest
+      const imageBytes = messages.flatMap(m => Array.isArray(m.content) ? m.content : [])
+        .flatMap(p => p.image_url ? [Buffer.from(p.image_url.url.split(',')[1]!, 'base64').byteLength] : [])
+      calls.push({ key: request.headers.get('Idempotency-Key'), imageBytes })
+      if (calls.length === 1) return completionStream([{ tool_calls: [{
+        index: 0, id: 'page', type: 'function', function: { name: 'read_image', arguments: JSON.stringify({ file_path: file }) },
+      }] }], 'tool_calls')
+      if (calls.length === 3) return Response.json({ error: { code: 'request_body_timeout' } }, { status: 408 })
+      return completionStream()
+    }, undefined, 'normal', false, true)
+    await ctx.plugin(FsLocal)
+    const pixels = Buffer.alloc(400 * 400 * 3)
+    for (let i = 0; i < pixels.length; i++) pixels[i] = (i * i + Math.floor(i / 127)) % 251
+    const data = await sharp(pixels, { raw: { width: 400, height: 400, channels: 3 } }).png().toBuffer()
+    const { attachment } = await savedImage(ctx, 'deepseek-account', 'qwen-plus', data)
+    const execute = vi.fn(async () => 'page')
+    ctx.tools.register(defineTool({
+      name: 'read_image', description: 'Read the page.', parameters: { file_path: { type: 'string' } },
+      output: { schema: { type: 'string' }, render: () => [
+        { type: 'text', text: '<path>' + file + '</path>\n<type>image</type>\n' }, { type: 'image', attachment },
+      ] },
+      execute,
+    }))
+    const loop = await mountAgentLoopTestHarness(ctx)
+    const agent = await loop.create(SessionId('retry-review'), { provider: 'deepseek-account', model: 'qwen-plus' })
+    for (const text of ['Open the page.', 'Describe the image.', '继续', 'Compare the details.']) {
+      agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
+      await agent.whenIdle()
+      expect((await agent.session.readEvents()).at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    }
+    expect(execute).toHaveBeenCalledTimes(1)
+    expect(calls[2]?.key).toBeTruthy()
+    expect(calls[3]?.key).toBe(calls[2]?.key)
+    expect(calls[4]?.key).not.toBe(calls[2]?.key)
+    const full = calls[1]!.imageBytes[0]!
+    const preview = calls[3]!.imageBytes[0]!
+    expect(full).toBeGreaterThan(128 * 1024)
+    expect(preview).toBeGreaterThan(0)
+    expect(preview).toBeLessThanOrEqual(128 * 1024)
+    expect(calls.map(call => call.imageBytes)).toEqual([[], [full], [full], [preview], [preview], [full]])
+    expect(await readFile(ctx.attachments.imageHostPath(attachment)!)).toEqual(data)
+  })
+
   it('carries all four review pages, effort, output bound and timing through the account adapter', async () => {
     const { ctx, requests, source, attachment, dataURL } = await previewGateway()
     const pages = [1, 2, 3, 4]

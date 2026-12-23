@@ -9,7 +9,7 @@ import {
 } from '@deepseek-ai/dsh-llm'
 import FsLocal from '@deepseek-ai/dsh-fs-local'
 import LocalAttachments from '@deepseek-ai/dsh-attachment-local'
-import { documentRenderResults, projectDocumentPreviews } from '../src/index.ts'
+import { documentRenderResults, projectDocumentPreviews, reviewedImageLimits } from '../src/index.ts'
 
 const source = { provider: 'deepseek-account', model: 'deepseek-flash' }
 const label = { type: 'text' as const, text: 'Page 1' }
@@ -280,5 +280,37 @@ describe('reviewed file reads on opt-in routes', () => {
     expect(await readFile(path)).toEqual(await readFile(new URL('../../llm-deepseek/tests/fixtures/red.png', import.meta.url)))
     vi.spyOn(ctx.fs, 'processPathFromHostPath').mockReturnValue(undefined)
     expect(projectDocumentPreviews(ctx, messages, readTools, 2)).toBe(messages)
+  })
+})
+
+describe('upload recovery of reviewed image reads', () => {
+  it('keeps a visual preview only for a recoverable reviewed file on a retry or standalone continuation', async () => {
+    const { ctx, ask, page } = await setup()
+    await ctx.plugin(FsLocal)
+    const file = 'D:\\work\\page.png'
+    const read = createAssistantMessage({ source, content: [imageRead('a', file)] })
+    const seen = [read, result('a', [imagePath(file), page]), end]
+    const follow = (text: string) => createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })
+    const limits = (messages: RequestMessage[], retry = true, bytes = 1) =>
+      reviewedImageLimits(ctx, messages, readTools, retry, bytes)
+    const ids = new Map([[page.attachment.attachmentId, 1]])
+    expect(limits(seen)).toEqual(ids)
+    expect(limits(seen, false)).toBeUndefined()
+    expect(limits([...seen, follow('Which page?')], false)).toBeUndefined()
+    expect(limits([...seen, follow('Which page?'), follow('继续。')], false)).toEqual(ids)
+    expect(limits([...seen, follow('Continue!')], false)).toEqual(ids)
+    expect(limits([...seen, follow('继续分析第二页')], false)).toBeUndefined()
+    expect(limits(seen, true, page.attachment.bytes)).toBeUndefined()
+    expect(limits(seen, true, 0)).toBeUndefined()
+    expect(limits([read, result('a', [imagePath(file), page])])).toBeUndefined()
+    expect(limits([read, result('a', [imagePath('/other'), page]), end])).toBeUndefined()
+    expect(limits([read, result('a', [imagePath(file), page], true), end])).toBeUndefined()
+    expect(limits([ask, ...seen])).toBeUndefined()
+    expect(limits([...seen, ask])).toBeUndefined()
+    expect(limits([...seen, read, result('a', [imagePath(file), page])])).toBeUndefined()
+    expect(reviewedImageLimits(ctx, seen, [], true, 1)).toBeUndefined()
+    expect(reviewedImageLimits(ctx, seen, [{ ...readTools[0]!, deferLoading: true }], true, 1)).toBeUndefined()
+    vi.spyOn(ctx.attachments, 'imageHostPath').mockReturnValue(undefined)
+    expect(limits(seen)).toBeUndefined()
   })
 })

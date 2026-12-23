@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { lastAssistantStreamChunk } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
-import type { BillingContext, ChatOrder } from './billing-context.ts'
+import type { BillingContext } from './billing-context.ts'
 
 /** The gateway stopped reading the chat body before creating a model order. */
 export const UPLOAD_INTERRUPTED = 'ACCOUNT_UPLOAD_INTERRUPTED'
@@ -19,7 +19,6 @@ const transportFailures = new Set(['TIMEOUT', 'TRANSPORT', 'SERVER', 'RATE_LIMIT
  * @param billing - lookup for the active step's payment identity.
  */
 export function installRetryBudget(ctx: Context, provider: string, billing: BillingContext): void {
-  const retriedUploads = new WeakSet<ChatOrder>()
   const failedMs = new WeakMap<Session, number>()
   ctx.on('session/event', (session, event) => {
     if (event.type === 'step/start' || event.type === 'turn/end' || event.type === 'request/context') {
@@ -49,8 +48,7 @@ export function installRetryBudget(ctx: Context, provider: string, billing: Bill
     if (failure.code === UPLOAD_INTERRUPTED) {
       // Even unbounded mode must not loop on a body that cannot reach the gateway.
       const order = billing.orderFor(agent.session, turn, step)
-      if (!order || retriedUploads.has(order)) return Promise.resolve(undefined)
-      retriedUploads.add(order)
+      if (!order?.claimUploadRetry()) return Promise.resolve(undefined)
     } else if (retryPolicy?.mode !== 'normal' || !transportFailures.has(failure.code)) return next()
     const selected = agent.model.current()
     if ((failedMs.get(agent.session) ?? 0) >= FAILED_REQUEST_LIMIT_MS

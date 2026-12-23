@@ -83,6 +83,24 @@ function history(role: 'system' | 'assistant', content: ContentBlock[]): Message
 }
 
 describe('pi-ai request context conversion', () => {
+  it('restricts only the selected attachment and keeps stricter route budgets', async () => {
+    const second = { ...ref, attachmentId: brandString<AttachmentId>('second') }
+    const targets: number[] = []
+    const store = projectionStore(async (value, target) => {
+      targets.push(target.maxImageBytes)
+      expect(target.imageTargetBytes).toBe(target.maxImageBytes)
+      return requestImage(value, Uint8Array.of(1))
+    })
+    for (const limit of [24, 128, -1, 1.5]) {
+      await toPiContext(request([user([ref, second].map(attachment => ({ type: 'image', attachment })))]),
+        imageContext(store, {
+          requestImagePolicy: { maxPixels: 64, maxImageBytes: 96 },
+          imageByteLimits: new Map([[ref.attachmentId, limit]]),
+        }))
+    }
+    expect(targets).toEqual([24, 96, 96, 96, 96, 96, 96, 96])
+  })
+
   it.each(['user', 'system', 'assistant', 'tool'] as const)('rejects tool-change blocks in %s history', (role) => {
     for (const type of ['tool-addition', 'tool-removal'] as const) {
       const message = { id: 'invalid', role, source: { kind: 'test' }, content: [{ type, toolName: 'search' }] } as unknown as Message

@@ -3,8 +3,9 @@
 import { readFile } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { isAttachmentError } from '@deepseek-ai/dsh-attachment'
-import type {} from '@deepseek-ai/dsh-llm'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import { toPiContext } from '../../src/context.ts'
 
 export const name = 'snapshot-pi-image-limits'
 export const inject = ['tools', 'llm', 'attachments']
@@ -31,6 +32,22 @@ export function apply(ctx: Context): void {
           width: encoded.width, height: encoded.height, withinLimit: encoded.bytes <= target.maxImageBytes,
         } })
       }
+      const messages = [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'image', attachment: source }] })]
+      const requestSizes = []
+      for (const limit of [undefined, 4096, undefined]) {
+        const request = await toPiContext({ provider: 'anthropic', model: 'claude-sonnet-4-6', messages }, {
+          attachments: ctx.attachments, resolveImageAccess: () => undefined,
+          ...limit === undefined ? {} : { imageByteLimits: new Map([[source.attachmentId, limit]]) },
+        })
+        const content = request.messages[0]?.content
+        const image = Array.isArray(content) && content.find(block => block.type === 'image')
+        requestSizes.push(image && image.type === 'image' ? Buffer.byteLength(image.data, 'base64') : 0)
+      }
+      const [initial, preview, restored] = requestSizes
+      const recovery = {
+        reduced: initial! > 4096 && preview! > 0 && preview! <= 4096,
+        restored: restored === initial,
+      }
       let impossibleBudgetError = ''
       try {
         await ctx.attachments.readImageRequest(source, { width: 1, height: 1, maxImageBytes: 1, imageTargetBytes: 1 })
@@ -38,7 +55,7 @@ export function apply(ctx: Context): void {
         if (!isAttachmentError(error) || error.code !== 'IMAGE_REQUEST_TOO_LARGE') throw error
         impossibleBudgetError = error.code
       }
-      return [{ type: 'text', text: JSON.stringify({ impossibleBudgetError, source: { width: source.width, height: source.height }, results }) }]
+      return [{ type: 'text', text: JSON.stringify({ impossibleBudgetError, source: { width: source.width, height: source.height }, results, recovery }) }]
     },
   })))
 }

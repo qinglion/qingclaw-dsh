@@ -41,20 +41,26 @@ function matchesRead(message: ToolResultMessage, path: string): boolean {
   return resolved !== undefined && imageReadPath(resolved, true) === path
 }
 
-// A follow-up may refer to any earlier image. Preserve those pixels until
-// the first assistant reply or tool call, including retries of that request.
+function continuation(message: RequestMessage): boolean {
+  const [block] = message.content
+  return message.content.length === 1 && block?.type === 'text' && /^(?:继续|continue)[。.!！]?$/iu.test(block.text.trim())
+}
+
+function reviewBoundary(messages: readonly RequestMessage[]): number {
+  return messages.findLastIndex(message => message.role === 'assistant'
+    && message.content.some(block => block.type === 'tool-call' || (block.type === 'text' && block.text.trim().length > 0)))
+}
+
+// Preserve earlier visual evidence while a follow-up is still unanswered.
 function hasNewQuestion(messages: readonly RequestMessage[], boundary: number): boolean {
   for (let index = messages.length - 1; index > boundary; --index) {
     const message = messages[index]
-    if (message?.role !== 'user' || message.source?.kind !== 'user') continue
-    const [block] = message.content
-    if (message.content.length !== 1 || block?.type !== 'text'
-      || !/^(?:继续|continue)[。.!！]?$/iu.test(block.text.trim())) return true
+    if (message?.role === 'user' && message.source?.kind === 'user' && !continuation(message)) return true
   }
   return false
 }
 
-function previewResults(messages: readonly RequestMessage[], reads: boolean, batchSize = 0): ReadonlySet<ToolResultMessage> {
+function previewResults(messages: readonly RequestMessage[], reads: boolean, includeFiles: boolean) {
   const reviewed: ToolResultMessage[] = []
   const results = new Set<ToolResultMessage>()
   const calls = new Map<ToolCallId, true | string | undefined>()
@@ -62,7 +68,7 @@ function previewResults(messages: readonly RequestMessage[], reads: boolean, bat
     if (message.role === 'assistant') {
       calls.clear()
       for (const block of message.content) {
-        if (block.type === 'tool-call') calls.set(block.id, calls.has(block.id) ? undefined : previewCall(block, reads, batchSize > 0))
+        if (block.type === 'tool-call') calls.set(block.id, calls.has(block.id) ? undefined : previewCall(block, reads, includeFiles))
       }
     } else if (message.role === 'tool') {
       const preview = calls.get(message.toolCallId)
@@ -75,13 +81,53 @@ function previewResults(messages: readonly RequestMessage[], reads: boolean, bat
       }
     }
   }
-  // Keep a full recent batch for comparison. Retire older batches together
-  // so that each new page does not invalidate the entire cached prefix.
-  if (batchSize > 0) {
-    const retire = reviewed.length - reviewed.length % batchSize - batchSize
-    for (const message of reviewed.slice(0, Math.max(0, retire))) results.add(message)
+  return { results, reviewed }
+}
+
+/**
+ * Select smaller request variants only for previously reviewed, reopenable file reads.
+ * The attachment store shares a variant across all occurrences of an ID. A pending
+ * read, an upload or an unrelated tool using the same ID therefore vetoes the cap.
+ * @param ctx - current attachment store and execution-world mappings.
+ * @param messages - history after replacing older batches with read-only paths.
+ * @param tools - current request declarations, including read_image when available.
+ * @param retry - whether the gateway confirmed an interrupted upload in this step.
+ * @param bytes - raw byte cap per preview, or zero to disable this projection.
+ * @returns per-attachment request limits, if any.
+ */
+export function reviewedImageLimits(
+  ctx: Context, messages: readonly RequestMessage[], tools: readonly ToolSchema[] | undefined, retry: boolean, bytes: number,
+): ReadonlyMap<string, number> | undefined {
+  if (!bytes || !tools?.some(tool => tool.name === 'read_image' && !tool.deferLoading)) return
+  const boundary = reviewBoundary(messages)
+  if (boundary < 2) return
+  if (!retry) {
+    const followUp = messages.findLast((message, index) => index > boundary
+      && message.role === 'user' && message.source?.kind === 'user')
+    if (!followUp || !continuation(followUp)) return
   }
-  return results
+  const attachments = ctx.get('attachments')
+  const fs = ctx.get('fs')
+  if (!attachments || !fs) return
+  const { reviewed } = previewResults(messages.slice(0, boundary), true, true)
+  const eligible = new Set(reviewed)
+  const protectedIds = new Set<string>()
+  const limits = new Map<string, number>()
+  for (const message of messages) {
+    for (const block of message.content) {
+      if (block.type !== 'image' || block.offloaded) continue
+      const ref = block.attachment
+      if (ref.bytes <= bytes) continue
+      if (message.role !== 'tool' || !eligible.has(message)
+        || !resolveImageAttachmentAccess(attachments, path => fs.processPathFromHostPath(path), ref)?.readonlyPath) {
+        protectedIds.add(ref.attachmentId)
+      } else {
+        limits.set(ref.attachmentId, bytes)
+      }
+    }
+  }
+  for (const id of protectedIds) limits.delete(id)
+  return limits.size ? limits : undefined
 }
 
 /**
@@ -91,7 +137,7 @@ function previewResults(messages: readonly RequestMessage[], reads: boolean, bat
  * @returns the exact tool messages eligible to carry document previews.
  */
 export function documentRenderResults(messages: readonly RequestMessage[]): ReadonlySet<ToolResultMessage> {
-  return previewResults(messages, false)
+  return previewResults(messages, false, false).results
 }
 
 /**
@@ -106,15 +152,20 @@ export function documentRenderResults(messages: readonly RequestMessage[]): Read
 export function projectDocumentPreviews(
   ctx: Context, messages: RequestMessage[], tools?: readonly ToolSchema[], batchSize = 0,
 ): RequestMessage[] {
-  const boundary = messages.findLastIndex(message => message.role === 'assistant'
-    && message.content.some(block => block.type === 'tool-call' || (block.type === 'text' && block.text.trim().length > 0)))
+  const boundary = reviewBoundary(messages)
   if (boundary < 2) return messages
   const attachments = ctx.get('attachments')
   const fs = ctx.get('fs')
   if (!attachments || !fs) return messages
   const reads = tools?.some(tool => tool.name === 'read_image') === true
   const batch = reads && batchSize > 0 && !hasNewQuestion(messages, boundary) ? batchSize : 0
-  const results = previewResults(messages.slice(0, boundary), reads, batch)
+  const { results, reviewed } = previewResults(messages.slice(0, boundary), reads, batch > 0)
+  // Keep a full recent batch for comparison. Retire older batches together
+  // so that each new page does not invalidate the entire cached prefix.
+  if (batch > 0) {
+    const retire = reviewed.length - reviewed.length % batch - batch
+    for (const message of reviewed.slice(0, Math.max(0, retire))) results.add(message)
+  }
   let projected: RequestMessage[] | undefined
   for (let i = 0; i < boundary; ++i) {
     const message = messages[i]

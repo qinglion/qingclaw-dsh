@@ -45,6 +45,20 @@ export function validBillingSession(id: SessionId | undefined): id is SessionId 
 /** Reuse one key through transport failure, and replace it only after an explicit zero-charge release. */
 export class ChatOrder {
   private key = randomUUID()
+  private uploadRetry = false
+
+  /** Whether this step has already used its one confirmed pre-order upload retry. */
+  get retryingUpload(): boolean { return this.uploadRetry }
+
+  /**
+   * Reserve the single pre-order upload retry for this step.
+   * @returns Whether this call acquired the retry.
+   */
+  claimUploadRetry(): boolean {
+    if (this.uploadRetry) return false
+    this.uploadRetry = true
+    return true
+  }
 
   /** @param binding - Device login initially used by this operation. */
   constructor(private readonly binding: string) {}

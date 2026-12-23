@@ -100,6 +100,8 @@ kind: "package-reference"
 
 pi 不暴露单独的软字节目标，共享编码器的 `imageTargetBytes` 等于最终 `maxImageBytes`。质量阶梯结束后仍超限的图片会继续缩小尺寸并重新编码，直到满足上限；无法满足的极小上限会明确报错。存储附件保持不变。图片描述和截图坐标使用最终编码尺寸。调大 `requestImageBudgetCount` 会减小每张图的分配额度，调小则增加额度；总预算仍按实际载荷执行。
 
+调用方可以在 `PiAiAdapter.stream` 的第三个参数中按附件 ID 指定本次请求更低的编码字节上限。只有小于模型上限的正安全整数才会生效。同一附件在这次请求中共用一个预览，模型默认值和持久化附件不变。
+
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-llm-pi-ai)是每个受支持字段及其 JSDoc 的穷尽式真源。
 
 <a id="add-a-route-from-another-composition-layer"></a>

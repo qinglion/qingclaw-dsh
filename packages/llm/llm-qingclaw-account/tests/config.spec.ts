@@ -6,6 +6,8 @@ import { Config, DEFAULT_BASE_URL, plainOptions, resolveOptions } from '../src/c
 it('defaults Chat Completions to QingClaw and keeps model listing at the gateway root', () => {
   const resolved = resolveOptions({})
   expect(resolved.imageReadBatchSize).toBe(4)
+  expect(resolved.imageReadPreviewBytes).toBe(128 * 1024)
+  expect(resolveOptions({ imageReadPreviewBytes: 0 }).imageReadPreviewBytes).toBe(0)
   expect(resolveOptions({ imageReadBatchSize: 0 }).imageReadBatchSize).toBe(0)
   expect(resolved.maxSubagentStreams).toBe(3)
   expect(resolved.maxConcurrentImages).toBe(4)
@@ -24,6 +26,8 @@ it('preserves a custom OpenAI-compatible deployment prefix', () => {
 })
 
 it.each([
+  [{ imageReadPreviewBytes: -1 }, /imageReadPreviewBytes/],
+  [{ imageReadPreviewBytes: 1.5 }, /imageReadPreviewBytes/],
   [{ imageReadBatchSize: -1 }, /imageReadBatchSize/],
   [{ imageReadBatchSize: 1.5 }, /imageReadBatchSize/],
   [{ maxConcurrentImages: 0 }, /maxConcurrentImages/],

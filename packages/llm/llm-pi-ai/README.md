@@ -100,6 +100,8 @@ Request images inherit the selected pi-ai model's `inputLimits.images.resize` wi
 
 pi exposes no separate soft-byte target: the shared encoder's `imageTargetBytes` equals its effective `maxImageBytes`. After the quality ladder, images that still exceed the limit are resized and re-encoded until they fit; an impossible limit fails explicitly. Stored attachments stay unchanged. Image descriptors and screenshot coordinates use the final encoded dimensions. Increase `requestImageBudgetCount` for smaller per-image allocations, or decrease it for larger ones; the aggregate cap still applies to actual payloads.
 
+The optional third argument to `PiAiAdapter.stream` maps attachment IDs to lower encoded byte limits for one request. Only positive safe integers below the model limit apply. Occurrences of one attachment share a preview. The model defaults and stored attachments stay unchanged.
+
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-llm-pi-ai) is the exhaustive source for every accepted field and its JSDoc.
 
 <a id="add-a-route-from-another-composition-layer"></a>

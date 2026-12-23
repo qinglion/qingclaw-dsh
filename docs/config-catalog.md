@@ -6770,6 +6770,8 @@ export interface Config extends Omit<ProtocolConfig, 'models'>, ModelListingConf
   maxSubagentStreams: number
   /** Replace older reviewed image reads in batches. Zero keeps normal file reads inline. */
   imageReadBatchSize: number
+  /** Per-image byte cap for reviewed file previews on upload recovery or explicit continuation. Zero disables it. */
+  imageReadPreviewBytes: number
   /** Concurrent image requests shared by all conversations in this plugin instance. */
   maxConcurrentImages: number
   /** Deadline for a single cloud OCR batch, including credentials and retransmission. */

@@ -253,6 +253,8 @@ export interface PiImageRequestContext {
   imageOffloadCountQuantum?: number
   /** Route pixel and raw encoded-byte budgets. */
   requestImagePolicy?: PiImageRequestBudget
+  /** Optional tighter raw byte cap per attachment, shared by all occurrences. */
+  imageByteLimits?: ReadonlyMap<string, number>
 }
 
 /** Per-route budgets from which each request image's target is derived. */
@@ -349,7 +351,11 @@ async function toPiContextWithImages(
   const split = splitSystemPrompt(options)
   const refs = uniqueRequestImageRefs(split.messages)
   const requestImages = new Map(await Promise.all(refs.map(async (ref) => {
-    const version = await attachments.readImageRequest(ref, requestImageTarget(ref, requestImagePolicy), options.signal)
+    const limit = images.imageByteLimits?.get(ref.attachmentId)
+    const policy = limit !== undefined && Number.isSafeInteger(limit) && limit > 0 && limit < requestImagePolicy.maxImageBytes
+      ? { ...requestImagePolicy, maxImageBytes: limit }
+      : requestImagePolicy
+    const version = await attachments.readImageRequest(ref, requestImageTarget(ref, policy), options.signal)
     return [ref.attachmentId, version] as const
   })))
   const failure = requestImageBudgetFailure(split.messages, requestImages, {
