@@ -35,12 +35,14 @@ interface AccountTransport {
   billing: BillingContext
   subagents: AccountRequestQueue
   vision: boolean
+  imageReadBatchSize: number
   images?: WeakMap<object, AccountImageTransport>
 }
 
 interface AccountDirectory<C extends ResolvedDeepSeekOptions> {
   providerName: string
   maxSubagentStreams: number
+  imageReadBatchSize: number
   options(): C
   connect(signal?: AbortSignal): Promise<C>
   admit(connection: C, model: string): void
@@ -67,8 +69,9 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
   const images = new WeakMap<object, AccountImageTransport>()
   const transport = (connection: C, model: string): AccountTransport => {
     const vision = connection.models.find(item => item.id === model)?.inputModalities?.includes('image') === true
-    if (model === 'deepseek-flash' && connection.baseURL === DEFAULT_BASE_URL) return { ctx, keys, billing, subagents, vision, images }
-    return { ctx, keys, billing, subagents, vision }
+    const route = { ctx, keys, billing, subagents, vision, imageReadBatchSize: directory.imageReadBatchSize }
+    if (model === 'deepseek-flash' && connection.baseURL === DEFAULT_BASE_URL) return { ...route, images }
+    return route
   }
   let last: { profile: PiAiProviderProfile; adapter: PiAiAdapter } | undefined
   let userId: ReturnType<typeof getOrCreateAnonymousUserId> | undefined
@@ -165,7 +168,9 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
 // Auxiliary purpose keys are contributed by other plugins in the host build.
 function accountHistory(route: AccountTransport, request: GenerateOptions<string>) {
   const tools = request.purpose === undefined ? request.tools : undefined
-  const previews = projectDocumentPreviews(route.ctx, projectSearchHistory(request.messages, tools), route.vision ? tools : undefined)
+  const previews = projectDocumentPreviews(
+    route.ctx, projectSearchHistory(request.messages, tools), route.vision ? tools : undefined, route.imageReadBatchSize,
+  )
   return projectRepeatedReads(request.messages, previews, tools)
 }
 

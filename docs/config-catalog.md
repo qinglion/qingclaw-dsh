@@ -6768,6 +6768,8 @@ export interface Config extends Omit<ProtocolConfig, 'models'>, ModelListingConf
   modelTokenTimeoutMs: Volatile<number>
   /** Concurrent background chat streams per login, fixed for the lifetime of this plugin instance. */
   maxSubagentStreams: number
+  /** Replace older reviewed image reads in batches. Zero keeps normal file reads inline. */
+  imageReadBatchSize: number
   /** Concurrent image requests shared by all conversations in this plugin instance. */
   maxConcurrentImages: number
   /** Deadline for a single cloud OCR batch, including credentials and retransmission. */

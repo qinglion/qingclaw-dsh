@@ -23,7 +23,9 @@ The QingClaw account and OpenClacky providers use this library to avoid sending 
 <a id="use-this-package"></a>
 ## Use this package
 
-Call `projectDocumentPreviews(ctx, messages, tools)` before serializing the request. Omit `tools` to limit replacement to document renders and Word pictures selected with `read`. The function returns the original array when every block stays intact. [OpenClacky Converse](../llm-openclacky/src/converse.ts) also uses `documentRenderResults(messages)` to identify the exact tool results eligible to send rendered pages and Word pictures.
+Call `projectDocumentPreviews(ctx, messages, tools, batchSize)` before serializing the request. Omit `tools` to limit replacement to document renders and Word pictures selected with `read`. The function returns the original array when every block stays intact. [OpenClacky Converse](../llm-openclacky/src/converse.ts) also uses `documentRenderResults(messages)` to identify the exact tool results eligible to send rendered pages and Word pictures.
+
+The optional `batchSize` defaults to zero. With a positive size, ordinary vision requests with `read_image` can also replace older file reads when both paths match exactly and are absolute. Only results followed by an assistant reply or tool call count. The provider keeps the latest full batch and the partial batch. With a size of four, the eighth reviewed image replaces the first four with read-only paths. A new question keeps earlier non-temporary images inline through retries until the assistant replies or calls a tool. Sending just “continue” or “继续” leaves batching active.
 
 <a id="model-experience"></a>
 ## Model Experience
@@ -46,7 +48,7 @@ A replacement can invalidate prefix reuse starting at the changed tool result.
 <a id="known-limitations-and-deferred-work"></a>
 
 - Images stay inline when the host cannot map the attachment into the execution filesystem.
-- The [temporary path checks](src/index.ts) cover `/tmp`, macOS temporary directories and Windows user and system Temp directories. Custom temporary directories keep their images.
+- The [temporary path checks](src/index.ts) cover `/tmp`, macOS temporary directories and Windows user and system Temp directories. Other directories follow the configured batch policy.
 
 <a id="dev-note"></a>
 ### Dev Note

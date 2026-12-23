@@ -760,7 +760,7 @@ describe('QingClaw account provider', () => {
         if (path === '/auth-api/v0/dsh/model_token') return grant(jwt(1))
         if (path === '/auth-api/v0/dsh/models') return new Response(null, { status: 404 })
         if (path !== '/test/v1/chat/completions') throw new Error('unexpected path')
-        return send('http://127.0.0.1:' + address.port)
+        return send('http://127.0.0.1:' + String(address.port))
       }, undefined, undefined, false, true)
       const first = await recordedFinish(ctx)
       expect(first?.reason.kind).toBe('stop')
@@ -1252,7 +1252,7 @@ describe('QingClaw account provider', () => {
     expect(JSON.stringify(messages)).toBe(original)
   })
 
-  async function previewGateway(vision = true) {
+  async function previewGateway(vision = true, loader = false) {
     const provider = 'deepseek-account'
     const model = 'deepseek-v4.1-flash'
     const requests: ChatCompletionRequest[] = []
@@ -1267,7 +1267,7 @@ describe('QingClaw account provider', () => {
           return completionStream(undefined, 'stop', model)
         default: throw new Error('unexpected request ' + request.url)
       }
-    })
+    }, undefined, undefined, false, loader)
     await ctx.plugin(FsLocal)
     const { attachment, dataURL } = await savedImage(ctx, provider, model)
     const source = { provider, model }
@@ -1341,6 +1341,46 @@ describe('QingClaw account provider', () => {
     expect(handle).toContain('/private/tmp/shot.png')
     expect(handle).toContain(attachment.attachmentId)
     expect(handle).toContain(JSON.stringify(ctx.attachments.imageHostPath(attachment)))
+  })
+
+  it('sends recent file images and lets the model reopen an earlier page on the account route', async () => {
+    const { ctx, requests, source, attachment, dataURL } = await previewGateway(true, true)
+    const tools = [{ name: 'read_image', description: 'Read', parameters: { type: 'object' } }]
+    const messages: GenerateOptions['messages'] = [
+      createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Review each page.' }] }),
+    ]
+    const read = (index: number, file: string) => {
+      const id = brandString<ToolCallId>('page-' + String(index))
+      messages.push(createAssistantMessage({ source, content: [
+        { type: 'tool-call', id, name: 'read_image', arguments: JSON.stringify({ file_path: file }) },
+      ] }), createToolResultMessage({ callId: id, isError: false, content: [
+        { type: 'text', text: '<path>' + file + '</path>\n<type>image</type>\n' }, { type: 'image', attachment },
+      ] }))
+    }
+    for (let i = 1; i <= 29; i++) read(i, 'D:\\work\\page' + String(i) + '.jpg')
+    const first = await run(ctx, { ...source, messages, tools })
+    messages.push(first.message(source), createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Continue.' }] }))
+    await run(ctx, { ...source, messages, tools })
+    await run(ctx, { ...source, messages, tools: [] })
+    const path = ctx.attachments.imageHostPath(attachment)
+    if (!path) throw new Error('Expected a local image')
+    expect(requests[1]?.messages.find(m => m.role === 'tool')?.content).toContain(JSON.stringify(path))
+    messages.push(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'What color is card one?' }] }))
+    await run(ctx, { ...source, messages, tools })
+    read(30, path)
+    await run(ctx, { ...source, messages, tools })
+    const counts = requests.map(body => body.messages.flatMap(m => Array.isArray(m.content) ? m.content : [])
+      .filter(part => part.type === 'image_url' && part.image_url?.url === dataURL).length)
+    expect({ pending: counts[0], continued: counts[1], noReader: counts[2], followUp: counts[3], reopened: counts[4] }).toMatchInlineSnapshot(`
+      {
+        "continued": 5,
+        "followUp": 29,
+        "noReader": 29,
+        "pending": 5,
+        "reopened": 6,
+      }
+    `)
+    expect(messages.flatMap(m => m.content).filter(block => block.type === 'image')).toHaveLength(30)
   })
 
   it('sends current Office and PDF previews once and keeps read-only handles on the gateway wire', async () => {

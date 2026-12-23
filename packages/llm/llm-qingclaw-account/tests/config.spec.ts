@@ -5,6 +5,8 @@ import { Config, DEFAULT_BASE_URL, plainOptions, resolveOptions } from '../src/c
 
 it('defaults Chat Completions to QingClaw and keeps model listing at the gateway root', () => {
   const resolved = resolveOptions({})
+  expect(resolved.imageReadBatchSize).toBe(4)
+  expect(resolveOptions({ imageReadBatchSize: 0 }).imageReadBatchSize).toBe(0)
   expect(resolved.maxSubagentStreams).toBe(3)
   expect(resolved.maxConcurrentImages).toBe(4)
   expect(resolved.protocol.baseURL).toBe('https://api.qingclaw.com/v1')
@@ -22,6 +24,8 @@ it('preserves a custom OpenAI-compatible deployment prefix', () => {
 })
 
 it.each([
+  [{ imageReadBatchSize: -1 }, /imageReadBatchSize/],
+  [{ imageReadBatchSize: 1.5 }, /imageReadBatchSize/],
   [{ maxConcurrentImages: 0 }, /maxConcurrentImages/],
   [{ maxConcurrentImages: 1.5 }, /maxConcurrentImages/],
   [{ maxConcurrentImages: 5 }, /maxConcurrentImages/],
@@ -40,12 +44,14 @@ it('reads current Config values and resolves declared overrides', () => {
   const options = plainOptions(Config({
     modelTokenTimeoutMs: 7,
     maxSubagentStreams: 2,
+    imageReadBatchSize: 3,
     maxConcurrentImages: 3,
     modelOverrides: { 'qwen-plus': { contextWindow: 9, inputModalities: [] } },
   }))
   expect(options).toMatchObject({
     modelTokenTimeoutMs: 7,
     maxSubagentStreams: 2,
+    imageReadBatchSize: 3,
     maxConcurrentImages: 3,
     modelOverrides: { 'qwen-plus': { contextWindow: 9 } },
   })

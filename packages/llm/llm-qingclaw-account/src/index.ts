@@ -149,7 +149,7 @@ async function requestQingclawListing(
 export function apply(ctx: Context, config: Config): void {
   const environment = launchEnvironmentOf(ctx)
   const settings = () => resolveOptions(plainOptions(config), environment)
-  const { maxSubagentStreams, maxConcurrentImages } = settings()
+  const { maxSubagentStreams, maxConcurrentImages, imageReadBatchSize } = settings()
   installTurnUsageRefresh(ctx, PROVIDER)
   installRetryBudget(ctx, PROVIDER)
   const billing = new BillingContext(ctx)
@@ -700,6 +700,7 @@ export function apply(ctx: Context, config: Config): void {
   registerAccountAdapter<AccountConnection>(ctx, PROVIDER, keys, billing, {
     providerName: 'QingClaw Account',
     maxSubagentStreams,
+    imageReadBatchSize,
     options: () => connectionOf(catalog.current()),
     connect: async signal => activeConnection(await accountView(signal)),
     admit: (connection, model) => { refuseListedModel(model, connection.catalog.refusals.get(model)) },

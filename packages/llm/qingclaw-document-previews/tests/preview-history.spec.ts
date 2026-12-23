@@ -227,3 +227,58 @@ describe('temporary native image reads', () => {
     expect(count(messages)).toBe(49)
   })
 })
+
+describe('reviewed file reads on opt-in routes', () => {
+  it('groups only matched reads and keeps the newest batch, pending comparisons and all user images', async () => {
+    const { ctx, ask, page } = await setup()
+    await ctx.plugin(FsLocal)
+    const messages: RequestMessage[] = [ask]
+    const add = (id: string, file: string, reported = file) => {
+      messages.push(createAssistantMessage({ source, content: [imageRead(id, file)] }), result(id, [imagePath(reported), page]))
+    }
+    add('relative', 'pages/1.jpg')
+    add('traversal', '/documents/../outside.jpg')
+    add('mismatch', '/work/page.png', '/work/other.png')
+    add('first', 'D:\\材料\\1.jpg')
+    add('second', '/home/user/doc/2.jpg')
+    add('third', '/home/user/doc/3.jpg')
+    messages.push(end)
+    expect(projectDocumentPreviews(ctx, messages, readTools, 2)).toBe(messages)
+    add('fourth', 'D:/材料/4.jpg')
+    expect(projectDocumentPreviews(ctx, messages, readTools, 2)).toBe(messages)
+    messages.push(end)
+    const batch = ['x', 'y', 'z'].map(id => imageRead(id, '/work/' + id))
+    messages.push(createAssistantMessage({ source, content: batch }),
+      ...batch.map(call => result(call.id, [imagePath('/work/' + call.id), page])))
+    expect(projectDocumentPreviews(ctx, messages, readTools)).toBe(messages)
+    expect(projectDocumentPreviews(ctx, messages, undefined, 2)).toBe(messages)
+    const projected = projectDocumentPreviews(ctx, messages, readTools, 2)
+    expect(projected.flatMap((message, i) => message !== messages[i] && message.role === 'tool' ? [message.toolCallId] : []))
+      .toEqual(['first', 'second'])
+    expect(projected[0]).toBe(ask)
+    expect(projectDocumentPreviews(ctx, projected, readTools, 2)).toBe(projected)
+    const followUp = (text: string) => [...messages, end, createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })]
+    for (const text of ['继续看第一张', 'Compare them.', '第一张卡片是什么颜色？', 'Continue with page 1.']) {
+      const question = followUp(text)
+      expect(projectDocumentPreviews(ctx, question, readTools, 2)).toBe(question)
+    }
+    const retry = [...followUp('Compare them.'), createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '继续' }] })]
+    expect(projectDocumentPreviews(ctx, retry, readTools, 2)).toBe(retry)
+    const resumed = [...retry, createAssistantMessage({ source, content: [imageRead('new', '/work/new.jpg')] }),
+      result('new', [imagePath('/work/new.jpg'), page])]
+    const next = projectDocumentPreviews(ctx, resumed, readTools, 2)
+    expect(next[8]?.content[1]?.type).toBe('text')
+    expect(next.at(-1)).toBe(resumed.at(-1))
+    for (const text of ['继续', ' 继续。', 'Continue!']) {
+      const resume = followUp(text)
+      expect(projectDocumentPreviews(ctx, resume, readTools, 2)[8]?.content[1]?.type).toBe('text')
+    }
+    const handle = projected[8]?.content[1]
+    const path = ctx.attachments.imageHostPath(page.attachment)
+    if (!path || handle?.type !== 'text') throw new Error('Expected a readable local attachment')
+    expect(handle.text).toContain(JSON.stringify(path))
+    expect(await readFile(path)).toEqual(await readFile(new URL('../../llm-deepseek/tests/fixtures/red.png', import.meta.url)))
+    vi.spyOn(ctx.fs, 'processPathFromHostPath').mockReturnValue(undefined)
+    expect(projectDocumentPreviews(ctx, messages, readTools, 2)).toBe(messages)
+  })
+})

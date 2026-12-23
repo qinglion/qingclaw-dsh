@@ -23,7 +23,9 @@ kind: "package-library"
 <a id="use-this-package"></a>
 ## 使用方式
 
-序列化请求前调用 `projectDocumentPreviews(ctx, messages, tools)`。省略 `tools` 时只处理文档渲染结果和通过 `read` 选取的 Word 配图。所有内容块都保持原样时，函数返回原数组。[OpenClacky Converse](../llm-openclacky/src/converse.ts) 还通过 `documentRenderResults(messages)` 确定哪些工具结果可以发送页面图片和 Word 配图。
+序列化请求前调用 `projectDocumentPreviews(ctx, messages, tools, batchSize)`。省略 `tools` 时只处理文档渲染结果和通过 `read` 选取的 Word 配图。所有内容块都保持原样时，函数返回原数组。[OpenClacky Converse](../llm-openclacky/src/converse.ts) 还通过 `documentRenderResults(messages)` 确定哪些工具结果可以发送页面图片和 Word 配图。
+
+可选参数 `batchSize` 默认为零。设为正整数时，提供 `read_image` 的常规视觉请求还会分批替换较早的读图结果，前提是调用和结果中的绝对路径完全一致。只统计模型已回复或已发起下一次工具调用的图片。最近一个完整批次和未满一批的图片都会保留。每批四张时，模型看完第八张后，前四张改用只读路径。用户追问时，首次请求和重试保留此前读取的非临时图片，模型回复或调用工具后恢复分批。单独发送“继续”或“continue”不会暂停分批。
 
 <a id="model-experience"></a>
 ## 模型体验
@@ -46,7 +48,7 @@ kind: "package-library"
 <a id="known-limitations-and-deferred-work"></a>
 
 - 宿主无法将附件映射到执行环境的文件系统时，请求保留图片。
-- [临时路径识别规则](src/index.ts) 覆盖 `/tmp`、macOS 临时目录以及 Windows 用户和系统 Temp 目录。自定义临时目录中的图片保持原样。
+- [临时路径识别规则](src/index.ts) 覆盖 `/tmp`、macOS 临时目录以及 Windows 用户和系统 Temp 目录。其他目录遵循配置的分批规则。
 
 <a id="dev-note"></a>
 ### 开发备注
