@@ -14,6 +14,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 function fixture(code: (TurnPauseOwnerProps | OutputPauseOwnerProps)['code'], resumeTurn?: number) {
   const controls = {
+    checkQuota: vi.fn<ResumeControls['checkQuota']>().mockResolvedValue('unavailable'),
     refresh: vi.fn<ResumeControls['refresh']>(),
     openTopUp: vi.fn(),
     showPause: vi.fn(() => vi.fn()),
@@ -289,4 +290,33 @@ it('posts only the selected session and turn to the Host, rejecting unexpected r
   })
   expect(await request()).toBe('unavailable')
   expect(await request()).toBe('unavailable')
+})
+
+it('checks the gateway before offering to spend a cached positive balance', async () => {
+  const { card, controls } = fixture('ACCOUNT_QUOTA', 25)
+  const view = render(card(0, 0))
+  const updated = card(42, 0)
+  controls.checkQuota.mockResolvedValueOnce('waiting')
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: zh.resumeAfterTopUp })) })
+  view.rerender(updated)
+  expect(screen.getByText(zh.resumeWaiting)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: zh.topUp })).toBeNull()
+  controls.checkQuota.mockResolvedValueOnce('ready')
+  controls.refresh.mockRejectedValueOnce(new Error('offline'))
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: zh.resumeCheck })) })
+  expect(screen.getByRole('button', { name: zh.resumeAction })).toBeTruthy()
+  expect(controls.resume).not.toHaveBeenCalled()
+})
+
+it('discards a late gateway result when the user switches accounts', async () => {
+  const { card, controls } = fixture('ACCOUNT_QUOTA', 25)
+  const view = render(card(0, 0))
+  const pending = Promise.withResolvers<'ready'>()
+  controls.checkQuota.mockReturnValueOnce(pending.promise)
+  fireEvent.click(screen.getByRole('button', { name: zh.resumeAfterTopUp }))
+  view.rerender(card(0, 0, 2))
+  expect(controls.checkQuota.mock.calls[0]?.[0].aborted).toBe(true)
+  await act(async () => { pending.resolve('ready') })
+  expect(screen.queryByRole('button', { name: zh.resumeAction })).toBeNull()
+  expect(controls.resume).not.toHaveBeenCalled()
 })

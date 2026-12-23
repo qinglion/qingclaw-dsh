@@ -14,6 +14,14 @@ export interface TurnProgress {
   readonly next?: string
 }
 
+function localPath(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 4096 && value.trim() !== ''
+    && !/\p{Cc}/u.test(value) && !/^[\\/]{2}|[\\/]$/u.test(value)
+    && (!/^[a-z][\w+.-]*:/iu.test(value) || /^[a-z]:[\\/]/iu.test(value))
+}
+
+const exportTools = new Set(['parse_document', 'image_generate', 'audio_generate', 'video_generate', 'media_get', 'video_get'])
+
 function checkedTasks(raw: string) {
   if (raw.length > 65536) return
   let parsed: unknown
@@ -53,6 +61,11 @@ function checkedTasks(raw: string) {
 export function turnProgress(matches: readonly ConversationMatch[], hasReply: boolean): TurnProgress {
   const calls = new Map<string, { step: number; name: string; plan?: string }>()
   const files = new Set<string>()
+  function save(path: unknown) {
+    if (!localPath(path)) return
+    files.delete(path)
+    files.add(path)
+  }
   const reads = new Set<string>()
   let latestSources: number | undefined
   let tools = 0
@@ -73,13 +86,15 @@ export function turnProgress(matches: readonly ConversationMatch[], hasReply: bo
     if (call.plan !== undefined) tasks = checkedTasks(call.plan)
     if (!meta || typeof meta !== 'object' || Array.isArray(meta)) continue
     if (call.name === 'web_search' && Array.isArray(meta.sources)) latestSources = meta.sources.length
-    if (typeof meta.path !== 'string' || !meta.path || meta.path.length > 4096 || /[\r\n]/.test(meta.path)) continue
+    if (exportTools.has(call.name) && Array.isArray(meta.savedFiles)) {
+      for (const path of meta.savedFiles) save(path)
+      if (meta.incomplete === true) tools--
+    }
+    if (!localPath(meta.path)) continue
     if (call.name === 'read' && Array.isArray(meta.lines) && meta.lines.length > 0) reads.add(meta.path)
     const written = call.name === 'write' && (meta.operation === 'create' || meta.operation === 'update')
     const edited = call.name === 'edit' && Array.isArray(meta.diffs) && meta.diffs.length > 0
-    if (!written && !edited) continue
-    files.delete(meta.path)
-    files.add(meta.path)
+    if (written || edited) save(meta.path)
   }
   return {
     files: [...files].slice(-3).reverse(), fileCount: files.size, tools, readCount: reads.size, hasReply,

@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale, SessionIdOf } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { checkQuota } from './quota-status.ts'
 import type { continueWork } from './continue-work.ts'
 import type { QuotaState } from './quota-store.ts'
 import { accountBalance, quotaWarning } from './quota-warning.ts'
@@ -11,6 +12,7 @@ import css from './ResumeActions.module.css'
 export interface ResumeControls {
   readonly openTopUp: () => void
   readonly refresh: () => Promise<QuotaState>
+  readonly checkQuota: typeof checkQuota
   readonly resume: typeof continueWork
   readonly showPause: (session: SessionIdOf) => () => void
 }
@@ -65,10 +67,14 @@ export function ResumeActions({ sessionId, turn, waiting, account, controls, t }
     setPending(action)
     try {
       if (action === 'checking') {
-        const next = await controls.refresh()
-        if (request.signal.aborted) return
-        // A failed read leaves the shared snapshot unchanged. Never treat it as a release.
-        const kind = next === account ? 'unknown' : availability(next, waiting)
+        const [next, status] = await Promise.all([
+          controls.refresh().catch(() => account),
+          controls.checkQuota(request.signal).catch(() => 'unavailable' as const),
+        ])
+        if (request.signal.aborted || next.generation !== account.generation) return
+        // Older Hosts have no probe. Only a new profile can confirm release in that case.
+        const fallback = next === account ? 'unknown' : availability(next, waiting)
+        const kind = status === 'unavailable' ? fallback : status
         setDecision({ kind, account: next, checkedTopUp: empty })
       } else {
         const kind = await controls.resume(sessionId, turn, request.signal)

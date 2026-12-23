@@ -143,6 +143,8 @@ Only use images the user authorized. The session filesystem resolves paths insid
 
 The gateway settles the account's charges. Every new chat, media generation, retrieval and cloud recognition submission carries an allowlisted purpose in `X-QC-Purpose`. When attribution is available it also carries `X-QC-Session-ID`, `X-QC-Turn` and `X-QC-Step`. Subagent submissions carry `X-QC-Root-Session-ID` when the root is known and `X-QC-Root-Turn` only for the confirmed launching turn. Titles stay separate from concurrent chat steps. The headers contain no message, document or tool arguments.
 
+The owner can check credit through `GET /api/qingclaw/quota-status`. The Host uses the current credential to read `/v1/quota/status` and returns only the status. Document and media receipts identify saved files even if some outputs are still pending.
+
 When an internal request omits the session ID, only its initiating agent's live session can supply it. Restored subagents follow verified parent links. A missing root leaves the submission with a fixed `X-QC-Task-Source` code. For tools and media, `X-QC-Task-Name` can identify the operation as `ocr`, `asr`, `search`, `fetch`, `image`, `video` or `audio`. These fields never include a conversation title or extension name.
 
 Each model step reuses one `Idempotency-Key` through ambiguous network failures. Only a confirmed release permits a replacement key for that step. Duplicate orders awaiting settlement, already charged orders, uncertain orders and insufficient funds stop automatic retries even in `always` mode. Cloud OCR and cloud transcription use a stable upload key per session, step, operation and tool call when available. A new user turn or distinct tool call can incur a new charge.

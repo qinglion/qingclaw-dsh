@@ -36,6 +36,8 @@ import { gatewayMedia } from './gateway-media.ts'
 import { generationsPath, websiteMedia } from './website-media.ts'
 import { checkMediaDestination, mediaOutputProperties, mediaReceipt, type MediaOutput, type MediaWorkspace } from './media-save.ts'
 import { DEFAULT_MEDIA_OUTPUT_DIRECTORY } from './media-output-path.ts'
+import { installQuotaCheck } from './quota-status.ts'
+import { documentFiles, mediaFiles } from './saved-files.ts'
 import { ModelKeyCache } from './model-key.ts'
 import { ModelTokenCache } from './model-token.ts'
 import { recoverRequest, waitForRequest } from './network-recovery.ts'
@@ -160,6 +162,7 @@ export function apply(ctx: Context, config: Config): void {
     timeoutMs: () => settings().modelTokenTimeoutMs,
   })
   const keys = new ModelKeyCache({ account: ctx.deepseekAccount, timeoutMs: () => settings().modelTokenTimeoutMs })
+  installQuotaCheck(ctx, keys, settings)
   const documents = new DocumentReader()
   const enabled = installOcrSettings(ctx, ctx.fiber.entry?.options.id ?? name, () => config.ocrDiagnostics.get())
   const beginOcr = installOcrDiagnostics(ctx, enabled)
@@ -437,7 +440,7 @@ export function apply(ctx: Context, config: Config): void {
           type: 'object', required: [kind === 'audio' ? 'text' : 'prompt'], additionalProperties: false,
           properties: toolProperties(fields),
         },
-        output: textOutput,
+        output: { ...textOutput, presentationMeta: mediaFiles },
         isConcurrencySafe: args => kind === 'image' && typeof args === 'object' && args !== null && !('output_path' in args),
         // Let the submission report recoverable receipt ids before the generic tool timeout.
         timeoutMs: timeout + 30_000,
@@ -519,7 +522,7 @@ export function apply(ctx: Context, config: Config): void {
             required: ['path'],
             additionalProperties: false,
           },
-          output: textOutput,
+          output: { ...textOutput, presentationMeta: documentFiles },
           timeoutMs: 900_000,
           execute: async ({ allow_partial, ...args }: DocumentArgs & { allow_partial?: boolean }, exec?: FileToolExecution) => {
             const pdf = /\.pdf$/iu.test(args.path)
@@ -635,7 +638,7 @@ export function apply(ctx: Context, config: Config): void {
             type: 'object', required: ['id'], additionalProperties: false,
             properties: { id: { type: 'string', description: 'Existing QingClaw generation ID.' }, ...mediaOutputProperties },
           },
-          output: textOutput,
+          output: { ...textOutput, presentationMeta: mediaFiles },
           timeoutMs: 180_000,
           execute: async (args: MediaOutput & { id: string }, exec?: FileToolExecution) => {
             const work = await mediaWorkspace(exec)

@@ -3088,6 +3088,31 @@ describe('built-in conversation node Definitions', () => {
     expect(node(snapshot(value), 'tool-call')).toBeUndefined()
   })
 
+  it('shows only local exported paths from known tools and preserves unresolved batch state', () => {
+    const files = [
+      ['image_generate', { savedFiles: ['result.png', 'https://private', '\\\\server\\private', 'private\0'], incomplete: true }],
+      ['parse_document', { savedFiles: ['C:\\folder\\output.json'], incomplete: false }],
+      ['other', { savedFiles: ['private.md'] }],
+    ] as const
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      ...files.flatMap(([name, meta], i) => [
+        at(3 + i * 2, 'tool/call', { turn: 1, step: 1, callId: name, name, arguments: '{}' }),
+        at(4 + i * 2, 'tool/result', {
+          turn: 1, step: 1, message: toolResult(name, 'private result'), meta,
+        }, { surfaceOp: 'append' }),
+      ]),
+      at(9, 'step/end', { turn: 1, step: 1 }),
+      at(10, 'turn/end', { turn: 1, reason: { kind: 'error', error: { code: 'ACCOUNT_QUOTA', message: 'empty' } } }),
+    ])
+    const row = node(snapshot(value), 'turn-error')
+    expect(row?.data).toMatchObject({
+      progress: { tools: 2, files: ['C:\\folder\\output.json', 'result.png'], fileCount: 2 },
+    })
+    expect(JSON.stringify(row?.data)).not.toContain('private')
+  })
+
   it.each(['ACCOUNT_QUOTA', 'ACCOUNT_QUOTA_HELD'])('summarizes only confirmed work in a paused turn (%s)', (code) => {
     const plan = JSON.stringify({ todos: [
       { content: 'Index files', status: 'completed' },

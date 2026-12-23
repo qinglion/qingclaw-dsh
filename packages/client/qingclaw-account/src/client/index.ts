@@ -25,6 +25,7 @@ import { installSettingsLayout } from './SettingsLayout.ts'
 import { UsageIcon, UsageSettings, type UsageInjected } from './UsageSettings.tsx'
 import { createUsageSessions } from './usage-sessions.ts'
 import { createLedgerStore } from './ledger-store.ts'
+import { checkQuota } from './quota-status.ts'
 import { continueWork } from './continue-work.ts'
 import { createPauseVisibility, createQuotaStore } from './quota-store.ts'
 
@@ -181,6 +182,7 @@ export function apply(ctx: Context): void {
     showPause: pauses.showPause,
     openTopUp,
     refresh: async () => { await quota.refresh(); return quota.getSnapshot() },
+    checkQuota,
     resume: continueWork,
   }
   for (const name of ['conversation.chat.turn-pause', 'conversation.chat.output-pause'] as const) {
