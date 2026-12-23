@@ -61,6 +61,8 @@ function failureMessage(message: string, code: unknown, t: ChatViewSlotProps['t'
     case 'INTERRUPTED': return t('message.failure.interrupted')
     case 'WORKING_DIRECTORY_UNAVAILABLE': return t('message.failure.workspaceUnavailable')
     case 'ACCOUNT_SIGN_IN_REQUIRED': return t('message.failure.accountSignInRequired')
+    case 'ACCOUNT_UPLOAD_INTERRUPTED': return t('message.failure.uploadInterrupted')
+    case 'ACCOUNT_ORDER_CHECK': return t('message.failure.orderCheck')
     case 'ACCOUNT_QUOTA_HELD': return t('message.failure.quotaHeld')
     case 'ACCOUNT_QUOTA': return t('message.failure.accountQuota')
     case 'QUOTA': return t('message.failure.quota')
@@ -102,7 +104,8 @@ function ModelRetryItem({ node, waiting, failed, grouped, inspect, t }: {
   // retry node. Host event time and Date.now() may belong to different clocks.
   const deadline = useMemo(() => Date.now() + node.delayMs, [node.delayMs, node.seq])
   const scheduled = node.retryState === 'scheduled'
-  const maximum = node.mode === 'normal' ? node.maxRetries : '∞'
+  const uploadInterrupted = node.failure.code === 'ACCOUNT_UPLOAD_INTERRUPTED'
+  const maximum = uploadInterrupted ? node.retry : node.mode === 'normal' ? node.maxRetries : '∞'
   const [countdown, setCountdown] = useState<RetryCountdown>(() => ({
     deadline,
     seconds: retrySeconds(deadline - Date.now()),
@@ -159,7 +162,9 @@ function ModelRetryItem({ node, waiting, failed, grouped, inspect, t }: {
           </div>
           <div>
             <span className={css.retryDetailLabel}>{t('message.retry.failure')}</span>
-            <span title={node.failure.message}>{failureMessage(node.failure.message, node.failure.code, t)}</span>
+            <span title={node.failure.message}>
+              {uploadInterrupted ? t('message.retry.uploadInterrupted') : failureMessage(node.failure.message, node.failure.code, t)}
+            </span>
           </div>
         </div>
         {inspect !== undefined && <InspectButton label={t('message.retry.inspect')} onClick={inspect} />}
@@ -174,6 +179,8 @@ function TurnErrorItem({ node, t }: {
   t: ChatViewSlotProps['t']
 }) {
   const workspaceUnavailable = node.code === 'WORKING_DIRECTORY_UNAVAILABLE'
+  const showCode = !workspaceUnavailable && node.code !== undefined && node.code !== 'INTERRUPTED'
+    && node.code !== 'ACCOUNT_UPLOAD_INTERRUPTED' && node.code !== 'ACCOUNT_ORDER_CHECK'
   let title = t('message.turnError')
   if (workspaceUnavailable) title = t('message.workspaceUnavailable')
   else if (node.code === 'ACCOUNT_SIGNED_OUT' || node.code === 'INTERRUPTED') title = t('message.taskStopped')
@@ -186,7 +193,7 @@ function TurnErrorItem({ node, t }: {
           {failureMessage(node.message, node.code, t)}
         </span>
       </div>
-      {!workspaceUnavailable && node.code !== undefined && node.code !== 'INTERRUPTED' && <code className={css.turnErrorCode}>{node.code}</code>}
+      {showCode && <code className={css.turnErrorCode}>{node.code}</code>}
     </div>
   )
 }

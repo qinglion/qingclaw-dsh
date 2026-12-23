@@ -19,6 +19,7 @@ import { DEFAULT_BASE_URL } from './config.ts'
 import { AccountImageTransport } from './png-transport.ts'
 import type { ModelKeyCache } from './model-key.ts'
 import { projectRepeatedReads } from './repeated-reads.ts'
+import { UPLOAD_INTERRUPTED } from './retry-budget.ts'
 import { AccountRequestTiming } from './request-timing.ts'
 import { installSearchRecall, projectSearchHistory } from './search-history.ts'
 import { AccountRequestQueue } from './account-request-queue.ts'
@@ -124,7 +125,12 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
 
   const account = new class extends LlmAdapter {
     override providerInfo() { return { id: provider, name: directory.providerName } }
-    override providerRetryPolicy() { return directory.options().retryPolicy }
+    override providerRetryPolicy() {
+      const policy = directory.options().retryPolicy
+      if (policy.mode !== 'normal' || !policy.retryableCodes.includes('TIMEOUT')
+        || !policy.retryableCodes.includes('TRANSPORT') || policy.retryableCodes.includes(UPLOAD_INTERRUPTED)) return policy
+      return Object.freeze({ ...policy, retryableCodes: Object.freeze([...policy.retryableCodes, UPLOAD_INTERRUPTED]) })
+    }
     override listModels(route: string) { return directory.discoverModels(route) }
     override refreshModels(route: string) { return directory.refreshModels(route) }
     override async resolveModel(route: string, model: string, signal?: AbortSignal) {
@@ -254,7 +260,16 @@ async function * accountChunks(
         failure = error
         const receipt = gatewayError.safeParse(body).data
         const code = receipt?.error.code
-        if (response.status === 409 && code === 'duplicate_request' && receipt?.state === 'released') {
+        // Only these chat read errors precede order admission. A generic 400/408
+        // or a response carrying a receipt cannot establish that fact.
+        if ((response.status === 408 && code === 'request_body_timeout')
+          || (response.status === 400 && code === 'invalid_request_body')) {
+          const uncertain = receipt?.state !== undefined || response.headers.has('X-QC-Request-ID')
+          failure = LlmError.fromFailure({
+            ...error.failure, code: uncertain ? 'ACCOUNT_ORDER_CHECK' : UPLOAD_INTERRUPTED,
+            message: uncertain ? '请在用量明细中核对上次请求。' : '本次请求上传中断。',
+          }, { cause: error })
+        } else if (response.status === 409 && code === 'duplicate_request' && receipt?.state === 'released') {
           payment.order.release(payment.key)
           failure = new LlmError('上次请求已释放，未扣费。', 'SERVER', { ...error.failure, cause: error })
         } else if (response.status === 409 || code === 'billing_pending') {

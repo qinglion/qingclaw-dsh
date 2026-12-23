@@ -634,6 +634,63 @@ describe('QingClaw account recovery', () => {
     expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
   })
 
+  it.each([[408, 'request_body_timeout'], [400, 'invalid_request_body']] as const)(
+    'recovers an interrupted %i upload in the same paid step without rerunning a completed tool',
+    async (status, code) => {
+      const interrupted = () => Promise.resolve(Response.json({ error: { code, message: code } }, { status }))
+      const { ctx, send, requests, chatHeaders } = await recoveryHarness([interrupted(), 'tool', interrupted(), 'success'])
+      const execute = vi.fn(async () => 'ok')
+      ctx.tools.register(defineTool({
+        name: 'echo', description: 'Return a short test result.', parameters: {},
+        output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+        execute,
+      }))
+      const events = await send()
+      expect(events.filter(event => event.type === 'llm/retry').map(event => event.data.step)).toEqual([1, 2])
+      expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+      expect(requests).toHaveLength(4)
+      expect(execute).toHaveBeenCalledTimes(1)
+      const ids = chatHeaders.map(h => h.get('Idempotency-Key'))
+      expect(ids.every(Boolean)).toBe(true)
+      expect(ids[0]).not.toBe(ids[2])
+      expect(ids).toEqual([ids[0], ids[0], ids[2], ids[2]])
+    },
+  )
+
+  it.each(['normal', 'always'] as const)('limits interrupted uploads to one automatic retry under %s', async (policy) => {
+    const interrupted = () => Promise.resolve(Response.json({ error: { code: 'request_body_timeout' } }, { status: 408 }))
+    const { send, requests, chatHeaders } = await recoveryHarness([interrupted(), interrupted(), 'success'], policy)
+    const events = await send()
+    expect(requests).toHaveLength(2)
+    expect(events.filter(event => event.type === 'llm/retry-started')).toHaveLength(1)
+    expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: {
+      kind: 'error', error: { code: 'ACCOUNT_UPLOAD_INTERRUPTED' },
+    } } })
+    expect((await send()).at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    expect(chatHeaders[0]?.get('Idempotency-Key')).toBe(chatHeaders[1]?.get('Idempotency-Key'))
+    expect(chatHeaders[1]?.get('Idempotency-Key')).not.toBe(chatHeaders[2]?.get('Idempotency-Key'))
+  })
+
+  it.each([
+    [400, 'invalid_request'], [400, 'request_body_timeout'], [408, 'upstream_timeout'], [413, 'invalid_request_body'],
+  ] as const)('does not treat %i %s as a confirmed interrupted upload', async (status, code) => {
+    const { send, requests } = await recoveryHarness([Promise.resolve(Response.json({ error: { code } }, { status }))])
+    expect((await send()).at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'error' } } })
+    expect(requests).toHaveLength(1)
+  })
+
+  it.each(['header', 'state'])('stops even in always mode if an interrupted upload has an order %s', async (source) => {
+    const response = Response.json({
+      error: { code: 'request_body_timeout' },
+      ...(source === 'state' ? { state: 'pending' } : {}),
+    }, { status: 408, ...(source === 'header' ? { headers: { 'X-QC-Request-ID': 'existing-order' } } : {}) })
+    const { send, requests } = await recoveryHarness([Promise.resolve(response)], 'always')
+    expect((await send()).at(-1)).toMatchObject({ type: 'turn/end', data: { reason: {
+      kind: 'error', error: { code: 'ACCOUNT_ORDER_CHECK' },
+    } } })
+    expect(requests).toHaveLength(1)
+  })
+
   it('retries short failures through the configured count, even after two failed attempts', async () => {
     const { send, requests } = await recoveryHarness([
       { cause: 503, elapsed: 100 }, { cause: 'network', elapsed: 50 }, { cause: 503, elapsed: 299_849 },

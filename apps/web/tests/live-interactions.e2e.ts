@@ -516,6 +516,30 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     expect(tripwire.pageErrors).toEqual([])
   }, 120_000)
 
+  it.skipIf(MODE === 'record').each([
+    ['ACCOUNT_UPLOAD_INTERRUPTED', 'Upload interrupted. Check your connection before sending “Continue”.'],
+    ['ACCOUNT_ORDER_CHECK', 'The previous request may have been charged. Check usage before submitting it again.'],
+  ] as const)('keeps QingClaw recovery guidance for %s on reload', async (code, advice) => {
+    await launch(() => ({
+      patches: [{ at: 0, entry: { kind: 'throw', chunks: [], message: code, code } }],
+    }), undefined, qingclawOverlay)
+    const { settled } = await sendPrompt(30_000, 'Continue')
+    await settled
+    const status = page.getByRole('status').filter({ hasText: advice })
+    await status.waitFor({ timeout: 10_000 })
+    expect(await status.textContent()).not.toContain(code)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.reload({ waitUntil: 'load' })
+    await status.waitFor({ timeout: 15_000 })
+    await scaffold!.ctx.settings.update('locale', { preference: 'zh' })
+    const guidance = code === 'ACCOUNT_UPLOAD_INTERRUPTED'
+      ? '请求上传中断，请检查网络，恢复后再发“继续”。'
+      : '上次请求可能已扣费，请先核对用量明细，避免重复提交。'
+    const translated = page.getByRole('status').filter({ hasText: guidance })
+    await translated.waitFor({ timeout: 10_000 })
+    expect(await translated.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  }, 120_000)
+
   it.skipIf(MODE === 'record').each(['ACCOUNT_QUOTA', 'ACCOUNT_QUOTA_HELD'])(
     'shows QingClaw account guidance for %s on the original turn and after reload', async (code) => {
       await launch(() => ({

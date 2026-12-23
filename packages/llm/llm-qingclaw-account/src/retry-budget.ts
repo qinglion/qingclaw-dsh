@@ -2,17 +2,24 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { lastAssistantStreamChunk } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
+import type { BillingContext, ChatOrder } from './billing-context.ts'
+
+/** The gateway stopped reading the chat body before creating a model order. */
+export const UPLOAD_INTERRUPTED = 'ACCOUNT_UPLOAD_INTERRUPTED'
 
 const FAILED_REQUEST_LIMIT_MS = 300_000
-const transportFailures = new Set(['TIMEOUT', 'TRANSPORT', 'SERVER', 'RATE_LIMIT'])
+const transportFailures = new Set(['TIMEOUT', 'TRANSPORT', 'SERVER', 'RATE_LIMIT', UPLOAD_INTERRUPTED])
 
 /**
- * Require manual retry for reserved credits and stop normal transport recovery after five minutes of failed requests.
+ * Allow at most one automatic upload retry per live step. Stop normal transport
+ * recovery after five minutes of failed requests. Billing conflicts require manual review.
  * The current request finishes normally. Its failure and timing stay in the session log.
  * @param ctx - account adapter plugin lifetime.
  * @param provider - registered QingClaw account route.
+ * @param billing - lookup for the active step's payment identity.
  */
-export function installRetryBudget(ctx: Context, provider: string): void {
+export function installRetryBudget(ctx: Context, provider: string, billing: BillingContext): void {
+  const retriedUploads = new WeakSet<ChatOrder>()
   const failedMs = new WeakMap<Session, number>()
   ctx.on('session/event', (session, event) => {
     if (event.type === 'step/start' || event.type === 'turn/end' || event.type === 'request/context') {
@@ -35,11 +42,16 @@ export function installRetryBudget(ctx: Context, provider: string): void {
 
   // The loop records the failed attempt before recovery. Decide before llm-retry
   // schedules its wait, leaving image offload and context recovery to their owners.
-  ctx.on('agent/request-error', ({ agent, provider: route, retryPolicy, failure }, next) => {
+  ctx.on('agent/request-error', ({ agent, turn, step, provider: route, retryPolicy, failure }, next) => {
     if (route !== provider) return next()
     if (failure.code === 'ACCOUNT_QUOTA_HELD' || failure.code === 'ACCOUNT_QUOTA'
       || failure.code === 'ACCOUNT_ORDER_CHECK') return Promise.resolve(undefined)
-    if (retryPolicy?.mode !== 'normal' || !transportFailures.has(failure.code)) return next()
+    if (failure.code === UPLOAD_INTERRUPTED) {
+      // Even unbounded mode must not loop on a body that cannot reach the gateway.
+      const order = billing.orderFor(agent.session, turn, step)
+      if (!order || retriedUploads.has(order)) return Promise.resolve(undefined)
+      retriedUploads.add(order)
+    } else if (retryPolicy?.mode !== 'normal' || !transportFailures.has(failure.code)) return next()
     const selected = agent.model.current()
     if ((failedMs.get(agent.session) ?? 0) >= FAILED_REQUEST_LIMIT_MS
       || selected?.provider !== route || selected.model !== agent.session.requestContext()?.model) {

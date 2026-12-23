@@ -2775,6 +2775,19 @@ describe('ChatView', () => {
     expect(view.getByText('TXT 23B')).toBeTruthy()
   })
 
+  it('shows a single upload retry without telling the user to resubmit while it is scheduled', () => {
+    const attempt = {
+      ...retry(2), failure: { code: 'ACCOUNT_UPLOAD_INTERRUPTED', message: 'Upload interrupted' },
+    }
+    const h = makeHarness({ nodes: [user(1, 'try'), attempt] }, { running: true })
+    const view = render(<h.ChatView {...h.props} />)
+    const row = view.container.querySelector('[data-retry-row]') as HTMLElement
+    expect(within(row).getByRole('status').textContent).toContain('等待重试（1/1）')
+    fireEvent.click(row.querySelector('[data-disclosure-row]') as HTMLElement)
+    expect(within(row).getByText('请求上传中断')).toBeTruthy()
+    expect(row.textContent).not.toContain('再发')
+  })
+
   it('animates only the latest unresolved model retry', () => {
     const retryNode = retry(2)
     const nextRetry = { ...retry(3), turn: 2, retry: 2 }
@@ -2817,6 +2830,17 @@ describe('ChatView', () => {
     const cancelledDisclosure = view.container.querySelector('[data-retry-row]') as HTMLElement
     expect(cancelledDisclosure.dataset.active).toBeUndefined()
     expect(within(cancelledDisclosure).getByRole('status').textContent).toContain('重试已取消')
+  })
+
+  it('distinguishes a failed upload from an uncertain charge before suggesting another message', () => {
+    const h = makeHarness({ nodes: [
+      user(1, '继续'), turnError(2, 'ACCOUNT_UPLOAD_INTERRUPTED'), turnError(3, 'ACCOUNT_ORDER_CHECK'),
+    ] })
+    const view = render(<h.ChatView {...h.props} />)
+    expect(view.getAllByRole('status').map(status => status.textContent)).toEqual([
+      '本轮运行失败请求上传中断，请检查网络，恢复后再发“继续”。',
+      '本轮运行失败上次请求可能已扣费，请先核对用量明细，避免重复提交。',
+    ])
   })
 
   it('renders every terminal failure inline with neutral quota copy and no transient notice', () => {

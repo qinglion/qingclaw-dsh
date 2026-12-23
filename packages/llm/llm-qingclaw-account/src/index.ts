@@ -151,8 +151,8 @@ export function apply(ctx: Context, config: Config): void {
   const settings = () => resolveOptions(plainOptions(config), environment)
   const { maxSubagentStreams, maxConcurrentImages, imageReadBatchSize } = settings()
   installTurnUsageRefresh(ctx, PROVIDER)
-  installRetryBudget(ctx, PROVIDER)
   const billing = new BillingContext(ctx)
+  installRetryBudget(ctx, PROVIDER, billing)
   installUsageReport(ctx, PROVIDER, billing)
   const tokens = new ModelTokenCache({
     account: ctx.deepseekAccount,
