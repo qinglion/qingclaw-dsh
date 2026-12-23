@@ -1,7 +1,7 @@
 /** Resume failed requests using the existing conversation and its saved results. */
 import { deepEqual } from '@deepseek-ai/cosmokit'
 import type { Context } from '@deepseek-ai/cordis'
-import { lastAssistantStreamChunk, MessageId, type RequestMessage } from '@deepseek-ai/dsh-llm'
+import { lastAssistantStreamChunk, MessageId, type LlmFailure, type RequestMessage } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import { z } from 'zod'
@@ -11,19 +11,46 @@ const historyFailures = new Set([
   UPLOAD_INTERRUPTED, 'CONTEXT_WINDOW_EXCEEDED', 'IMAGE_OFFLOAD_REQUIRED', 'IMAGE_REQUEST_TOO_LARGE',
   'INVALID_REQUEST', 'TRANSPORT', 'TIMEOUT', 'SERVER', 'EMPTY_RESPONSE', 'STREAM_CLOSED', 'UNKNOWN',
 ])
+// Keep provider text, identifiers and any embedded instructions out of recovery prompts.
+const issues = z.enum(['upload', 'size', 'format', 'arguments', 'delivery', 'order', 'interrupted'])
+type Issue = z.infer<typeof issues>
+
+const advice: Record<Issue, string> = {
+  upload: 'The previous upload was interrupted. Use saved results and request only missing pages in small batches.',
+  size: 'The previous request exceeded a limit. Use smaller batches and targeted excerpts instead of loading the whole source.',
+  format: 'The previous request was rejected. Before retrying, check the input format and simplify the failing step.',
+  arguments: 'A tool call had invalid arguments. Check the tool schema and correct the arguments before trying again.',
+  delivery: 'The response was interrupted. Check what finished and continue with a short, verifiable step.',
+  order: 'The previous order is unconfirmed. Use an existing receipt to verify its status before any new submission.',
+  interrupted: 'The previous turn was interrupted. Check the last confirmed result before proceeding.',
+}
+
+function classify(failure: LlmFailure): Issue {
+  switch (failure.code) {
+    case UPLOAD_INTERRUPTED: return 'upload'
+    case 'CONTEXT_WINDOW_EXCEEDED': case 'IMAGE_OFFLOAD_REQUIRED': case 'IMAGE_REQUEST_TOO_LARGE': return 'size'
+    case 'INVALID_REQUEST': return failure.status === 413 ? 'size' : 'format'
+    case 'INVALID_TOOL_ARGUMENTS': return 'arguments'
+    case 'STREAM_CLOSED': case 'TRANSPORT': case 'SERVER': case 'TIMEOUT': case 'EMPTY_RESPONSE': return 'delivery'
+    case 'ACCOUNT_ORDER_CHECK': return 'order'
+    default: return 'interrupted'
+  }
+}
+
 const messageId = z.string().transform(MessageId).nullable()
 const stateSchema = z.object({
   account: z.boolean(),
   last: messageId,
   through: messageId,
-  pending: z.boolean(),
+  issue: issues.nullable(),
+  repeated: z.boolean(),
   resume: messageId,
 })
 
 type HistoryRecovery = z.infer<typeof stateSchema>
 
 function initial(account: boolean): HistoryRecovery {
-  return { account, last: null, through: null, pending: false, resume: null }
+  return { account, last: null, through: null, issue: null, repeated: false, resume: null }
 }
 
 function primary(session: Session): boolean {
@@ -86,7 +113,7 @@ export function installHistoryRecovery(ctx: Context, provider: string): (session
   ctx.inject(['sessionProjections'], async (scope) => {
     const handle = await scope.sessionProjections.register({
       key: 'qingclawHistoryRecovery',
-      stateVersion: 1,
+      stateVersion: 2,
       stateSchema,
       init: () => initial(false),
       apply(state, event): HistoryRecovery {
@@ -104,20 +131,22 @@ export function installHistoryRecovery(ctx: Context, provider: string): (session
             return { ...state, through: state.last }
           }
         }
-        if (event.type === 'user/message' && state.pending && event.surfaceOp === 'append'
+        if (event.type === 'user/message' && state.issue && !state.resume && event.surfaceOp === 'append'
           && ['user', 'retry'].includes(event.data.source.kind)) {
-          return { ...state, pending: false, resume: event.data.id }
+          return { ...state, resume: event.data.id }
         }
-        if ((event.type === 'assistant/message' && state.pending) || (event.type === 'user/message' && state.resume)) {
-          return { ...state, pending: false, resume: null }
+        if ((event.type === 'assistant/message' && state.issue && !state.resume) || (event.type === 'user/message' && state.resume)) {
+          return { ...state, issue: null, repeated: false, resume: null }
         }
         if (event.type !== 'turn/end') return state
         const { reason } = event.data
+        const issue = reason.kind === 'error' ? classify(reason.error) : reason.kind === 'interrupted' ? 'interrupted' : null
         const affected = reason.kind === 'interrupted' || (reason.kind === 'error' && historyFailures.has(reason.error.code))
         return {
           ...state,
           through: affected ? state.last : state.through,
-          pending: state.last !== null && (reason.kind === 'interrupted' || reason.kind === 'error'),
+          issue,
+          repeated: issue !== null && issue === state.issue && state.resume !== null,
           resume: null,
         }
       },
@@ -147,22 +176,26 @@ export function installHistoryRecovery(ctx: Context, provider: string): (session
  * Add a task safety reminder to this request only. A manual retry may have
  * no text. A new instruction can change or abandon the previous task.
  * @param messages - projected history, including the admitted follow-up.
- * @param resume - the first user message after an interrupted tool workflow.
+ * @param recovery - the first follow-up and the type of failure it can recover from.
  * @returns the original history or a copy with one request-only reminder.
  */
-export function guideRecovery(messages: RequestMessage[], resume?: MessageId | null): RequestMessage[] {
-  if (!resume) return messages
+export function guideRecovery(messages: RequestMessage[], recovery?: HistoryRecovery): RequestMessage[] {
+  if (!recovery?.resume || !recovery.issue) return messages
+  const { resume, issue, repeated } = recovery
   const index = messages.findIndex(message => message.role === 'user' && message.id === resume)
   if (index < 0 || messages.slice(index + 1).some(message => message.role === 'assistant')) return messages
   const receipt = completedAction(messages, index)
     ? 'A previous tool action already succeeded. If the saved results fulfill the task, give the requested final answer now without any tool call. '
     : ''
+  const change = repeated && bareRetry(messages[index])
+    ? 'The same failure recurred. Choose a different approach or finish the part you can verify from saved results. '
+    : ''
   const result = messages.slice()
   result.splice(index, 0, {
     role: 'user',
-    content: [{ type: 'text', text: receipt + 'The previous turn was interrupted. Follow the latest user request, including any change of direction. '
-      + 'If resuming, reuse completed results and start at the first unfinished step. Check existing files and task receipts '
-      + 'before repeating work. Never resubmit a paid or state-changing action whose outcome is uncertain.' }],
+    content: [{ type: 'text', text: 'Follow the latest user request in the user’s language, including any change of direction. '
+      + 'If resuming, reuse completed results and start at the first unfinished step. ' + receipt + advice[issue] + ' ' + change
+      + 'Never resubmit a paid or state-changing action whose outcome is uncertain.' }],
   })
   return result
 }

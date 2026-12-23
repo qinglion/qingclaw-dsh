@@ -183,14 +183,14 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
 // Auxiliary purpose keys are contributed by other plugins in the host build.
 function accountHistory(route: AccountTransport, request: GenerateOptions<string>) {
   const tools = request.purpose === undefined ? request.tools : undefined
-  const session = tools && request.sessionId !== undefined ? route.ctx.get('sessions')?.get(request.sessionId) : undefined
+  const session = request.purpose === undefined && request.sessionId !== undefined ? route.ctx.get('sessions')?.get(request.sessionId) : undefined
   const recovery = session && route.recovery(session)
   const through = recovery?.through ?? undefined
   const previews = projectDocumentPreviews(
     route.ctx, projectSearchHistory(request.messages, tools, through), route.vision ? tools : undefined, route.imageReadBatchSize,
   )
   const messages = projectRepeatedReads(request.messages, previews, tools)
-  return { messages: guideRecovery(messages, recovery?.resume), through }
+  return { messages: guideRecovery(messages, recovery), through }
 }
 
 /** Retain gateway status, Retry-After and request ids that the SDK otherwise flattens into a string. */

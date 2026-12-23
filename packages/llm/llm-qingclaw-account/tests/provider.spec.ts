@@ -251,7 +251,7 @@ it('protects each completed action across two failures and honors the next expli
     index, id: 'call-' + index, type: 'function', function: { name: 'write', arguments: JSON.stringify({ path }) },
   })) }], 'tool_calls'))
   const failure = () => Promise.resolve(Response.json({ error: { code: 'payload_too_large' } }, { status: 413 }))
-  const { ctx, agent } = await recoveryHarness([
+  const { ctx, agent, bodies } = await recoveryHarness([
     writes('a.txt', 'b.txt'), failure(), writes('b.txt'), failure(), writes('a.txt', 'b.txt'), 'success',
     writes('b.txt'), 'success',
   ])
@@ -268,6 +268,9 @@ it('protects each completed action across two failures and honors the next expli
   }
   const turns = (await agent.session.readEvents()).filter(event => event.type === 'turn/end')
   expect(turns.map(event => event.data.reason.kind)).toEqual(['error', 'error', 'completed', 'completed'])
+  expect(bodies.map(body => JSON.stringify(body.messages).includes('same failure recurred'))).toEqual([
+    false, false, false, false, true, false, false, false,
+  ])
 })
 
 it.each([
@@ -348,6 +351,9 @@ it.each([
   expect((await agent.session.readEvents()).at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
   expect(sent).toHaveLength(5)
   if (text) expect(sent[2]!.messages.at(-1)?.content).toEqual([{ type: 'text', text }])
+  if (kind !== 'qingclaw-output-continuation') {
+    expect(JSON.stringify(sent[2]?.messages)).toContain(kind === 'retry' ? 'upload was interrupted' : 'smaller batches')
+  }
   const reminder = 'reuse completed results'
   expect(sent.map(request => JSON.stringify(request.messages).includes(reminder))).toEqual([
     false, false, kind !== 'qingclaw-output-continuation', false, false,
@@ -756,7 +762,32 @@ describe('QingClaw account recovery', () => {
     expect(controls).toHaveLength(2)
     const users = bodies.map(body => body.messages.filter(message => message.role === 'user').map(message => message.content))
     expect(users[0]).toEqual([[{ type: 'text', text: 'Continue' }]])
-    expect(users).toEqual([users[0], users[0], users[0], [...users[0]!, ...users[0]!]])
+    // One transient recovery instruction, no persisted or empty user control.
+    expect(users.map(inputs => inputs.length)).toEqual([1, 2, 2, 2])
+    for (const attempt of users.slice(1, 3)) {
+      expect(attempt[0]).toEqual(users[0]?.[0])
+      expect(attempt[1]).toEqual([{ type: 'text', text: expect.stringContaining('response was interrupted') }])
+    }
+    expect(users[3]).toEqual([...users[0]!, ...users[0]!])
+  })
+
+  it.each([
+    [413, 'payload_too_large', 'smaller batches'],
+    [400, 'invalid_request', 'check the input format'],
+    [409, 'billing_pending', 'verify its status'],
+  ] as const)('guides a follow-up after HTTP %i before any tool without replaying error details', async (status, code, advice) => {
+    const message = 'private diagnostic: never include this in history'
+    const { agent, bodies } = await recoveryHarness([
+      Promise.resolve(Response.json({ error: { code, message } }, { status })), 'success', 'success',
+    ])
+    for (const text of ['Prepare a report.', '继续', '另一个任务']) {
+      agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
+      await agent.whenIdle()
+    }
+    expect(bodies.map(body => JSON.stringify(body.messages).includes(advice))).toEqual([false, true, false])
+    expect(JSON.stringify(bodies)).not.toContain(message)
+    expect(JSON.stringify(agent.session.deriveMessages())).not.toContain(advice)
+    expect(bodies[1]?.messages.at(-1)?.content).toEqual([{ type: 'text', text: '继续' }])
   })
 
   it.each(['normal', 'always'] as const)('renews a stale chat key once with the same payment identity in %s mode', async (policy) => {
