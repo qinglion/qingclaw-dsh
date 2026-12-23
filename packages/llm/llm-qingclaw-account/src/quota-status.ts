@@ -30,6 +30,7 @@ async function snapshot(response: Response) {
 }
 
 /**
+ * Register a read-only credit probe for the active account.
  * @param ctx - account adapter lifetime and optional owner-only Host transport.
  * @param keys - current login's API key cache, shared with chat.
  * @param settings - capture the provider origin and credential timeout for this one read.

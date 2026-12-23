@@ -1,9 +1,11 @@
 /** Only the Host can resolve the account credential and query the gateway. */
 type Carrier = { __DSH_TRANSPORT__?: { fetch?: (url: URL, init: RequestInit) => Promise<Response> } }
 
+/** A verified credit state or an unavailable read. */
 export type QuotaStatus = 'ready' | 'waiting' | 'empty' | 'unavailable'
 
 /**
+ * Query credit through the owner transport without submitting a task.
  * @param signal - Cancel when the pause card or current account goes away.
  * @returns A read-only snapshot. An older Host or gateway leaves the result unconfirmed.
  */
