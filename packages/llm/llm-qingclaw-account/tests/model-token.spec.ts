@@ -138,7 +138,7 @@ it('clears the matching long-lived device session only when model_token answers 
 
   const forbidden: typeof fetch = vi.fn(async () => new Response(null, { status: 403 }))
   const second = fixture({ request: forbidden })
-  await expect(second.cache.resolve()).rejects.toMatchObject({ code: 'ACCOUNT_QUOTA' })
+  await expect(second.cache.resolve()).rejects.toMatchObject({ code: 'HTTP_403' })
   expect(second.rejectToken).not.toHaveBeenCalled()
 })
 

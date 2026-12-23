@@ -1,9 +1,11 @@
 /** Reversible request previews for large, old search results on the account route. */
 import type { Context } from '@deepseek-ai/cordis'
-import type { RequestMessage, ToolCallId, ToolResultMessage, ToolSchema } from '@deepseek-ai/dsh-llm'
+import type { Session } from '@deepseek-ai/dsh-session'
+import type { MessageId, RequestMessage, ToolCallId, ToolResultMessage, ToolSchema } from '@deepseek-ai/dsh-llm'
 
 const RECALL = 'qingclaw_recall_search'
 const SEARCHES = new Set(['web_search', 'grep', 'glob'])
+const RETRIEVALS = new Set([...SEARCHES, 'read', 'office_read', 'parse_document', 'web_fetch'])
 const PAGE = 6000
 const MIN_TOTAL = 16_000
 
@@ -12,36 +14,43 @@ interface Search {
   name: string
   message: ToolResultMessage
   text: string
+  recovering: boolean
 }
 
 // The next user input has not been appended at turn/start. At dispatch we
 // protect both the current and preceding explicit user requests.
-function oldSearches(messages: readonly RequestMessage[], protect: number): Search[] {
+function oldSearches(messages: readonly RequestMessage[], protect: number, through?: MessageId): Search[] {
+  const last = through === undefined ? -1 : messages.findIndex(message => message.role === 'tool' && message.id === through)
   let cutoff = messages.length
   while (cutoff > 0) {
     const message = messages[--cutoff]
     if (message?.role === 'user' && message.source?.kind === 'user' && --protect === 0) break
   }
-  const calls = new Map<ToolCallId, string>()
+  const calls = new Map<ToolCallId, string | undefined>()
   const results: Search[] = []
   let total = 0
-  for (let index = 0; index < cutoff; ++index) {
+  for (let index = 0; index < Math.max(cutoff, last + 1); ++index) {
     const message = messages[index]
     if (message?.role === 'assistant') {
       calls.clear()
       for (const block of message.content) {
-        if (block.type === 'tool-call' && SEARCHES.has(block.name)) calls.set(block.id, block.name)
+        if (block.type !== 'tool-call') continue
+        // Do not shorten workspace instructions, mutations or results with ambiguous ownership.
+        const readable = RETRIEVALS.has(block.name) && !/(?:AGENTS|CLAUDE|README|SKILL)\.md\b/iu.test(block.arguments)
+        calls.set(block.id, readable && !calls.has(block.id) ? block.name : undefined)
       }
     }
     if (message?.role !== 'tool') continue
     const name = calls.get(message.toolCallId)
     calls.delete(message.toolCallId)
     const block = message.content[0]
-    if (!name || message.isError || message.content.length !== 1 || block?.type !== 'text' || block.text.length <= PAGE) continue
-    results.push({ index, name, message, text: block.text })
+    const recovering = index <= last
+    if (!name || (!recovering && (index >= cutoff || !SEARCHES.has(name))) || message.source.callId !== message.toolCallId
+      || message.isError || message.content.length !== 1 || block?.type !== 'text' || block.text.length <= PAGE) continue
+    results.push({ index, name, message, text: block.text, recovering })
     total += block.text.length
   }
-  return total >= MIN_TOTAL ? results : []
+  return total >= MIN_TOTAL ? results : results.filter(item => item.recovering)
 }
 
 // Keep each Unicode scalar intact when returning adjacent pages.
@@ -120,10 +129,11 @@ function findExcerpts(text: string, term: string): string {
  * Retain call/result pairs and replace only old searches that can be recalled in this step.
  * @param messages - active request history, never modified.
  * @param tools - tools declared for this request.
+ * @param through - last tool result of a failed account request, if still visible.
  * @returns the original history or a shallow copy with bounded previews.
  */
-export function projectSearchHistory(messages: RequestMessage[], tools?: readonly ToolSchema[]): RequestMessage[] {
-  if (!tools?.some(tool => tool.name === RECALL)) return messages
+export function projectSearchHistory(messages: RequestMessage[], tools?: readonly ToolSchema[], through?: MessageId): RequestMessage[] {
+  if (!tools?.some(tool => tool.name === RECALL && !tool.deferLoading)) return messages
   let projected: RequestMessage[] | undefined
   const last = messages.findLast(message => message.role === 'user' && message.source?.kind === 'user')
   const question = last?.content.filter(block => block.type === 'text').map(block => block.text).join(' ') ?? ''
@@ -132,14 +142,14 @@ export function projectSearchHistory(messages: RequestMessage[], tools?: readonl
   // the result. Prefer the original text when we cannot locate its subject.
   const refersBack = /前面|上面|之前|先前|刚才|刚刚|此前|上次|上文|前文|上一轮|那[个条份些组项笔]/.test(question)
     || /\b(?:earlier|previous|above|that one|that number|last time)\b/i.test(question)
-  for (const { index, name, message, text } of oldSearches(messages, 2)) {
-    if (!tools.some(tool => tool.name === name)) continue
+  for (const { index, name, message, text, recovering } of oldSearches(messages, 2, through)) {
+    if (!tools.some(tool => tool.name === name && !tool.deferLoading)) continue
     const relevant = questionExcerpts(text, terms)
-    if (relevant === undefined || (!relevant && refersBack)) continue
+    if (!recovering && (relevant === undefined || (!relevant && refersBack))) continue
     const pages = Math.ceil(text.length / PAGE)
     const notice = '[Earlier ' + name + ' result shortened. Verify omitted details with ' + RECALL
       + ' using id=' + JSON.stringify(message.id) + ' and a short literal query or page=1..' + String(pages) + '.' + pageGuide(text, pages) + ']'
-    const excerpt = text.slice(0, boundary(text, 640)) + '\n' + notice + relevant + '\n' + text.slice(boundary(text, text.length - 256))
+    const excerpt = text.slice(0, boundary(text, 640)) + '\n' + notice + (relevant ?? '') + '\n' + text.slice(boundary(text, text.length - 256))
     projected ??= messages.slice()
     projected[index] = { ...message, content: [{ type: 'text', text: excerpt }] }
   }
@@ -150,8 +160,9 @@ export function projectSearchHistory(messages: RequestMessage[], tools?: readonl
  * Offer paged access to visible searches only in the originating agent's own history.
  * @param ctx - provider plugin context.
  * @param provider - account provider id.
+ * @param recovery - read the last affected result for this session, if any.
  */
-export function installSearchRecall(ctx: Context, provider: string): void {
+export function installSearchRecall(ctx: Context, provider: string, recovery?: (session: Session) => MessageId | undefined): void {
   ctx.inject(['agents', 'tools'], async (scope) => {
     const [{ defineTool, ToolArgsError, ToolContextUnavailableError }, { AgentToolRegistry }] = await Promise.all([
       import('@deepseek-ai/dsh-tools'),
@@ -160,7 +171,7 @@ export function installSearchRecall(ctx: Context, provider: string): void {
     const registry = new AgentToolRegistry()
     scope.effect(() => registry.register(defineTool({
       name: RECALL,
-      description: 'Read a shortened search result by its displayed id. Prefer a short exact query for a fact or one page for a known line range. Does not rerun the search.',
+      description: 'Read a shortened retrieval result by its displayed id. Prefer a short exact query for a fact or one page for a known line range. Does not rerun the search.',
       parameters: {
         id: { type: 'string', required: true },
         query: { type: 'string', description: 'Case-sensitive literal from the result. Returns up to four excerpts.' },
@@ -176,7 +187,7 @@ export function installSearchRecall(ctx: Context, provider: string): void {
         if (!agent || !exec.toolStep || exec.parent || agent.session.requestContext()?.provider !== provider) {
           throw new ToolContextUnavailableError('Recall requires a direct account conversation step.')
         }
-        const result = oldSearches(agent.session.deriveMessages(), 2).find(item => item.message.id === id)
+        const result = oldSearches(agent.session.deriveMessages(), 2, recovery?.(agent.session)).find(item => item.message.id === id)
         const source = result && scope.tools.get(result.name, agent)
         if (!result || !source || !exec.toolStep.declares(source)) {
           throw new ToolArgsError(['Search unavailable in the current session. Check the original source.'])
@@ -206,7 +217,7 @@ export function installSearchRecall(ctx: Context, provider: string): void {
         return
       }
       const enable = agent.model.current()?.provider === provider
-        && oldSearches(session.deriveMessages(), 1).some(item => scope.tools.get(item.name, agent))
+        && oldSearches(session.deriveMessages(), 1, recovery?.(session)).some(item => scope.tools.get(item.name, agent))
       registry.set(agent, enable ? [RECALL] : [])
     })
   })

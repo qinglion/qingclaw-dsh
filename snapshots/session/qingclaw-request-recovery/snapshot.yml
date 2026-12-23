@@ -1,0 +1,12 @@
+version: 1
+scenario: qingclaw-request-recovery
+profile: headless
+composition: default
+recording: authored
+header:
+  class: qingclaw-request-recovery
+  pin: true
+  systemPromptSource: text-turn
+  toolSchemasSource: text-turn
+workspace:
+  final: true

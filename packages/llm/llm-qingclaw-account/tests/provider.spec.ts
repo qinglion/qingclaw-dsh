@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { Context } from '@deepseek-ai/cordis'
-import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { checkpointRowsOf, mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import type { SessionRequestId } from '../../../api/session-controller/src/types.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import type { AccountRequestCredential, DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
@@ -16,6 +17,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import WebRuntime from '@deepseek-ai/dsh-web'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import * as JsonlSessionPersistence from '../../../session/session-persistence-jsonl/src/index.ts'
 import FsLocal from '../../../fs/fs-local/src/index.ts'
 import LocalAttachments from '../../../attachment/attachment-local/src/index.ts'
 import * as Retry from '../../llm-retry/src/index.ts'
@@ -160,7 +162,9 @@ async function mount(
 type Failure = { elapsed: number; cause: 'idle' | 'network' | 503 | 429 | 401 }
 
 async function recoveryHarness(sequence: (Failure | 'tool' | 'success' | Promise<Response>)[], policy: 'normal' | 'always' = 'normal') {
+  const bodies: ChatCompletionRequest[] = []
   let elapsed = 0
+  let issued = 0
   const requests: string[] = []
   const taskClasses: Array<string | null> = []
   const chatHeaders: Headers[] = []
@@ -168,14 +172,16 @@ async function recoveryHarness(sequence: (Failure | 'tool' | 'success' | Promise
   const { ctx } = await mount(async (input, init) => {
     const request = new Request(input, init)
     switch (new URL(request.url).pathname) {
-      case '/auth-api/v0/dsh/model_key': return keyGrant(1)
+      case '/auth-api/v0/dsh/model_key': return keyGrant(++issued)
       case '/auth-api/v0/dsh/model_token': return grant(jwt(1))
       case '/auth-api/v0/dsh/models': return Response.json({ data: [{ id: 'qwen-plus' }, { id: 'other' }] })
       case '/auth-api/v0/dsh/model/usage': return new Response('ok')
       case '/test/v1/chat/completions': break
       default: throw new Error('Unexpected route ' + request.url)
     }
-    const { model } = await request.json() as { model: string }
+    const body = await request.json() as ChatCompletionRequest & { model: string }
+    bodies.push(body)
+    const { model } = body
     requests.push(model)
     chatHeaders.push(request.headers)
     taskClasses.push(request.headers.get('X-QC-Task-Class'))
@@ -202,8 +208,180 @@ async function recoveryHarness(sequence: (Failure | 'tool' | 'success' | Promise
     await target.whenIdle()
     return target.session.readEvents()
   }
-  return { ctx, agent, loop, send, requests, taskClasses, chatHeaders, clock }
+  return { ctx, agent, loop, send, requests, taskClasses, chatHeaders, clock, bodies }
 }
+
+it.each([
+  ['write', '', 'report.txt', false, 1],
+  ['write', '继续', 'report.txt', false, 1],
+  ['write', '重新写一次', 'report.txt', false, 2],
+  ['write', '继续', 'other.txt', false, 2],
+  ['write', '继续', 'report.txt', true, 2],
+  ['image_generate', '继续', 'report.txt', false, 1],
+  ['audio_generate', '继续', 'report.txt', false, 1],
+  ['video_generate', '', 'report.txt', false, 1],
+] as const)('checks %s on %s to %s (previous failure %s)', async (name, text, path, failed, expected) => {
+  const submit = (id: string, target: string) => Promise.resolve(completionStream([{ tool_calls: [{
+    index: 0, id, type: 'function', function: { name, arguments: JSON.stringify({ path: target }) },
+  }] }], 'tool_calls'))
+  const { agent, bodies } = await recoveryHarness([
+    submit('first', 'report.txt'), Promise.resolve(Response.json({ error: { code: 'payload_too_large' } }, { status: 413 })),
+    submit('second', path), 'success',
+  ])
+  const execute = vi.fn(async () => 'saved')
+  if (failed) execute.mockRejectedValueOnce(new Error('not saved'))
+  agent.ctx.tools.register(defineTool({
+    name, description: 'Create the report.', parameters: { path: { type: 'string' } },
+    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+    execute,
+  }))
+  agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Create the report.' }], source: { kind: 'user' } }))
+  await agent.whenIdle()
+  expect(execute).toHaveBeenCalledTimes(1)
+  agent.followup(text ? createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+    : createUserMessage({ content: [], source: { kind: 'retry', rpcId: brandString<SessionRequestId>('retry') } }))
+  await agent.whenIdle()
+  expect(execute).toHaveBeenCalledTimes(expected)
+  expect(JSON.stringify(bodies[3]?.messages)).toContain(expected === 1 ? 'This exact action already succeeded' : 'saved')
+  expect((await agent.session.readEvents()).at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+})
+
+it('protects each completed action across two failures and honors the next explicit instruction', async () => {
+  const writes = (...targets: string[]) => Promise.resolve(completionStream([{ tool_calls: targets.map((path, index) => ({
+    index, id: 'call-' + index, type: 'function', function: { name: 'write', arguments: JSON.stringify({ path }) },
+  })) }], 'tool_calls'))
+  const failure = () => Promise.resolve(Response.json({ error: { code: 'payload_too_large' } }, { status: 413 }))
+  const { ctx, agent } = await recoveryHarness([
+    writes('a.txt', 'b.txt'), failure(), writes('b.txt'), failure(), writes('a.txt', 'b.txt'), 'success',
+    writes('b.txt'), 'success',
+  ])
+  const saved: string[] = []
+  ctx.tools.register(defineTool({
+    name: 'write', description: 'Write a file.', parameters: { path: { type: 'string', required: true } },
+    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+    execute: async ({ path }) => { saved.push(path); return 'saved' },
+  }))
+  for (const text of ['Write both files.', '继续', '继续！', '重写第二个文件']) {
+    agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    expect(saved).toEqual(text === '重写第二个文件' ? ['a.txt', 'b.txt', 'b.txt'] : ['a.txt', 'b.txt'])
+  }
+  const turns = (await agent.session.readEvents()).filter(event => event.type === 'turn/end')
+  expect(turns.map(event => event.data.reason.kind)).toEqual(['error', 'error', 'completed', 'completed'])
+})
+
+it.each([
+  ['', 'retry'], ['继续', 'user'], ['先把结论整理成表格', 'user'], ['Resume the task', 'qingclaw-output-continuation'],
+])('recovers the failed prefix on %s without rerunning reads or changing the session log', async (text, kind) => {
+  const sent: ChatCompletionRequest[] = []
+  let id = ''
+  const tool = (name: string, args = {}) => completionStream([{ tool_calls: [{
+    index: 0, id: 'call-' + sent.length, type: 'function', function: { name, arguments: JSON.stringify(args) },
+  }] }], 'tool_calls')
+  const requestModel: typeof fetch = async (input, init) => {
+    const request = new Request(input, init)
+    switch (new URL(request.url).pathname) {
+      case '/auth-api/v0/dsh/model_key': return keyGrant(1)
+      case '/auth-api/v0/dsh/model_token': return grant(jwt(1))
+      case '/auth-api/v0/dsh/models': return Response.json({ data: [{ id: 'qwen-plus' }] })
+      case '/auth-api/v0/dsh/model/usage': return new Response('ok')
+      case '/test/v1/chat/completions': break
+      default: throw new Error('Unexpected route ' + request.url)
+    }
+    const body = await request.json() as ChatCompletionRequest
+    if (kind === 'retry' && sent.length === 2 && !id) {
+      // Fail the automatic retry too. The next request must come from the user.
+      expect(body.messages).toEqual(sent[1]!.messages)
+      return Response.json({ error: { code: 'request_body_timeout' } }, { status: 408 })
+    }
+    sent.push(body)
+    switch (sent.length) {
+      case 1: return tool('read')
+      case 2: return kind === 'retry'
+        ? Response.json({ error: { code: 'request_body_timeout' } }, { status: 408 })
+        : Response.json({ error: { code: 'payload_too_large' } }, { status: 413 })
+      case 3: return tool('qingclaw_recall_search', { id, page: 2 })
+      case 4: return tool('read', { path: 'next.txt' })
+      default: return completionStream()
+    }
+  }
+  const root = await mkdtemp(join(tmpdir(), 'qc-recovery-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const original = 'a'.repeat(7800) + 'saved-marker' + 'z'.repeat(9000)
+  const fresh = 'b'.repeat(7800) + 'new-marker' + 'y'.repeat(9000)
+  const execute = vi.fn(async ({ path }: { path?: string }) => path ? fresh : original)
+  async function open() {
+    const { ctx } = await mount(requestModel, undefined, 'normal', false, true)
+    await ctx.plugin(JsonlSessionPersistence, { root })
+    const loop = await mountAgentLoopTestHarness(ctx)
+    ctx.tools.register(defineTool({
+      name: 'read', description: 'Read a source.', parameters: { path: { type: 'string' } },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      execute,
+    }))
+    return { ctx, loop }
+  }
+  const { ctx, loop } = await open()
+  let agent = await loop.create(SessionId('failed-read'), { provider: 'deepseek-account', model: 'qwen-plus' })
+  const { session } = agent
+  agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Compare sources.' }], source: { kind: 'user' } }))
+  await agent.whenIdle()
+  const events = await session.readEvents()
+  expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'error' } } })
+  id = events.find(event => event.type === 'tool/result')!.data.message.id
+  if (kind === 'retry') {
+    expect(events.at(-1)).toMatchObject({ data: { reason: { error: { code: 'ACCOUNT_UPLOAD_INTERRUPTED' } } } })
+    expect(events.filter(e => e.type === 'llm/retry')).toHaveLength(1)
+  }
+  expect(sent).toHaveLength(2)
+  const rows = checkpointRowsOf(ctx, session)
+  expect(rows.qingclawHistoryRecovery?.val).toMatchObject({ through: id })
+  if (text === '先把结论整理成表格') {
+    await ctx.fiber.dispose()
+    const restarted = await open()
+    agent = (await restarted.ctx.agents.resume({ resumeSessionId: session.id })).agent
+  }
+  if (kind === 'retry') agent.followup(createUserMessage({ content: [], source: { kind: 'retry', rpcId: brandString<SessionRequestId>('click') } }))
+  else agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: kind === 'user'
+    ? { kind: 'user' } : { kind: 'qingclaw-output-continuation', form: 'instructions' } }))
+  await agent.whenIdle()
+  expect((await agent.session.readEvents()).at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  expect(sent).toHaveLength(5)
+  if (text) expect(sent[2]!.messages.at(-1)?.content).toEqual([{ type: 'text', text }])
+  const reminder = 'reuse completed results'
+  expect(sent.map(request => JSON.stringify(request.messages).includes(reminder))).toEqual([
+    false, false, kind !== 'qingclaw-output-continuation', false, false,
+  ])
+  expect(JSON.stringify(agent.session.deriveMessages())).not.toContain(reminder)
+  expect(sent[3]!.messages.at(-1)?.content).toBe(original.slice(6000, 12000))
+  expect(sent[4]!.messages.at(-1)?.content).toBe(fresh)
+  expect(execute).toHaveBeenCalledTimes(2)
+  expect(agent.session.deriveMessages().find(message => message.id === id)?.content).toEqual([{ type: 'text', text: original }])
+  expect(sent.map(request => request.messages.filter(message => message.role === 'tool').map(({ content }) =>
+    content === original ? 'original' : content === fresh ? 'fresh'
+      : content === original.slice(6000, 12000) ? 'page 2'
+        : typeof content === 'string' && content.includes('qingclaw_recall_search') && !content.includes('saved-marker') ? 'preview' : 'unexpected')))
+    .toMatchInlineSnapshot(`
+      [
+        [],
+        [
+          "original",
+        ],
+        [
+          "preview",
+        ],
+        [
+          "preview",
+          "page 2",
+        ],
+        [
+          "preview",
+          "page 2",
+          "fresh",
+        ],
+      ]
+    `)
+})
 
 it('keeps billable web calls in their originating steps and retains one exact copy on the model wire', async () => {
   const sent: ChatCompletionRequest[] = []
@@ -561,6 +739,58 @@ describe('QingClaw account recovery', () => {
       kind: 'error', failure: { code: 'ACCOUNT_QUOTA_HELD' },
     })
     expect(taskClasses).toHaveLength(mode === 'release' ? 5 : 4)
+  })
+
+  it('keeps empty retry controls local when the user resumes without any tool history', async () => {
+    const { agent, send, bodies } = await recoveryHarness([
+      { cause: 'network', elapsed: 300_001 }, { cause: 503, elapsed: 300_001 }, 'success', 'success',
+    ])
+    expect((await send()).at(-1)).toMatchObject({ data: { reason: { kind: 'error' } } })
+    for (const number of [1, 2]) {
+      agent.followup(createUserMessage({ content: [], source: { kind: 'retry', rpcId: brandString<SessionRequestId>('manual-' + number) } }))
+      await agent.whenIdle()
+    }
+    expect((await agent.session.readEvents()).at(-1)).toMatchObject({ data: { reason: { kind: 'completed' } } })
+    await send()
+    const controls = agent.session.snapshotEvents().filter(event => event.type === 'user/message' && event.data.source.kind === 'retry')
+    expect(controls).toHaveLength(2)
+    const users = bodies.map(body => body.messages.filter(message => message.role === 'user').map(message => message.content))
+    expect(users[0]).toEqual([[{ type: 'text', text: 'Continue' }]])
+    expect(users).toEqual([users[0], users[0], users[0], [...users[0]!, ...users[0]!]])
+  })
+
+  it.each(['normal', 'always'] as const)('renews a stale chat key once with the same payment identity in %s mode', async (policy) => {
+    const { chatHeaders, send } = await recoveryHarness([{ cause: 401, elapsed: 8 }, 'success'], policy)
+    expect((await send()).at(-1)).toMatchObject({ data: { reason: { kind: 'completed' } } })
+    expect(chatHeaders.map(h => h.get('authorization'))).toEqual(['Bearer gateway-key-1', 'Bearer gateway-key-2'])
+    expect(chatHeaders[1]!.get('idempotency-key')).toBe(chatHeaders[0]!.get('idempotency-key'))
+  })
+
+  it.each(['normal', 'always'] as const)('does not loop on repeated chat authorization failures in %s mode', async (policy) => {
+    const { requests, send } = await recoveryHarness([{ cause: 401, elapsed: 1 }, { cause: 401, elapsed: 1 }], policy)
+    expect((await send()).at(-1)).toMatchObject({ data: { reason: { kind: 'error', error: { code: 'ACCOUNT_TOKEN_INVALID' } } } })
+    expect(requests).toHaveLength(2)
+  })
+
+  it('honors a bounded credit wait once without refreshing a valid key or duplicating the order', async () => {
+    const held = () => Promise.resolve(Response.json({ error: { code: 'ACCOUNT_QUOTA_HELD' } },
+      { status: 429, headers: { 'Retry-After': '0.001' } }))
+    const { send, chatHeaders } = await recoveryHarness([held(), 'success', held(), held(), 'success'])
+    expect((await send()).at(-1)).toMatchObject({ data: { reason: { kind: 'completed' } } })
+    expect((await send()).at(-1)).toMatchObject({ data: { reason: { kind: 'error', error: { code: 'ACCOUNT_QUOTA_HELD' } } } })
+    expect(chatHeaders).toHaveLength(4)
+    const ids = chatHeaders.map(h => h.get('idempotency-key'))
+    expect(ids).toEqual([ids[0], ids[0], ids[2], ids[2]])
+    expect(ids[0]).not.toBe(ids[2])
+    expect(new Set(chatHeaders.map(h => h.get('authorization')))).toEqual(new Set(['Bearer gateway-key-1']))
+  })
+
+  it.each([401, 429])('does not retry HTTP %s with a pending order', async (status) => {
+    const response = Response.json({ state: 'pending', error: { code: status === 401 ? 'unauthorized' : 'ACCOUNT_QUOTA_HELD' } },
+      { status, headers: { 'Retry-After': '0.001' } })
+    const { requests, send } = await recoveryHarness([Promise.resolve(response), 'success'], 'always')
+    expect((await send()).at(-1)).toMatchObject({ data: { reason: { kind: 'error', error: { code: 'ACCOUNT_ORDER_CHECK' } } } })
+    expect(requests).toHaveLength(1)
   })
 
   it.each(['normal', 'always'] as const)('does not resend a reserved-credit refusal under %s policy', async (policy) => {
@@ -1331,7 +1561,7 @@ describe('QingClaw account provider', () => {
     return { ctx, requests, source, attachment, dataURL }
   }
 
-  it('keeps reviewed pixels on a smaller upload retry and restores full quality on a new question', async () => {
+  it('keeps reviewed pixels small after an upload retry even for an ordinary follow-up', async () => {
     const calls: { key: string | null; imageBytes: number[] }[] = []
     const file = '/work/review.png'
     const { ctx } = await mount(async (input, init) => {
@@ -1383,7 +1613,7 @@ describe('QingClaw account provider', () => {
     expect(full).toBeGreaterThan(128 * 1024)
     expect(preview).toBeGreaterThan(0)
     expect(preview).toBeLessThanOrEqual(128 * 1024)
-    expect(calls.map(call => call.imageBytes)).toEqual([[], [full], [full], [preview], [preview], [full]])
+    expect(calls.map(call => call.imageBytes)).toEqual([[], [full], [full], [preview], [preview], [preview]])
     expect(await readFile(ctx.attachments.imageHostPath(attachment)!)).toEqual(data)
   })
 
@@ -1580,7 +1810,7 @@ describe('QingClaw account provider', () => {
   })
 
   it.each([
-    { body: 'quota exceeded', delay: undefined, expected: 'ACCOUNT_QUOTA' },
+    { body: 'quota exceeded', delay: undefined, expected: 'RATE_LIMIT' },
     { body: 'too many requests', delay: undefined, expected: 'RATE_LIMIT' },
     { body: 'quota exceeded', delay: '3', expected: 'RATE_LIMIT' },
   ])('classifies the gateway HTTP 429 body "$body" with retry delay $delay as $expected', async ({ body, delay, expected }) => {
@@ -1608,18 +1838,20 @@ describe('QingClaw account provider', () => {
     expect(finish?.requestTiming).not.toHaveProperty('requestId')
     expect(finish?.reason).toMatchObject({
       kind: 'error', failure: { code: expected, status: 429, requestId: 'gateway-test',
-        ...(expected === 'ACCOUNT_QUOTA' && { message: '网关返回额度不足，请刷新用量。' }),
         ...(delay && { providerRetryAfterMs: 3000 }),
       },
     })
     expect(messageRequests).toBe(1)
     expect(keyExchanges).toBe(1)
-    expect(refreshUsage.mock.calls).toEqual(expected === 'ACCOUNT_QUOTA' ? [['long-lived-device-session']] : [])
+    expect(refreshUsage).not.toHaveBeenCalled()
     expect(rejectToken).not.toHaveBeenCalled()
   })
 
   it.each([
     { status: 402, code: 'insufficient_balance', expected: 'ACCOUNT_QUOTA', keys: [1, 2] },
+    { status: 402, code: 'ACCOUNT_QUOTA', expected: 'ACCOUNT_QUOTA', keys: [1, 2] },
+    { status: 402, code: 'provider_rejected', expected: 'INVALID_RESPONSE', keys: [1, 1] },
+    { status: 429, code: 'insufficient_balance', expected: 'RATE_LIMIT', keys: [1, 1] },
     { status: 402, code: 'ACCOUNT_QUOTA_HELD', expected: 'ACCOUNT_QUOTA_HELD', keys: [1, 1] },
     { status: 429, code: 'ACCOUNT_QUOTA_HELD', expected: 'ACCOUNT_QUOTA_HELD', keys: [1, 1] },
   ])('classifies HTTP $status with error.code $code and refreshes credentials only for exhaustion', async ({ status, code, expected, keys }) => {

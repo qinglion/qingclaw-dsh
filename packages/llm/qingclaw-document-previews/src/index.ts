@@ -1,7 +1,7 @@
 /** Opt-in request projection for routes that can recover previews from local attachments. */
 import type { Context } from '@deepseek-ai/cordis'
 import { offloadedImageText, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
-import type { ContentBlock, RequestMessage, ToolCallBlock, ToolCallId, ToolResultMessage, ToolSchema } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, MessageId, RequestMessage, ToolCallBlock, ToolCallId, ToolResultMessage, ToolSchema } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-fs'
 
 // Use execution-world paths recorded by the tool, never the current host's
@@ -93,23 +93,25 @@ function previewResults(messages: readonly RequestMessage[], reads: boolean, inc
  * @param tools - current request declarations, including read_image when available.
  * @param retry - whether the gateway confirmed an interrupted upload in this step.
  * @param bytes - raw byte cap per preview, or zero to disable this projection.
+ * @param through - last result in the failed prefix, excluding newer reads.
  * @returns per-attachment request limits, if any.
  */
 export function reviewedImageLimits(
   ctx: Context, messages: readonly RequestMessage[], tools: readonly ToolSchema[] | undefined, retry: boolean, bytes: number,
+  through?: MessageId,
 ): ReadonlyMap<string, number> | undefined {
   if (!bytes || !tools?.some(tool => tool.name === 'read_image' && !tool.deferLoading)) return
   const boundary = reviewBoundary(messages)
   if (boundary < 2) return
-  if (!retry) {
-    const followUp = messages.findLast((message, index) => index > boundary
-      && message.role === 'user' && message.source?.kind === 'user')
-    if (!followUp || !continuation(followUp)) return
-  }
+  const last = through === undefined ? -1 : messages.findIndex(message => message.role === 'tool' && message.id === through)
+  const followUp = messages.findLast((message, index) => index > boundary
+    && message.role === 'user' && message.source?.kind === 'user')
+  const recovering = !retry && (!followUp || !continuation(followUp))
+  if (recovering && last < 0) return
   const attachments = ctx.get('attachments')
   const fs = ctx.get('fs')
   if (!attachments || !fs) return
-  const { reviewed } = previewResults(messages.slice(0, boundary), true, true)
+  const { reviewed } = previewResults(messages.slice(0, recovering ? Math.min(boundary, last + 1) : boundary), true, true)
   const eligible = new Set(reviewed)
   const protectedIds = new Set<string>()
   const limits = new Map<string, number>()

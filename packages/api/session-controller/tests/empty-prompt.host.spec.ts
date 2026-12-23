@@ -10,12 +10,12 @@ import type { SessionPromptRequest, SessionRequestId } from '../src/types.ts'
 import { createSessionTestRemote } from './test-remote.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
-async function setup() {
+async function setup(failure: 'SERVER' | 'ACCOUNT_UPLOAD_INTERRUPTED' = 'SERVER') {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(AgentLoop, {})
-  const fail = (): never => { throw new LlmError('busy', 'SERVER') }
+  const fail = (): never => { throw LlmError.fromFailure({ message: 'busy', code: failure }) }
   const adapter = new MockAdapter([fail, fail, textResponse('done')])
   ctx.effect(() => ctx.llm.registerAdapter(['mock'], adapter))
   const remote = await createSessionTestRemote(ctx, { defaultModelSelection: () => ({ provider: 'mock', model: 'mock' }), cwd: '/workspace' })
@@ -26,8 +26,8 @@ async function setup() {
   return { ctx, remote, agent, adapter, request }
 }
 
-it('records empty retry user messages without duplicate requests', async () => {
-  const { remote, agent, adapter, request } = await setup()
+it.each(['SERVER', 'ACCOUNT_UPLOAD_INTERRUPTED'] as const)('records an empty retry for %s without duplicate requests', async (failure) => {
+  const { remote, agent, adapter, request } = await setup(failure)
   agent.followup(createUserMessage({ content: [{ type: 'text', text: 'original task' }], source: { kind: 'user' } }))
   await agent.whenIdle()
   const first = request('continue-1')

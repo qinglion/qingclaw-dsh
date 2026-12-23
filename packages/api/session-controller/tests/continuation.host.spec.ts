@@ -19,12 +19,12 @@ function fold(events: readonly SessionEvent[]) {
 }
 const events = (reason: TurnEndReason) => turn(reason).map(entry => entry.event)
 
-it.each(['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'EMPTY_RESPONSE', 'STREAM_CLOSED', 'INVALID_TOOL_ARGUMENTS'])(
+it.each(['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'EMPTY_RESPONSE', 'STREAM_CLOSED', 'INVALID_TOOL_ARGUMENTS', 'ACCOUNT_UPLOAD_INTERRUPTED'])(
   'offers a manual new turn after %s independently of automatic retries', (code) => {
     expect(definition.wire.view(fold(events(failed(code))))).toBe(5)
   },
 )
-it.each(['AUTH', 'QUOTA', 'ACCOUNT_QUOTA', 'MISSING_CREDENTIAL', 'INVALID_CREDENTIAL', 'UNKNOWN_MODEL',
+it.each(['AUTH', 'QUOTA', 'ACCOUNT_QUOTA', 'ACCOUNT_QUOTA_HELD', 'ACCOUNT_ORDER_CHECK', 'MISSING_CREDENTIAL', 'INVALID_CREDENTIAL', 'UNKNOWN_MODEL',
   'INVALID_REQUEST', 'CONTEXT_WINDOW_EXCEEDED', 'TOOL_ACTIVATION_FAILED', 'MALFORMED_RESPONSE', 'PI_AI_ERROR', 'UNKNOWN'])(
   'leaves %s to its own recovery action', (code) => {
     expect(definition.wire.view(fold(events(failed(code))))).toBeNull()
@@ -117,7 +117,7 @@ it('publishes a complete-log result independently of the visible page and releas
   expect(ctx.sessionProjections.getProjections(session).values.conversationContinuation).toBe(ending)
   expect(changed.mock.calls.map(([, key, value]) => [key, value])).toEqual([['conversationContinuation', null], ['conversationContinuation', ending]])
   expect(checkpointRowsOf(ctx, session).conversationContinuation)
-    .toEqual({ ver: 4, seq: ending, val: { admitted: false, failedAttempt: false, ending } })
+    .toEqual({ ver: 5, seq: ending, val: { admitted: false, failedAttempt: false, ending } })
   session.append('turn/start', { turn: 2 })
   expect(ctx.sessionProjections.getProjections(session).values.conversationContinuation).toBeNull()
   expect(changed).toHaveBeenCalledTimes(3)
@@ -134,7 +134,7 @@ it('restores valid, absent and outdated checkpoints through the registry', async
   await ctx.sessionProjections.register(definition)
   const session = await createLiveSession(ctx, { id: brandString<SessionId>('restored') })
   const log = events(failed('SERVER'))
-  const checkpoint = { conversationContinuation: { ver: 4, seq: SessionSeq(2), val: fold(log.slice(0, 3)) } }
+  const checkpoint = { conversationContinuation: { ver: 5, seq: SessionSeq(2), val: fold(log.slice(0, 3)) } }
   const apply = vi.spyOn(definition, 'apply')
   const restore = (rows: typeof checkpoint | Record<string, never>) => restoreCheckpoint(ctx, rows, {
     header: session.header, events: log, inheritedEventCount: session.inheritedEventCount, eventState: 'shared-frozen',
@@ -145,7 +145,7 @@ it('restores valid, absent and outdated checkpoints through the registry', async
   expect(apply.mock.calls.map(([, event]) => event.seq)).toEqual(log.slice(3).map(event => event.seq))
   expect(restore({}).snapshot.values.conversationContinuation).toBe(5)
   // An outdated row is discarded and the key refolds from init over the whole log.
-  const outdated = { conversationContinuation: { ...checkpoint.conversationContinuation, ver: 3 } }
+  const outdated = { conversationContinuation: { ...checkpoint.conversationContinuation, ver: 4 } }
   apply.mockClear()
   expect(restore(outdated).snapshot.values.conversationContinuation).toBe(5)
   expect(apply.mock.calls.map(([, event]) => event.seq)).toEqual(log.map(event => event.seq))

@@ -27,7 +27,7 @@ Call `projectDocumentPreviews(ctx, messages, tools, batchSize)` before serializi
 
 The optional `batchSize` defaults to zero. With a positive size, ordinary vision requests with `read_image` can also replace older file reads when both paths match exactly and are absolute. Only results followed by an assistant reply or tool call count. The provider keeps the latest full batch and the partial batch. With a size of four, the eighth reviewed image replaces the first four with read-only paths. A new question keeps earlier non-temporary images inline through retries until the assistant replies or calls a tool. Sending just “continue” or “继续” leaves batching active.
 
-After batching, `reviewedImageLimits` selects reviewed file images for smaller previews on a confirmed upload retry or a standalone continuation. The active tool must have access to a read-only copy. A pending read, a direct upload or another tool using the same attachment prevents the smaller preview.
+After batching, `reviewedImageLimits` selects reviewed file images for smaller previews on a confirmed upload retry, a standalone continuation or a follow-up with a failed history boundary. For an ordinary follow-up, pass the last affected tool message ID as the optional final argument. A missing boundary preserves normal quality. Newer reads remain intact. The active tool must have access to a read-only copy. A pending read, a direct upload or another tool using the same attachment prevents the smaller preview.
 
 <a id="model-experience"></a>
 ## Model Experience

@@ -22,6 +22,7 @@ import { projectRepeatedReads } from './repeated-reads.ts'
 import { UPLOAD_INTERRUPTED } from './retry-budget.ts'
 import { AccountRequestTiming } from './request-timing.ts'
 import { installSearchRecall, projectSearchHistory } from './search-history.ts'
+import { guideRecovery, installHistoryRecovery } from './history-recovery.ts'
 import { AccountRequestQueue } from './account-request-queue.ts'
 
 const gatewayError = z.object({ error: z.object({ code: z.string() }), state: z.string().optional() })
@@ -34,6 +35,7 @@ interface AccountTransport {
   ctx: Context
   keys: ModelKeyCache
   billing: BillingContext
+  recovery: ReturnType<typeof installHistoryRecovery>
   subagents: AccountRequestQueue
   vision: boolean
   imageReadBatchSize: number
@@ -65,7 +67,8 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
   ctx: Context, provider: string, keys: ModelKeyCache, billing: BillingContext, directory: AccountDirectory<C>,
 ): void {
   ctx.inject(['settings'], (child) => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
-  installSearchRecall(ctx, provider)
+  const recovery = installHistoryRecovery(ctx, provider)
+  installSearchRecall(ctx, provider, session => recovery(session)?.through ?? undefined)
   const subagents = new AccountRequestQueue(directory.maxSubagentStreams)
   ctx.on('deepseek-account/signed-out', () => { subagents.cancelPending() })
   ctx.effect(() => () => { subagents.cancelPending() }, 'llm-qingclaw-account: queued subagent requests')
@@ -73,7 +76,7 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
   const transport = (connection: C, model: string): AccountTransport => {
     const vision = connection.models.find(item => item.id === model)?.inputModalities?.includes('image') === true
     const route = {
-      ctx, keys, billing, subagents, vision,
+      ctx, keys, billing, subagents, vision, recovery,
       imageReadBatchSize: directory.imageReadBatchSize, imageReadPreviewBytes: directory.imageReadPreviewBytes,
     }
     if (model === 'deepseek-flash' && connection.baseURL === DEFAULT_BASE_URL) return { ...route, images }
@@ -133,8 +136,9 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
     override providerRetryPolicy() {
       const policy = directory.options().retryPolicy
       if (policy.mode !== 'normal' || !policy.retryableCodes.includes('TIMEOUT')
-        || !policy.retryableCodes.includes('TRANSPORT') || policy.retryableCodes.includes(UPLOAD_INTERRUPTED)) return policy
-      return Object.freeze({ ...policy, retryableCodes: Object.freeze([...policy.retryableCodes, UPLOAD_INTERRUPTED]) })
+        || !policy.retryableCodes.includes('TRANSPORT')) return policy
+      const codes = new Set([...policy.retryableCodes, UPLOAD_INTERRUPTED, 'ACCOUNT_TOKEN_INVALID', 'ACCOUNT_QUOTA_HELD'])
+      return Object.freeze({ ...policy, retryableCodes: Object.freeze([...codes]) })
     }
     override listModels(route: string) { return directory.discoverModels(route) }
     override refreshModels(route: string) { return directory.refreshModels(route) }
@@ -179,10 +183,14 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
 // Auxiliary purpose keys are contributed by other plugins in the host build.
 function accountHistory(route: AccountTransport, request: GenerateOptions<string>) {
   const tools = request.purpose === undefined ? request.tools : undefined
+  const session = tools && request.sessionId !== undefined ? route.ctx.get('sessions')?.get(request.sessionId) : undefined
+  const recovery = session && route.recovery(session)
+  const through = recovery?.through ?? undefined
   const previews = projectDocumentPreviews(
-    route.ctx, projectSearchHistory(request.messages, tools), route.vision ? tools : undefined, route.imageReadBatchSize,
+    route.ctx, projectSearchHistory(request.messages, tools, through), route.vision ? tools : undefined, route.imageReadBatchSize,
   )
-  return projectRepeatedReads(request.messages, previews, tools)
+  const messages = projectRepeatedReads(request.messages, previews, tools)
+  return { messages: guideRecovery(messages, recovery?.resume), through }
 }
 
 /** Retain gateway status, Retry-After and request ids that the SDK otherwise flattens into a string. */
@@ -232,9 +240,9 @@ async function * accountChunks(
   }
   options.signal?.throwIfAborted()
   const { stop, ...request } = options
-  const messages = accountHistory(route, request)
+  const { messages, through } = accountHistory(route, request)
   const imageLimits = route.vision && request.purpose === undefined && route.imageReadBatchSize > 0
-    ? reviewedImageLimits(route.ctx, messages, request.tools, payment.order.retryingUpload, route.imageReadPreviewBytes)
+    ? reviewedImageLimits(route.ctx, messages, request.tools, payment.order.retryingUpload, route.imageReadPreviewBytes, through)
     : undefined
   timing.mark('historyReadyMs')
   let failure: LlmError | undefined
@@ -264,10 +272,17 @@ async function * accountChunks(
         try { body = JSON.parse(text) } catch (_invalidErrorBody) { /* A gateway may return an unstructured HTTP error. */ }
         const error = providerError(body ?? { error: { message: `QingClaw model request failed (${response.status})` } },
           response.status, response.headers)
-        const plainQuota = error.code === 'RATE_LIMIT' && error.failure.providerRetryAfterMs === undefined && text.trim() === 'quota exceeded'
-        failure = error
+        // An upstream quota message is not evidence about the user's wallet.
+        failure = error.code === QUOTA_EXCEEDED_CODE
+          ? LlmError.fromFailure({ ...error.failure, code: response.status === 429 ? 'RATE_LIMIT' : 'INVALID_RESPONSE',
+            message: '模型服务暂不可用，请稍后重试。' }, { cause: error })
+          : error
         const receipt = gatewayError.safeParse(body).data
         const code = receipt?.error.code
+        const held = (response.status === 402 || response.status === 429) && code === 'ACCOUNT_QUOTA_HELD'
+        // The gateway echoes the submitted key before trying to reserve credit.
+        const echoed = response.headers.get('X-QC-Request-ID')
+        const uncertainAdmission = receipt?.state !== undefined || (echoed !== null && echoed !== payment.key)
         // Only these chat read errors precede order admission. A generic 400/408
         // or a response carrying a receipt cannot establish that fact.
         if ((response.status === 408 && code === 'request_body_timeout')
@@ -280,21 +295,21 @@ async function * accountChunks(
         } else if (response.status === 409 && code === 'duplicate_request' && receipt?.state === 'released') {
           payment.order.release(payment.key)
           failure = new LlmError('上次请求已释放，未扣费。', 'SERVER', { ...error.failure, cause: error })
-        } else if (response.status === 409 || code === 'billing_pending') {
+        } else if (response.status === 409 || code === 'billing_pending'
+          || (uncertainAdmission && (response.status === 401 || (held && error.failure.providerRetryAfterMs !== undefined)))) {
           const message = code === 'duplicate_request' && receipt?.state === 'settled'
             ? '上次请求已经结算，已停止重试。请在用量明细中核对。'
             : '暂时无法确认上次请求的扣费状态，已停止重试。请在用量明细中核对。'
           failure = LlmError.fromFailure({ ...error.failure, code: 'ACCOUNT_ORDER_CHECK', message }, { cause: error })
         } else if (code === 'provider_rejected' || code === 'provider_unreachable') {
           payment.order.release(payment.key)
-        } else if ((response.status === 402 || response.status === 429) && code === 'ACCOUNT_QUOTA_HELD') {
+        } else if (held) {
           failure = LlmError.fromFailure({
             ...error.failure, code, message: '额度暂被进行中的任务占用，请稍后重试。',
           }, { cause: error })
-        } else if (plainQuota || error.code === QUOTA_EXCEEDED_CODE) {
+        } else if (response.status === 402 && (code === 'ACCOUNT_QUOTA' || code === 'insufficient_balance')) {
           await keys.reconcileQuota(binding)
-          failure = new LlmError(plainQuota ? '网关返回额度不足，请刷新用量。' : error.message,
-            ACCOUNT_QUOTA_EXCEEDED_CODE, { ...error.failure, cause: error })
+          failure = new LlmError(error.message, ACCOUNT_QUOTA_EXCEEDED_CODE, { ...error.failure, cause: error })
         } else if (response.status === 401) {
           keys.reject(binding)
           failure = new LlmError(error.message, 'ACCOUNT_TOKEN_INVALID', { ...error.failure, cause: error })
@@ -306,10 +321,10 @@ async function * accountChunks(
   for await (const chunk of chunks) {
     if (chunk.type === 'finish' && chunk.reason.kind === 'error') {
       if (failure) throw failure
-      // Some providers reject quota in an SSE event after accepting the HTTP request.
+      // A provider failure after admission cannot establish the wallet balance or settlement.
       if (chunk.reason.failure.code === QUOTA_EXCEEDED_CODE) {
-        await keys.reconcileQuota(binding)
-        throw new LlmError(chunk.reason.failure.message, ACCOUNT_QUOTA_EXCEEDED_CODE, chunk.reason.failure)
+        throw LlmError.fromFailure({ ...chunk.reason.failure, code: 'ACCOUNT_ORDER_CHECK',
+          message: '暂时无法确认上次请求的扣费状态，请在用量明细中核对。' })
       }
     }
     yield chunk

@@ -46,6 +46,17 @@ export function validBillingSession(id: SessionId | undefined): id is SessionId 
 export class ChatOrder {
   private key = randomUUID()
   private uploadRetry = false
+  private admissionRetry = false
+
+  /**
+   * Bound renewal and temporary credit waits together, including in always mode.
+   * @returns Whether the step may retry this rejected admission.
+   */
+  claimAdmissionRetry(): boolean {
+    if (this.admissionRetry) return false
+    this.admissionRetry = true
+    return true
+  }
 
   /** Whether this step has already used its one confirmed pre-order upload retry. */
   get retryingUpload(): boolean { return this.uploadRetry }

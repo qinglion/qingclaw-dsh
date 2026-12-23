@@ -301,6 +301,11 @@ describe('upload recovery of reviewed image reads', () => {
     expect(limits([...seen, follow('Continue!')], false)).toEqual(ids)
     expect(limits([...seen, follow('继续分析第二页')], false)).toBeUndefined()
     expect(limits(seen, true, page.attachment.bytes)).toBeUndefined()
+    const ordinary = [...seen, follow('换个角度分析')]
+    expect(reviewedImageLimits(ctx, ordinary, readTools, false, 1, seen[1]!.id)).toEqual(ids)
+    expect(reviewedImageLimits(ctx, ordinary, readTools, false, 1, ask.id)).toBeUndefined()
+    expect(reviewedImageLimits(ctx, [...ordinary, ask], readTools, false, 1, seen[1]!.id)).toBeUndefined()
+    expect(reviewedImageLimits(ctx, ordinary, [], false, 1, seen[1]!.id)).toBeUndefined()
     expect(limits(seen, true, 0)).toBeUndefined()
     expect(limits([read, result('a', [imagePath(file), page])])).toBeUndefined()
     expect(limits([read, result('a', [imagePath('/other'), page]), end])).toBeUndefined()

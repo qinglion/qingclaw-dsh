@@ -1,0 +1,10 @@
+- id: llm-deepseek-account
+  disabled: true
+
+- id: llm-replay
+  config:
+    providers:
+      - id: deepseek-account
+        name: QingClaw Account
+        models:
+          - id: deepseek-v4-flash

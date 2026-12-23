@@ -125,6 +125,8 @@ it('does not retain receipt access after a credential rejection or clearing the 
 
 it.each([
   { data: { reason: 'no_quota' }, expected: 'ACCOUNT_QUOTA' },
+  { data: { reason: 'no_quota', quota_available: 0.000001, quota_held: 0 }, expected: 'ACCOUNT_QUOTA_HELD' },
+  { data: { reason: 'free_quota_exhausted', remaining_tokens: 8 }, expected: 'ACCOUNT_QUOTA_HELD' },
   { data: { reason: 'free_quota_exhausted', remaining_tokens: 0, quota_available: -3, quota_held: 2.99 }, expected: 'ACCOUNT_QUOTA' },
   { data: { reason: 'no_quota', remaining_tokens: 0, quota_held: 0.000001 }, expected: 'ACCOUNT_QUOTA_HELD' },
   { data: { reason: 'free_quota_exhausted', remaining_tokens: -3, quota_held: 12.5 }, expected: 'ACCOUNT_QUOTA_HELD' },
@@ -162,7 +164,12 @@ it.each([
   } finally { await cache.dispose() }
 })
 
-it('ignores an explicit model-key quota refusal from an account that has just signed out', async () => {
+it.each([
+  { next: null, status: 403, data: { reason: 'no_quota' } },
+  { next: second, status: 403, data: { reason: 'no_quota', quota_available: 0 } },
+  { next: second, status: 403, data: { reason: 'no_quota', quota_available: 10 } },
+  { next: second, status: 429, data: { reason: 'quota_held' } },
+])('cancels a stale $status quota refusal after sign-out or login replacement', async ({ next, status, data }) => {
   const gate = Promise.withResolvers<Response>()
   const started = Promise.withResolvers<undefined>()
   const { cache, refreshUsage, switchAccount } = fixture(() => {
@@ -170,10 +177,10 @@ it('ignores an explicit model-key quota refusal from an account that has just si
     return gate.promise
   })
   try {
-    const outcome = expect(cache.resolve()).rejects.toMatchObject({ code: 'ACCOUNT_QUOTA' })
+    const outcome = expect(cache.resolve()).rejects.toMatchObject({ code: 'ABORTED' })
     await started.promise
-    switchAccount(null)
-    gate.resolve(Response.json({ code: 40300, data: { reason: 'no_quota' } }, { status: 403 }))
+    switchAccount(next)
+    gate.resolve(Response.json({ code: status * 100, data }, { status }))
     await outcome
     expect(refreshUsage).not.toHaveBeenCalled()
   } finally { await cache.dispose() }

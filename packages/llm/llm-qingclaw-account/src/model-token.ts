@@ -99,7 +99,7 @@ async function readJson(response: Response): Promise<unknown> {
 }
 
 function endpointFailure(status: number): LlmError {
-  if (status === 403) return new LlmError('QingClaw account has no active model entitlement.', 'ACCOUNT_QUOTA', { status })
+  if (status === 403) return new LlmError('QingClaw account has no active model entitlement.', 'HTTP_403', { status })
   if (status === 429) return new LlmError('QingClaw model-token exchange was rate limited.', 'RATE_LIMIT', { status })
   if (status >= 500) return new LlmError('QingClaw model-token service is unavailable.', 'SERVER', { status })
   return new LlmError(`QingClaw model-token endpoint answered HTTP ${status}.`, `HTTP_${status}`, { status })

@@ -53,7 +53,7 @@ The listing's `default` entry becomes the deployment default only while the save
 |---|---|---|
 | `baseURL` | `https://api.qingclaw.com/v1` | OpenAI-compatible API root |
 | `imageReadBatchSize` | `4` | In vision chats, the client sends read-only attachment paths to the configured inference gateway in place of older non-temporary image reads, in batches of four by default. Zero disables this substitution without changing how temporary images or user uploads are handled. |
-| `imageReadPreviewBytes` | `131072` | Encoded byte limit per reviewed file preview on a standalone “continue” or “继续” or an automatic retry after confirmed upload interruption. Zero or disabled batching turns this off. |
+| `imageReadPreviewBytes` | `131072` | Encoded byte limit per reviewed file preview on a standalone “continue” or “继续”, during upload recovery and for previously affected reads in subsequent requests. Zero or disabled batching turns this off. |
 | `modelTokenTimeoutMs` | `30,000` | Deadline for one Platform model-token exchange |
 | `modelsTimeoutMs` | `5,000` | Deadline for one model-listing request |
 | `modelsMaxAgeMs` | `600,000` | Model-listing refresh interval; `0` refreshes on access only |
@@ -157,7 +157,7 @@ Configure consumer authentication and the desktop consumer group on the gateway�
 
 A gateway HTTP 401 invalidates the rejected consumer key. The client obtains another key from the platform on the next request.
 
-Chat, direct media and tool requests report temporary holds with HTTP 429 (formerly 402) and `error.code` set to `ACCOUNT_QUOTA_HELD`. Key exchange reports HTTP 429 with `data.reason` set to `quota_held`. The client keeps an existing key and asks the user to retry later. Ordinary rate limits follow the retry policy. Insufficient funds trigger a usage refresh and a new key on the next request.
+Chat, direct media and tool requests report temporary holds with HTTP 429 (formerly 402) and `error.code` set to `ACCOUNT_QUOTA_HELD`. Key exchange reports HTTP 429 with `data.reason` set to `quota_held`. The client keeps a valid key during a hold. Ordinary rate limits follow the retry policy, even when the message says “quota exceeded”. The chat gateway signals an exhausted balance with HTTP 402 and `ACCOUNT_QUOTA` or `insufficient_balance`. The client then refreshes usage and requests a new key on the next attempt.
 
 In normal retry mode, each model step counts the time spent on failed QingClaw account requests with `TIMEOUT`, `TRANSPORT`, `SERVER` or `RATE_LIMIT` errors. Once the sum of their `totalMs` values minus local queue waits reaches five minutes, the client returns the last error without scheduling another automatic retry. This check runs after a failure, so an active request can run longer. Backoff delays do not count. A change of provider or model before this check also stops automatic retries of the old request. A new step or a manual retry in a new turn starts a fresh count. Explicit `always` mode keeps its own policy for these transport failures.
 
@@ -166,6 +166,12 @@ When the chat gateway returns HTTP 408 with `request_body_timeout` or HTTP 400 w
 With batching enabled, reviewed non-temporary file images that remain inline can use smaller previews when the current `read_image` tool can reopen them. The encoder may reduce quality or dimensions. Direct uploads, pending reads and fresh reads keep the usual model limits, including all occurrences of the same attachment. The session retains the original attachment.
 
 In normal mode, `ACCOUNT_UPLOAD_INTERRUPTED` counts toward the same five-minute budget as transport errors. The retry policy must allow both `TIMEOUT` and `TRANSPORT` or explicitly allow `ACCOUNT_UPLOAD_INTERRUPTED`. Other HTTP 400 and 408 responses retain their existing handling.
+
+The same retry policy can renew a rejected chat key (HTTP 401) or wait for a held balance when the gateway supplies a positive `Retry-After` within the configured limit. These two cases share one retry per step and reuse the same login and order key. The gateway can echo this key before reserving credit. A conflicting receipt or a pending settlement stops automatic recovery.
+
+In a primary conversation that failed or was interrupted after tool work, the next user message or manual retry carries a reminder to check existing results before repeating actions. Only the user's own input starts a new turn. On a plain continuation, a guard blocks identical direct file edits and media generation calls with a confirmed successful result in the interrupted task. An explicit new instruction can request a repeat. A confirmed upload interruption or a failed request with a history or transport error marks the last affected tool result. The private `qingclawHistoryRecovery` projection restores the boundary on reopen and clears it on provider change. New reads keep their full content.
+
+The provider can shorten successful text results over 6,000 characters from search, file reads, document parsing and web fetches through this boundary. The source tool and `qingclaw_recall_search` must both be available. Retrieve omitted details by page or literal query from the saved result. This leaves the original messages, user uploads, writes and tool errors intact.
 
 In the session log, the terminal `finish.requestTiming` in each `assistant/attempt` or `assistant/message` describes one QingClaw account call. `startedAt` is Unix time in milliseconds at adapter entry. Milestones are millisecond offsets from that start for credential resolution, history projection, payload preparation, fetch dispatch, header send, local body send completion, response headers, first body chunk, first content block, first nonempty text and completion. Subtract adjacent offsets to measure an interval. Reasoning or a tool call can precede text. Unsupported transport milestones and unreached phases are absent. A caller that stops early can leave no terminal chunk.
 

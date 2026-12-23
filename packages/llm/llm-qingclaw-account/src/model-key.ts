@@ -220,17 +220,25 @@ export class ModelKeyCache {
       if (response.status === 403 || response.status === 429) {
         const denial = deniedResponse.safeParse(await readJson(response).catch(() => undefined)).data?.data
         const available = denial?.quota_available ?? denial?.remaining_tokens
-        const legacyHold = response.status === 403 && available !== undefined && available <= 0
-          && denial?.quota_held != null && denial.quota_held + available > 0
-          && (denial.reason === 'no_quota' || denial.reason === 'free_quota_exhausted' || denial.reason === 'subscription_expired')
-        if (legacyHold || (response.status === 429 && denial?.reason === 'quota_held')) {
+        const quotaDenied = denial?.reason === 'no_quota' || denial?.reason === 'free_quota_exhausted'
+          || (denial?.reason === 'subscription_expired' && denial.remaining_tokens === 0)
+        const legacyHold = response.status === 403 && quotaDenied && available !== undefined
+          && available + (denial.quota_held ?? 0) > 0
+        const waiting = legacyHold || (response.status === 429 && denial?.reason === 'quota_held')
+        if (waiting || (response.status === 403 && quotaDenied)) {
+          if (!waiting) await this.refreshUsage(sessionKey(session))
+          const active = await this.account.getPlatformSession()
+          signal.throwIfAborted()
+          if (!active || sessionKey(active) !== sessionKey(session)) {
+            throw new LlmError('QingClaw account changed during the model-key exchange.', 'ABORTED')
+          }
+        }
+        if (waiting) {
           throw LlmError.fromFailure({ code: 'ACCOUNT_QUOTA_HELD', status: response.status, message: '额度暂被进行中的任务占用，请稍后重试。' })
         }
         if (response.status === 429) throw endpointFailure(response.status)
         // The website only labels an expired subscription a quota refusal when its remaining balance is zero.
-        if (denial?.reason === 'no_quota' || denial?.reason === 'free_quota_exhausted'
-            || (denial?.reason === 'subscription_expired' && denial.remaining_tokens === 0)) {
-          await this.refreshUsage(sessionKey(session))
+        if (quotaDenied) {
           throw new LlmError(denial.message ?? '网关返回额度不足，请刷新用量。', 'ACCOUNT_QUOTA', { status: 403 })
         }
         throw endpointFailure(403, denial?.message)

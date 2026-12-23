@@ -8,7 +8,9 @@ import type { BillingContext } from './billing-context.ts'
 export const UPLOAD_INTERRUPTED = 'ACCOUNT_UPLOAD_INTERRUPTED'
 
 const FAILED_REQUEST_LIMIT_MS = 300_000
-const transportFailures = new Set(['TIMEOUT', 'TRANSPORT', 'SERVER', 'RATE_LIMIT', UPLOAD_INTERRUPTED])
+const transportFailures = new Set([
+  'TIMEOUT', 'TRANSPORT', 'SERVER', 'RATE_LIMIT', UPLOAD_INTERRUPTED, 'ACCOUNT_TOKEN_INVALID', 'ACCOUNT_QUOTA_HELD',
+])
 
 /**
  * Allow at most one automatic upload retry per live step. Stop normal transport
@@ -43,15 +45,22 @@ export function installRetryBudget(ctx: Context, provider: string, billing: Bill
   // schedules its wait, leaving image offload and context recovery to their owners.
   ctx.on('agent/request-error', ({ agent, turn, step, provider: route, retryPolicy, failure }, next) => {
     if (route !== provider) return next()
-    if (failure.code === 'ACCOUNT_QUOTA_HELD' || failure.code === 'ACCOUNT_QUOTA'
-      || failure.code === 'ACCOUNT_ORDER_CHECK') return Promise.resolve(undefined)
-    if (failure.code === UPLOAD_INTERRUPTED) {
+    if (failure.code === 'ACCOUNT_QUOTA' || failure.code === 'ACCOUNT_ORDER_CHECK') return Promise.resolve(undefined)
+    if (failure.code === 'ACCOUNT_TOKEN_INVALID' || failure.code === 'ACCOUNT_QUOTA_HELD') {
+      // A key exchange that failed before chat has no order. Never retry that
+      // exchange on its own or invent a delay for a held wallet.
+      const delay = failure.providerRetryAfterMs
+      if (failure.code === 'ACCOUNT_QUOTA_HELD' && (!delay || !Number.isFinite(delay) || delay <= 0
+        || !retryPolicy || delay > retryPolicy.maxDelayMs)) return Promise.resolve(undefined)
+      if (!billing.orderFor(agent.session, turn, step)?.claimAdmissionRetry()) return Promise.resolve(undefined)
+    } else if (failure.code === UPLOAD_INTERRUPTED) {
       // Even unbounded mode must not loop on a body that cannot reach the gateway.
       const order = billing.orderFor(agent.session, turn, step)
       if (!order?.claimUploadRetry()) return Promise.resolve(undefined)
     } else if (retryPolicy?.mode !== 'normal' || !transportFailures.has(failure.code)) return next()
     const selected = agent.model.current()
-    if ((failedMs.get(agent.session) ?? 0) >= FAILED_REQUEST_LIMIT_MS
+    if (((retryPolicy?.mode === 'normal' || failure.code === UPLOAD_INTERRUPTED)
+      && (failedMs.get(agent.session) ?? 0) >= FAILED_REQUEST_LIMIT_MS)
       || selected?.provider !== route || selected.model !== agent.session.requestContext()?.model) {
       return Promise.resolve(undefined)
     }
