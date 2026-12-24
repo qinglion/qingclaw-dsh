@@ -25,11 +25,12 @@ import { openSettings, connectFreshWorkspace, expandOwningTurnProcess, newEnglis
 
 const SNAPSHOT_DIR = fileURLToPath(new URL('../../../snapshots/web/turn-tail-actions', import.meta.url))
 const FIXTURE = join(SNAPSHOT_DIR, 'session.v3.jsonl')
-// Three goldens for the same message: parked mid-turn, aborted, and completed.
+// One recorded message across running, stopped, and completed presentations.
 const RUNNING_EXPECTED = join(SNAPSHOT_DIR, 'running.expected.md')
 const SETTLED_EXPECTED = join(SNAPSHOT_DIR, 'settled.expected.md')
 const USAGE_EXPANDED_EXPECTED = join(SNAPSHOT_DIR, 'usage-expanded.expected.md')
 const COMPLETED_EXPECTED = join(SNAPSHOT_DIR, 'completed.expected.md')
+const PROGRESS_EXPECTED = join(SNAPSHOT_DIR, 'progress-expanded.expected.md')
 const FOCUSED_EXPECTED = join(SNAPSHOT_DIR, 'focused.expected.md')
 const MODE = webSnapshotMode()
 
@@ -261,6 +262,52 @@ describe('web e2e: assistant IconActions wait for the turn to end', () => {
     expect(tripwire.warnings).toEqual([])
   }, 60_000)
 
+  it.skipIf(MODE === 'record')('folds progress replies with their tool groups but keeps the answer visible', async () => {
+    await launch()
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-progress-replies'))
+    await scaffold!.ctx.settings.update('ui-chat', { transcriptView: 'standard', foldedReplies: 'final' })
+    const narration = page.getByText(NARRATION, { exact: true })
+    const answer = page.getByText('DONE', { exact: true })
+    const process = page.locator('[data-turn-process]')
+    const commands = page.getByRole('button', { name: 'Ran commands', exact: true })
+    // Hold the recorded final text on screen while the turn is still open.
+    const release = Promise.withResolvers<undefined>()
+    const dispose = scaffold!.ctx.on('llm/stream', async function* (_options, next) {
+      for await (const chunk of next()) {
+        yield chunk
+        if (chunk.type === 'block-end' && chunk.block.type === 'text' && chunk.block.text === 'DONE') await release.promise
+      }
+    }, { prepend: true })
+    let settled: ReturnType<WebScaffold['whenTurnSettled']> | undefined
+    try {
+      settled = (await sendPrompt(60_000)).settled
+      await page.locator('[data-streaming="true"]').getByText('DONE', { exact: true }).waitFor({ timeout: 15_000 })
+      expect(await narration.isVisible()).toBe(true)
+      expect(await commands.isVisible()).toBe(true)
+    } finally {
+      release.resolve(undefined)
+      dispose()
+      await settled
+    }
+    await process.waitFor()
+    expect(await process.getAttribute('aria-expanded')).toBe('false')
+    await narration.waitFor({ state: 'hidden' })
+    expect(await commands.isVisible()).toBe(false)
+    expect(await answer.isVisible()).toBe(true)
+
+    await process.click()
+    await narration.waitFor()
+    expect(await commands.getAttribute('aria-expanded')).toBe('false')
+    expect(await answer.isVisible()).toBe(true)
+    const expanded = await captureStableAria(page, '[data-chat-flow]', scaffold!.workspaceCwd)
+    await compareOrRefreshGolden(PROGRESS_EXPECTED, expanded, MODE)
+    await process.click()
+    await narration.waitFor({ state: 'hidden' })
+    expect(await answer.isVisible()).toBe(true)
+    expect(tripwire.pageErrors).toEqual([])
+    expect(tripwire.warnings).toEqual([])
+  }, 90_000)
+
   it.skipIf(MODE === 'record').each([
     ['compact', 'Compact'], ['standard', 'Standard'], ['verbose', 'Verbose'],
   ] as const)('applies whole-Turn presentation in %s mode', async (mode, label) => {
@@ -342,7 +389,7 @@ describe('web e2e: assistant IconActions wait for the turn to end', () => {
     await assertFixtureInventory(
       SNAPSHOT_DIR,
       [
-        'completed.expected.md', 'focused.expected.md', 'running.expected.md', 'session.v3.jsonl',
+        'completed.expected.md', 'focused.expected.md', 'progress-expanded.expected.md', 'running.expected.md', 'session.v3.jsonl',
         'settled.expected.md', 'usage-expanded.expected.md',
       ],
     )

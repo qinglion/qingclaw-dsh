@@ -155,10 +155,17 @@ function isFinalAssistant(
 }
 
 function latestAnswer(turn: TurnLocation): Readonly<FinalAssistantChatData> | null {
-  const latestStep = turn.steps.at(-1)
-  const data: Readonly<AssistantChatData> | undefined = latestStep?.data.get('assistant-step')
-  if (!isFinalAssistant(data) || !hasAssistantReplyContent(data.blocks)) return null
-  return data.blocks.some(block => block.kind === 'tool-call') ? null : data
+  // Checklist reconciliation can emit a status reply or only tool calls after the answer.
+  for (let index = turn.steps.length - 1; index >= 0; index--) {
+    const step = turn.steps[index]
+    if (step?.data.get('input-message') === 'checklist-review') continue
+    const data = step?.data.get('assistant-step')
+    if (isFinalAssistant(data) && hasAssistantReplyContent(data.blocks)) {
+      return data.blocks.some(block => block.kind === 'tool-call') ? null : data
+    }
+    if (turn.end?.data.reason.kind !== 'completed') break
+  }
+  return null
 }
 
 function processSpec(state: TurnProcessState, turn: TurnLocation): TurnProcessSpec | null {

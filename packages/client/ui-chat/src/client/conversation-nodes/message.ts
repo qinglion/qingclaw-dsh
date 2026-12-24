@@ -30,6 +30,13 @@ interface ReferencedSteeringMessageNode extends SteeringMessageNode {
 
 type MessageNode = ReferencedUserMessageNode | ReferencedSteeringMessageNode | (ContextMessageNode & { readonly waking?: boolean })
 
+declare module '@deepseek-ai/dsh-client-ui-conversation/client' {
+  interface ConversationStepDataMap {
+    /** Internal checklist reconciliation after the Assistant has delivered its answer. */
+    'input-message': 'checklist-review'
+  }
+}
+
 declare module '../contract/chat-nodes.ts' {
   interface ChatNodeDataMap {
     /** Ordinary turn-opening user message. */
@@ -134,6 +141,18 @@ export const messageDefinition: ConversationNodeDefinition<MessageNode> = {
       }
   },
   update: context => context.state,
+  buildLocationData: (context, scope) => {
+    const event = context.start?.event
+    if (scope !== 'step' || event?.type !== 'user/message') return null
+    const source: string = event.data.source.kind
+    if (source !== 'qingclaw-todo-review') return null
+    const location = contextLocation(context)
+    if (location.kind !== 'step') return null
+    return {
+      kind: 'step', turn: location.turn.turn, step: location.step.step,
+      key: 'input-message', value: 'checklist-review',
+    }
+  },
   buildViewNode: (context) => {
     if (context.state === undefined) return null
     const location = contextLocation(context)

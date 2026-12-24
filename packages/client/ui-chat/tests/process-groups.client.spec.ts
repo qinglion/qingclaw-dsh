@@ -502,7 +502,7 @@ describe('Definition-owned Chat process groups', () => {
     expect(store.groupSource(groups[2]!.key).getSnapshot()?.members.map(member => member.key)).toEqual(['b'])
   })
 
-  it('updates live detail without replacing roots or members and closes on the first reply', () => {
+  it('keeps reasoning out of the group header and closes the group on the first public reply', () => {
     const h = harness([assistant('first thought')])
     const first = h.store.entries[0]!
     if (first.kind !== 'group') throw new Error('expected group')
@@ -510,10 +510,10 @@ describe('Definition-owned Chat process groups', () => {
     const entries = h.store.entries
     const members = source.getSnapshot()!.members
     h.builder.apply({ upserts: [assistant('second thought')], timeline })
-    expect(h.commit()?.entries).toBeUndefined()
+    expect(h.commit()).toBeNull()
     expect(h.store.entries).toBe(entries)
     expect(source.getSnapshot()!.members).toBe(members)
-    expect(source.getSnapshot()!.data.summary.runningDetail).toBe('second thought')
+    expect(source.getSnapshot()!.data.summary.runningDetail).toBe('')
     h.builder.apply({ upserts: [assistant('second thought', 'reply')], timeline })
     h.commit()
     expect(h.store.entries[0]).toEqual(first)

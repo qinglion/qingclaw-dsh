@@ -216,7 +216,7 @@ describe('QingClaw distribution bundle', () => {
     expect(ctx.sessionTitle.get(agent.session)).toMatchObject({ title: 'Manual', source: { kind: 'user' } })
   })
 
-  it('sends scope guidance on the first standard chat request and keeps blocking questions available', async () => {
+  it('guides scope and in-reply progress updates in standard chat and keeps blocking questions available', async () => {
     const composed = composeEntries([bundle('base'), bundle('web-app'), bundle('qingclaw')])
     const standard = composed.find(row => row.id === 'preset-standard')?.config as { plugins: { id: string }[] }
     expect(standard.plugins.find(row => row.id === 'tool-ask-user')).toEqual({
@@ -242,7 +242,11 @@ describe('QingClaw distribution bundle', () => {
       + '只问可行性时只回答。需求明确、细节易改或用户要求直接做时，在授权范围内执行。'
       + '若仍需用户选择，且会明显改变成果、耗时或费用，'
       + '在批量处理、深入检索或改动前单独调用 ask_user_question，只问最关键的一件事，给出选项和建议，等用户回答。'
-      + '工具不可用时用文字问。跳过不算授权，不重复追问。长任务及时简报进展。遇阻先交付已有结果并说明缺口，不反复尝试或擅自扩项。'
+      + '工具不可用时用文字问。跳过不算授权，不重复追问。'
+      + '预计耗时较长的多步任务，首次调用工具前用一句话说明先做什么。'
+      + '有实质进展、遇阻或换方案时，在下次调用工具前用一两句说明已核实的结果或困难，以及接下来要做什么。'
+      + '用用户的语言把简报写在同一次回复的正文中，不逐项播报，不展示内部推理。用户只要结果时省略简报。'
+      + '遇阻先交付已有结果并说明缺口，不反复尝试或擅自扩项。'
     const system = adapter.requests[0]!.messages.filter(message => message.role === 'system')
     expect(JSON.stringify(system)).toContain(guidance)
     expect(JSON.stringify(system)).toContain('Word 普通排版先加载 office，DOCX 字体、段落和页边距优先一次调用 word_format')
@@ -337,6 +341,21 @@ describe('QingClaw distribution bundle', () => {
     expect(chatImport).toHaveProperty('config.stagingDirectory', expect.anything())
     expect(entries.find(row => row.id === 'ui-cua')).toBeDefined()
     expect(entries.find(row => row.id === 'ui-plugin-manager')?.config).toMatchObject({ showOfficialEntry: false })
+  })
+
+  it('groups tools between progress replies and folds the replies with the completed work', () => {
+    const shared = [bundle('base'), bundle('web-app')]
+    const layers = [...shared, bundle('qingclaw')]
+    const desktop = loadOverlayPatches('desktop', join(REPOSITORY_ROOT, 'apps/desktop-host/cordis.patch.yml'))
+    const policy = loadOverlayPatches('qingclaw', join(REPOSITORY_ROOT, 'packages/bundle/qingclaw/desktop.patch.yml'))
+    expect(composeEntries(shared).find(row => row.id === 'ui-chat')?.config).toBeUndefined()
+    for (const profiles of [layers, [...layers, desktop, policy]]) {
+      expect(composeEntries(profiles).find(row => row.id === 'ui-chat')?.config)
+        .toEqual({ transcriptView: 'standard', foldedReplies: 'final' })
+      const saved = { transcriptView: 'compact', foldedReplies: 'all', collapseTiming: 'next-input' }
+      expect(composeEntries([...profiles, [{ id: 'ui-chat', config: saved }]]).find(row => row.id === 'ui-chat')?.config)
+        .toEqual(saved)
+    }
   })
 
   it('disables remote configuration and the minimum splash duration only on QingClaw Desktop', () => {

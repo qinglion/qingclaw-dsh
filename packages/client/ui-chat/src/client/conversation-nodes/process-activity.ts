@@ -1,5 +1,4 @@
 /** Tool-category and live-detail interpretation owned by Chat grouping. */
-import { reasoningText } from '../reasoning-text.ts'
 import type { ToolArgs } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ProcessActivity, ProcessActivitySummary, RunningProcessActivity } from '../contract/process-groups.ts'
 import type { ChatNode } from '../contract/chat-nodes.ts'
@@ -93,23 +92,6 @@ function questionDetail(value: unknown): string {
   return ''
 }
 
-function liveReasoningDetail(nodes: readonly ChatNode[]): string {
-  for (let nodeIndex = nodes.length - 1; nodeIndex >= 0; nodeIndex--) {
-    const node = nodes[nodeIndex]
-    if (node?.kind !== 'assistant-step' || node.data.status !== 'running') continue
-    for (let blockIndex = node.data.blocks.length - 1; blockIndex >= 0; blockIndex--) {
-      const block = node.data.blocks[blockIndex]
-      if (block?.kind !== 'reasoning') continue
-      const paragraphs = reasoningText(block.text).split(/\r?\n[\t ]*\r?\n/)
-      for (let paragraphIndex = paragraphs.length - 1; paragraphIndex >= 0; paragraphIndex--) {
-        const detail = normalizeLiveToolDetail(paragraphs[paragraphIndex]?.replaceAll('**', ''))
-        if (detail !== '') return detail
-      }
-    }
-  }
-  return ''
-}
-
 /**
  * One-line task detail from the argument view, read the same way while the
  * arguments stream and after dispatch: the first detail key present with text
@@ -159,7 +141,6 @@ export function processActivity(nodes: readonly ChatNode[]): ProcessActivitySumm
   for (const node of nodes) {
     if (node.kind === 'tool-call') visit(node.data.root)
   }
-  if (running === undefined) runningDetail = liveReasoningDetail(nodes)
   if (nodes.length > 0 && nodes.every(node => node.kind === 'context')) counts.set('context', nodes.length)
   return {
     counts: [...counts].map(([kind, count]) => ({ kind, count })).sort((a, b) => b.count - a.count),
