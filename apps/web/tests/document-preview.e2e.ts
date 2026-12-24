@@ -1,5 +1,5 @@
 /** Keyless document-preview smoke through a real Session, Files tab, shipped renderers, and the default-application controls. */
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { nativeFileManager } from '@deepseek-ai/dsh-native-command'
 import { delimiter, join, relative } from 'node:path'
@@ -702,6 +702,8 @@ else process.exit(1);
       writeFile(join(cwd, 'clip.mp4'), Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70])),
       writeFile(join(cwd, 'clip.avi'), Buffer.from('RIFF\0\0\0\0AVI ')),
     ])
+    const videoBytes = 33 * 1024 * 1024
+    await truncate(join(cwd, 'clip.mp4'), videoBytes)
 
     const column = page.locator('[data-rightbar-col]')
     await page.locator('[data-sidebar-right-expand]').click()
@@ -1472,12 +1474,16 @@ else process.exit(1);
 
     await filesTab.click()
     await column.locator('[data-files-entry="file"]').getByRole('button', { name: 'clip.mp4', exact: true }).click()
-    // The media viewer owns MP4, even when the file contains only a truncated header.
+    // An oversized file reaches the player, which rejects the invalid MP4 header after the range request.
     const video = column.locator('video[controls]')
     await video.waitFor({ timeout: 15_000 })
-    expect(await video.getAttribute('src')).toMatch(/^blob:/u)
     expect(await video.getAttribute('autoplay')).toBeNull()
-    await preview.getByText('Preview is not available for this file type yet.', { exact: true }).waitFor({ timeout: 15_000 })
+    const tail = await video.evaluate(async (element) => {
+      const response = await fetch((element as HTMLVideoElement).src, { headers: { Range: 'bytes=-4' } })
+      return { status: response.status, range: response.headers.get('content-range'), size: (await response.arrayBuffer()).byteLength }
+    })
+    expect(tail).toEqual({ status: 206, range: `bytes ${videoBytes - 4}-${videoBytes - 1}/${videoBytes}`, size: 4 })
+    await preview.getByText('Playback failed. Retry or open the file in a system player.', { exact: true }).waitFor({ timeout: 15_000 })
     expect(await preview.locator('[data-textpreview-line]').count()).toBe(0)
     await openPreviewFile(column, filesTab, preview, 'clip.avi')
     const unsupported = column.locator('[data-textpreview-state="unsupported"]')

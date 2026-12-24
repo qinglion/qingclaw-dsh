@@ -1,7 +1,10 @@
-/** Host Loader entry declaring the browser document preview limits; previews belong to the Client. */
+/** Preview configuration and authenticated media playback for the browser. */
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-client-connection'
 import z from '@deepseek-ai/schemastery'
 import { EXCEL_DEFAULTS, OFFICE_DEFAULTS } from './defaults.ts'
+import { WORKSPACE_MEDIA_PATH } from './media.ts'
+import { serveMedia } from './media-route.ts'
 import type { DocumentPreviewConfig, ExcelLimits, OfficeLimits } from './types.ts'
 
 /** Preview limits synced to the browser. */
@@ -24,9 +27,19 @@ export const Config: z<{ office?: Partial<OfficeLimits>; excel?: Partial<ExcelLi
 })
 
 /**
- * Register the browser plugin without Host behavior; the Loader validates the entry's Config, and the browser face
- * receives its volatile fields.
- * @param _ctx - Host context; unused.
- * @param _config - validated Config; unused on the Host.
+ * Register media streaming when the application supplies the shared HTTP carrier and workspace.
+ * @param ctx - Host plugin lifetime and application services.
+ * @param _config - Validated limits synced to the browser.
  */
-export function apply(_ctx: Context, _config: Config): void {}
+export function apply(ctx: Context, _config: Config): void {
+  ctx.inject(['connection', 'workspaceFiles'], (scope) => {
+    const lifetime = new AbortController()
+    scope.effect(() => () => { lifetime.abort() })
+    scope.connection.fetch.register({
+      path: WORKSPACE_MEDIA_PATH,
+      methods: ['GET', 'HEAD'],
+      requestBody: 'buffered',
+      fetch: request => serveMedia(scope.workspaceFiles, request, lifetime.signal),
+    })
+  })
+}
