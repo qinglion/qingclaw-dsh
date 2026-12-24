@@ -5,6 +5,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
+import { WithdrawOcrSample } from './OcrSettings.tsx'
 import css from './SettingsLayout.module.css'
 
 /** The sidebar exposes its mounted shell's action only for its own lifetime. */
@@ -13,9 +14,18 @@ export function SettingsLink({ attach }: { attach: () => () => void }) {
   return null
 }
 
+/** Settings search includes receipt withdrawal only while the desktop owner controls are mounted. */
+export interface SettingsDirectory {
+  readonly index: TextSearchIndex<{ id: string; label: string }>
+  readonly withdrawal?: PropsLocale<'qingclaw.account'>['t']
+}
+
+/** Search action for receipts issued by older desktop versions. */
+export const withdrawalId = 'qingclaw-withdraw-sample'
+
 /** Localized section directory and the same navigation action as the usage shortcut. */
 export interface SettingsHeaderInjected {
-  readonly hooks: { readonly sections: HostObservable<TextSearchIndex<{ id: string; label: string }>> }
+  readonly hooks: { readonly sections: HostObservable<SettingsDirectory> }
   readonly openSection: (id: string) => boolean
 }
 
@@ -40,15 +50,20 @@ export function SettingsHeader({ openSection, useSections, t }: HeaderProps) {
     composition.current = observer
     return () => { observer.dispose() }
   }, [])
-  const index = useSections(value => value)
+  const { index, withdrawal } = useSections(value => value)
+  const [withdrawing, setWithdrawing] = useState(false)
+  const closeWithdrawal = useCallback(() => { setWithdrawing(false) }, [])
   const results = query.trim() ? index.search(query) : undefined
   const clear = useCallback(() => {
     setQuery('')
     search.current?.focus()
   }, [])
   const select = useCallback((id: string) => {
-    if (openSection(id)) clear()
-  }, [clear, openSection])
+    if (id === withdrawalId && withdrawal) {
+      clear()
+      setWithdrawing(true)
+    } else if (openSection(id)) clear()
+  }, [clear, openSection, withdrawal])
   const onSearch = useCallback((event: ChangeEvent<HTMLInputElement>) => {
     setQuery(event.currentTarget.value)
   }, [])
@@ -86,5 +101,6 @@ export function SettingsHeader({ openSection, useSections, t }: HeaderProps) {
       {results.map(row => <Button key={row.id} className={css.result}
         value={row.id} onClick={onResult}><span>{row.label}</span></Button>)}
     </nav>}
+    {withdrawing && withdrawal && <WithdrawOcrSample t={withdrawal} close={closeWithdrawal} />}
   </div>
 }

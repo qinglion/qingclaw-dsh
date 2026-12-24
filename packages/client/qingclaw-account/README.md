@@ -39,13 +39,9 @@ Usage recognizes Mnemon background memory reviews by the complete `mnemon-review
 
 **Settings → Media models** lists the enabled website models for image, video and speech generation. Each selector saves its own preference. Choose **Website default** to follow the catalog automatically.
 
-On Desktop, **Share OCR diagnostics** controls optional reporting of processing time, page counts and recognition status. This preference is independent of sample uploads.
+**Share OCR diagnostics** is on by default on Desktop. Open **Settings → General → Data management** or search settings for **OCR** to turn it off. The choice persists across restarts and upgrades. [Recognition statistics](../../llm/llm-qingclaw-account/README.md#document-and-audio-tools) exclude files and text. To report an issue, use [Feedback](../qingclaw-feedback/README.md) to share logs. Sharing a full session requires separate approval.
 
-In **Create an OCR sample**, choose a PNG or JPEG page, then drag across one line or enter pixel bounds. Check the preview and corrected text. Confirm that both are redacted and that you have permission to authorize OCR training.
-
-- **Prepare local files** creates a PNG crop and a JSON label on this device. Save them separately. This action does not upload anything.
-- **Upload training sample** sends only the selected line as a PNG and the corrected text to QingClaw’s private cloud for OCR training, along with a submission ID and consent version. The original page stays on the device. If the connection fails, retry without editing to reuse the same ID.
-- Copy the submission ID before changing the image, selection, page or text, clearing the draft or closing the panel. These actions reset consent and discard the current ID. Use **Withdraw sample** on the receipt or **Withdraw by ID** to withdraw a previous sample while signed in to the same account. Clearing the draft does not withdraw an upload.
+To withdraw a sample uploaded from an earlier version, sign in to the original account. Search settings for **Withdraw sample**, choose **Withdraw by ID**, enter the submission ID and click **Withdraw sample**.
 
 The plugin reads the signed-in account from the account service: `accountUi` publishes the grant state and the Platform links, and the `deepseek-account` remote supplies the profile that carries `quotaRemaining`, optional `quotaHeld`, `quotaTotal`, `trialTokens`, and `topupTokens`. It re-reads after every `account-ui/change` frame and whenever the ring menu opens; a failed read keeps the previous facts.
 

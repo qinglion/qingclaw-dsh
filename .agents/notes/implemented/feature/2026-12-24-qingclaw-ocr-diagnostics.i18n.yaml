@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2026-12-24-qingclaw-ocr-diagnostics.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-24-qingclaw-ocr-diagnostics.md
+/agent-note-qingclaw-desktop-ocr-diagnostics:
+  en: ce28e54ab72e3b27
+  zh: 4e257a3d632e11c0
+/agent-note-qingclaw-desktop-ocr-diagnostics/problem:
+  en: 7ce1583fb8937ce7
+  zh: 6575ebd310013a9b
+/agent-note-qingclaw-desktop-ocr-diagnostics/decision:
+  en: 0b517ffef545411e
+  zh: 80f2afb56f2ee27f
+/agent-note-qingclaw-desktop-ocr-diagnostics/alternatives-considered:
+  en: 234a3b2993358c4f
+  zh: ece9b9da10e8f350
+/agent-note-qingclaw-desktop-ocr-diagnostics/consequences:
+  en: ac31d74b2357c2c6
+  zh: 29a004f444c3bffc

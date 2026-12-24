@@ -120,6 +120,8 @@
     - id: llm-qingclaw-account
       name: '@qinglion/dsh-llm-qingclaw-account'
       config:
+        # The desktop owner can override this default in General settings.
+        ocrDiagnostics: !!js "ctx.get('profileContext')?.name === 'desktop'"
         catalogURL: !!js "(process.env.QINGCLAW_PLATFORM_ORIGIN || 'https://qingclaw.com').replace(/\\/+$/, '') + '/auth-api/v0/dsh/models'"
         # Each model's gateway card declares its own output capacity, so the route
         # keeps the plugin default instead of narrowing every model to 8192.

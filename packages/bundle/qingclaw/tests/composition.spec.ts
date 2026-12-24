@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import Loader from '@deepseek-ai/cordis-plugin-loader'
+import Loader, { interpolate } from '@deepseek-ai/cordis-plugin-loader'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { composeEntries, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -130,7 +130,7 @@ describe('QingClaw distribution bundle', () => {
     const model = composed.find(row => row.id === 'llm-qingclaw-account')
     expect(model?.name).toBe('@qinglion/dsh-llm-qingclaw-account')
     const modelConfig = model?.config as Record<string, unknown> | undefined
-    expect(Object.keys(modelConfig ?? {})).toEqual(['catalogURL'])
+    expect(Object.keys(modelConfig ?? {}).sort()).toEqual(['catalogURL', 'ocrDiagnostics'])
     expect(JSON.stringify(modelConfig?.catalogURL)).toContain('QINGCLAW_PLATFORM_ORIGIN')
 
     const office = web.find(row => row.id === 'skill-office')
@@ -356,6 +356,24 @@ describe('QingClaw distribution bundle', () => {
       expect(composeEntries([...profiles, [{ id: 'ui-chat', config: saved }]]).find(row => row.id === 'ui-chat')?.config)
         .toEqual(saved)
     }
+  })
+
+  it('defaults OCR counters to desktop only and keeps a saved opt-out across the desktop overlay', () => {
+    const layers = [bundle('base'), bundle('web-app'), bundle('qingclaw')]
+    const desktop = loadOverlayPatches('desktop', join(REPOSITORY_ROOT, 'apps/desktop-host/cordis.patch.yml'))
+    const policy = loadOverlayPatches('qingclaw', join(REPOSITORY_ROOT, 'packages/bundle/qingclaw/desktop.patch.yml'))
+    const id = 'llm-qingclaw-account'
+    const read = (name: string, entries: ReturnType<typeof composeEntries>) => {
+      const ctx = new Context()
+      ctx.provide('profileContext', { name })
+      onTestFinished(async () => { await ctx.fiber.dispose() })
+      const config = entries.find(row => row.id === id)?.config as Record<string, unknown>
+      return interpolate(ctx, config.ocrDiagnostics)
+    }
+    expect(read('desktop', composeEntries([...layers, desktop, policy]))).toBe(true)
+    expect(read('desktop', composeEntries([...layers, desktop, [{ id, config: { ocrDiagnostics: false } }], policy]))).toBe(false)
+    expect(read('web', composeEntries(layers))).toBe(false)
+    expect(read('cli', composeEntries(layers))).toBe(false)
   })
 
   it('disables remote configuration and the minimum splash duration only on QingClaw Desktop', () => {

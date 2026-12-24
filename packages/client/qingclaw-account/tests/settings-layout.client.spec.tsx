@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** Exercise the real settings shell, its shared root store, and the QingClaw header. */
 import type { Context } from '@deepseek-ai/cordis'
-import { act, fireEvent, screen, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterAll, beforeAll, expect, onTestFinished, vi } from 'vitest'
 import { usePinnedBrowserLanguages } from '@deepseek-ai/dsh-client-test-runtime'
 import { ClientRoster, createClientTest, webApp } from '@deepseek-ai/dsh-client-test-runtime/src/assembly/index.ts'
@@ -208,4 +208,44 @@ product('keeps the QingClaw account and usage sections in one dialog across shor
   fireEvent.click(screen.getByRole('menuitem', { name: '设置' }))
   expect(screen.getByRole('dialog', { name: '设置' })).toBeTruthy()
   expect(screen.queryByRole('searchbox', { name: '搜索设置' })).toBeNull()
+}, 60_000)
+
+product('keeps only reporting in desktop data management and legacy withdrawal in search', async ({ start }) => {
+  const send = vi.fn(async (url: URL) => {
+    if (url.pathname === '/api/qingclaw-ocr/diagnostics') return Response.json({ enabled: true, locked: false })
+    return Response.json({ selected: '', models: [] })
+  })
+  vi.stubGlobal('dshDesktop', { protocolVersion: 1 })
+  vi.stubGlobal('__DSH_TRANSPORT__', { fetch: send })
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  const client = await start()
+  await client.unload('@deepseek-ai/dsh-client-ui-settings-models')
+  fireEvent.click(screen.getByRole('button', { name: '账号菜单' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: '设置' }))
+  const settings = within(screen.getByRole('dialog', { name: '设置' }))
+  fireEvent.click(settings.getByRole('button', { name: '媒体模型' }))
+  expect(settings.getAllByRole('combobox')).toHaveLength(3)
+  expect(settings.queryByText('发送 OCR 诊断统计')).toBeNull()
+  expect(settings.queryByText('制作 OCR 样本')).toBeNull()
+  expect(send.mock.calls.some(([url]) => url.pathname.startsWith('/api/qingclaw-ocr/'))).toBe(false)
+  const search = settings.getByRole('searchbox', { name: '搜索设置' })
+  fireEvent.change(search, { target: { value: 'OCR' } })
+  fireEvent.keyDown(search, { key: 'Enter' })
+  const data = within(settings.getByRole('region', { name: '数据管理' }))
+  const toggle = data.getByRole('switch', { name: '发送 OCR 诊断统计' })
+  await waitFor(() => { expect(toggle.getAttribute('aria-checked')).toBe('true') })
+  expect(settings.queryByText('制作 OCR 样本')).toBeNull()
+  expect(settings.queryByText('按编号撤回样本')).toBeNull()
+  fireEvent.change(search, { target: { value: '制作 OCR 样本' } })
+  expect(settings.getByRole('navigation', { name: '搜索设置' }).querySelector('button')).toBeNull()
+  fireEvent.change(search, { target: { value: '撤回样本' } })
+  fireEvent.click(settings.getByRole('button', { name: '按编号撤回样本' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '按编号撤回样本' }))
+  expect(dialog.getByLabelText('提交编号')).toBeTruthy()
+  expect(dialog.queryByText('选择页面图片')).toBeNull()
+  expect(send.mock.calls.filter(([url]) => url.pathname.startsWith('/api/qingclaw-ocr/'))
+    .map(([url]) => url.pathname)).toEqual(['/api/qingclaw-ocr/diagnostics'])
+  fireEvent.click(dialog.getByRole('button', { name: '关闭' }))
+  await client.unload(accountManifest.name)
+  expect(settings.queryByText('发送 OCR 诊断统计')).toBeNull()
 }, 60_000)

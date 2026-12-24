@@ -15,6 +15,7 @@ import { AccountOnboardingPrompt, type AccountOnboardingPromptInjected } from '.
 import { AccountSettingsSection, type AccountSettingsInjected } from './AccountSettingsSection.tsx'
 import { AccountUsageAction, type AccountUsageActionInjected } from './AccountUsageAction.tsx'
 import { MediaSettingsSection } from './MediaSettingsSection.tsx'
+import { OcrSettings } from './OcrSettings.tsx'
 import { PlanChip, type PlanChipInjected } from './PlanChip.tsx'
 import { PlanExpiryBanner, type PlanExpiryBannerInjected } from './PlanExpiryBanner.tsx'
 import { chatCreditMessages, de, en, es, fr, ja, pt, ru, zh, type AccountKey } from './locales.ts'
@@ -161,9 +162,11 @@ export function apply(ctx: Context): void {
   ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
     name: 'settings.section.icon', id: 'qingclaw-usage',
   }, UsageIcon))
-  // The upstream introduction is disabled in this distribution, so the first run asks for the
-  // account instead; the prompt completes itself once the grant is stored.
   if ((globalThis as typeof globalThis & { dshDesktop?: unknown }).dshDesktop !== undefined) {
+    ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.general.group.data.item', () => ctx.slots.register({
+      name: 'settings.general.group.data.item', id: 'qingclaw-ocr', order: 90, locale: NS,
+    }, OcrSettings)))
+    // The first-run prompt completes when the desktop account grant is stored.
     ctx.slots.inject('settings.onboarding', () => ctx.slots.register({
       name: 'settings.onboarding', id: 'qingclaw-account-sign-in', order: -10, locale: NS,
       inject: (): AccountOnboardingPromptInjected => ({ hooks, signIn }),

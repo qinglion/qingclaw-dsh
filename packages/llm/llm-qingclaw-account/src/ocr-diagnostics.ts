@@ -13,7 +13,7 @@ type StartRecording = (source: unknown, large: boolean, trace: OcrTrace, revisio
 /**
  * Bind optional recognition counters to the login present when reading starts.
  * @param ctx - account plugin context and lifetime.
- * @param enabled - opt-in switch, off by default.
+ * @param enabled - live preference including the launcher's telemetry opt-out.
  * @returns a per-operation recorder. Local-only calls never query credentials.
  */
 export function installOcrDiagnostics(ctx: Context, enabled: () => boolean): StartRecording {
