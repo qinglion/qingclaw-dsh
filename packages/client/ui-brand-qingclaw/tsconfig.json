@@ -30,7 +30,7 @@
       "path": "../ui-primitives"
     },
     {
-      "path": "../../host/webserver"
+      "path": "../../host/webserver/tsconfig.client.json"
     },
     {
       "path": "../../../vendor/schemastery"

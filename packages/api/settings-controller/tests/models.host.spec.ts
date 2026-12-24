@@ -1,6 +1,7 @@
 /** Model Remote catalog projection and account default-model initialization. */
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import { AuxiliaryModel } from '@deepseek-ai/dsh-auxiliary-model'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import LlmRuntime, { LlmAdapter, type ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type {
@@ -87,23 +88,36 @@ async function bootConfigured(credentials: object) {
 }
 
 describe('models catalog', () => {
-  it('refreshes discovery on request and retains models after a failed reload', async () => {
+  it('lists active auxiliary tasks only while the optional service is available', async () => {
     const { ctx, models } = await boot()
-    const refresh = vi.fn(async (provider: string) => {
-      if (provider === 'reload-broken') throw new Error('discovery offline')
-    })
-    const ids = ['refreshing', 'reload-broken']
-    for (const id of ids) {
-      ctx.llm.registerAdapter([id], new class extends CatalogAdapter {
-        override refreshModels(provider: string): Promise<void> { return refresh(provider) }
-      }(id, [{ provider: id, id: 'listed', name: 'Listed' }]))
-    }
     try {
-      expect((await models.catalog()).routableProviders).toEqual(ids)
-      expect(refresh).not.toHaveBeenCalled()
-      expect((await models.catalog(true)).routableProviders).toEqual(ids)
-      expect(refresh.mock.calls).toEqual(ids.map(id => [id]))
-    } finally { await ctx.fiber.dispose() }
+      expect(await models.catalog()).not.toHaveProperty('auxiliarySlots')
+      const task = { id: 'title', label: 'Title', defaultModel: 'auxiliary', defaultEffort: 'lowest' } as const
+      AuxiliaryModel.bindSlot(ctx, task)
+      await ctx.plugin(AuxiliaryModel)
+      await ctx.fiber.await()
+      expect((await models.catalog()).auxiliarySlots).toEqual([{ ...task, settingsNs: 'auxiliary-model-title' }])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('previews the configured order from the same catalog without retrying failed providers', async () => {
+    const { ctx, models } = await boot()
+    try {
+      const target = { provider: 'custom', model: 'light' }
+      await ctx.plugin(AuxiliaryModel, { candidates: [{ provider: 'primary', model: 'first' }, target] })
+      expect((await models.catalog()).auxiliaryAutomatic).toBe('primary')
+      const adapter = new CatalogAdapter('Custom', [{ provider: target.provider, id: target.model, name: 'Light' }])
+      const reads = vi.spyOn(adapter, 'listModels')
+      ctx.llm.registerAdapter([target.provider], adapter)
+      expect((await models.catalog()).auxiliaryAutomatic).toEqual(target)
+      expect(reads).toHaveBeenCalledOnce()
+      ctx.llm.registerAdapter(['primary'], new CatalogAdapter('Primary', new Error('offline')))
+      expect((await models.catalog()).auxiliaryAutomatic).toBeNull()
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 
   it('groups successful providers and isolates provider failures', async () => {

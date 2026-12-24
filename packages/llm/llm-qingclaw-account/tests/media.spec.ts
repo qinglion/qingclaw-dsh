@@ -78,7 +78,7 @@ async function mount(options: { root?: string; readOnly?: boolean; imageModel?: 
   // A sibling plugin owns tools in Desktop. Providing it at the root would grant every plugin access.
   await ctx.plugin((provider) => {
     provider.provide('tools', {
-      registered: (name: string, scope: object) => allowedByAgent.get(scope)?.has(name) ? definitions.get(name) : undefined,
+      getRegistration: (name: string, scope: object) => allowedByAgent.get(scope)?.has(name) ? definitions.get(name) : undefined,
       register: (definition: RegisteredTool & ToolDefinition) => {
         definitions.set(definition.name, definition)
         const execute = definition.execute.bind(definition)

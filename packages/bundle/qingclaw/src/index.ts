@@ -133,7 +133,7 @@ export function apply(ctx: Context, config?: Config): void {
   })
   ctx.on('agent/turn-stopping', ({ agent, turn, signal }) => {
     if (signal.aborted || reviewed.has(signal) || answeredTurn.get(agent.session) !== turn) return
-    if (!ctx.tools.registered('todo_write', agent)) return
+    if (!ctx.tools.getRegistration('todo_write', agent)) return
     const todos = ctx.sessionProjections.getProjections(agent.session, ['todos']).values.todos
     if (!todos?.some(item => item.status !== 'completed')) return
 

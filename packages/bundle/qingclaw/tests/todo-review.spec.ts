@@ -434,7 +434,7 @@ describe('QingClaw output limits', () => {
       seed: agent.session.snapshotEvents(),
     })
     const restored = await agent.ctx.agents.createFromData(data, {
-      mode: 'restore', agentOptions: { provider: 'deepseek-account', model: 'mock' },
+      agentOptions: { provider: 'deepseek-account', model: 'mock' },
     })
     try {
       const events = await runTurn(restored.agent, 'Start again.')

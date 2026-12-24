@@ -773,7 +773,9 @@ export async function runPluginCommand(
       await recoverProfileUpgrade(dir, options)
     }
     if (!existsSync(join(dir, 'package.json'))) {
-      const template = PROFILE_TEMPLATES[context.profile]
+      const template = Object.hasOwn(PROFILE_TEMPLATES, context.profile)
+        ? PROFILE_TEMPLATES[context.profile as keyof typeof PROFILE_TEMPLATES]
+        : undefined
       initProfile(dir, template?.bundles ?? DEFAULT_PROFILE_BUNDLES)
       options.onOutput?.(`dsh: initialized profile ${context.profile} at ${dir}\n`, 'stderr')
     }

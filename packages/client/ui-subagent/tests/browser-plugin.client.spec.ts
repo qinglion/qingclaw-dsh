@@ -124,7 +124,7 @@ async function fullBench(sessions: SessionSummary[]) {
   ctx.provide('uiConversation', { binding: () => ({ openTurn }) } as never)
   const statuses = createSnapshotStore(new Map())
   ctx.provide('uiSession', { sessionStatus: statuses } as never)
-  ctx.provide('uiSession.sessionStatus', statuses as never)
+  ctx.provide('uiSession:sessionStatus', statuses as never)
   ctx.provide('configForms', { developerTools: { enabled: createSnapshotStore(true) }, get: () => stubConfigForm().scope } as never)
   await provideSlotFaces(ctx)
   await ctx.plugin({ inject: localeInject, apply: applyLocale }).await()
@@ -145,7 +145,7 @@ const FAMILY: SessionSummary[] = [
 
 describe('apply', () => {
   it('declares the services it binds', () => {
-    expect(inject).toEqual(['sessions', 'uiWorkspace', 'slots', 'locale', 'sidebarRight', 'uiSession', 'uiSession.sessionStatus'])
+    expect(inject).toEqual(['sessions', 'uiWorkspace', 'slots', 'locale', 'sidebarRight', 'uiSession', 'uiSession:sessionStatus'])
   })
 
   it('only cancels the displayed main turn and uses scoped workflow and subagent batch controls', async () => {

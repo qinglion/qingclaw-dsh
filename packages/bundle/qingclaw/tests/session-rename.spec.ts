@@ -95,7 +95,7 @@ describe('current conversation title', () => {
     expect(ctx.sessionTitle.get(agent.session)?.title).toBe(title)
     await ctx.loader.root.update([distribution])
     await ctx.loader.await()
-    expect(ctx.tools.registered(tool, agent)).toBeUndefined()
+    expect(ctx.tools.getRegistration(tool, agent)).toBeUndefined()
   })
 
   it('preserves a manual rename during streaming and honors tool restrictions', async () => {

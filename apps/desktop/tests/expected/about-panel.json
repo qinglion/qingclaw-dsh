@@ -50,5 +50,31 @@
       "copyright": "",
       "iconPath": "<app icon>"
     }
+  },
+  "linux:zh-CN": {
+    "menu": [
+      { "label": "关于 青狮龙虾" },
+      { "type": "separator" }
+    ],
+    "options": {
+      "applicationName": "青狮龙虾",
+      "applicationVersion": "1.0.0",
+      "version": "",
+      "copyright": "",
+      "iconPath": "<app icon>"
+    }
+  },
+  "linux:en-US": {
+    "menu": [
+      { "label": "About QingClaw" },
+      { "type": "separator" }
+    ],
+    "options": {
+      "applicationName": "青狮龙虾",
+      "applicationVersion": "1.0.0",
+      "version": "",
+      "copyright": "",
+      "iconPath": "<app icon>"
+    }
   }
 }

@@ -1,0 +1,34 @@
+{
+  "de_DE": {
+    "INSTALLER_UPDATE_WAIT": "Update wird installiert…",
+    "INSTALLER_UPDATE_STARTING": "Update installiert. Neue Version wird gestartet…"
+  },
+  "en_US": {
+    "INSTALLER_UPDATE_WAIT": "Installing the update…",
+    "INSTALLER_UPDATE_STARTING": "Update installed. Starting the new version…"
+  },
+  "es_ES": {
+    "INSTALLER_UPDATE_WAIT": "Instalando la actualización…",
+    "INSTALLER_UPDATE_STARTING": "Actualización instalada. Iniciando la nueva versión…"
+  },
+  "fr_FR": {
+    "INSTALLER_UPDATE_WAIT": "Installation de la mise à jour…",
+    "INSTALLER_UPDATE_STARTING": "Mise à jour installée. Démarrage de la nouvelle version…"
+  },
+  "ja_JP": {
+    "INSTALLER_UPDATE_WAIT": "アップデートをインストール中…",
+    "INSTALLER_UPDATE_STARTING": "アップデート完了。新しいバージョンを起動中…"
+  },
+  "pt_BR": {
+    "INSTALLER_UPDATE_WAIT": "Instalando a atualização…",
+    "INSTALLER_UPDATE_STARTING": "Atualização instalada. Iniciando a nova versão…"
+  },
+  "ru_RU": {
+    "INSTALLER_UPDATE_WAIT": "Идёт установка обновления…",
+    "INSTALLER_UPDATE_STARTING": "Обновление установлено. Запускается новая версия…"
+  },
+  "zh_CN": {
+    "INSTALLER_UPDATE_WAIT": "正在安装更新…",
+    "INSTALLER_UPDATE_STARTING": "更新已安装，正在启动新版…"
+  }
+}

@@ -94,7 +94,7 @@ describe('pi-ai request context conversion', () => {
     for (const limit of [24, 128, -1, 1.5]) {
       await toPiContext(request([user([ref, second].map(attachment => ({ type: 'image', attachment })))]),
         imageContext(store, {
-          requestImagePolicy: { maxPixels: 64, maxImageBytes: 96 },
+          requestImagePolicy: { maxPixels: 64, maxImageBytes: 96, maxWidth: 64, maxHeight: 64 },
           imageByteLimits: new Map([[ref.attachmentId, limit]]),
         }))
     }

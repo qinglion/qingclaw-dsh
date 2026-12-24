@@ -13,6 +13,9 @@ export function readInstallerLocales(directory = defaultDirectory) {
   // QingClaw's Windows updater adds a busy-helper message to the upstream dictionaries.
   /** @type {Record<string, unknown>} */
   const helperBusy = JSON.parse(readFileSync(new URL('../installer/qingclaw-helper-busy.json', import.meta.url), 'utf8'))
+  // The two restart phases belong to the QingClaw updater, outside the shared installer dictionaries.
+  /** @type {Record<string, unknown>} */
+  const restart = JSON.parse(readFileSync(new URL('../installer/qingclaw-restart.json', import.meta.url), 'utf8'))
   const locales = readdirSync(directory).filter(name => name.endsWith('.json')).sort((a, b) =>
     a === 'en_US.json' ? -1 : b === 'en_US.json' ? 1 : a.localeCompare(b)).map(name => {
     if (!/^[a-z]{2}_[A-Z]{2}\.json$/u.test(name)) throw new Error(`${name}: invalid installer language filename`)
@@ -37,6 +40,7 @@ export function readInstallerLocales(directory = defaultDirectory) {
     const strings = {
       ...dictionary({ INSTALLER_HELPER_BUSY: helperBusy[name.slice(0, -5)] }),
       ...dictionary('strings' in resource ? resource.strings : undefined),
+      ...dictionary(restart[name.slice(0, -5)]),
     }
     if (Object.keys(strings).some(key => !/^INSTALLER_[A-Z_]+$/u.test(key))) throw new Error(`${name}: invalid installer string key`)
     return { id: name.slice(0, -5), nsisLanguage: resource.nsisLanguage, strings,

@@ -100,7 +100,7 @@ export function captureArea(port: HTMLElement, region: DocumentCaptureRect, refl
 }
 
 function surfacePoint(port: HTMLElement, point: SurfacePoint): { x: number; y: number } | undefined {
-  const selector = point.page === 0 ? SURFACE : `[data-pdf-page="${point.page}"] ${SURFACE}`
+  const selector = point.page === 0 ? SURFACE : `[data-pdf-page="${point.page}"]${SURFACE}, [data-pdf-page="${point.page}"] ${SURFACE}`
   const bounds = port.querySelector(selector)?.getBoundingClientRect()
   return bounds === undefined || bounds.width === 0 || bounds.height === 0 ? undefined
     : { x: bounds.left + point.x * bounds.width, y: bounds.top + point.y * bounds.height }

@@ -149,7 +149,9 @@ export function installWordLayoutReview(ctx: Context, tools: AgentToolRegistry):
     return isReviewer(agent) && decision.kind === 'enter' ? { ...decision, concludeAfterTools: true } : decision
   })
   // A retry with a page replaced by a text handle cannot verify that page.
-  ctx.on('agent/request-error', ({ agent, failure }, next) => {
+  ctx.on('agent/request-finish', ({ agent, reason }, next) => {
+    if (reason.kind !== 'error' && reason.kind !== 'aborted') return next()
+    const { failure } = reason
     if (isReviewer(agent) && failure.code === IMAGE_OFFLOAD_REQUIRED_CODE) return Promise.resolve(undefined)
     return next()
   }, { prepend: true })

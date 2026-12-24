@@ -34,7 +34,7 @@
       "path": "../ui-primitives"
     },
     {
-      "path": "../ui-settings-account"
+      "path": "../ui-settings-account/tsconfig.client.json"
     },
     {
       "path": "../ui-sidebar"

@@ -1,6 +1,6 @@
 {
-  "upstreamTag": "dsh-v0.3.0-rc.5",
-  "base": "eeda5a52162f877e505fb195361f0f3798a7da30",
+  "upstreamTag": "dsh-v0.4.0-alpha.1",
+  "base": "d99b502107c5b37d00a5a13d5e9b4f49490a444e",
   "entries": [
     {
       "glob": "apps/desktop/installer/**",
@@ -375,16 +375,16 @@
       "exit": "上游具备等效回放机制后删除"
     },
     {
-      "glob": "snapshots/session/cordis-inspect-jsdoc/session.v4.jsonl",
-      "kind": "test-adaptation",
-      "intent": "记录当前工具服务暴露的 registered 描述，保持 API 检查回放与运行时一致",
-      "exit": "上游回放包含相同的工具服务描述后删除"
+      "glob": "packages/web/tool-web/**",
+      "kind": "feature",
+      "intent": "按当前模型供应商支持的能力给搜索工具提供参数和提示。",
+      "exit": "上游搜索工具提供按供应商选择参数的接口后移除。"
     },
     {
-      "glob": "snapshots/session/dsh-doc-load/session.v4.jsonl",
-      "kind": "test-adaptation",
-      "intent": "记录青狮版插件安装说明在内置开发文档中的实际读取结果",
-      "exit": "青狮安装说明与上游文档独立加载后删除"
+      "glob": "packages/web/web/**",
+      "kind": "feature",
+      "intent": "向工具暴露搜索供应商是否支持页面正文、问题和地区参数。",
+      "exit": "上游 Web 服务提供相同的能力查询后移除。"
     },
     {
       "glob": "THIRD_PARTY_NOTICES.md",

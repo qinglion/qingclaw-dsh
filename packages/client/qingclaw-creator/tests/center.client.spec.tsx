@@ -20,6 +20,7 @@ afterEach(() => { cleanup(); vi.resetAllMocks() })
 /** A registered workspace row as the sidebar list reports it. */
 function view(workspaceId: string, title: string): WorkspaceView {
   return { workspaceId: workspaceId as WorkspaceView['workspaceId'], title, path: '/tmp/' + workspaceId,
+    defaultEnvironmentId: `env-${workspaceId}` as WorkspaceView['defaultEnvironmentId'],
     sessionIds: [], createdAt: '2026-11-24T00:00:00.000Z', updatedAt: '2026-11-24T00:00:00.000Z' }
 }
 

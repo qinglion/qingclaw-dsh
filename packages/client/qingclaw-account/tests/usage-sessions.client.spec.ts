@@ -15,6 +15,7 @@ const sessions: SessionListState = {
 }
 const workspace: WorkspaceSnapshot['items'][number] = {
   workspaceId: 'group' as WorkspaceSnapshot['items'][number]['workspaceId'],
+  defaultEnvironmentId: 'default' as WorkspaceSnapshot['items'][number]['defaultEnvironmentId'],
   title: '法律服务', sessionIds: [id], path: '/private/case', createdAt: '', updatedAt: '',
 }
 const workspaces: WorkspaceSnapshot = {

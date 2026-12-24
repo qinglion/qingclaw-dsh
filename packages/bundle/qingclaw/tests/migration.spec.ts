@@ -119,7 +119,7 @@ it('keeps migration approvals on confirmed continuation after restore, without e
   const sessionId = SessionId('restored')
   const data = await ctx.sessionData.create(buildSessionHeader(sessionId), { seed: await agent.session.readEvents() })
   const restored = await ctx.agents.createFromData(data, {
-    mode: 'restore', agentOptions: { provider: 'deepseek-account', model: 'model' },
+    agentOptions: { provider: 'deepseek-account', model: 'model' },
   })
   onTestFinished(() => restored.dispose())
   const post = await route.promise

@@ -6,7 +6,7 @@ import { chromium, webkit } from 'playwright'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import {
   assertFinalWorkspaceSnapshot, captureStableAria, compareOrRefreshGolden, fixtureUserPrompts, launchWebScaffold,
-  selectedSessionFixture, watchConsole, webSnapshotMode,
+  selectedSessionFixture, watchConsole, webSnapshotMode, workspaceMainDirectory,
 } from './scaffold.ts'
 import { newEnglishPage, saveFailureShot } from './support.ts'
 
@@ -53,11 +53,11 @@ describe.skipIf(MODE === 'record')('web e2e: default Workspace', () => {
         const sessionId = await settled
         const workspace = scaffold.ctx.workspaceRegistry.list()[0]!
         expect(workspace.title).toBe('default-workspace')
-        expect(workspace.path).toBe(join(scaffold.workspaceCwd, 'Documents', 'deepseek-harness', 'default-workspace'))
-        expect((await stat(workspace.path)).isDirectory()).toBe(true)
+        expect(workspaceMainDirectory(scaffold, workspace)).toBe(join(scaffold.workspaceCwd, 'Documents', 'deepseek-harness', 'default-workspace'))
+        expect((await stat(workspaceMainDirectory(scaffold, workspace))).isDirectory()).toBe(true)
         expect(workspace.sessionIds).toContain(sessionId)
-        expect(scaffold.ctx.sessions.get(sessionId)?.header.cwd).toBe(workspace.path)
-        await assertFinalWorkspaceSnapshot(fileURLToPath(new URL('../../../snapshots/web/default-workspace', import.meta.url)), workspace.path)
+        expect(scaffold.ctx.sessions.get(sessionId)?.header.cwd).toBe(workspaceMainDirectory(scaffold, workspace))
+        await assertFinalWorkspaceSnapshot(fileURLToPath(new URL('../../../snapshots/web/default-workspace', import.meta.url)), workspaceMainDirectory(scaffold, workspace))
         await page.getByText('DONE', { exact: true }).waitFor()
         await compareOrRefreshGolden(EXPECTED, await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd), MODE)
         expect(tripwire.pageErrors).toEqual([])
@@ -169,7 +169,7 @@ describe.skipIf(MODE === 'record')('web e2e: default Workspace', () => {
         expect(await page.getByRole('dialog').count()).toBe(0)
         expect(await input.count()).toBe(0)
         await page.getByRole('button', { name: '选择工作区', exact: true }).click()
-        const picker = page.getByRole('dialog', { name: '选择工作区目录' })
+        const picker = page.getByRole('dialog', { name: '选择文件夹' })
         await picker.waitFor()
         await picker.getByRole('button', { name: '编辑路径', exact: true }).click()
         await picker.getByRole('textbox', { name: '编辑路径' }).fill(chosen)
@@ -179,7 +179,7 @@ describe.skipIf(MODE === 'record')('web e2e: default Workspace', () => {
         await expect.poll(() => scaffold.ctx.workspaceRegistry.list().length).toBe(1)
         await input.waitFor()
         expect(await input.textContent()).toBe('')
-        expect(scaffold.ctx.workspaceRegistry.list()[0]?.path).toBe(chosen)
+        expect(workspaceMainDirectory(scaffold, scaffold.ctx.workspaceRegistry.list()[0]!)).toBe(chosen)
         expect(scaffold.ctx.sessions.list()).toHaveLength(1)
         expect(scaffold.ctx.sessions.list().every(session =>
           session.snapshotEvents().every(event => event.type !== 'user/message'))).toBe(true)
@@ -204,8 +204,9 @@ describe.skipIf(MODE === 'record')('web e2e: default Workspace', () => {
       const input = page.locator('[data-composer-input][contenteditable="true"]').first()
       await input.waitFor()
       const workspace = scaffold.ctx.workspaceRegistry.list()[0]!
-      const moved = `${workspace.path}-moved`
-      await rename(workspace.path, moved)
+      const directory = workspaceMainDirectory(scaffold, workspace)
+      const moved = `${directory}-moved`
+      await rename(directory, moved)
       try {
         const prompt = '请继续整理这个工作区'
         await input.fill(prompt)
@@ -225,7 +226,7 @@ describe.skipIf(MODE === 'record')('web e2e: default Workspace', () => {
           kind: 'error', error: { code: 'WORKING_DIRECTORY_UNAVAILABLE' },
         })
       } finally {
-        await rename(moved, workspace.path)
+        await rename(moved, directory)
       }
     } finally {
       await browser.close()

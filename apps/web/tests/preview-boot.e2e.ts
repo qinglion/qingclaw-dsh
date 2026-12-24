@@ -648,10 +648,10 @@ async function requestLazyChunk(page: Page, site: Site, manifest: ImageManifest)
 async function toggleOptionalBundles(page: Page, atlasReference: string): Promise<void> {
   await page.getByRole('navigation', { name: 'Global panels' }).getByRole('button', { name: 'Plugins', exact: true }).click()
   const panel = page.locator('[data-plugin-panel]')
-  const cards = panel.locator('[data-plugin-group="extensions"] [data-plugin-package]')
+  const cards = panel.locator('[data-mine-group="experimental"] [data-plugin-package]')
   await cards.first().waitFor({ timeout: 30_000 })
   const listed = await cards.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-plugin-package')))
-  expect(listed.filter(name => name !== null && OPTIONAL_BUNDLES.includes(name)).length).toBeGreaterThan(0)
+  expect(listed.filter(name => name !== null && OPTIONAL_BUNDLES.some(bundle => bundle === name)).length).toBeGreaterThan(0)
   // Check the injected styles and decode the real home artwork through the Worker's asset resolver.
   const atlas = await page.evaluate(async (reference) => {
     const styles = [...document.querySelectorAll('style[data-plugin]')]

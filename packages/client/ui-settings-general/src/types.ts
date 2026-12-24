@@ -13,8 +13,8 @@ export type DesktopUpdateFailureKind =
   | 'install'
   | 'install-network'
   | 'stop-failed'
-  | 'tasks-changed'
   | 'tasks-unavailable'
+  | 'tasks-changed'
   | 'fullscreen-timeout'
 
 /** Public semantic preload fields consumed by the settings row. */

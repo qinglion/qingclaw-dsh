@@ -293,7 +293,11 @@ export function registerProjectRoutes(ctx: Context): () => Promise<void> {
   return ctx.connection.fetch.register({
     path: PROJECT_PATH, methods: ['GET'], requestBody: 'buffered',
     fetch: projectRoute({
-      workspace: id => ctx.workspaceRegistry.list().find(item => item.id === id),
+      workspace: (id) => {
+        const workspace = ctx.workspaceRegistry.list().find(item => item.id === id)
+        if (!workspace) return undefined
+        return { path: ctx.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId) }
+      },
       session: (id) => {
         const session = id === null ? undefined : ctx.sessions.get(id as SessionId)
         if (session === undefined) return

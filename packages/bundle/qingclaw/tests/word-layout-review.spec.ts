@@ -133,7 +133,7 @@ it('sends only the selected pages to a tool-free spawn and returns text to the p
     card: 'generic', title: 'Review layout draft.docx', kind: 'read', locations: [{ path: input }],
   })
   await bundle.dispose()
-  expect(ctx.tools.registered(review, parent)).toBeUndefined()
+  expect(ctx.tools.getRegistration(review, parent)).toBeUndefined()
 })
 
 it('honors a render guard before accessing Office or starting a reviewer', async () => {
@@ -316,7 +316,9 @@ it('leaves provider failures to the usual error policy', async () => {
   const { ctx, starts, run } = await setup({ input, pages },
     () => { throw new LlmError('Unavailable', 'AUTH') }, textResponse('Unchecked'))
   const policy = vi.fn()
-  ctx.on('agent/request-error', async ({ failure }, next) => {
+  ctx.on('agent/request-finish', async ({ reason }, next) => {
+    if (reason.kind !== 'error' && reason.kind !== 'aborted') return next()
+    const { failure } = reason
     policy(failure.code)
     return next()
   })

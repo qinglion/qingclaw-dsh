@@ -32,7 +32,7 @@
       "path": "../ui-conversation/tsconfig.client.json"
     },
     {
-      "path": "../ui-settings-account"
+      "path": "../ui-settings-account/tsconfig.client.json"
     },
     {
       "path": "../ui-sidebar"

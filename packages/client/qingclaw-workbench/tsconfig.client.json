@@ -23,7 +23,7 @@
     { "path": "../ui-renderer" },
     { "path": "../ui-sidebar" },
     { "path": "../ui-slots" },
-    { "path": "../ui-settings-account" },
+    { "path": "../ui-settings-account/tsconfig.client.json" },
     { "path": "../qingclaw-platform" },
     { "path": "../../typert/protocol" },
     { "path": "../../boot/plugin-manager" },

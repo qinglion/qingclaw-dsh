@@ -1,22 +1,8 @@
 /**
- * The text preview's body: a file's content, or the reason it is not showing.
- *
- * Two sources meet here. The standard `useResource` hook gives the file's
- * metadata — its version — and this type's
- * own store holds the content it read through its face. Metadata changes reload
- * the current preview while automatic refresh is enabled. A failed metadata frame — the file gone, its
- * workspace unknown — takes the same bar's place over the pages already loaded,
- * with the same reload. The type's controls, viewer choice, wrap and reload, sit at the end of
- * the path row; the Sidebar's strip carries none of them.
- *
- * A file address that names a directory is not a file at all: the tab hands
- * its place to the file browser, which shows that folder's contents.
- *
- * Every state renders inside `PreviewFrame`, which places the workspace
- * navigator and its header toggle from the files Factories, in docked and
- * floating panes. Both render empty when unregistered and stay mounted across
- * loading states. A document layer handling Escape calls `preventDefault()` to
- * keep the navigator from also closing.
+ * Renders stored pages against live file metadata. Keep loaded content on metadata failure and hand
+ * directories to the file browser. A document handling Escape must prevent the default so the navigator
+ * stays open.
+ * @see [How it reads](../../README.md#how-it-reads)
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -27,7 +13,7 @@ import {
   FileTypeIcon, IconNowrapFillRegular, IconPauseOutlineRegular, IconPlayOutlineRegular,
   IconRefreshOutlineRegular, IconWrapFillRegular, Menu, Tooltip, classifyFileType,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { pathPartsOf } from '@deepseek-ai/dsh-util-workspace-path'
+import { pathPartsOf, resolveWorkingDirectory } from '@deepseek-ai/dsh-util-workspace-path'
 // The `files` page type's parameters travel with an open of that kind.
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-files/client'
 import type { TextInjected } from './face.ts'
@@ -35,7 +21,6 @@ import { revealableDirectory } from './directory-handoff.ts'
 import { emptyFailureRecourse, failureLine, namesDirectory } from './failure-line.ts'
 import { LoadingIndicator } from './LoadingIndicator.tsx'
 import { PreviewFrame } from './PreviewFrame.tsx'
-import { selectSessionDirectory } from '@deepseek-ai/dsh-api-session-controller/client/directories'
 import { hostFileOf } from './rpc.ts'
 import type { TextStore } from './store.ts'
 import { captureKey, CaptureMarkers, type PreviewCaptureFrame } from './document/CaptureMarker.tsx'
@@ -84,7 +69,7 @@ export type TextPreviewProps =
 export function TextPreview({
   useTabInfo, useResource, useStore, actions, loadPage, reloadPages,
   loadAll, reloadAll, prepareRenderer, useDocumentPreviews, renderSlot, renderFactorySlot, t,
-  addResource, setResources, useContextMenu, sessionId, useDirectoryPreviews, useSessions,
+  addResource, setResources, useContextMenu, sessionId, useDirectoryPreviews, useSession, useProjection,
 }: TextPreviewProps): ReactNode {
   const { tab, panel } = useTabInfo()
   const { getTriggerProps } = useContextMenu()
@@ -124,7 +109,14 @@ export function TextPreview({
   }, [set, selected?.id])
   const bodyRef = useRef<HTMLDivElement | null>(null)
   const [scrollport, setScrollport] = useState<HTMLElement | null>(null)
-  const scrollportRef = useMemo(() => ({ current: scrollport }), [scrollport])
+  // PDF and image views own their zoom and scroll restoration. Read the live viewport only
+  // for capture coordinates, including when the viewer mounts after the document body.
+  const scrollportRef = useMemo(() => ({
+    get current() {
+      return scrollport?.querySelector<HTMLElement>('[data-document-zoom-scrollport]') ?? scrollport
+    },
+  }), [scrollport])
+  const [scrollportRevision, setScrollportRevision] = useState(0)
   const navigationRef = useRef<DocumentScrollNavigation | undefined>(undefined)
   const storedScrollTopRef = useRef(0)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -155,6 +147,7 @@ export function TextPreview({
   const bindScrollport = useCallback((scrollport: HTMLElement | null, owned?: DocumentScrollNavigation): void => {
     const next = scrollport ?? bodyRef.current
     setScrollport(next)
+    setScrollportRevision(revision => revision + 1)
     navigationRef.current = owned
     if (owned !== undefined) owned.restoreScroll(storedScrollTopRef.current)
     else if (next !== null) next.scrollTop = storedScrollTopRef.current
@@ -225,7 +218,7 @@ export function TextPreview({
     if (navigationRef.current === undefined) actions.scrolled(tab.id, body.scrollTop)
   }, [
     navigation.revision, line, loadedThrough, current?.eof, current?.loading, current?.failure, started,
-    selected?.id, mode, file, canRead, meta.value?.version, scrollport,
+    selected?.id, mode, file, canRead, meta.value?.version, scrollport, scrollportRevision,
   ])
 
   const rendererReload = useCallback((): void => {
@@ -256,7 +249,7 @@ export function TextPreview({
   // lies outside the tree, is the tree's root itself, or carries a `..`
   // segment) — keeps this tab and the failure that says what could not be read.
   const directory = namesDirectory(meta.failure) || namesDirectory(current?.failure)
-  const cwd = useSessions(sessions => selectSessionDirectory(sessions, sessionId))
+  const cwd = resolveWorkingDirectory(useProjection('workingDirectory'), useSession(s => s.cwd))
   const browsable = useDirectoryPreviews(registered => registered)
   const handOver = directory && browsable && revealableDirectory(file, sessionId, cwd)
   useEffect(() => {
@@ -290,14 +283,14 @@ export function TextPreview({
     loadPage(tab.id, file, next, signal, meta.value?.version)
   }, [canRead, current?.loading, current?.eof, loadPage, tab.id, file, next, signal, meta.value?.version])
   const getCaptureLocation = useCallback((region: DocumentCaptureRect): DocumentCaptureLocation | undefined => {
-    const port = scrollport
+    const port = scrollportRef.current
     const renderer = selected?.id
     const version = current?.version
     if (port === null || renderer === undefined || version === undefined) return undefined
     if (port.querySelector('[data-html-preview], [data-excel-preview]') !== null) return undefined
     const reflows = state?.wrap === true || port.querySelector('[data-document-markdown]') !== null
     return { renderer, version, area: captureArea(port, region, reflows) }
-  }, [scrollport, selected?.id, current?.version, state?.wrap])
+  }, [scrollportRef, selected?.id, current?.version, state?.wrap])
   const markCapture = useCallback((location: DocumentCaptureLocation, target?: DocumentCaptureTarget): void => {
     setCapturedHere({ location, revision: navigation.revision, target })
   }, [navigation.revision])
@@ -459,7 +452,7 @@ export function TextPreview({
           {content !== undefined && renderSlot('sidebar.right.tab.document.action', { content }, { entryKey: selected.id, hookContext: useTabInfo })}
           {hasContent && tab.visible && renderSlot('sidebar.right.tab.document.contentActions', {
             resourceAddress: tab.contentId, fileName: name,
-            getBounds: () => scrollport?.getBoundingClientRect(),
+            getBounds: () => scrollportRef.current?.getBoundingClientRect(),
             captureLocation: getCaptureLocation, markCapture, reportCaptureFrames, hideCaptureFrame: setCaptureFrameHidden,
             openTab: (kind, options) => { tab.actions.openTab(kind, options) },
           })}

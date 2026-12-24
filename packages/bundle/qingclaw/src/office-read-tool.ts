@@ -42,7 +42,7 @@ export function installOfficeReader(ctx: Context): void {
     async execute(args, { agent, signal }) {
       const files = ctx.get('fs')
       const directory = ctx.get('workingDirectory')
-      if (!agent || !files || !directory || !ctx.tools.registered('document_render', agent)) {
+      if (!agent || !files || !directory || !ctx.tools.getRegistration('document_render', agent)) {
         throw new ToolContextUnavailableError('Load the office skill in a session with workspace file access.')
       }
       const ext = extname(args.input).toLowerCase()

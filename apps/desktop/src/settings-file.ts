@@ -25,7 +25,7 @@ export type DesktopSettingsDocument = z.infer<typeof documentSchema>
 export type DesktopSettingsProblem =
   | { kind: 'read' }
   | { kind: 'invalid'; reason: 'json' | 'structure' }
-  | { kind: 'invalid'; reason: 'field'; field: keyof DesktopUpdatePreferences }
+  | { kind: 'invalid'; reason: 'field'; field: keyof DesktopSettingsValues }
   | { kind: 'write'; operation: 'initialize' | 'save'; effect: 'unchanged' | 'unknown' | 'written' }
 
 /** A storage or validation failure; business consumers decide fallback or suspension. */
@@ -46,7 +46,8 @@ export type DesktopSettingsField<T> =
   | { kind: 'valid'; value: T }
   | { kind: 'invalid'; error: DesktopSettingsFileError }
 
-type DesktopSettingsFields = { [K in keyof DesktopUpdatePreferences]: DesktopSettingsField<DesktopUpdatePreferences[K]> }
+type DesktopSettingsValues = DesktopUpdatePreferences & { linuxTrayEnabled: boolean }
+type DesktopSettingsFields = { [K in keyof DesktopSettingsValues]: DesktopSettingsField<DesktopSettingsValues[K]> }
 
 /** File state and independent field results; a missing file is never implicitly created. */
 export type DesktopSettingsRead =
@@ -58,7 +59,7 @@ export type DesktopSettingsRead =
     fields: DesktopSettingsFields
   }
 
-function field<T>(schema: z.ZodType<T>, value: unknown, name: keyof DesktopUpdatePreferences, path: string): DesktopSettingsField<T> {
+function field<T>(schema: z.ZodType<T>, value: unknown, name: keyof DesktopSettingsValues, path: string): DesktopSettingsField<T> {
   if (value === undefined) return { kind: 'absent' }
   const result = schema.safeParse(value)
   return result.success ? { kind: 'valid', value: result.data }
@@ -66,9 +67,15 @@ function field<T>(schema: z.ZodType<T>, value: unknown, name: keyof DesktopUpdat
 }
 
 function hasInvalidField(fields: DesktopSettingsFields): boolean {
-  return fields.allowTestAuthPopupWindow.kind === 'invalid'
+  return fields.linuxTrayEnabled.kind === 'invalid'
+    || fields.allowTestAuthPopupWindow.kind === 'invalid'
     || fields.channel.kind === 'invalid'
     || fields.channelUnlocked.kind === 'invalid'
+}
+
+function needsInitialization(current: Extract<DesktopSettingsRead, { kind: 'ready' }>): boolean {
+  return !hasInvalidField(current.fields)
+    && (current.document.version !== DESKTOP_SETTINGS_VERSION || current.fields.channel.kind === 'absent')
 }
 
 function migrateLegacyDocument(document: DesktopSettingsDocument, preserveNightly: boolean): DesktopSettingsDocument {
@@ -129,6 +136,7 @@ export class DesktopSettingsFile {
     if (!result.success) return { kind: 'error', error: new DesktopSettingsFileError({ kind: 'invalid', reason: 'structure' }, this.path) }
     const document = result.data
     return { kind: 'ready', document, fields: {
+      linuxTrayEnabled: field(z.boolean(), document.linuxTrayEnabled, 'linuxTrayEnabled', this.path),
       allowTestAuthPopupWindow: field(preferencesSchema.shape.allowTestAuthPopupWindow,
         document.updates?.allowTestAuthPopupWindow, 'allowTestAuthPopupWindow', this.path),
       channel: field(preferencesSchema.shape.channel, document.updates?.channel, 'channel', this.path),
@@ -141,15 +149,16 @@ export class DesktopSettingsFile {
    * Explicit startup initialization: creates version 1 defaults when missing and migrates valid
    * unversioned documents to version 1 with the distribution’s nightly migration policy.
    * Invalid documents or files with invalid fields are never rewritten.
+   * @param defaultChannel - Package channel to persist only when no channel is present.
    * @returns Current file state after creation or migration, or a structured failure.
    */
-  async initialize(): Promise<DesktopSettingsRead> {
+  async initialize(defaultChannel: 'stable' | 'develop' | 'nightly' = 'stable'): Promise<DesktopSettingsRead> {
     const current = await this.read()
     if (current.kind === 'error') return current
-    if (current.kind === 'ready' && (current.document.version === DESKTOP_SETTINGS_VERSION || hasInvalidField(current.fields))) {
+    if (current.kind === 'ready' && !needsInitialization(current)) {
       return current
     }
-    try { return await this.mutate({ kind: 'initialize' }) } catch (error) {
+    try { return await this.mutate({ kind: 'initialize', defaultChannel }) } catch (error) {
       if (!(error instanceof DesktopSettingsFileError)) throw error
       return { kind: 'error', error }
     }
@@ -169,7 +178,7 @@ export class DesktopSettingsFile {
     if (result.kind === 'error') throw result.error
   }
 
-  private async mutate(request: { kind: 'initialize' } | { kind: 'save'; updates: Partial<DesktopUpdatePreferences> }): Promise<DesktopSettingsRead> {
+  private async mutate(request: { kind: 'initialize'; defaultChannel: 'stable' | 'develop' | 'nightly' } | { kind: 'save'; updates: Partial<DesktopUpdatePreferences> }): Promise<DesktopSettingsRead> {
     let effect: 'unchanged' | 'unknown' | 'written' = 'unchanged'
     try {
       await mkdir(dirname(this.path), { recursive: true, mode: 0o700 })
@@ -178,15 +187,19 @@ export class DesktopSettingsFile {
         if (current.kind === 'error') throw current.error
         if (request.kind === 'initialize') {
           if (current.kind === 'ready') {
-            if (current.document.version === DESKTOP_SETTINGS_VERSION || hasInvalidField(current.fields)) return current
-            const next = migrateLegacyDocument(current.document, this.preserveNightly)
+            if (!needsInitialization(current)) return current
+            const document = current.document.version === DESKTOP_SETTINGS_VERSION
+              ? current.document : migrateLegacyDocument(current.document, this.preserveNightly)
+            const next = current.fields.channel.kind === 'absent'
+              ? { ...document, updates: { ...document.updates, channel: request.defaultChannel } }
+              : document
             const raw = `${JSON.stringify(next, null, 2)}\n`
             effect = 'unknown'
             await writeFileAtomic(this.path, raw, { mode: 0o600 })
             effect = 'written'
             return this.inspect(next)
           }
-          const next = { version: DESKTOP_SETTINGS_VERSION, updates: { allowTestAuthPopupWindow: false } }
+          const next = { version: DESKTOP_SETTINGS_VERSION, updates: { allowTestAuthPopupWindow: false, channel: request.defaultChannel } }
           const raw = `${JSON.stringify(next, null, 2)}\n`
           effect = 'unknown'
           try { await writeFile(this.path, raw, { flag: 'wx', mode: 0o600 }) } catch (error) {

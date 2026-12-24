@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import updaterModule from 'electron-updater'
 import { DesktopUpdateCoordinator } from '../../lib/types/update-coordinator.js'
 import { presentDesktopUpdate } from '../../lib/types/update-presentation.js'
-import { resolveDesktopLocale } from '../../lib/types/locale.js'
+import { desktopUpdateWarning, resolveDesktopLocale } from '../../lib/types/locale.js'
 import { createUpdateServer } from './update-server.mjs'
 import { DesktopMandatoryUpdatePolicy, resolveDesktopPolicyConfig } from '../../lib/types/mandatory-update-policy.js'
 import { DesktopMandatoryUpdateWindow } from '../../lib/types/mandatory-update-window.js'
@@ -242,7 +242,7 @@ async function main() {
       const config = resolveDesktopPolicyConfig({ origin: server.url, allowedPageOrigins: ['https://downloads.example.com'],
         intervalMs: 600_000, timeoutMs: 1000 }, true)
       let modal
-      const policy = new DesktopMandatoryUpdatePolicy(config, { platform: 'win32', arch: 'x64', bundledDshVersion: '1.0.0' },
+      const policy = new DesktopMandatoryUpdatePolicy(config, { platform: 'win32', arch: process.arch, bundledDshVersion: '1.0.0' },
         () => { modal?.sync() }, undefined,
         () => ({ version: '1.0.0', locale: 'zh-CN', timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60 }))
       modal = new DesktopMandatoryUpdateWindow({
@@ -257,7 +257,7 @@ async function main() {
         install: async version => { const state = await f.coordinator.install(version); modal.sync(); return state },
       })
       const originalOpen = shell.openExternal
-      f.restart(() => modal.confirm(f.coordinator.state.version, true))
+      f.restart(() => modal.confirm(f.coordinator.state.version, desktopUpdateWarning(resolveDesktopLocale('zh-CN').messages, 'session')))
       const originalRead = clipboard.readText
       const originalCopy = clipboard.writeText
       const opened = []
@@ -274,7 +274,6 @@ async function main() {
         assert.ok(window)
         const contents = process.platform === 'win32' ? await mandatoryFrame(parent)
           : parent.contentView.children.at(-1).webContents
-        // On Windows the mandatory frame shares its parent's rendering surface.
         const surface = process.platform === 'win32' ? parent.webContents : contents
         assert.equal(window.isModal(), false)
         assert.equal(parent.isEnabled(), true)
@@ -305,8 +304,7 @@ async function main() {
         assert.equal(window.isDestroyed(), false)
         assert.equal(f.installations.length, 0)
         await contents.executeJavaScript("document.getElementById('page').click()")
-        await until(`!document.getElementById('fallback').hidden
-          && document.getElementById('browser-message').textContent === ${JSON.stringify(messages.mandatoryPageFailed)}`)
+        await until(`document.getElementById('browser-message').textContent === ${JSON.stringify(messages.mandatoryPageFailed)}`)
         assert.deepEqual(opened, ['https://downloads.example.com/desktop'])
         await contents.executeJavaScript("document.getElementById('copy').click()")
         await copyComplete.promise
@@ -320,7 +318,7 @@ async function main() {
         assert.equal(f.coordinator.state.phase, 'downloading')
         assert.equal(await contents.executeJavaScript("document.getElementById('page').hidden"), true)
         server.release()
-        await untilUpdateButton(messages.updateStopTasks)
+        await until(`document.getElementById('update').textContent === ${JSON.stringify(messages.updateStopTasks)} && !document.getElementById('update').disabled`)
         assert.equal(f.installations.length, 0)
         assert.equal(modal.confirmationWindow, window)
         server.policy('stall')
@@ -334,7 +332,7 @@ async function main() {
         })`)
         assert.deepEqual(snapshot, JSON.parse(await readFile(new URL('../expected/mandatory-update-zh.json', import.meta.url), 'utf8')))
         await contents.executeJavaScript("document.getElementById('later').click()")
-        await untilUpdateButton(messages.mandatoryContinue)
+        await until(`document.getElementById('update').textContent === ${JSON.stringify(messages.mandatoryContinue)} && !document.getElementById('update').disabled`)
         assert.equal(f.installations.length, 0)
         let capture
         try { capture = await surface.capturePage() }

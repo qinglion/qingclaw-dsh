@@ -286,7 +286,7 @@ export function apply(ctx: Context, config: Config): void {
         order: child.systemPrompt.getSectionOrder('TOOLS_SDK'),
         text: ({ modelSelection, toolStep }) => {
           if (modelSelection?.provider !== PROVIDER || toolStep === undefined) return ''
-          const routes = ['image_generate', 'video_generate', 'audio_generate'].filter(tool => child.tools.registered(tool, toolStep.agent) !== undefined)
+          const routes = ['image_generate', 'video_generate', 'audio_generate'].filter(tool => child.tools.getRegistration(tool, toolStep.agent) !== undefined)
           if (!routes.length) return ''
           return 'When a user asks to generate an image, video or speech with their selected/current model '
             + '(“my selected model”, “设置里选的模型”), they have chosen QingClaw Settings → Media Models. '

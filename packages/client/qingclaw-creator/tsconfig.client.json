@@ -46,7 +46,7 @@
       "path": "../../typert/protocol"
     },
     {
-      "path": "../ui-settings-account"
+      "path": "../ui-settings-account/tsconfig.client.json"
     },
     {
       "path": "../../account/deepseek-account"

@@ -43,7 +43,10 @@ export function installRetryBudget(ctx: Context, provider: string, billing: Bill
 
   // The loop records the failed attempt before recovery. Decide before llm-retry
   // schedules its wait, leaving image offload and context recovery to their owners.
-  ctx.on('agent/request-error', ({ agent, turn, step, provider: route, retryPolicy, failure }, next) => {
+  ctx.on('agent/request-finish', ({ agent, turn, step, config, retryPolicy, reason }, next) => {
+    if (reason.kind !== 'error' && reason.kind !== 'aborted') return next()
+    const { failure } = reason
+    const route = config.provider
     if (route !== provider) return next()
     if (failure.code === 'ACCOUNT_QUOTA' || failure.code === 'ACCOUNT_ORDER_CHECK') return Promise.resolve(undefined)
     if (failure.code === 'ACCOUNT_TOKEN_INVALID' || failure.code === 'ACCOUNT_QUOTA_HELD') {

@@ -75,7 +75,7 @@
       "path": "../../account/deepseek-account"
     },
     {
-      "path": "../../compaction/compaction"
+      "path": "../../compaction/compaction/tsconfig.host.json"
     },
     {
       "path": "../../llm/token-meter"

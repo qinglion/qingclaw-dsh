@@ -34,6 +34,7 @@ export interface SettingsSectionItem {
  */
 export interface ConfigLedger {
   readonly items: readonly OfficialItem[]
+  readonly itemControls: ReadonlySet<string>
   readonly bundles: ReadonlySet<string>
   readonly rows: ReadonlySet<string>
   readonly sections: readonly SettingsSectionItem[]
@@ -59,7 +60,7 @@ const SLOTS = ['plugins.item', 'plugins.item.control', 'plugins.bundle.config', 
 export function configLedgerSource(ctx: ClientContext): HostObservable<ConfigLedger> {
   let versions: readonly number[] = []
   let revision = -1
-  let ledger: ConfigLedger = { items: [], bundles: new Set(), rows: new Set(), sections: [] }
+  let ledger: ConfigLedger = { items: [], itemControls: new Set(), bundles: new Set(), rows: new Set(), sections: [] }
   const keysOf = (name: 'plugins.item.control' | 'plugins.bundle.config' | 'plugins.row.config'): ReadonlySet<string> =>
     new Set(ctx.slots.entries(name).flatMap(entry => entry.options.key === undefined ? [] : [entry.options.key]))
   return {
@@ -77,6 +78,7 @@ export function configLedgerSource(ctx: ClientContext): HostObservable<ConfigLed
             label: resolveSlotLabel(entry.options.label) ?? '',
             ...entry.options.id && controls.has(entry.options.id) ? { hasControl: true } : {},
           })),
+          itemControls: keysOf('plugins.item.control'),
           bundles: keysOf('plugins.bundle.config'),
           rows: keysOf('plugins.row.config'),
           sections: ctx.slots.entries('settings.section').map((entry) => {
