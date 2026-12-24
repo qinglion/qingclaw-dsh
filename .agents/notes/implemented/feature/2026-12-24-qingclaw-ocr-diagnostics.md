@@ -10,13 +10,15 @@ Individual OCR samples can show recognition errors. Measuring how often PDF reco
 
 ## Decision
 
-QingClaw Desktop enables [OCR diagnostics](../../../../packages/llm/llm-qingclaw-account/README.md#document-and-audio-tools) by default for new and existing profiles. The bundle supplies that default before loading the saved preference. A device-wide telemetry opt-out takes precedence over both. General settings groups the switch and sample editor under Data management. Uploading a sample requires separate approval.
+QingClaw Desktop enables [OCR diagnostics](../../../../packages/llm/llm-qingclaw-account/README.md#document-and-audio-tools) by default for new and existing profiles. The bundle supplies that default before loading the saved preference. A device-wide telemetry opt-out takes precedence over both. The only OCR control in General settings under Data management is the switch. Users can submit logs through Feedback. Settings search retains withdrawal by ID for earlier submissions.
 
 ## Alternatives considered
 
 **Keep counters off until a user visits Media models.** Users can run PDF recognition without visiting that page. This would leave routine failures unreported.
 
 **Set the value in the final desktop overlay.** The overlay loads after user preferences and could re-enable reporting after a user turned it off.
+
+**Keep the sample editor.** Selecting, cropping, redacting and correcting a line adds work to reporting a problem. The existing logs and diagnostics already cover timing and processing status.
 
 ## Consequences
 

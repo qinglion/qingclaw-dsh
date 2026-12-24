@@ -5,14 +5,14 @@ import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import { settingsMessages } from './SettingsLayoutLocale.ts'
 import { DesktopPreventSleepSource, type DesktopPreventSleepBridge } from './desktop-prevent-sleep-source.ts'
 import { PreventSleepRow, type PreventSleepRowInjected } from './PreventSleepRow.tsx'
-import { SettingsHeader, SettingsLink, type SettingsHeaderInjected } from './SettingsLayoutHeader.tsx'
+import { SettingsHeader, SettingsLink, withdrawalId, type SettingsDirectory, type SettingsHeaderInjected } from './SettingsLayoutHeader.tsx'
 
 const NS = 'qingclaw.settings'
 
 /** Rebuild only when a plugin changes a section or the active language changes. */
 function sectionIndex(ctx: Context): SettingsHeaderInjected['hooks']['sections'] {
   const t = ctx.locale.bind(NS)
-  let current: TextSearchIndex<{ id: string; label: string }> | undefined
+  let current: SettingsDirectory | undefined
   let version = -1
   let dataVersion = -1
   let revision = -1
@@ -26,18 +26,23 @@ function sectionIndex(ctx: Context): SettingsHeaderInjected['hooks']['sections']
           ['qingclaw-usage', [t('usageKeywords')]],
           ['account', [t('accountKeywords')]],
         ])
-        if (ctx.slots.entriesOfSlot('settings.general.group.data.item').some(row => row.options.id === 'qingclaw-ocr')) {
-          const account = ctx.locale.bind('qingclaw.account')
-          keywords.set('general', [account('ocrDiagnostics'), account('ocrOpen')])
-        }
         const rows = ctx.slots.entriesOfSlot('settings.section')
           .map(({ options }) => ({ id: options.id ?? '', label: resolveSlotLabel(options.label) ?? '', order: options.order ?? 0 }))
           .filter(row => row.id && row.label)
           .sort((a, b) => a.order - b.order)
-        current = new TextSearchIndex(rows, row => ({
-          fuzzy: [row.label, row.id],
+        const owner = ctx.slots.entriesOfSlot('settings.general.group.data.item').some(row => row.options.id === 'qingclaw-ocr')
+        const account = owner ? ctx.locale.bind('qingclaw.account') : undefined
+        if (account) {
+          keywords.set('general', [account('ocrDiagnostics')])
+          // Keep old receipts usable without putting sample tools back in General.
+          rows.push({ id: withdrawalId, label: account('ocrPrevious'), order: rows.length })
+          keywords.set(withdrawalId, [account('ocrWithdraw')])
+        }
+        const index = new TextSearchIndex(rows, row => ({
+          fuzzy: row.id === withdrawalId ? [row.label] : [row.label, row.id],
           substring: keywords.get(row.id) ?? [],
         }))
+        current = { index, ...(account && { withdrawal: account }) }
         version = nextVersion
         dataVersion = nextDataVersion
         revision = nextRevision
