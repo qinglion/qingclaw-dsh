@@ -39,7 +39,7 @@ Usage recognizes Mnemon background memory reviews by the complete `mnemon-review
 
 **Settings → Media models** lists the enabled website models for image, video and speech generation. Each selector saves its own preference. Choose **Website default** to follow the catalog automatically.
 
-On Desktop, **Share OCR diagnostics** controls optional reporting of processing time, page counts and recognition status. This preference is independent of sample uploads.
+**Share OCR diagnostics** is on by default on Desktop. Open **Settings → General → Data management** or search settings for **OCR** to turn it off. The choice persists across restarts and upgrades. [Recognition statistics](../../llm/llm-qingclaw-account/README.md#document-and-audio-tools) exclude files and text. Uploading a sample requires separate approval.
 
 In **Create an OCR sample**, choose a PNG or JPEG page, then drag across one line or enter pixel bounds. Check the preview and corrected text. Confirm that both are redacted and that you have permission to authorize OCR training.
 

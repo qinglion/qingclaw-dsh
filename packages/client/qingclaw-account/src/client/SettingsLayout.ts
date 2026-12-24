@@ -14,29 +14,41 @@ function sectionIndex(ctx: Context): SettingsHeaderInjected['hooks']['sections']
   const t = ctx.locale.bind(NS)
   let current: TextSearchIndex<{ id: string; label: string }> | undefined
   let version = -1
+  let dataVersion = -1
   let revision = -1
   return {
     getSnapshot() {
       const nextVersion = ctx.slots.getVersion('settings.section')
+      const nextDataVersion = ctx.slots.getVersion('settings.general.group.data.item')
       const nextRevision = ctx.locale.getSnapshot().revision
-      if (current === undefined || version !== nextVersion || revision !== nextRevision) {
+      if (current === undefined || version !== nextVersion || dataVersion !== nextDataVersion || revision !== nextRevision) {
+        const keywords = new Map([
+          ['qingclaw-usage', [t('usageKeywords')]],
+          ['account', [t('accountKeywords')]],
+        ])
+        if (ctx.slots.entriesOfSlot('settings.general.group.data.item').some(row => row.options.id === 'qingclaw-ocr')) {
+          const account = ctx.locale.bind('qingclaw.account')
+          keywords.set('general', [account('ocrDiagnostics'), account('ocrOpen')])
+        }
         const rows = ctx.slots.entriesOfSlot('settings.section')
           .map(({ options }) => ({ id: options.id ?? '', label: resolveSlotLabel(options.label) ?? '', order: options.order ?? 0 }))
           .filter(row => row.id && row.label)
           .sort((a, b) => a.order - b.order)
         current = new TextSearchIndex(rows, row => ({
           fuzzy: [row.label, row.id],
-          substring: [row.id === 'qingclaw-usage' ? t('usageKeywords') : row.id === 'account' ? t('accountKeywords') : undefined],
+          substring: keywords.get(row.id) ?? [],
         }))
         version = nextVersion
+        dataVersion = nextDataVersion
         revision = nextRevision
       }
       return current
     },
     subscribe(listener) {
       const offSections = ctx.slots.subscribe('settings.section', listener)
+      const offData = ctx.slots.subscribe('settings.general.group.data.item', listener)
       const offLocale = ctx.locale.subscribe(listener)
-      return () => { offSections(); offLocale() }
+      return () => { offSections(); offData(); offLocale() }
     },
   }
 }

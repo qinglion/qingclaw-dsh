@@ -123,13 +123,13 @@ async function transfer(
  * Install the controls on the owner transport and honor the launcher's telemetry opt-out.
  * @param ctx - the active account plugin.
  * @param namespace - setting owner in the current profile.
- * @param optedIn - reads the user's live preference.
+ * @param preference - reads the effective profile setting, including any saved choice.
  * @returns whether diagnostic events may be sent at this instant.
  */
-export function installOcrSettings(ctx: Context, namespace: string, optedIn: () => boolean): () => boolean {
+export function installOcrSettings(ctx: Context, namespace: string, preference: () => boolean): () => boolean {
   const profile: { name: string; telemetryDisabledEnv?: string | undefined } | undefined = ctx.get('profileContext')
   const locked = Boolean(profile?.telemetryDisabledEnv)
-  const enabled = () => !locked && optedIn()
+  const enabled = () => !locked && preference()
   if (profile?.name !== 'desktop') return enabled
   ctx.inject(['connection', 'settings'], (child) => {
     let lifetime = new AbortController()

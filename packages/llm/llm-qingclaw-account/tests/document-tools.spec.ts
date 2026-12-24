@@ -1251,7 +1251,7 @@ describe('PDF batch admission, continuity and diagnostics', () => {
     expect(aborted).toBe(true)
   })
 
-  it('reports only opt-in counters, never local-only reads, paths, raw errors or extracted text', async () => {
+  it('reports only enabled counters, never local-only reads, paths, raw errors or extracted text', async () => {
     const { registered } = await mount({ sourceText: textPdf(['sensitive-body']), ocrDiagnostics: true })
     const request = vi.fn(async (_url: URL, _init: RequestInit) => new Response(null, { status: 503 }))
     vi.stubGlobal('fetch', request)

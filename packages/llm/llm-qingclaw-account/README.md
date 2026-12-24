@@ -85,7 +85,11 @@ The default `quality: "fast"` flags suspicious amounts without requesting anothe
 
 The desktop checks for updated rendering limits, timeouts and advisory number patterns in the background during eligible PDF reads with an official login. A strictly newer, compatible revision can override built-in values for subsequent work. A packaged revision of equal or greater rank wins. The last valid, compatible policy stays installed indefinitely. A six-hour check interval controls background refresh only, including after extended offline use. A later explicit disable revision restores packaged values. The policy cannot run code, change upload consent or enable diagnostics.
 
-`ocrCloudTimeoutMs` defaults to 90,000 ms per cloud batch (maximum 180,000). `ocrDiagnostics` defaults to false. When enabled, PDF calls in auto or cloud mode send processing counts, platform, timing and status to the account website. Diagnostics exclude file names, paths, document text, raw errors and page images. Local mode never sends diagnostics.
+`ocrCloudTimeoutMs` defaults to 90,000 ms per cloud batch (maximum 180,000).
+
+QingClaw enables `ocrDiagnostics` by default only on Desktop, including on upgrade. To opt out, turn off **Settings → General → Data management → Share OCR diagnostics**. The profile keeps the saved choice. A nonempty `DSH_TELEMETRY_DISABLED` forces reporting off without changing that choice. Turning off diagnostics leaves recognition and manual sample sharing available.
+
+For automatic and cloud PDF reads, the client sends a report to the signed-in account site (`https://qingclaw.com` in production) only if the same login is still active. Each report has a randomly generated event ID, platform, recognition and quality modes, policy revision, large-file flag, page and warning counts, elapsed time and processing status. It excludes file names, paths, document text, raw errors and page images. Local-only mode sends no reports.
 
 For authorized file bytes, `readLocalDocument` returns local text and page diagnostics without uploading the source. The QingClaw bundle also uses `ocrIssue` to check transcripts from the Windows OCR engine.
 

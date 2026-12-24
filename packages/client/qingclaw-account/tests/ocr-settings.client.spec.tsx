@@ -60,7 +60,7 @@ it('leaves ordinary browser settings free of local image and telemetry controls'
   expect(screen.queryByRole('button')).toBeNull()
 })
 
-it('loads the device preference and requires a separate action to opt in', async () => {
+it('respects an existing opt-out, supports re-enabling and shows a device lock', async () => {
   const send = mount()
   const toggle = screen.getByRole('switch', { name: 'ocrDiagnostics' })
   await waitFor(() => { expect(toggle.hasAttribute('disabled')).toBe(false) })
@@ -73,6 +73,32 @@ it('loads the device preference and requires a separate action to opt in', async
   fireEvent.click(toggle)
   await screen.findByText(/ocrLocked/u)
   expect(toggle.hasAttribute('disabled')).toBe(true)
+})
+
+it('lets the owner turn off counters without creating or uploading a sample', async () => {
+  const send = vi.fn(async (_url: URL, init: RequestInit) => Response.json({ enabled: init.method === 'GET', locked: false }))
+  vi.stubGlobal('__DSH_TRANSPORT__', { fetch: send })
+  render(<OcrSettings t={t} />)
+  const toggle = screen.getByRole('switch', { name: 'ocrDiagnostics' })
+  await waitFor(() => { expect(toggle.getAttribute('aria-checked')).toBe('true') })
+  fireEvent.click(toggle)
+  await waitFor(() => { expect(toggle.getAttribute('aria-checked')).toBe('false') })
+  expect(send.mock.calls.map(([url, init]) => [url.pathname, init.method, init.body]))
+    .toEqual([[diagnostics, 'GET', undefined], [diagnostics, 'POST', '{"enabled":false}']])
+})
+
+it('requires a successful refresh before changing a preference whose status is unknown', async () => {
+  const send = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ enabled: true, locked: false }))
+  vi.stubGlobal('__DSH_TRANSPORT__', { fetch: send })
+  render(<OcrSettings t={t} />)
+  const toggle = screen.getByRole('switch', { name: 'ocrDiagnostics' })
+  expect((await screen.findByRole('alert')).textContent).toBe('ocrDiagnosticsError')
+  expect(toggle.hasAttribute('disabled')).toBe(true)
+  fireEvent.click(button('refresh'))
+  await waitFor(() => { expect(toggle.getAttribute('aria-checked')).toBe('true') })
+  expect(toggle.hasAttribute('disabled')).toBe(false)
+  expect(screen.queryByRole('alert')).toBeNull()
 })
 
 it('allows a keyboard selection, rejects a whole page and requires renewed approval after each edit', async () => {

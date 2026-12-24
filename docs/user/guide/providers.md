@@ -28,6 +28,8 @@ QingClaw vision models can reopen images through `read_image`. The client groups
 
 On a standalone “continue” or “继续”, or an automatic retry after a confirmed upload interruption, the client can send smaller previews of reviewed file images it can reopen. Each such preview defaults to at most 128 KiB. Ask the model to reread an image for finer detail. Set `imageReadPreviewBytes` to zero to disable smaller previews.
 
+When you are signed in, QingClaw Desktop sends PDF recognition statistics to QingClaw by default for automatic and cloud OCR. To turn this off, go to **Settings → General → Data management → Share OCR diagnostics**. Reports exclude files, page images and document text. Sending a training sample requires separate approval.
+
 In QingClaw, existing OpenClacky users can choose **OpenClacky** under **Add model provider** and save their API key. The composer lists the available Claude, GPT and Gemini models. If an older conversation shows **Select a model**, choose a model before sending your next message.
 
 ## Add a custom model API

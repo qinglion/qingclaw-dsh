@@ -67,16 +67,16 @@ function DiagnosticsRow({ t }: Props) {
   }, [read])
   const setEnabled = useCallback((next: boolean) => { void read(next) }, [read])
   const refresh = useCallback(() => { void read() }, [read])
-  return <div ref={mount} className={css.group} aria-busy={busy}>
-    <div className={css.row}>
-      <span>{t('ocrDiagnostics')}</span>
-      <Switch label={t('ocrDiagnostics')} checked={status?.enabled ?? false} disabled={!status || busy || status.locked || failed}
-        describedBy={hint} onChange={setEnabled} />
+  return <div ref={mount} className={css.row} aria-busy={busy}>
+    <div>
+      <div>{t('ocrDiagnostics')}</div>
+      <p className={css.hint} id={hint}>{t('ocrDiagnosticsHint')} {status?.locked && t('ocrLocked')}</p>
+      {failed && <div className={css.actions}><span role="alert">{t('ocrDiagnosticsError')}</span>
+        <Button size="sm" onClick={refresh}>{t('refresh')}</Button>
+      </div>}
     </div>
-    <p id={hint}>{t('ocrDiagnosticsHint')} {status?.locked && t('ocrLocked')}</p>
-    {failed && <div className={css.actions}><span role="alert">{t('ocrDiagnosticsError')}</span>
-      <Button size="sm" onClick={refresh}>{t('refresh')}</Button>
-    </div>}
+    <Switch label={t('ocrDiagnostics')} checked={status?.enabled ?? false} disabled={!status || busy || status.locked || failed}
+      describedBy={hint} onChange={setEnabled} />
   </div>
 }
 
@@ -377,7 +377,7 @@ export function OcrSettings({ t }: Props) {
   if ((globalThis as typeof globalThis & { dshDesktop?: unknown }).dshDesktop === undefined) return null
   return <section className={css.panel}>
     <DiagnosticsRow t={t} />
-    <div><Button variant="outline" aria-expanded={open} aria-controls={id}
+    <div><Button size="sm" variant="outline" aria-expanded={open} aria-controls={id}
       onClick={toggle}>{t(open ? 'ocrClose' : 'ocrOpen')}</Button></div>
     <div id={id} hidden={!open}>{open && <SampleEditor t={t} />}</div>
   </section>

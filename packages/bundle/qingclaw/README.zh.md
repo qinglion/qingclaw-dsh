@@ -27,7 +27,7 @@ kind: "package-bundle"
 
 在青狮龙虾 profile 中，把本 bundle 放在 DSH Web 应用 bundle 之后。青狮龙虾 Desktop 会把它内置进自己的 profile bundle 列表，用户无需单独安装或启用。Web 部署也可以叠加同一末层，获得完全一致的运行时品牌与青狮账号路由。
 
-[Desktop 启动配置](desktop.patch.yml)将 `minVisibleMs` 设为零。工作区替换加载页或出现启动错误时，启动画面随即淡出。Web 部署保留默认的最短显示时间。
+[Desktop 启动配置](desktop.patch.yml)将 `minVisibleMs` 设为零。工作区替换加载页或出现启动错误时，启动画面随即淡出。Web 部署保留默认的最短显示时间。青狮在加载用户偏好前设置 [OCR 诊断](../../llm/llm-qingclaw-account/README.zh.md#document-and-audio-tools)的默认值，升级时保留用户已保存的关闭设置。
 
 本地开发与发布验收统一使用 `https://qingclaw.com` 授权账号，通过 `https://api.qingclaw.com` 进行推理。未打包的客户端可以设置 `QINGCLAW_PLATFORM_ORIGIN` 与 `QINGCLAW_INFERENCE_ORIGIN`。打包后的 Desktop 校验清单中的部署环境与来源，在读取登录 shell 后应用清单值。账号模型提供方从本次启动的环境快照读取推理来源。
 

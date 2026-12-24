@@ -13,10 +13,8 @@
 }
 
 .panel {
-  gap: 16px;
-  border-top: 0.5px solid var(--dsw-alias-border-l2);
-  padding-top: 16px;
-  max-width: 560px;
+  gap: 12px;
+  padding: 16px 0;
   container-type: inline-size;
   color: var(--dsw-alias-label-primary);
   font-size: 13px;
@@ -43,16 +41,26 @@
   padding-top: 12px;
 }
 
-.row,
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  font-size: 14px;
+}
+
+.row .hint {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
 }
-
-.row { justify-content: space-between; }
-.row > span { flex: 1; }
 
 .file,
 .actions a {

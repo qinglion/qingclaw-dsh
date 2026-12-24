@@ -1,6 +1,8 @@
 import sharp from 'sharp'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, expect, it, vi } from 'vitest'
+import { installOcrDiagnostics } from '../src/ocr-diagnostics.ts'
+import { OcrTrace } from '../src/ocr-run.ts'
 import { installOcrSettings, sampleResponse } from '../src/ocr-settings.ts'
 
 const contexts: Context[] = []
@@ -11,22 +13,22 @@ afterEach(async () => {
 
 type Route = { path: string; fetch: (request: Request) => Promise<Response> }
 
-function mount(name: string, locked = false) {
+function mount(name: string, locked = false, enabledByProfile = locked) {
   const ctx = new Context()
   contexts.push(ctx)
   const routes = new Map<string, Route>()
   const account = vi.fn(async (): Promise<{ origin: string; token: string } | undefined> =>
     ({ origin: 'https://qingclaw.com', token: 'fixture-token' }))
   ctx.provide('deepseekAccount', { getPlatformSession: account })
-  let optIn = locked
-  const mutate = vi.fn(async (_namespace: string, changes: { value: boolean }[]) => { optIn = changes[0]!.value })
+  let preference = enabledByProfile
+  const mutate = vi.fn(async (_namespace: string, changes: { value: boolean }[]) => { preference = changes[0]!.value })
   ctx.provide('settings', { mutate })
   ctx.provide('profileContext', { name, ...(locked && { telemetryDisabledEnv: 'DO_NOT_TRACK' }) })
   ctx.provide('connection', { fetch: { register(route: Route) {
     routes.set(route.path, route)
     return () => { routes.delete(route.path) }
   } } })
-  const enabled = installOcrSettings(ctx, 'account', () => optIn)
+  const enabled = installOcrSettings(ctx, 'account', () => preference)
   return { ctx, enabled, mutate, routes, account }
 }
 
@@ -51,6 +53,22 @@ it('registers owner controls for desktop only and persists a validated preferenc
   expect(host.mutate).toHaveBeenCalledWith('account', [{ op: 'set', path: ['ocrDiagnostics'], value: true }])
   expect(host.enabled()).toBe(true)
   expect(host.routes.get('/api/qingclaw-ocr/sample')?.fetch).toBe(sampleResponse)
+})
+
+it('drops unfinished OCR statistics when the owner switches off reporting', async () => {
+  const host = mount('desktop', false, true)
+  const send = vi.fn()
+  vi.stubGlobal('fetch', send)
+  const begin = installOcrDiagnostics(host.ctx, host.enabled)
+  await vi.waitFor(() => { expect(host.routes.size).toBe(4) })
+  const finish = begin('auto', false, new OcrTrace(), 1, 'fast')
+  expect(finish).toBeDefined()
+  const route = host.routes.get('/api/qingclaw-ocr/diagnostics')!
+  expect(await (await route.fetch(post({ enabled: false }))).json()).toEqual({ enabled: false, locked: false })
+  finish!('ok', 1)
+  expect(begin('cloud', false, new OcrTrace(), 1, 'fast')).toBeUndefined()
+  expect(host.account).toHaveBeenCalledOnce()
+  expect(send).not.toHaveBeenCalled()
 })
 
 it('keeps a launcher opt-out locked even when the profile has opted in', async () => {
