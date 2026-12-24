@@ -16,6 +16,7 @@ import { hasRetryResponse } from '../contract/assistant-content.ts'
 import { CommandStatusRow } from './CommandStatusRow.tsx'
 import { CompactionItem, type CompactionRowInjected } from './CompactionItem.tsx'
 import { ContextInjectionRow } from './ContextInjectionRow.tsx'
+import { StoppedWork } from './StoppedWork.tsx'
 import { MessageIconActions } from './MessageIconActions.tsx'
 import a11yCss from './accessibility.module.css'
 import css from './MessageItem.module.css'
@@ -504,12 +505,14 @@ export const TurnErrorNodeView = memo(function TurnErrorNodeView(
   const pause = usePauseState(props, node.data.turn)
   const fallback = <TurnErrorItem node={node.data} t={t} />
   const { code, progress } = node.data
-  if (!isAccountPause(code) || !progress) return fallback
-  if (pause === 'hidden') return null
-  return renderSlotChain('conversation.chat.turn-pause', {
+  if (!progress) return fallback
+  const work = <StoppedWork progress={progress} openFile={openFile} t={t} />
+  if (!isAccountPause(code)) return <>{work}{fallback}</>
+  if (pause === 'hidden') return work
+  return <>{work}{renderSlotChain('conversation.chat.turn-pause', {
     code, progress, openFile, advice: failureMessage(node.data.message, code, t),
     ...pause === 'resume' ? { resumeTurn: node.data.turn } : {},
-  }, { fallback })
+  }, { fallback })}</>
 })
 
 /** Max-tokens turn-end notice keyed Chat renderer. */
@@ -519,15 +522,16 @@ export const TurnMaxTokensNodeView = memo(function TurnMaxTokensNodeView(
 ) {
   const { node, t, renderSlotChain, useOutputPauseAvailable, useTurnData } = props
   const available = useOutputPauseAvailable(value => value)
-  const outputPause = useTurnData('turn-tail')?.outputPause
+  const tail = useTurnData('turn-tail')
   const pause = usePauseState(props, node.data.turn)
-  if (!available || !outputPause) return <TurnMaxTokensItem t={t} />
-  if (pause === 'hidden') return null
+  const work = tail?.progress && <StoppedWork progress={tail.progress} openFile={props.openFile} t={t} />
+  if (!available || !tail?.outputPause) return <>{work}<TurnMaxTokensItem t={t} /></>
+  if (pause === 'hidden') return work ?? null
   const advice = t('message.continuation.saved')
-  return renderSlotChain('conversation.chat.output-pause', {
+  return <>{work}{renderSlotChain('conversation.chat.output-pause', {
     code: 'OUTPUT_LIMIT', advice,
     ...pause === 'resume' ? { resumeTurn: node.data.turn } : {},
-  }, { fallback: <div role="status">{advice}</div> })
+  }, { fallback: <div role="status">{advice}</div> })}</>
 })
 
 /** Explicit unknown-surface keyed Chat renderer. */

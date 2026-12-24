@@ -15,6 +15,7 @@ import type { PiAiAdapter, PiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-a
 import { projectDocumentPreviews, reviewedImageLimits } from '@qinglion/dsh-qingclaw-document-previews'
 import { z } from 'zod'
 import { type BillingContext, validBillingSession } from './billing-context.ts'
+import { ChatUploadTransport } from './chat-upload.ts'
 import { DEFAULT_BASE_URL } from './config.ts'
 import { AccountImageTransport } from './png-transport.ts'
 import type { ModelKeyCache } from './model-key.ts'
@@ -37,6 +38,7 @@ interface AccountTransport {
   billing: BillingContext
   recovery: ReturnType<typeof installHistoryRecovery>
   subagents: AccountRequestQueue
+  uploads: ChatUploadTransport
   vision: boolean
   imageReadBatchSize: number
   imageReadPreviewBytes: number
@@ -72,11 +74,12 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
   const subagents = new AccountRequestQueue(directory.maxSubagentStreams)
   ctx.on('deepseek-account/signed-out', () => { subagents.cancelPending() })
   ctx.effect(() => () => { subagents.cancelPending() }, 'llm-qingclaw-account: queued subagent requests')
+  const uploads = new ChatUploadTransport()
   const images = new WeakMap<object, AccountImageTransport>()
   const transport = (connection: C, model: string): AccountTransport => {
     const vision = connection.models.find(item => item.id === model)?.inputModalities?.includes('image') === true
     const route = {
-      ctx, keys, billing, subagents, vision, recovery,
+      ctx, keys, billing, subagents, vision, recovery, uploads,
       imageReadBatchSize: directory.imageReadBatchSize, imageReadPreviewBytes: directory.imageReadPreviewBytes,
     }
     if (model === 'deepseek-flash' && connection.baseURL === DEFAULT_BASE_URL) return { ...route, images }
@@ -182,15 +185,16 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
 
 // Auxiliary purpose keys are contributed by other plugins in the host build.
 function accountHistory(route: AccountTransport, request: GenerateOptions<string>) {
-  const tools = request.purpose === undefined ? request.tools : undefined
-  const session = request.purpose === undefined && request.sessionId !== undefined ? route.ctx.get('sessions')?.get(request.sessionId) : undefined
+  const main = request.purpose === undefined
+  const tools = main ? request.tools : undefined
+  const session = main && request.sessionId !== undefined ? route.ctx.get('sessions')?.get(request.sessionId) : undefined
   const recovery = session && route.recovery(session)
   const through = recovery?.through ?? undefined
   const previews = projectDocumentPreviews(
     route.ctx, projectSearchHistory(request.messages, tools, through), route.vision ? tools : undefined, route.imageReadBatchSize,
   )
   const messages = projectRepeatedReads(request.messages, previews, tools)
-  return { messages: guideRecovery(messages, recovery), through }
+  return { messages: guideRecovery(messages, recovery), through, main }
 }
 
 /** Retain gateway status, Retry-After and request ids that the SDK otherwise flattens into a string. */
@@ -240,8 +244,8 @@ async function * accountChunks(
   }
   options.signal?.throwIfAborted()
   const { stop, ...request } = options
-  const { messages, through } = accountHistory(route, request)
-  const imageLimits = route.vision && request.purpose === undefined && route.imageReadBatchSize > 0
+  const { messages, through, main } = accountHistory(route, request)
+  const imageLimits = route.vision && main && route.imageReadBatchSize > 0
     ? reviewedImageLimits(route.ctx, messages, request.tools, payment.order.retryingUpload, route.imageReadPreviewBytes, through)
     : undefined
   timing.mark('historyReadyMs')
@@ -265,7 +269,15 @@ async function * accountChunks(
     fetch: async (input, init) => {
       const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
       for (const [name, value] of Object.entries(payment.headers)) headers.set(name, value)
-      const response = await timing.fetch(input, { ...init, headers, redirect: 'error' })
+      let response: Response
+      try {
+        response = await route.uploads.send({
+          input, init: { ...init, headers, redirect: 'error' }, order: payment.order, keys, binding, timing,
+        })
+      } catch (error) {
+        if (error instanceof LlmError) failure = error
+        throw error
+      }
       if (!response.ok) {
         const text = await response.clone().text()
         let body: unknown

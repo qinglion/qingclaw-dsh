@@ -122,9 +122,11 @@ export function processActivity(nodes: readonly ChatNode[]): ProcessActivitySumm
   let runningDetail = ''
   let runningTime = -Infinity
   let preparing: boolean | undefined
+  let failures = 0
   const visit = (tool: ToolCallBlock): void => {
     if (seen.has(tool.callId)) return
     seen.add(tool.callId)
+    if (!isRunningTool(tool) && tool.isError) failures++
     const call = isRunningTool(tool) ? tool : tool.call
     if (call !== null) {
       const kind = activity(call.name)
@@ -147,5 +149,6 @@ export function processActivity(nodes: readonly ChatNode[]): ProcessActivitySumm
     running,
     runningDetail,
     ...preparing ? { preparing: true } : {},
+    ...failures > 0 ? { unconfirmed: true } : {},
   }
 }

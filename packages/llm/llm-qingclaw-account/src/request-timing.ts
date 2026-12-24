@@ -64,9 +64,30 @@ export class AccountRequestTiming {
    * Measure transport phases without wrapping, cloning or draining the SSE response.
    * @param input - target supplied by the account adapter.
    * @param init - fetch options with an optional serialized request body.
+   * @param decodedBytes - UTF-8 length before gzip, omitted for an ordinary upload.
    * @returns the original response for the SDK.
    */
-  async fetch(input: RequestInfo | URL, init: RequestInit): Promise<Response> {
+  async fetch(input: RequestInfo | URL, init: RequestInit, decodedBytes?: number): Promise<Response> {
+    if (this.fields.gzipSourceBytes !== undefined) {
+      // A rejected compressed request has no order. Track the replacement upload separately.
+      this.close()
+      delete this.fields.gzipSourceBytes
+      delete this.fields.fetchStartMs
+      delete this.fields.sendHeadersMs
+      delete this.fields.bodySentMs
+      delete this.fields.responseHeadersMs
+      delete this.fields.firstBodyChunkMs
+      delete this.fields.httpStatus
+      delete this.fields.requestId
+      delete this.fields.acsRequestId
+      delete this.fields.gatewayCostMs
+      delete this.fields.upstreamServiceMs
+      this.fields.uploadFallback = 'identity'
+    }
+    if (decodedBytes !== undefined && init.body instanceof Uint8Array) {
+      this.fields.gzipSourceBytes = decodedBytes
+      this.fields.requestBytes = init.body.byteLength
+    }
     if (typeof init.body === 'string') this.fields.requestBytes = Buffer.byteLength(init.body)
     this.mark('fetchStartMs')
     this.terminal = new ResponseEnd()

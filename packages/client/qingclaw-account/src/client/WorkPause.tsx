@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { OutputPauseOwnerProps, TurnPauseOwnerProps } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { QuotaState } from './quota-store.ts'
@@ -26,19 +25,13 @@ export function WorkPause({ sessionId, matched, t, useAccount, controls }: WorkP
   const account = useAccount(state => state)
   const { profile, generation } = account
   let waiting = code === 'ACCOUNT_QUOTA_HELD'
-  // A cached profile may predate this refusal. Only a hold followed by an
-  // explicit release on the same grant supports a manual retry suggestion.
-  const [heldGeneration, setHeldGeneration] = useState<number>()
-  if (waiting && (profile?.quotaHeld ?? 0) > 0 && heldGeneration !== generation) setHeldGeneration(generation)
+  // A zero hold cannot prove that a competing charge has settled.
+  // Only ResumeActions can check this conflict for the current writable turn.
   let guidance = advice
-  if (code !== 'OUTPUT_LIMIT' && profile?.quotaRemaining != null) {
-    const released = heldGeneration === generation && profile.quotaHeld === 0
-    if (waiting && released) {
-      waiting = false
-      guidance = t(profile.quotaRemaining > 0 ? 'pauseResume' : 'quotaBannerEmpty')
-    } else if (!waiting && profile.quotaRemaining > 0) {
+  if (code === 'ACCOUNT_QUOTA' && profile?.quotaRemaining != null) {
+    if (profile.quotaRemaining > 0) {
       guidance = t('pauseResume')
-    } else if (!waiting && (reservedBalance(profile)?.balance ?? 0) > 0) {
+    } else if ((reservedBalance(profile)?.balance ?? 0) > 0) {
       waiting = true
       guidance = t('pauseReserved')
     }

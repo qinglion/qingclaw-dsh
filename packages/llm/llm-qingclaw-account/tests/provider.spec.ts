@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { gunzipSync } from 'node:zlib'
 import sharp from 'sharp'
 import { Context } from '@deepseek-ai/cordis'
 import { checkpointRowsOf, mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -29,7 +30,7 @@ import { BillingContext } from '../src/billing-context.ts'
 const contexts: Context[] = []
 
 interface ChatCompletionRequest {
-  messages: { role: string; content: string | { type: string; image_url?: { url: string } }[] }[]
+  messages: { role: string; content: string | { type: string; text?: string; image_url?: { url: string } }[] }[]
   tools?: unknown[]
 }
 
@@ -325,7 +326,7 @@ it.each([
   const sent: ChatCompletionRequest[] = []
   let id = ''
   const tool = (name: string, args = {}) => completionStream([{ tool_calls: [{
-    index: 0, id: 'call-' + sent.length, type: 'function', function: { name, arguments: JSON.stringify(args) },
+    index: 0, id: 'call-' + String(sent.length), type: 'function', function: { name, arguments: JSON.stringify(args) },
   }] }], 'tool_calls')
   const requestModel: typeof fetch = async (input, init) => {
     const request = new Request(input, init)
@@ -801,7 +802,7 @@ describe('QingClaw account recovery', () => {
     ])
     expect((await send()).at(-1)).toMatchObject({ data: { reason: { kind: 'error' } } })
     for (const number of [1, 2]) {
-      agent.followup(createUserMessage({ content: [], source: { kind: 'retry', rpcId: brandString<SessionRequestId>('manual-' + number) } }))
+      agent.followup(createUserMessage({ content: [], source: { kind: 'retry', rpcId: brandString<SessionRequestId>('manual-' + String(number)) } }))
       await agent.whenIdle()
     }
     expect((await agent.session.readEvents()).at(-1)).toMatchObject({ data: { reason: { kind: 'completed' } } })
@@ -814,7 +815,11 @@ describe('QingClaw account recovery', () => {
     expect(users.map(inputs => inputs.length)).toEqual([1, 2, 2, 2])
     for (const attempt of users.slice(1, 3)) {
       expect(attempt[0]).toEqual(users[0]?.[0])
-      expect(attempt[1]).toEqual([{ type: 'text', text: expect.stringContaining('response was interrupted') }])
+      const content = attempt[1]
+      if (!Array.isArray(content)) throw new Error('Missing recovery content')
+      expect(content).toHaveLength(1)
+      expect(content[0]?.type).toBe('text')
+      expect(content[0]?.text).toContain('response was interrupted')
     }
     expect(users[3]).toEqual([...users[0]!, ...users[0]!])
   })
@@ -1141,6 +1146,66 @@ describe('QingClaw account provider', () => {
       server.close()
     }
   })
+
+  it.each(['gzip', 'unsupported', 'switch', 'provider', 'disconnect'] as const)(
+    'negotiates the large serialized chat with the loaded account provider (%s)',
+    async (scenario) => {
+      const seen: { compressed: boolean; key: string | null; body: string; bytes: number }[] = []
+      let probes = 0
+      const { ctx } = await mount(async (input, init) => {
+        const request = new Request(input, init)
+        switch (new URL(request.url).pathname) {
+          case '/auth-api/v0/dsh/model_key':
+            return Response.json({ code: 0, data: { biz_code: 0, biz_data: { api_key: 'qcg_test_key' } } })
+          case '/auth-api/v0/dsh/model_token': return grant(jwt(1))
+          case '/auth-api/v0/dsh/models': return Response.json({ data: [{ id: 'qwen-plus' }] })
+          case '/v1/chat/upload':
+            probes++
+            expect(request.method).toBe('GET')
+            expect(request.headers.get('authorization')).toBe('Bearer qcg_test_key')
+            expect(request.headers.has('idempotency-key')).toBe(false)
+            if (scenario === 'unsupported') return new Response(null, { status: 404 })
+            return new Response(null, { status: 204, headers: { 'X-QC-Chat-Upload': 'gzip-v1' } })
+          case '/v1/chat/completions': break
+          default: throw new Error('Unexpected chat route')
+        }
+        const compressed = request.headers.get('content-encoding') === 'gzip'
+        const data = Buffer.from(await request.arrayBuffer())
+        const body = (compressed ? gunzipSync(data) : data).toString('utf8')
+        seen.push({ compressed, key: request.headers.get('idempotency-key'), body, bytes: data.length })
+        if (scenario === 'disconnect') throw new TypeError('network lost')
+        if (compressed && (scenario === 'switch' || scenario === 'provider')) {
+          const headers = new Headers({ 'cache-control': 'no-store' })
+          if (scenario === 'provider') headers.set('x-qc-request-id', seen[0]!.key!)
+          return Response.json({ error: { code: 'gateway_rejected', message: 'Request rejected by gateway' } }, { status: 415, headers })
+        }
+        return completionStream()
+      }, 'https://api.qingclaw.com/v1', undefined, false, true)
+      const content = '我的文本🗃'.repeat(90_000)
+      const finish = await recordedFinish(ctx, {
+        messages: [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: content }] })],
+      })
+      expect(probes).toBe(1)
+      expect(seen).toHaveLength(scenario === 'switch' ? 2 : 1)
+      expect(seen[0]!.compressed).toBe(scenario !== 'unsupported')
+      expect(seen[0]!.key).toBeTruthy()
+      expect(seen[0]!.body.includes(content)).toBe(true)
+      expect(new Set(seen.map(request => request.key)).size).toBe(1)
+      if (scenario === 'disconnect') {
+        expect(finish?.reason).toMatchObject({ kind: 'error', failure: { code: 'ACCOUNT_ORDER_CHECK' } })
+        return
+      }
+      expect(finish?.reason.kind).toBe(scenario === 'provider' ? 'error' : 'stop')
+      expect(finish?.requestTiming?.requestBytes).toBe(seen.at(-1)!.bytes)
+      if (scenario === 'switch') {
+        expect(seen[1]!.compressed).toBe(false)
+        expect(seen[1]!.body === seen[0]!.body).toBe(true)
+        expect(finish?.requestTiming?.uploadFallback).toBe('identity')
+      } else if (scenario === 'gzip') {
+        expect(finish?.requestTiming?.gzipSourceBytes).toBe(Buffer.byteLength(seen[0]!.body))
+      }
+    },
+  )
 
   it('keeps per-attempt milestones in the recorded finish and out of the payload and replay state', async () => {
     const id = '76b30c3d-7ad1-423d-ae41-47949fdfaf86'

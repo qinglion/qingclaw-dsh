@@ -129,6 +129,8 @@ export interface TurnTailChatData {
   readonly tokenUsage?: TurnTokenUsage
   /** The last account response reached its output limit. */
   readonly outputPause?: true
+  /** Last-attempt text and confirmed work for a stopped turn. */
+  readonly progress?: import('../conversation-nodes/turn-progress.ts').TurnProgress
 }
 
 /** Turn-level process disclosure projected before the finalized answer. */

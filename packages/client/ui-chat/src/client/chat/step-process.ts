@@ -29,6 +29,7 @@ export function processTitle(
   summary: ProcessActivitySummary,
   t: ChatViewSlotProps['t'],
 ): string {
+  if (summary.unconfirmed) return t('message.stepProcess.toolActivity')
   const labels = summary.counts.slice(0, 3).map(({ kind }) => t(`message.stepProcess.done.${kind}`))
   const first = labels[0]
   if (first === undefined) return t('message.stepProcess.done.thinking')

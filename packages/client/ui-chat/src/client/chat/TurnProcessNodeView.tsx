@@ -27,6 +27,7 @@ export const TurnProcessNodeView = memo(function TurnProcessNodeView({
     const paused = isAccountPause(reason.error.code)
     status = t(paused ? 'message.turnProcess.paused' : 'message.turnProcess.failed')
   } else if (guidedPause) status = t('message.turnProcess.progress')
+  else if (reason?.kind === 'max-tokens') status = t('message.turnProcess.paused')
   const elapsedMs = turn.start === undefined || turn.end === undefined ? undefined
     : Math.max(1000, turn.end.time - turn.start.time)
   const duration = elapsedMs === undefined || status !== undefined ? undefined : formatRunDuration(elapsedMs, t)

@@ -24,11 +24,12 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { RetryPolicyConfig, StreamChunk, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { deriveReplayScript, parseSessionLog } from '@deepseek-ai/dsh-llm-replay'
 import type { ReplayEntry, ReplayOverrideDoc } from '@deepseek-ai/dsh-llm-replay'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { interruptedTurnClosers, type SessionEvent } from '@deepseek-ai/dsh-session'
 import {
   assertFixtureInventory, captureExpandedTurnProcessAria, captureStableAria,
   compareOrRefreshGolden, fixtureUserPrompts,
-  launchWebScaffold, recordFixture, watchConsole, webSnapshotMode, type LaunchOptions, type WebScaffold,
+  launchWebScaffold, parseSeedFixture, recordFixture, renderSeedFixture, seedSession,
+  watchConsole, webSnapshotMode, type LaunchOptions, type WebScaffold,
 } from './scaffold.ts'
 import { connectFreshWorkspace, newEnglishPage, saveFailureShot, writeComposerDraft } from './support.ts'
 
@@ -108,23 +109,41 @@ async function checkRecoveryCard(card: Locator, guidance: string, actions: strin
   for (const height of layout.heights) expect(height).toBeGreaterThanOrEqual(44)
 }
 
-function toolStep(name: string, input: object, reply?: string): ReplayEntry {
-  const id = brandString<ToolCallId>(`call_${name}`)
-  const args = JSON.stringify(input)
-  const prefix: StreamChunk[] = reply === undefined ? [] : [
+function textChunks(text: string): StreamChunk[] {
+  return [
     { type: 'block-start', index: 0, blockType: 'text' },
-    { type: 'text-delta', index: 0, text: reply },
-    { type: 'block-end', index: 0, block: { type: 'text', text: reply } },
+    { type: 'text-delta', index: 0, text },
+    { type: 'block-end', index: 0, block: { type: 'text', text } },
   ]
-  const index = reply === undefined ? 0 : 1
-  return { kind: 'chunks', chunks: [
-    ...prefix,
+}
+
+function toolChunks(name: string, input: object, index: number): StreamChunk[] {
+  const id = brandString<ToolCallId>(`call_${name}_${index}`)
+  const args = JSON.stringify(input)
+  return [
     { type: 'block-start', index, blockType: 'tool-call' },
     { type: 'tool-call-delta', index, id, name, argumentsDelta: args },
     { type: 'block-end', index, block: { type: 'tool-call', id, name, arguments: args } },
+  ]
+}
+
+function step(chunks: StreamChunk[], kind: 'stop' | 'tool-calls' | 'max-tokens'): ReplayEntry {
+  return { kind: 'chunks', chunks: [
+    ...chunks,
     { type: 'usage', usage: { inputTokens: 10, outputTokens: 10 } },
-    { type: 'finish', reason: { kind: 'tool-calls' } },
+    { type: 'finish', reason: { kind } },
   ] }
+}
+
+function toolStep(name: string, input: object, reply?: string): ReplayEntry {
+  if (reply === undefined) return step(toolChunks(name, input, 0), 'tool-calls')
+  return step([...textChunks(reply), ...toolChunks(name, input, 1)], 'tool-calls')
+}
+
+/** Save the synthetic account view only when an evidence directory was requested. */
+async function creditScreenshot(page: Page, name: string) {
+  const dir = process.env.DSH_QUOTA_SCREENSHOT_DIR
+  if (dir) await page.screenshot({ path: join(dir, `${name}.png`), animations: 'disabled' })
 }
 
 // The recorded base: one text-only turn whose derived script the sidecars
@@ -629,6 +648,7 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     await page.getByText(answer, { exact: true }).waitFor({ timeout: 10_000 })
     expect(submissions).toEqual(automatic ? [] : ['POST'])
     expect(turnEndReasons(sessionEvents)).toEqual(['max-tokens', 'completed'])
+    await page.locator('[data-turn-process="2"]').filter({ hasText: '已完成' }).waitFor({ timeout: 10_000 })
     if (!automatic) {
       expect(sessionEvents.filter(event => event.type === 'compaction/prune')).toHaveLength(1)
       expect(sessionEvents.filter(event => event.type === 'tool/call')).toHaveLength(2)
@@ -694,6 +714,7 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
       readProfile.mockResolvedValue({
         status: 'ready', value: { id: null, name: '演示账号', contact: null, quotaRemaining: 50, quotaHeld: 0, quotaTotal: 100 },
       })
+      if (held) await page.route('**/api/qingclaw/quota-status', route => route.fulfill({ json: { status: 'ready' } }))
       await saved.getByRole('button', { name: '重新查询' }).click()
       await saved.getByRole('button', { name: '继续处理', exact: true }).waitFor({ timeout: 10_000 })
       await checkRecoveryCard(saved, '继续处理会消耗额度。', ['继续处理'])
@@ -784,6 +805,11 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     await page.reload({ waitUntil: 'load' })
     await pause.filter({ hasText: '额度已用完，充值后可继续。' }).waitFor({ timeout: 15_000 })
     await checkRecoveryCard(pause, '额度已用完，充值后可继续。', ['去充值', '已充值，查额度'])
+    const results = page.locator('[data-stopped-work]')
+    await results.getByRole('button', { name: file }).waitFor({ timeout: 10_000 })
+    expect(await results.textContent()).toContain('核对证据目录，按材料编号')
+    expect(await results.evaluate(work => work.scrollWidth <= work.clientWidth)).toBe(true)
+    await creditScreenshot(page, 'narrow-dark')
     await reviewFile.waitFor({ timeout: 10_000 })
     await scaffold!.ctx.settings.update('ui-theme', { fontSize: 17 })
     await expect.poll(() => pause.evaluate(card => getComputedStyle(card).fontSize)).toBe('17px')
@@ -795,6 +821,210 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     await review.waitFor({ state: 'hidden', timeout: 6_000 })
     await page.getByText(content, { exact: true }).waitFor({ timeout: 6_000 })
     expect(tripwire.pageErrors).toEqual([])
+  }, 120_000)
+
+  it.skipIf(MODE === 'record')('shows missing tool outcomes in an interrupted QingClaw history without rerunning them', async () => {
+    // Crash after the first of two requests starts. Let Session repair produce
+    // one unknown result and one not-started result, as it does after a restart.
+    const history = await readFile(new URL('../../../snapshots/web/seeded-history/session.v3.jsonl', import.meta.url), 'utf8')
+    const { headerLine, events } = parseSeedFixture(history)
+    const first = events.findIndex(event => event.type === 'tool/call')
+    expect(first).toBeGreaterThan(0)
+    const prefix = events.slice(0, first + 1)
+    const fixture = renderSeedFixture(headerLine, [...prefix, ...interruptedTurnClosers(prefix)])
+    scaffold = await launchWebScaffold(qingclawOverlay)
+    await seedSession(scaffold, fixture, 'qingclaw-interrupted-tools')
+    await scaffold.ctx.settings.update('locale', { preference: 'zh' })
+    sessionEvents = []
+    scaffold.ctx.on('session/event', (_session, event: SessionEvent) => { sessionEvents.push(event) })
+    browser = await chromium.launch()
+    page = await newEnglishPage(browser)
+    tripwire = watchConsole(page)
+    await page.goto(scaffold.authenticatedUrl)
+    const rows = page.getByRole('treeitem')
+    await rows.first().click()
+    await rows.nth(1).click()
+    const notice = page.locator('[data-stopped-work]')
+    await notice.waitFor({ timeout: 15_000 })
+    expect(await page.locator('[data-turn-process="1"]').textContent()).toBe('已停止')
+    expect(await page.getByText('工具操作记录', { exact: true }).isVisible()).toBe(true)
+    expect(await page.getByText('已读取文件', { exact: true }).count()).toBe(0)
+    expect(await notice.textContent()).toContain('结果未确认的工具操作 1 次')
+    expect(await page.locator('[data-stopped-work]').textContent()).toContain('未执行的工具请求 1 项')
+    expect(await notice.textContent()).not.toMatch(/已读取|已完成|充值|可发送/u)
+    expect(sessionEvents.filter(event => event.type === 'tool/call' || event.type === 'turn/start')).toHaveLength(0)
+    await creditScreenshot(page, 'interrupted-unknown')
+    expect(tripwire.pageErrors).toEqual([])
+    expect(tripwire.warnings).toEqual([])
+  }, 120_000)
+
+  it.skipIf(MODE === 'record')('keeps QingClaw waiting distinct from exhaustion with no money frozen across reload', async () => {
+    const code = 'ACCOUNT_QUOTA_HELD'
+    await launch(() => [{ kind: 'throw', chunks: [], message: code, code }], undefined, qingclawOverlay)
+    const checks: string[] = []
+    const release = Promise.withResolvers<undefined>()
+    await page.route('**/api/qingclaw/quota-status', async (route) => {
+      checks.push(route.request().method())
+      if (checks.length === 1) {
+        await release.promise
+        await route.fulfill({ status: 503 })
+      } else {
+        await route.fulfill({ json: { status: checks.length === 2 ? 'waiting' : 'ready' } })
+      }
+    })
+    mockCredits(scaffold!, { quotaRemaining: 10, quotaHeld: 0, quotaTotal: 100 })
+    await scaffold!.ctx.settings.update('locale', { preference: 'zh' })
+    await page.reload()
+    const balance = page.getByRole('button', { name: /^账户余额 · /u })
+    await balance.waitFor({ timeout: 15_000 })
+    await page.locator('[data-composer-input][contenteditable="true"]').first().waitFor({ timeout: 15_000 })
+    const { settled } = await sendPrompt(30_000, '请整理模拟清单。')
+    await settled
+    const submissions = watchContinuations(page)
+    const wait = page.getByRole('status').filter({ hasText: '进度已保存' })
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 })
+      if (width === 390) await page.reload()
+      await wait.getByRole('button', { name: '重新查询' }).waitFor({ timeout: 15_000 })
+      expect(await wait.textContent()).not.toMatch(/充值|已用完/u)
+      expect(await page.getByRole('button', { name: '去充值', exact: true }).count()).toBe(0)
+      expect(await wait.evaluate(card => card.scrollWidth <= card.clientWidth)).toBe(true)
+      await creditScreenshot(page, `waiting-${width}`)
+    }
+    const check = wait.getByRole('button', { name: '重新查询', exact: true })
+    expect(checks).toEqual([])
+    try {
+      await check.click({ timeout: 10_000 })
+      const checking = wait.getByRole('button', { name: '正在查询…' })
+      await checking.waitFor({ timeout: 10_000 })
+      expect(await checking.isDisabled()).toBe(true)
+    } finally {
+      release.resolve(undefined)
+    }
+    await wait.filter({ hasText: '暂时查不到额度' }).waitFor({ timeout: 10_000 })
+    await creditScreenshot(page, 'waiting-unavailable')
+    await check.click({ timeout: 10_000 })
+    await wait.filter({ hasText: '其他任务正在使用额度' }).waitFor({ timeout: 10_000 })
+    expect(await wait.textContent()).not.toMatch(/充值|已用完/u)
+    await check.click({ timeout: 10_000 })
+    await wait.getByRole('button', { name: '继续处理' }).waitFor({ timeout: 10_000 })
+    expect(submissions).toEqual([])
+    expect(checks).toEqual(['GET', 'GET', 'GET'])
+    await creditScreenshot(page, 'waiting-cleared')
+    expect(turnEndReasons(sessionEvents)).toEqual(['error'])
+    expect(tripwire.pageErrors).toEqual([])
+    expect(tripwire.warnings).toEqual([])
+  }, 120_000)
+
+  it.skipIf(MODE === 'record')('shows truncated QingClaw text and never runs the proposed write', async () => {
+    const partial = '已经完成摘要，下一项是核对'
+    const file = '尚未写入.md'
+    await launch(() => [step([
+      ...textChunks(partial), ...toolChunks('write', { file_path: file, content: '未执行' }, 1),
+    ], 'max-tokens')], undefined, qingclawOverlay)
+    await scaffold!.ctx.settings.update('locale', { preference: 'zh' })
+    const { settled } = await sendPrompt(30_000, '请检查材料清单并保存。')
+    await settled
+    expect(turnEndReasons(sessionEvents)).toEqual(['max-tokens'])
+    expect(sessionEvents.filter(event => event.type === 'tool/call')).toHaveLength(0)
+    expect(existsSync(join(scaffold!.workspaceCwd, 'workspace', file))).toBe(false)
+    const notice = page.getByRole('status').filter({ hasText: '已达到输出 token 上限' })
+    await notice.waitFor({ timeout: 10_000 })
+    expect(await page.locator('[data-turn-process="1"]').textContent()).toBe('已暂停')
+    await creditScreenshot(page, 'truncated')
+    expect(await page.getByText(partial, { exact: true }).isVisible()).toBe(true)
+    expect(await page.locator('[data-stopped-work]').textContent()).toContain('未执行的工具请求 1 项')
+    expect(await page.getByRole('button', { name: file }).count()).toBe(0)
+    await page.reload()
+    await notice.waitFor({ timeout: 15_000 })
+    expect(await page.getByText(partial, { exact: true }).isVisible()).toBe(true)
+    expect(await page.locator('[data-stopped-work]').textContent()).toContain('未执行的工具请求 1 项')
+    expect(tripwire.pageErrors).toEqual([])
+    expect(tripwire.warnings).toEqual([])
+  }, 120_000)
+
+  it.skipIf(MODE === 'record')('keeps QingClaw receipts, partial output and failed work until one manual continuation', async () => {
+    const file = '已完成的材料清单.md'
+    const content = '模拟清单第一项。'
+    const partial = '已核对两份材料，还差第三份。'
+    const pending = '尚未写入的结论.md'
+    const final = '清单核对完成，请补交缺失的第三份材料。'
+    // A second read reuses the prior step’s id. Its missing file and successful
+    // sibling must remain distinct from the earlier success and the proposed write.
+    await launch(() => [
+      toolStep('write', { file_path: file, content }),
+      toolStep('read', { file_path: '材料一.txt' }),
+      step([...toolChunks('read', { file_path: '缺失.txt' }, 0), ...toolChunks('read', { file_path: '材料二.txt' }, 1)], 'tool-calls'),
+      { kind: 'throw', message: 'ACCOUNT_QUOTA', code: 'ACCOUNT_QUOTA', chunks: [
+        ...textChunks(partial), ...toolChunks('write', { file_path: pending, content: '未执行' }, 1),
+      ] },
+      step(textChunks(final), 'stop'),
+    ], undefined, qingclawOverlay)
+    const dir = join(scaffold!.workspaceCwd, 'workspace')
+    await writeFile(join(dir, '材料一.txt'), '模拟材料甲')
+    await writeFile(join(dir, '材料二.txt'), '模拟材料乙')
+    let requests = 0
+    const release = Promise.withResolvers<undefined>()
+    const dispose = scaffold!.ctx.on('llm/stream', async function* (_request, next) {
+      requests++
+      for await (const chunk of next()) {
+        yield chunk
+        if (chunk.type === 'text-delta' && chunk.text === partial) await release.promise
+      }
+    })
+    onTestFinished(() => { dispose() })
+    await scaffold!.ctx.settings.update('locale', { preference: 'zh' })
+    const { settled } = await sendPrompt(45_000, '请整理材料清单，并逐份核对后写出结论。')
+    try {
+      // Reconnect while the same final attempt is still running.
+      const streaming = page.locator('[data-streaming="true"]').getByText(partial, { exact: true })
+      await streaming.waitFor({ timeout: 15_000 })
+      await page.reload()
+      await streaming.waitFor({ timeout: 15_000 })
+      await creditScreenshot(page, 'stream-reconnected')
+      expect(requests).toBe(4)
+    } finally {
+      release.resolve(undefined)
+    }
+    const session = await settled
+    const pause = page.locator('[data-stopped-work]')
+    await pause.waitFor({ timeout: 15_000 })
+    await creditScreenshot(page, 'mixed')
+    expect(requests).toBe(4)
+    expect(await readFile(join(dir, file), 'utf8')).toBe(content)
+    expect(existsSync(join(dir, pending))).toBe(false)
+    expect(sessionEvents.filter(event => event.type === 'tool/result')).toHaveLength(4)
+    expect(await pause.textContent()).toContain('失败的工具操作 1 次')
+    expect(await pause.textContent()).toContain('未执行的工具请求 1 项')
+    expect(await page.getByText(partial, { exact: true }).isVisible()).toBe(true)
+    const saved = pause.getByRole('button', { name: file })
+    expect(await saved.isVisible()).toBe(true)
+    expect(await pause.getByRole('button', { name: pending }).count()).toBe(0)
+    const expected = fileURLToPath(new URL('./expected/quota-notice/qingclaw-progress.expected.md', import.meta.url))
+    await compareOrRefreshGolden(expected, await pause.ariaSnapshot(), MODE)
+
+    await saved.focus()
+    await saved.press('Enter')
+    await page.getByText(content, { exact: true }).waitFor({ timeout: 10_000 })
+    await creditScreenshot(page, 'file-preview')
+    mockCredits(scaffold!, { quotaRemaining: 50, quotaHeld: 0, quotaTotal: 100 })
+    await page.reload()
+    await page.getByRole('button', { name: '继续处理' }).waitFor({ timeout: 15_000 })
+    await creditScreenshot(page, 'recharged-cached')
+    expect(await page.getByText(partial, { exact: true }).isVisible()).toBe(true)
+    expect(requests).toBe(4)
+    const continuation = await sendPrompt(30_000, '继续')
+    expect(await continuation.settled).toBe(session)
+    await page.getByText(final, { exact: true }).waitFor({ timeout: 15_000 })
+    expect(requests).toBe(5)
+    expect(sessionEvents.filter(event => event.type === 'tool/call')).toHaveLength(4)
+    expect(turnEndReasons(sessionEvents)).toEqual(['error', 'completed'])
+    expect(existsSync(join(dir, pending))).toBe(false)
+    expect(await page.getByRole('button', { name: '继续处理' }).count()).toBe(0)
+    expect(await pause.getByRole('button', { name: file }).isVisible()).toBe(true)
+    await creditScreenshot(page, 'continued')
+    expect(tripwire.pageErrors).toEqual([])
+    expect(tripwire.warnings).toEqual([])
   }, 120_000)
 
   it.skipIf(MODE === 'record')('keeps a terminal request marker inside the trajectory table', async () => {

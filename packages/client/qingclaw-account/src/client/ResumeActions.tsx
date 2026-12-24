@@ -25,7 +25,7 @@ type Props = PropsLocale<'qingclaw.account'> & {
   controls: ResumeControls
 }
 
-type Balance = 'ready' | 'waiting' | 'empty' | 'unknown'
+type Balance = 'ready' | 'waiting' | 'empty' | 'unknown' | 'unverified-conflict'
 type Decision = { kind: Balance; account: QuotaState; checkedTopUp?: boolean } | { kind: 'accepted' | 'stale' | 'unavailable' }
 type Action = 'checking' | 'sending'
 
@@ -42,7 +42,7 @@ function availability({ profile }: QuotaState, requireRelease = false): Balance 
 function guidance(balance: Balance, account: QuotaState, low: boolean) {
   if (balance === 'empty') return (accountBalance(account.profile) ?? 0) < 0 ? 'resumeDebt' : 'resumeEmpty'
   if (balance === 'waiting') return 'resumeWaiting'
-  if (balance === 'unknown') return 'resumeCheckFailed'
+  if (balance === 'unknown' || balance === 'unverified-conflict') return 'resumeCheckFailed'
   return low ? 'resumeLow' : 'resumeHint'
 }
 
@@ -57,7 +57,9 @@ export function ResumeActions({ sessionId, turn, waiting, account, controls, t }
   useEffect(() => controls.showPause(sessionId), [controls, sessionId])
   useEffect(() => () => { current.current?.abort() }, [])
   const confirmed = decision && 'account' in decision && decision.account === account ? decision.kind : undefined
-  const balance = confirmed ?? (waiting ? 'waiting' : availability(account))
+  const conflicted = decision?.kind === 'waiting' || decision?.kind === 'unverified-conflict'
+    || (waiting && decision === undefined)
+  const balance = confirmed ?? (conflicted ? 'waiting' : availability(account))
   const uncertain = decision?.kind === 'unavailable'
   const empty = !uncertain && balance === 'empty'
   const run = useCallback(async (action: Action) => {
@@ -72,9 +74,11 @@ export function ResumeActions({ sessionId, turn, waiting, account, controls, t }
           controls.checkQuota(request.signal).catch(() => 'unavailable' as const),
         ])
         if (request.signal.aborted || next.generation !== account.generation) return
-        // Older Hosts have no probe. Only a new profile can confirm release in that case.
-        const fallback = next === account ? 'unknown' : availability(next, waiting)
-        const kind = status === 'unavailable' ? fallback : status
+        // Once the gateway reports contention, profile refreshes and failed
+        // probes cannot clear it. Require an explicit ready or empty receipt.
+        const fallback = next === account ? 'unknown' : availability(next, conflicted)
+        const verified = conflicted && fallback !== 'waiting' ? 'unverified-conflict' : fallback
+        const kind = status === 'unavailable' ? verified : status
         setDecision({ kind, account: next, checkedTopUp: empty })
       } else {
         const kind = await controls.resume(sessionId, turn, request.signal)
@@ -83,13 +87,13 @@ export function ResumeActions({ sessionId, turn, waiting, account, controls, t }
       }
     } catch {
       if (request.signal.aborted) return
-      if (action === 'checking') setDecision({ kind: 'unknown', account })
+      if (action === 'checking') setDecision({ kind: conflicted ? 'unverified-conflict' : 'unknown', account })
       else setDecision({ kind: 'unavailable' })
     } finally {
       current.current = undefined
       if (!request.signal.aborted) setPending(undefined)
     }
-  }, [account, controls, empty, sessionId, turn, waiting])
+  }, [account, conflicted, controls, empty, sessionId, turn])
   const submit = useCallback(() => { void run('sending') }, [run])
   const refresh = useCallback(() => { void run('checking') }, [run])
   if (decision?.kind === 'accepted') return <span>{t('resumeAccepted')}</span>
