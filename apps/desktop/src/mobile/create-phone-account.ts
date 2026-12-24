@@ -6,7 +6,7 @@ import { MobilePairingWindow } from '../mobile-pairing-window.ts'
 import { PairingStore, type PairingCipher } from './pairing-store.ts'
 import { RemoteMobileBridge } from './remote-mobile-bridge.ts'
 import { pairingCipher } from './pairing-cipher.ts'
-import { requestPairingKeychainAccess } from './pairing-keychain-dialog.ts'
+import { requestPairingKeychainAccess, requestWebAccess } from './pairing-keychain-dialog.ts'
 
 /** Shell facts the pairing feature reads; every one is a live lookup. */
 export interface PhoneAccountDeps {
@@ -67,6 +67,7 @@ export function createPhoneAccount(deps: PhoneAccountDeps, platform = process.pl
       harnessUrl: deps.harnessUrl,
       harnessCookie: deps.harnessCookie,
       locale: deps.locale,
+      approveWeb: stop => requestWebAccess(deps.locale(), deps.mainWindow(), AbortSignal.any([signal, stop])),
       pairing: store,
       sessionOnly: () => cipher === null,
     })

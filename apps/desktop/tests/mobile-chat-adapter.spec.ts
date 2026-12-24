@@ -53,11 +53,11 @@ describe('paired chat adapter', () => {
   })
 
   it('returns presentation history when a cold session has no cached list watermark', async () => {
-    const invoke = vi.fn((endpoint: string) => Promise.resolve({ ok: true, value: endpoint === 'session/page'
+    const invoke = vi.fn((endpoint: string) => Promise.resolve({ ok: true, value: endpoint === 'session/events'
       ? { records: [user, { type: 'event', event: { type: 'system/message', data: { secret: 'hidden' } } }, assistant], hasMore: true }
       : { values: { title: '历史', other: 'hidden' } } }))
     const reply = await mobileChatRpc('session.history', { sessionId }, undefined, invoke)
-    expect(invoke.mock.calls.map(call => call[0])).toEqual(['session/page', 'session/projections'])
+    expect(invoke.mock.calls.map(call => call[0])).toEqual(['session/events', 'session/projections'])
     expect(reply.value).toMatchObject({ events: [
       { event: { type: 'user/message', data: { source: { kind: 'user' }, content: prompt.content } } },
       { event: { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '收到' }] } } } },
@@ -92,6 +92,6 @@ it('publishes a turn failure from history and follow without forwarding provider
   } } } }
   expect(stream.accept(ended)).toEqual(expected)
   const history = await mobileChatRpc('session.history', { sessionId }, undefined,
-    endpoint => Promise.resolve({ ok: true, value: endpoint === 'session/page' ? { records: [ended] } : null }))
+    endpoint => Promise.resolve({ ok: true, value: endpoint === 'session/events' ? { records: [ended] } : null }))
   expect(history.value).toMatchObject({ events: [expected] })
 })

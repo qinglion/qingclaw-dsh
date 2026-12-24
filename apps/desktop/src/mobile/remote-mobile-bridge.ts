@@ -4,11 +4,11 @@ import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 import QRCode from 'qrcode'
 import { desktopPairingPage } from './desktop-pairing-page.ts'
-import type { MobileHostOptions } from './mobile-host.ts'
+import type { RemoteWebOptions } from './remote-web-access.ts'
 import type { PairingVault } from './pairing-store.ts'
 import { MobileRelay, parseRoom, type RemoteRoom } from './mobile-relay.ts'
 
-export interface RemoteMobileBridgeOptions extends MobileHostOptions {
+export interface RemoteMobileBridgeOptions extends RemoteWebOptions {
   platformOrigin: string
   desktopTheme: string
   createRoom(signal: AbortSignal): Promise<unknown>
@@ -278,6 +278,7 @@ export class RemoteMobileBridge {
     const relay: MobileRelay = new MobileRelay(
       {
         platformOrigin: this.issuer,
+        ...(this.options.approveWeb ? { approveWeb: this.options.approveWeb } : {}),
         harnessCookie: () => this.options.harnessCookie(),
         harnessUrl: () => this.options.harnessUrl(),
         onRevoked: () => {

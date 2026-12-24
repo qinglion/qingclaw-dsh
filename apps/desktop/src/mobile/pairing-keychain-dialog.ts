@@ -67,3 +67,29 @@ export async function requestPairingKeychainAccess(
     parent.off('closed', stop)
   }
 }
+
+/**
+ * @param locale - active product language.
+ * @param parent - desktop window receiving the explicit full-access request.
+ * @param signal - cancelled when the request, account or connection expires.
+ * @returns whether the owner approved this one remote Web session.
+ */
+export async function requestWebAccess(
+  locale: 'zh' | 'en',
+  parent: BrowserWindow | undefined,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const cancelled = () => signal.aborted
+  if (cancelled() || !parent || parent.isDestroyed()) return false
+  const prompt = locale === 'zh' ? {
+    message: '允许已配对的手机完整访问这台电脑上的青狮龙虾？',
+    detail: '多端连接内测将授予所有者权限，包括查看所有会话、操作本地文件和运行命令。仅在你刚刚发起连接时允许。退出内测或断开后需重新确认。',
+    buttons: ['允许本次访问', '拒绝'],
+  } : {
+    message: 'Allow full QingClaw access from the paired phone?',
+    detail: 'This preview grants owner access to all sessions, local files, and commands. Approve only a request you just made. Closing the preview or disconnecting ends access.',
+    buttons: ['Allow once', 'Deny'],
+  }
+  const result = await dialog.showMessageBox(parent, { ...prompt, signal, type: 'warning', defaultId: 1, cancelId: 1 })
+  return !cancelled() && !parent.isDestroyed() && result.response === 0
+}

@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { RemoteMobileBridge } from '../src/mobile/remote-mobile-bridge.ts'
-import { parseRoom, type RemoteRoom } from '../src/mobile/mobile-relay.ts'
+import { MobileHost } from '../src/mobile/mobile-host.ts'
+import { MobileRelay, parseRoom, type RemoteRoom } from '../src/mobile/mobile-relay.ts'
 import type { PairingVault } from '../src/mobile/pairing-store.ts'
 
 const cables = vi.hoisted(
@@ -20,7 +21,7 @@ vi.mock('ws', async () => {
     static OPEN = 1
     readyState = 1
     bufferedAmount = 0
-    send = vi.fn()
+    send = vi.fn((_text: string, flushed?: () => void) => { if (flushed) queueMicrotask(flushed) })
     terminate = vi.fn(() => {
       this.emit('close')
     })
@@ -36,6 +37,7 @@ vi.mock('ws', async () => {
   return { default: Cable }
 })
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   cables.length = 0
 })
@@ -354,5 +356,136 @@ it('follows a room the Platform renews while the desktop stays in use', async ()
     expect(await (await client('/desktop/status')).json()).toMatchObject({ paired: true })
   } finally {
     await bridge.stop({ preserveRoom: true })
+  }
+})
+
+function approvedRelay() {
+  const relay = new MobileRelay({
+    platformOrigin: origin, onRevoked: vi.fn(), harnessUrl: () => undefined, harnessCookie: () => undefined,
+  }, parseRoom(room()))
+  relay.open()
+  const socket = cables[0]!
+  cableState(socket, { paired: true, status: 'approved', online: true })
+  socket.send.mockClear()
+  const identifier = JSON.stringify({ channel: 'MobileRelayChannel', room_id: 'room-1' })
+  const receive = (message: object) => socket.emit('message', JSON.stringify({ identifier, message }))
+  function frames() {
+    return socket.send.mock.calls.map(([payload]) => {
+      expect(Buffer.byteLength(String(payload))).toBeLessThanOrEqual(1024 * 1024)
+      const command = JSON.parse(String(payload)) as { data: string }
+      return (JSON.parse(command.data) as { frame: Record<string, unknown> }).frame
+    })
+  }
+  return { relay, receive, socket, frames }
+}
+
+function joined(parts: Record<string, unknown>[], kind: string, requestId: string): unknown {
+  expect(parts.length).toBeGreaterThan(1)
+  const chunks = parts.map((part, index) => {
+    expect(part).toMatchObject({ type: 'chunk', id: parts[0]!.id, requestId, kind, count: parts.length, index })
+    expect(String(part.data).length).toBeLessThanOrEqual(262144)
+    return Buffer.from(String(part.data), 'base64')
+  })
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+}
+
+it('splits oversized summaries only for a phone that negotiated parts and waits for each write', async () => {
+  const value = { items: Array.from({ length: 3000 }, (_, index) => ({
+    sessionId: String(index), projections: { values: { title: '青狮龙虾🌐'.repeat(24) } },
+  })) }
+  vi.spyOn(MobileHost.prototype, 'request').mockResolvedValue({ ok: true, value })
+  const { relay, socket, receive, frames } = approvedRelay()
+  try {
+    const request = { type: 'request', method: 'session.list', payload: {} }
+    receive({ ...request, id: 'old' })
+    await vi.waitFor(() => { expect(socket.send).toHaveBeenCalledOnce() })
+    expect(frames()).toEqual([{ type: 'result', id: 'old', ok: false, error: 'Mobile response is too large.' }])
+    socket.send.mockClear()
+    const flushed = Promise.withResolvers<() => void>()
+    socket.send.mockImplementationOnce((_text: string, done: () => void) => { flushed.resolve(done) })
+    receive({ ...request, id: 'new', chunked: true })
+    const resume = await flushed.promise
+    expect(socket.send).toHaveBeenCalledOnce()
+    resume()
+    await vi.waitFor(() => { expect(socket.send.mock.calls.length).toBe(frames()[0]!.count) })
+    expect(joined(frames(), 'result', 'new')).toEqual({ type: 'result', id: 'new', ok: true, value })
+  } finally {
+    relay.stop()
+  }
+})
+
+it('ties a split stream snapshot to its opening request and keeps following events behind it', async () => {
+  const snapshot = { type: 'snapshot', records: ['🌐青狮'.repeat(115000)] }
+  vi.spyOn(MobileHost.prototype, 'stream').mockImplementation(async (_session, _signal, emit) => {
+    emit(snapshot)
+    emit({ type: 'event' })
+  })
+  const { relay, socket, receive, frames } = approvedRelay()
+  try {
+    receive({ type: 'request', id: 'watch', method: 'stream.open', chunked: true, payload: { sessionId: 'chat' } })
+    await vi.waitFor(() => { expect(socket.send.mock.calls.length).toBeGreaterThan(5) })
+    const delivered = frames()
+    expect(joined(delivered.slice(0, -2), 'event', 'watch')).toEqual({ type: 'event', sessionId: 'chat', value: snapshot })
+    expect(delivered.slice(-2)).toEqual([
+      { type: 'event', sessionId: 'chat', value: { type: 'event' } },
+      { type: 'result', id: 'watch', ok: true },
+    ])
+  } finally {
+    relay.stop()
+  }
+})
+
+it('drops pending parts on phone disconnect and rejects results beyond the reassembly budget', async () => {
+  vi.spyOn(MobileHost.prototype, 'request')
+    .mockResolvedValueOnce({ ok: true, value: 'x'.repeat(1100000) })
+    .mockResolvedValueOnce({ ok: true, value: 'x'.repeat(12 * 1024 * 1024) })
+  const { relay, socket, receive, frames } = approvedRelay()
+  try {
+    const request = { type: 'request', method: 'session.list', payload: {}, chunked: true }
+    const flushed = Promise.withResolvers<() => void>()
+    socket.send.mockImplementationOnce((_text: string, done: () => void) => { flushed.resolve(done) })
+    receive({ ...request, id: 'previous' })
+    const resume = await flushed.promise
+    receive({ type: 'offline' })
+    receive({ type: 'state', paired: true, status: 'approved', online: true })
+    resume()
+    receive({ ...request, id: 'next' })
+    await vi.waitFor(() => { expect(socket.send).toHaveBeenCalledTimes(2) })
+    expect(frames()[1]).toEqual({ type: 'result', id: 'next', ok: false, error: 'Mobile response is too large.' })
+  } finally {
+    relay.stop()
+  }
+})
+
+it('binds preview replies to one phone lease and discards queued bytes and stale requests on rotation', async () => {
+  const { RemoteWebAccess } = await import('../src/mobile/remote-web-access.ts')
+  const web = vi.spyOn(RemoteWebAccess.prototype, 'request')
+    .mockResolvedValueOnce({ ok: true, value: 'x'.repeat(1100000) })
+    .mockResolvedValueOnce({ ok: true, value: { protocol: 1 } })
+  const { relay, socket, receive, frames } = approvedRelay()
+  try {
+    const state = { type: 'state', status: 'approved', paired: true, online: true, webPreview: true }
+    const first = 'a'.repeat(64)
+    const second = 'b'.repeat(64)
+    const request = {
+      type: 'request', id: 'web-27cb364e-e25b-418b-9306-3df9b00c1d71', method: 'web.request',
+      payload: { clientId: '27cb364e-e25b-418b-9306-3df9b00c1d71' }, chunked: true,
+    }
+    receive({ ...state, webLease: first })
+    const flushed = Promise.withResolvers<() => void>()
+    socket.send.mockImplementationOnce((_text: string, done: () => void) => { flushed.resolve(done) })
+    receive({ ...request, webLease: first })
+    const resume = await flushed.promise
+    expect(frames()[0]).toMatchObject({ type: 'chunk', index: 0, webLease: first, requestId: request.id })
+    receive({ ...state, webLease: second })
+    resume()
+    receive({ ...request, webLease: first })
+    receive(request)
+    receive({ ...request, webLease: second })
+    await vi.waitFor(() => { expect(socket.send).toHaveBeenCalledTimes(2) })
+    expect(web).toHaveBeenCalledTimes(2)
+    expect(frames()[1]).toMatchObject({ type: 'result', id: request.id, webLease: second, value: { protocol: 1 } })
+  } finally {
+    relay.stop()
   }
 })

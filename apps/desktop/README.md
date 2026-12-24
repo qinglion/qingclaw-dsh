@@ -61,6 +61,8 @@ Press F12 (Fn+F12 on media-key keyboards), Command+Option+I on macOS, or Ctrl+Sh
 
 On macOS, QingClaw asks for permission before it accesses the login keychain to save or restore a phone pairing. Your choice applies until you quit QingClaw. If you have no saved pairing, you will only see this prompt when you open **Connect phone**. If you skip, open **Connect phone** and scan a new code to pair for this run. After you quit and reopen QingClaw, scan again to reconnect.
 
+When the website enables the multi-device preview for your paired phone, each connection needs separate approval on the computer. Choose **Allow once** only if you just requested access. This grants **owner access** to all sessions, local files and command execution. The prompt expires after 25 seconds. Closing the preview, disconnecting the phone or going ten minutes without a preview request ends access. Pairing alone still lets you use mobile chat.
+
 <a id="terminal-command"></a>
 
 ## Terminal command
@@ -196,6 +198,10 @@ macOS and Linux GUI launches inherit only the session manager's environment, wit
 ## Develop
 
 QingClaw pairs phones through the website relay. The [Web remote connection panel](../../packages/client/remote-connection/README.md) stays hidden in Desktop. After syncing upstream, run `pnpm run build:artifacts` and then `pnpm run verify-qingclaw-remote-api` at the repository root. Desktop packaging runs the same check before preparing packages. It checks direct Host method names in QingClaw plugins and Desktop bridges, then validates sample phone requests and both follow streams against the generated Host parsers. Verify pairing, model selection and reconnection on a phone separately.
+
+A phone that requests chunking can receive up to 12 MiB per serialized reply or stream event in up to 64 parts of 192 KiB each. Desktop reports oversized replies as errors and signals overflow on the event stream. A failed history read leaves the stored Session intact.
+
+The [preview](src/mobile/remote-web-access.ts) binds one approved browser to the current website lease and Desktop Host. Its [transport](src/mobile/remote-web.ts) keeps the Host cookie on the computer and forwards only the Web entry page, plugin and asset files, JSON RPC, the Gateway stream and Session uploads. It allows two simultaneous uploads of up to 50 MiB each in ordered chunks of up to 48 KiB. It discards incomplete uploads after 90 seconds of inactivity or when access ends.
 
 The development application menu offers Reload Page (Cmd+R on macOS, Ctrl+R elsewhere) and Restart App and Host. Restart waits for Host shutdown before relaunching Electron and starting a new Host; neither action rebuilds source files.
 

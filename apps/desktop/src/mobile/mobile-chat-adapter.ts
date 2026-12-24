@@ -177,7 +177,7 @@ export async function mobileChatRpc(method: string, payload: unknown, workspaceS
           throw new Error('Invalid message window.')
         }
         const [page, current] = await Promise.all([
-          invoke('session/page', { request: { address: { kind: 'session', sessionId }, maxMessages } }),
+          invoke('session/events', { request: { address: { kind: 'session', sessionId }, maxMessages } }),
           invoke('session/projections', { request: { sessionId } }),
         ])
         if (!page.ok) return page
