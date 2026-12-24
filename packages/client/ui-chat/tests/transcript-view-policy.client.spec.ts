@@ -7,6 +7,23 @@ import { TranscriptViewPolicy } from '../src/client/transcript-view.ts'
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('TranscriptViewPolicy', () => {
+  it('inherits bundle display defaults for older profiles but preserves explicit reply choices', () => {
+    const host = stubConfigForm<ChatSettings>()
+    const policy = new TranscriptViewPolicy(host.scope)
+    try {
+      const value = { linkOpening: 'new-tab', performanceUsage: 'detailed', foldedReplies: 'all' } as const
+      const base = { transcriptView: 'standard', foldedReplies: 'final' }
+      host.publish({ status: 'ready', base, user: { linkOpening: 'new-tab' }, value, revision: 1 })
+      expect(policy.mode.getSnapshot()).toBe('standard')
+      expect(policy.foldedReplies.getSnapshot()).toBe('final')
+      host.publish({ base, user: { foldedReplies: 'all' }, value, revision: 2 })
+      expect(policy.foldedReplies.getSnapshot()).toBe('all')
+      expect(host.set).not.toHaveBeenCalled()
+    } finally {
+      policy.dispose()
+    }
+  })
+
   it('defaults to completion and persists explicit timing without reading or writing browser storage', () => {
     const storageReads = vi.spyOn(Storage.prototype, 'getItem').mockReturnValue('"next-input"')
     const storageWrites = vi.spyOn(Storage.prototype, 'setItem')

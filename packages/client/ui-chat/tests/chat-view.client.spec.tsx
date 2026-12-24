@@ -1428,7 +1428,7 @@ describe('ChatView', () => {
       entries: [{ kind: 'group', key }],
       groups: { kind: 'replace', snapshots: [{
         key, members: [{ kind: 'node', key: snapshot.order[0] as NodeKey }],
-        data: { turn: 1, closed: false, summary: { counts, running: undefined, runningDetail: 'weighing results' } },
+        data: { turn: 1, closed: false, summary: { counts, running: undefined, runningDetail: '' } },
       }] },
     }, key => snapshot.nodes.get(key))
     h.setGrouped(groups)
@@ -1438,7 +1438,7 @@ describe('ChatView', () => {
     expect(header.getAttribute('data-process-activity')).toBe('thinking')
     expect(header.textContent).toBe(title)
     act(() => { h.setTranscriptView('standard') })
-    expect(header.textContent).toBe(`${title}${h.props.t('message.turnProcess.separator')}weighing results`)
+    expect(header.textContent).toBe(title)
   })
 
   it('holds the completed-work thinking title for its minimum time when a tool starts', () => {
@@ -3322,6 +3322,70 @@ describe('ChatView', () => {
       expect(visibleOrder()).toEqual(order)
     },
   )
+
+  it('keeps the streamed answer visible when folding progress and trailing tools together', () => {
+    const source = chatSnapshotFixture({
+      nodes: [
+        user(1, '检查合同'),
+        assistant(2, '我先对照两份合同。', 1, 1),
+        toolResult(3, 'read-contract', 'read'),
+        assistant(4, '已核对金额，接下来检查签署日期。', 1, 2),
+        toolResult(5, 'compare'),
+        assistant(8, '两份合同的签署日期一致。', 1, 3),
+        toolResult(9, 'plan', 'todo_write'),
+      ],
+      turnEnds: new Map([[1, 10]]),
+    })
+    const chat = new ChatSnapshotBuilder().replace({
+      nodes: source.nodes.values().map(row => row.kind === 'assistant-step' && row.anchorSeq === 8
+        ? { ...row, anchorSeq: 6 } : row),
+      timeline: source.timeline,
+    })
+    const h = makeHarness({ chat })
+    h.setTranscriptView('standard')
+    h.setFoldedReplies('final')
+    const view = render(<h.ChatView {...h.props} />)
+    const toggle = turnProcessControl(view.container)!
+    const progress = [
+      view.getByText('我先对照两份合同。'),
+      view.getByText('已核对金额，接下来检查签署日期。'),
+      view.getByTestId('tool-seat-plan'),
+    ]
+    const answer = view.getByText('两份合同的签署日期一致。')
+    function checkExpanded(expanded: boolean) {
+      expect(toggle.getAttribute('aria-expanded')).toBe(String(expanded))
+      for (const row of progress) expect(row.closest('[hidden]') === null).toBe(expanded)
+      expect(answer.closest('[hidden]')).toBeNull()
+    }
+    checkExpanded(false)
+    fireEvent.click(toggle)
+    checkExpanded(true)
+    fireEvent.click(toggle)
+    checkExpanded(false)
+  })
+
+  it('keeps public text when the last message also calls a tool and has no separate answer', () => {
+    const h = makeHarness({
+      nodes: [
+        user(1, 'question'),
+        {
+          ...assistant(2, 'notice'),
+          blocks: [
+            { kind: 'reasoning', text: 'internal detail' },
+            { kind: 'text', text: 'notice' },
+            { kind: 'tool-call', callId: 'end', name: 'finish', argsRaw: '{}' },
+          ],
+        },
+        toolResult(3, 'end', 'finish'),
+      ],
+      turnEnds: new Map([[1, 4]]),
+    })
+    h.setFoldedReplies('final')
+    const view = render(<h.ChatView {...h.props} />)
+    expect(view.getByText('notice').closest('[hidden]')).toBeNull()
+    expect(view.getByTestId('tool-seat-end').closest('[hidden]')).not.toBeNull()
+    expect(view.queryByRole('button', { name: /^思考/ })).toBeNull()
+  })
 
   it('keeps a live Turn expanded and folds it once at turn/end', withClock(3_000, () => {
     const process = reasoningAssistant(2, 'inspect', 1, 1)

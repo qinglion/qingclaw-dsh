@@ -72,6 +72,7 @@ export const ChatNodeSeat = memo(function ChatNodeSeat({
   }, [actions, processSpec, alwaysOpen])
   const foldCompleted = usePresentation(policy => policy.foldCompletedTurns)
   const keepReplies = usePresentation(policy => policy.foldedReplies === 'all')
+    || (processPresentation?.turnClosed === true && processSpec?.answerStep === null)
   // A loaded end makes a partial historical Turn eligible without its start.
   const processWindowReady = processSpec !== undefined
     && processPresentation !== undefined
@@ -83,19 +84,19 @@ export const ChatNodeSeat = memo(function ChatNodeSeat({
     && routedNode?.kind === 'assistant-step'
     && groupPart !== 'reasoning'
     && hasAssistantReplyContent(routedNode.data.blocks)
-  const processMember = routedNode !== undefined
-    && processWindowReady
-    && !replyRow
-    && !isAtOrOutside(routedNode, 'turn')
-    && routedNode.anchorSeq >= processSpec.processStartSeq
-    && (liveProcess || processSpec.answerAnchorSeq === null || routedNode.anchorSeq < processSpec.answerAnchorSeq
-      || (groupPart === 'reasoning' && routedNode.kind === 'assistant-step' && routedNode.data.step === processSpec.answerStep))
+  // A streamed reply keeps its first visible chunk's anchor even after the final message arrives.
   const processAnswer = routedNode !== undefined
     && processWindowReady
     && !liveProcess
     && groupPart !== 'reasoning'
     && routedNode.kind === 'assistant-step'
     && routedNode.data.step === processSpec.answerStep
+  const processMember = routedNode !== undefined
+    && processWindowReady
+    && !replyRow
+    && !processAnswer
+    && !isAtOrOutside(routedNode, 'turn')
+    && routedNode.anchorSeq >= processSpec.processStartSeq
   const ownsDisclosure = routedNode?.kind === 'turn-process' || processAnswer || replyRow
   const foldable = processWindowReady
     && (liveProcess || processMember || ownsDisclosure)

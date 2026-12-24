@@ -6,8 +6,19 @@ import type { CollapseTiming, FoldedReplies } from './presentation-policy.ts'
 import {
   COLLAPSE_TIMING_FIELD, DEFAULT_COLLAPSE_TIMING, DEFAULT_FOLDED_REPLIES, FOLDED_REPLIES_FIELD,
   DEFAULT_TRANSCRIPT_VIEW_MODE, LEGACY_TRANSCRIPT_VIEW_MODE, LEGACY_EXPANDED_TRANSCRIPT_VIEW_MODE, TRANSCRIPT_VIEW_FIELD,
-  type ChatSettings, type TranscriptViewMode,
+  FOLDED_REPLIES, TRANSCRIPT_VIEW_MODES, type ChatSettings, type TranscriptViewMode,
 } from '../chat-settings.ts'
+
+// Older profile patches replace the whole Chat config even if they only
+// set an unrelated field. Recover the bundle choice for missing preferences.
+function inheritedChoice<T extends string>(
+  base: unknown, user: unknown, field: keyof ChatSettings, choices: readonly T[],
+): T | undefined {
+  if (typeof base !== 'object' || base === null || typeof user !== 'object' || user === null
+    || Object.hasOwn(user, field)) return undefined
+  const value: unknown = Reflect.get(base, field)
+  return choices.find(choice => choice === value)
+}
 
 /** Live work-details preference consumed by Chat and its Settings row. */
 export class TranscriptViewPolicy {
@@ -67,15 +78,17 @@ export class TranscriptViewPolicy {
 
   /** Adopt the latest accepted Host section without writing it back. */
   private adopt(): void {
-    const section = this.host.getSnapshot().value
+    const { value: section, base, user } = this.host.getSnapshot()
     if (section === undefined) return
-    const saved = section.transcriptView
+    const saved = section.transcriptView ?? inheritedChoice(base, user, TRANSCRIPT_VIEW_FIELD, TRANSCRIPT_VIEW_MODES)
     const mode = saved === LEGACY_TRANSCRIPT_VIEW_MODE || saved === LEGACY_EXPANDED_TRANSCRIPT_VIEW_MODE
       ? 'detailed' : saved ?? this.defaultMode
     if (this.mode.getSnapshot() !== mode) this.mode.set(mode)
     const timing = section.collapseTiming ?? DEFAULT_COLLAPSE_TIMING
     if (this.collapseTiming.getSnapshot() !== timing) this.collapseTiming.set(timing)
-    const replies = section.foldedReplies ?? DEFAULT_FOLDED_REPLIES
+    // Unlike transcriptView, foldedReplies already has a schema default in the effective section.
+    const replies = inheritedChoice(base, user, FOLDED_REPLIES_FIELD, FOLDED_REPLIES)
+      ?? section.foldedReplies ?? DEFAULT_FOLDED_REPLIES
     if (this.foldedReplies.getSnapshot() !== replies) this.foldedReplies.set(replies)
   }
 }

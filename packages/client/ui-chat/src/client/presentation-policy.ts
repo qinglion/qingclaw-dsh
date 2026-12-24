@@ -16,7 +16,7 @@ export interface ChatPresentationPolicy {
   readonly foldCompletedTurns: boolean
   /** Collapsible group headers for all Turns, historical Turns only, or no Turns. */
   readonly stepGrouping: 'collapsed' | 'history' | 'none'
-  /** Show the running command, path, query, or reasoning detail in group titles. */
+  /** Show the running tool details such as a command, path, or query in group titles. */
   readonly liveProcessDetail: boolean
   /** Whether a settled reasoning row previews its first line beside the Think title. */
   readonly settledReasoningPreview: boolean

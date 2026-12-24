@@ -57,9 +57,7 @@ function derivePresentation(
       && (openingHumanAnchor === undefined || node.anchorSeq > openingHumanAnchor)) {
       hasInterleavedInput = true
     }
-    if (isAtOrOutside(node, 'turn')
-      || node.anchorSeq < spec.processStartSeq
-      || (spec.answerAnchorSeq !== null && node.anchorSeq >= spec.answerAnchorSeq)) continue
+    if (isAtOrOutside(node, 'turn') || node.anchorSeq < spec.processStartSeq) continue
     if (node.kind !== 'assistant-step' || spec.answerStep === null || node.data.step !== spec.answerStep) {
       hasExternalProcess = true
       // When every reply stays visible, another Step's reply folds only its reasoning.

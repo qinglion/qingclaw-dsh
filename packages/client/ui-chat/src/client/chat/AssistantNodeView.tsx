@@ -41,13 +41,13 @@ export const AssistantNodeView = memo(function AssistantNodeView({
     ? data.delivery : undefined
   const bodyRef = useCallback((body: HTMLDivElement | null) => {
     if (!body || !delivery || !reportRendered || delivery.startedAt < performance.timeOrigin) return
-    return observeAssistantBody(body, () => reportRendered(delivery))
+    return observeAssistantBody(body, () => { reportRendered(delivery) })
   }, [delivery, reportRendered])
   const mentions = useMemo(
     () => owner === undefined ? undefined : fileMentions(owner, getFileTriggerProps),
     [fileMentions, owner, getFileTriggerProps],
   )
-  const keepReplies = usePresentation(policy => policy.foldedReplies === 'all')
+  const keepReplies = usePresentation(policy => policy.foldedReplies === 'all') || turnProcess?.spec.answerStep === null
   // A kept reply row stays visible while the folded Turn hides its inline reasoning.
   const reasoningHidden = turnProcess !== undefined
     && turnProcess.foldable

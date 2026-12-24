@@ -519,6 +519,73 @@ describe('built-in conversation node Definitions', () => {
       .toMatchObject({ processStartSeq: 30.1, answerAnchorSeq: 30.1, answerStep: 4 })
   })
 
+  it('keeps the settled answer outside a trailing checklist update on completion and replay', () => {
+    const first = [
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      at(3, 'assistant/live-chunk', {
+        turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: '已核对' },
+      }),
+      at(4, 'assistant/message', {
+        turn: 1, step: 1, message: assistantMessage('answer', '已核对两份合同。'),
+      }, { surfaceOp: 'append' }),
+      at(5, 'step/end', { turn: 1, step: 1 }),
+    ]
+    const review = [
+      at(6, 'step/start', { turn: 1, step: 2 }),
+      at(7, 'assistant/message', {
+        turn: 1, step: 2,
+        message: {
+          ...assistantMessage('checklist', ''),
+          content: [{ type: 'tool-call', id: 'plan', name: 'todo_write', arguments: '{}' }],
+        },
+      }, { surfaceOp: 'append' }),
+      at(8, 'tool/call', { turn: 1, step: 2, callId: 'plan', name: 'todo_write', arguments: '{}' }),
+      at(9, 'tool/result', { turn: 1, step: 2, message: toolResult('plan', 'done') }, { surfaceOp: 'append' }),
+      at(10, 'step/end', { turn: 1, step: 2 }),
+      at(11, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ]
+    const live = assembler(first)
+    for (const event of review) live.append(event)
+    live.flush()
+    for (const value of [live, assembler([...first, ...review])]) {
+      const chat = snapshot(value)
+      const answer = node(chat, 'assistant-step')!
+      expect(chat.nodes.processSource(answer.key).getSnapshot()).toMatchObject({
+        turnClosed: true, hasExternalProcess: true, hasNonReplyProcess: true,
+        spec: { answerStep: 1, answerAnchorSeq: 4, messageCount: 0, toolCallCount: 1 },
+      })
+    }
+  })
+
+  it('keeps the delivered answer and its copy action when a checklist review responds with text', () => {
+    const entries = [
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      at(3, 'assistant/message', {
+        turn: 1, step: 1, message: assistantMessage('answer', '已交付对账表，尚缺一份回单。'),
+      }, { surfaceOp: 'append' }),
+      at(4, 'step/end', { turn: 1, step: 1 }),
+      at(5, 'step/start', { turn: 1, step: 2 }),
+      at(6, 'user/message', {
+        ...textMessage('review', 'Review tasks.'), source: { kind: 'qingclaw-todo-review', form: 'instructions' },
+      }, { surfaceOp: 'append' }),
+      at(7, 'assistant/message', {
+        turn: 1, step: 2, message: assistantMessage('status', '等待补充回单。'),
+      }, { surfaceOp: 'append' }),
+      at(8, 'step/end', { turn: 1, step: 2 }),
+      at(9, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ]
+    const live = assembler(entries.slice(0, 4))
+    for (const entry of entries.slice(4)) live.append(entry)
+    live.flush()
+    for (const value of [live, assembler(entries)]) {
+      const chat = snapshot(value)
+      expect(node(chat, 'turn-process')?.data).toMatchObject({ answerStep: 1, answerAnchorSeq: 3 })
+      expect(node(chat, 'turn-tail')?.data).toMatchObject({ closing: { finalNode: { seq: 3 } } })
+    }
+  })
+
   it('counts Assistant messages, Tool calls, and subagent delegations per Turn', () => {
     const value = assembler([
       at(1, 'turn/start', { turn: 1 }),

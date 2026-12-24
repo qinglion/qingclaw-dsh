@@ -73,7 +73,11 @@ function tailData(context: ConversationNodeContext<TurnTailState>): TurnTailChat
   const finalized = assistants
     .filter((candidate): candidate is Readonly<FinalAssistantChatData> => candidate.finalNode !== undefined)
     .sort((left, right) => left.finalNode.seq - right.finalNode.seq)
-  const closing = finalized.findLast(hasText) ?? null
+  const last = turn.steps.at(-1)
+  const latest = finalized.findLast(hasText) ?? null
+  const closing = last?.data.get('input-message') === 'checklist-review' && latest?.step === last.step
+    ? finalized.findLast(candidate => candidate.step !== last.step && hasText(candidate)) ?? latest
+    : latest
   let latestTranscriptSeq = finalized.at(-1)?.finalNode.seq
   let provider: string | undefined
   for (const match of context.matches) {
