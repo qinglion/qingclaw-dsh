@@ -10,6 +10,8 @@ const formats: Readonly<Record<string, string>> = {
 export const mediaExtensions = Object.keys(formats)
 
 /**
+ * Match the final file extension against the player's formats, ignoring case.
+ *
  * @param path - Decoded file path in the addressed Session.
  * @returns The player's MIME type for an allowed suffix.
  */

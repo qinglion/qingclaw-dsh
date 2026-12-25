@@ -56,6 +56,8 @@ function mediaStream(
 }
 
 /**
+ * Serve the requested file version and honor a single byte range for playback and seeking.
+ *
  * @param files - Session-scoped workspace reader with the Host's file and byte-window checks.
  * @param request - Authenticated GET or HEAD from the player.
  * @param lifetime - Aborted when the route is removed.
