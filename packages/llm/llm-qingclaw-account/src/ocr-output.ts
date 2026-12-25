@@ -33,7 +33,12 @@ export interface OcrDocument {
     cloud_ocr_pages: number | null
     unresolved_pages: number[]
     confirmed_cloud_ocr_pages?: number
+    /** All local split failures, followed by the affected one-based pages for each cause. */
     oversized_or_unsplittable_pages?: number[]
+    oversized_pages?: number[]
+    pdf_read_limit_pages?: number[]
+    pdf_export_failed_pages?: number[]
+    pdf_invalid_export_pages?: number[]
     review_pages?: number[]
     unchecked_image_pages?: number[]
     blank_pages?: number[]

@@ -13,6 +13,7 @@ import * as QingClawAccount from '../src/index.ts'
 import * as localDocument from '../src/local-document.ts'
 import { readPdfText } from '../src/local-pdf.ts'
 import * as macOcr from '../src/mac-document-ocr.ts'
+import { annotatedPdf, textPdf } from './annotated-pdf.ts'
 
 const contexts: Context[] = []
 const profiles: string[] = []
@@ -42,7 +43,7 @@ function serve(handler: (url: string, body: FormData) => unknown): typeof fetch 
     expect(request.headers.get('authorization')).toBe('Bearer gateway-key')
     expect(request.headers.has('x-dsh-auth-token')).toBe(false)
     expect(request.redirect).toBe('error')
-    const payload = handler(request.url, await request.formData())
+    const payload = await handler(request.url, await request.formData())
     if (payload instanceof Response) return payload
     return Response.json(payload)
   }
@@ -102,30 +103,6 @@ function tool(registered: RegisteredTool[], name: string): RegisteredTool {
   const found = registered.find(candidate => candidate.name === name)
   if (found === undefined) throw new Error(`${name} was not registered`)
   return found
-}
-
-/** Each PDF page carries its own marker so a reduced cloud upload can be inspected independently. */
-function textPdf(markers: string[]): string {
-  const pageRefs = markers.map((_, index) => `${4 + index * 2} 0 R`)
-  const objects = [
-    '<< /Type /Catalog /Pages 2 0 R >>',
-    `<< /Type /Pages /Count ${markers.length} /Kids [${pageRefs.join(' ')}] >>`,
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-  ]
-  for (const [index, marker] of markers.entries()) {
-    const commands = `BT /F1 12 Tf 20 60 Td (${marker}) Tj ET`
-    objects.push(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 240 100] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + index * 2} 0 R >>`,
-      `<< /Length ${commands.length} >>\nstream\n${commands}\nendstream`,
-    )
-  }
-  let pdf = '%PDF-1.4\n'
-  const offsets = ['0000000000 65535 f ']
-  for (const [index, body] of objects.entries()) {
-    offsets.push(`${String(pdf.length).padStart(10, '0')} 00000 n `)
-    pdf += `${index + 1} 0 obj\n${body}\nendobj\n`
-  }
-  return pdf + `xref\n0 ${offsets.length}\n${offsets.join('\n')}\ntrailer << /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${pdf.length}\n%%EOF`
 }
 
 function mixedLocalResult() {
@@ -1157,7 +1134,58 @@ async function mountLarge(count: number, size = 500 * 1024 * 1024, profileDir?: 
   return { ...context, parse: tool(context.registered, 'parse_document') }
 }
 
+async function mountAnnotatedBook() {
+  const profileDir = await mkdtemp(join(tmpdir(), 'qc-ocr-host-'))
+  profiles.push(profileDir)
+  const sent: string[][] = []
+  const request = vi.fn(serve(async (_url, body) => {
+    const file = body.get('file') as File
+    const labels = (await readPdfText(new Uint8Array(await file.arrayBuffer()))).map(page => page.text)
+    sent.push(labels)
+    return { page_count: labels.length, pages: labels.map((text, index) => ({ text, index, finish_reason: 'stop' })) }
+  }))
+  vi.stubGlobal('fetch', request)
+  const { registered, readBytes, writeText } = await mount({ profileDir })
+  readBytes.mockResolvedValue(Buffer.from(annotatedPdf({ count: 255, pages: [237, 238] })))
+  const parse = tool(registered, 'parse_document')
+  // A fresh session object on each call exercises the persistent checkpoint independently of the live session cache.
+  const execute = (args: unknown, callId: string) => parse.execute(args, { agent: { session: { id: 'book' } }, callId })
+  return { execute, sent, request, writeText }
+}
+
 describe('PDF batch admission, continuity and diagnostics', () => {
+  it.each(['local', 'auto', 'cloud'])('extracts only the selected annotated pages with checkpoints enabled (%s)', async (source) => {
+    const { execute, sent, request, writeText } = await mountAnnotatedBook()
+    await execute({ path: 'book.pdf', source, pages: [238, 237], output_path: 'selection.json' }, 'selected')
+    const result: unknown = JSON.parse(writeText.mock.calls[0]![1])
+    expect(result).toMatchObject({
+      source_page_count: 255, page_count: 2,
+      pages: [{ index: 236, text: 'Page 237' }, { index: 237, text: 'Page 238' }],
+      processing: { selected_pages: [237, 238], unresolved_pages: [], cloud_ocr_pages: source === 'cloud' ? 2 : 0 },
+    })
+    expect(result).not.toHaveProperty('processing.oversized_or_unsplittable_pages')
+    if (source === 'cloud') expect(sent).toEqual([['Page 237', 'Page 238']])
+    else expect(request).not.toHaveBeenCalled()
+  }, 30_000)
+
+  it('fills only the two annotated gaps when resuming a 255-page cloud read', async () => {
+    const { execute, sent, writeText } = await mountAnnotatedBook()
+    const args = { path: 'book.pdf', source: 'cloud' }
+    const all = Array.from({ length: 255 }, (_, index) => index + 1)
+    const completed = all.filter(page => page !== 237 && page !== 238)
+    await execute({ ...args, pages: completed }, 'first')
+    expect(sent.flat()).toEqual(completed.map(page => 'Page ' + String(page)))
+    sent.length = 0
+    await execute({ ...args, output_path: 'book.json' }, 'resume')
+    expect(JSON.parse(writeText.mock.calls[0]![1])).toMatchObject({
+      page_count: 255, pages: all.map(page => ({ index: page - 1, text: 'Page ' + String(page) })),
+      processing: { cached_pages: completed, cloud_ocr_pages: 2, unresolved_pages: [] },
+    })
+    const retry = String(await execute({ ...args, pages: [237, 238] }, 'review'))
+    expect(JSON.parse(retry.split('\n')[0]!)).toMatchObject({ cached_pages: [237, 238], cloud_ocr_pages: 0 })
+    expect(sent).toEqual([['Page 237', 'Page 238']])
+  }, 45_000)
+
   it('reads the selected original pages of a 500 MiB file without reading the gap or contacting the network', async () => {
     const { parse, readByteRange, readBytes } = await mountLarge(23)
     const request = vi.fn()

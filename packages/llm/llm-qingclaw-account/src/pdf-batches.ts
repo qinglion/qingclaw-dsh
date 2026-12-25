@@ -5,7 +5,7 @@ import { LlmError } from '@deepseek-ai/dsh-llm'
 import type { DocumentArgs } from './document-reader.ts'
 import { readDocument, type CloudUpload } from './document-routing.ts'
 import type { OcrRun } from './ocr-run.ts'
-import { assertPdfSize, withLargePdf } from './large-pdf.ts'
+import { assertPdfSize, withLargePdf, type PdfExportFailure } from './large-pdf.ts'
 import { refreshAmountHint } from './ocr-quality.ts'
 import { MediaArgumentError } from './media.ts'
 import { processingTotals, type OcrDocument, type OcrPage } from './ocr-output.ts'
@@ -121,6 +121,13 @@ function batchUpload(request: BatchRead, indexes: readonly number[], submittedOr
   }
 }
 
+const exportFailures = {
+  oversized: ['oversized_pages', 'Some exported pages exceeded 20 MiB and were not uploaded.'],
+  read_limit: ['pdf_read_limit_pages', 'Some pages exceeded the local PDF read budget and were not uploaded.'],
+  export_failed: ['pdf_export_failed_pages', 'Some PDF pages could not be exported and were not uploaded.'],
+  invalid_export: ['pdf_invalid_export_pages', 'Some exported PDF pages failed validation and were not uploaded.'],
+} as const satisfies Record<PdfExportFailure, readonly [string, string]>
+
 function unavailable(index: number): OcrPage {
   return { index, source: 'unresolved', text: '', finish_reason: 'unresolved' }
 }
@@ -145,7 +152,7 @@ export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
     const pages = [...hits]
     let confirmed = 0
     let interrupted = false
-    const blocked: number[] = []
+    const blocked: { page: number; reason: PdfExportFailure }[] = []
     const usage: unknown[] = []
     const notices = new Set<string>()
     // Preserve the exact grouping of uncertain uploads even if the last
@@ -167,7 +174,7 @@ export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
       await input.verify(signal)
       if (!batch.bytes) {
         for (const index of batch.indexes) {
-          blocked.push(index + 1)
+          blocked.push({ page: index + 1, reason: batch.reason })
           pages.push(unavailable(index))
         }
         continue
@@ -222,8 +229,14 @@ export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
     }
     if (request.pending.size && !interrupted) notices.add('A previous OCR order remains unconfirmed. Check its status before retrying.')
     if (blocked.length) {
-      processing.oversized_or_unsplittable_pages = blocked
-      notices.add('Some pages could not be isolated within 20 MiB. They were not uploaded.')
+      blocked.sort((a, b) => a.page - b.page)
+      processing.oversized_or_unsplittable_pages = blocked.map(entry => entry.page)
+      for (const { page, reason } of blocked) {
+        const [field, notice] = exportFailures[reason]
+        const affected = processing[field] ??= []
+        affected.push(page)
+        notices.add(notice)
+      }
     }
     if (hits.length) processing.cached_pages = hits.map(page => page.index + 1)
     if (indexes) processing.selected_pages = indexes.map(index => index + 1)

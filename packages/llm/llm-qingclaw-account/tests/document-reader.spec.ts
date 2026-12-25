@@ -1,13 +1,41 @@
 /** Session, cancellation and coverage contracts for document recognition. */
 import { describe, expect, it, vi } from 'vitest'
 import { DocumentReader } from '../src/document-reader.ts'
+import { readPdfText } from '../src/local-pdf.ts'
 import { formatOcrPreview, processingTotals, type OcrPage } from '../src/ocr-output.ts'
+import { textPdf } from './annotated-pdf.ts'
 
 const bytes = new Uint8Array([1, 2, 3])
 const args = { path: 'reports/input.png', source: 'cloud' } as const
 const receipt = { page_count: 1, pages: [{ index: 0, text: 'recognized', finish_reason: 'stop' }] }
 
 describe('DocumentReader', () => {
+  it.each([
+    ['invalid', 'pdf_export_failed_pages'],
+    ['attachment', 'pdf_invalid_export_pages'],
+  ] as const)('keeps a page with an %s annotation out of uploads without blaming the file size', async (kind, field) => {
+    const data = Buffer.from(textPdf(['first', 'blocked', 'last'], { pages: [2], indirect: true, kind }))
+    const input = {
+      key: 'annotated', size: data.length, verify: async (signal: AbortSignal) => { signal.throwIfAborted() },
+      read: async (offset: number, length: number) => data.subarray(offset, offset + length),
+    }
+    const reader = new DocumentReader()
+    const upload = vi.fn(async (_payload: Uint8Array) => receipt)
+    try {
+      const result = await reader.read({}, input, { path: 'marked.pdf', source: 'cloud' }, upload)
+      expect(result.processing).toMatchObject({
+        unresolved_pages: [2], oversized_or_unsplittable_pages: [2], [field]: [2], cloud_ocr_pages: 2,
+      })
+      expect(result.processing.oversized_pages).toBeUndefined()
+      expect(result.note).toContain('not uploaded')
+      expect(result.note).not.toContain('20 MiB')
+      const sent = await Promise.all(upload.mock.calls.map(([payload]) => readPdfText(payload)))
+      expect(sent.flat().map(page => page.text)).toEqual(['first', 'last'])
+    } finally {
+      await reader.dispose()
+    }
+  })
+
   it('keeps large diagnostic lists from hiding the preview or changing complete results', () => {
     const pages = Array.from({ length: 10_000 }, (_, index): OcrPage => ({
       index, text: 'check', source: 'local_ocr', finish_reason: index % 2 ? 'stop' : 'review',

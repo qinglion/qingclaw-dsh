@@ -29,18 +29,20 @@ const WINDOW_BYTES = 96 * 1024 * 1024
 type ReadRange = (offset: number, length: number) => Promise<Uint8Array>
 type PdfLibrary = typeof import('pdfjs-dist/legacy/build/pdf.mjs')
 
-interface Batch {
-  readonly indexes: readonly number[]
-  /** Omitted for a single page that cannot be safely exported within the limits. */
-  readonly bytes?: Uint8Array
-}
+/** Only a measured export size establishes that the output exceeds the upload limit. */
+export type PdfExportFailure = 'oversized' | 'read_limit' | 'export_failed' | 'invalid_export'
+type Extraction = Uint8Array | PdfExportFailure
+type Batch = { readonly indexes: readonly number[] } & (
+  | { readonly bytes: Uint8Array; readonly reason?: never }
+  | { readonly bytes?: never; readonly reason: PdfExportFailure }
+)
 
 /** A source that remains open only during the document reader's callback. */
 export interface LargePdf {
   readonly count: number
   /**
    * @param indexes - distinct source page indexes in ascending order, starting at zero.
-   * @returns sequential PDF batches, or an isolated unresolved page without bytes.
+   * @returns sequential verified PDF batches, or an isolated page with its local failure reason.
    */
   split(indexes: readonly number[]): AsyncIterable<Batch>
 }
@@ -71,7 +73,11 @@ async function openSource(library: PdfLibrary, size: number, read: ReadRange, si
   signal.addEventListener('abort', abort, { once: true })
 
   // PDF.js uses postMessage and EventTarget. Node's MessagePort implements both.
-  const worker = library.PDFWorker.create({ port: port1 as typeof port1 & Worker })
+  const worker = library.PDFWorker.create({
+    port: port1 as typeof port1 & Worker,
+    // Recoverable editor warnings otherwise leak into the Host's output even after a successful retry.
+    verbosity: library.VerbosityLevel.ERRORS,
+  })
   port1.start()
   let pending = Promise.resolve()
   let received = 0
@@ -129,22 +135,42 @@ async function openSource(library: PdfLibrary, size: number, read: ReadRange, si
     const attachments = await Promise.race([pdf.getAttachments(), failure.promise])
     if (attachments?.size) throw new MediaArgumentError('Cannot export PDF pages containing file attachments.')
     const headerBytes = received
+    async function exportSelection(indexes: number[]): Promise<Extraction> {
+      const extract = async () => {
+        const output: unknown = await pdf.extractPages([{ document: null, includePages: indexes }])
+        return output instanceof Uint8Array && output.length ? output : undefined
+      }
+      let bytes = await extract()
+      // PDF.js can return null when its editor reads an indirect /Annots array
+      // outside the loaded ranges. Warm only this selection, then retry once.
+      if (!bytes) {
+        for (const index of indexes) {
+          signal.throwIfAborted()
+          const page = await pdf.getPage(index + 1)
+          signal.throwIfAborted()
+          await page.getAnnotations()
+        }
+        signal.throwIfAborted()
+        bytes = await extract()
+      }
+      if (!bytes) return 'export_failed'
+      return bytes.length > BATCH_BYTES ? 'oversized' : bytes
+    }
     return {
       count: pdf.numPages,
       close,
       shouldReopen: () => stopped || received - headerBytes >= REOPEN_BYTES,
-      async extract(indexes: number[]): Promise<Uint8Array | undefined> {
-        const exportPages = pdf.extractPages([{ document: null, includePages: indexes }])
-        let bytes: Uint8Array
+      async extract(indexes: number[]): Promise<Extraction> {
+        // Isolate editor/annotation failures by bisection. Transport, worker and
+        // cancellation failures must still stop the caller, including during warmup.
+        const exported = exportSelection(indexes).catch((): PdfExportFailure => 'export_failed')
         try {
-          bytes = await Promise.race([exportPages, failure.promise])
+          return await Promise.race([exported, failure.promise])
         } catch (error) {
           signal.throwIfAborted()
-          if (error === limit) return
+          if (error === limit) return 'read_limit'
           throw error
         }
-        // The editor can return null for pages it cannot serialize.
-        if (bytes instanceof Uint8Array && bytes.length && bytes.length <= BATCH_BYTES) return bytes
       },
     }
   } catch (error) {
@@ -166,10 +192,10 @@ async function openPdf(size: number, read: ReadRange, signal: AbortSignal, runti
       count,
       close: () => Promise.resolve(),
       shouldReopen: () => false,
-      async extract(indexes: number[]) {
+      async extract(indexes: number[]): Promise<Extraction> {
         const result = await pythonPdf(request, indexes)
         if (result.count !== count) throw new MediaArgumentError('The PDF changed during reading. Please reopen it.')
-        return result.bytes
+        return result.bytes ?? 'export_failed'
       },
     }
   }
@@ -199,21 +225,21 @@ export async function withLargePdf<T>(
       source = await openPdf(size, read, signal, primaryRuntime)
       if (source.count !== count) throw new MediaArgumentError('The PDF changed during reading. Please reopen it.')
     }
-    let bytes = await source.extract(indexes)
+    let result = await source.extract(indexes)
     signal.throwIfAborted()
-    if (bytes) {
+    if (result instanceof Uint8Array) {
       try {
-        await verifyPdfSelection(bytes, indexes.length, signal)
+        await verifyPdfSelection(result, indexes.length, signal)
       } catch (_invalidExport) {
         // Retry smaller selections. Never substitute source bytes for a failed export.
         signal.throwIfAborted()
-        bytes = undefined
+        result = 'invalid_export'
       }
     }
-    if (bytes) {
-      yield { indexes, bytes }
+    if (result instanceof Uint8Array) {
+      yield { indexes, bytes: result }
     } else if (indexes.length === 1) {
-      yield { indexes }
+      yield { indexes, reason: result }
     } else {
       const middle = Math.floor(indexes.length / 2)
       yield* batch(indexes.slice(0, middle))

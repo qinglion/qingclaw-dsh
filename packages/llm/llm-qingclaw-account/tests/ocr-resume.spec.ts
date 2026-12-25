@@ -6,6 +6,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { PdfProgress, resumeScope } from '../src/ocr-resume.ts'
 import { DocumentReader } from '../src/document-reader.ts'
+import { annotatedPdf } from './annotated-pdf.ts'
 
 let dir: string
 const contexts: Context[] = []
@@ -56,7 +57,7 @@ it('uses durable offline storage and prevents a stale writer from replacing an i
   const first = (await PdfProgress.open(offline, 'key'))!
   const stale = (await PdfProgress.open(offline, 'key'))!
   first.save(5, new Map([['[3]', { id: 'paid', indexes: [3] }]]), [page])
-  expect(() => stale.save(5, new Map())).toThrow('Failed to save PDF progress')
+  expect(() => { stale.save(5, new Map()) }).toThrow('Failed to save PDF progress')
   stale.close()
   first.close()
   const restored = (await PdfProgress.open(await scope('case', ''), 'key'))!
@@ -114,6 +115,35 @@ it('stops resending a conflicted order even in a new process scope', async () =>
     await reader.dispose()
   }
   expect(upload).toHaveBeenCalledOnce()
+})
+
+it('keeps a pending order for recovered annotations through cancellation and restart', async () => {
+  const data = annotatedPdf()
+  const args = { path: 'marked.pdf', pages: [1], source: 'cloud' as const }
+  const controller = new AbortController()
+  const orders: string[] = []
+  const upload = vi.fn(async (_bytes: Uint8Array, signal?: AbortSignal, _pages?: readonly number[], id?: string) => {
+    if (!id) throw new Error('Missing PDF order')
+    orders.push(id)
+    if (orders.length === 1) {
+      controller.abort()
+      signal?.throwIfAborted()
+    }
+    return { page_count: 1, pages: [{ index: 0, text: 'recognized', finish_reason: 'stop' }] }
+  })
+  const read = async (signal?: AbortSignal) => {
+    const reader = new DocumentReader()
+    try {
+      return await reader.read({}, data, args, upload, signal, { resume: await scope() })
+    } finally {
+      await reader.dispose()
+    }
+  }
+  await expect(read(controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+  expect(upload).toHaveBeenCalledOnce()
+  expect((await read()).processing).toMatchObject({ unresolved_pages: [], cloud_ocr_pages: 1 })
+  expect((await read()).processing).toMatchObject({ cached_pages: [1], cloud_ocr_pages: 0 })
+  expect(orders).toEqual([orders[0], orders[0]])
 })
 
 it('retains a confirmed paid page for review without billing it a second time', async () => {

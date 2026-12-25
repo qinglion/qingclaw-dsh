@@ -2,6 +2,7 @@
 import type { OcrRun } from './ocr-run.ts'
 import { fileURLToPath } from 'node:url'
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
+import { MediaArgumentError } from './media.ts'
 
 /** Text and recognition status for one source page. */
 export interface LocalPdfPage {
@@ -197,14 +198,19 @@ export async function selectPdfPages(bytes: Uint8Array, indexes: readonly number
 }
 
 /**
- * Validate a newly exported PDF before passing the selected pages to a reader.
+ * Check the exported page count and reject embedded file annotations before recognition.
  * @param selected - serialized page subset.
  * @param count - number of authorized source pages.
  * @param signal - cancels verification when supplied.
  */
 export async function verifyPdfSelection(selected: Uint8Array, count: number, signal?: AbortSignal): Promise<void> {
-  await withPdfDocument(selected, signal, async (pdf) => {
+  await withPdfDocument(selected, signal, async (pdf, library) => {
     if (pdf.numPages !== count) throw new Error('The exported PDF has an unexpected page count.')
     await pdf.getPage(pdf.numPages)
+    // FileAttachment annotations need not appear in the catalog's EmbeddedFiles tree.
+    const files: unknown = await pdf.getAnnotationsByType(new Set([library.AnnotationType.FILEATTACHMENT]), new Set())
+    if (!Array.isArray(files) || files.length) {
+      throw new MediaArgumentError('Cannot verify that the exported PDF pages are free of file attachments.')
+    }
   })
 }
