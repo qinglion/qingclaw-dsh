@@ -500,16 +500,18 @@ async function main(): Promise<void> {
     : join(process.resourcesPath, 'runtime', 'primary-runtime')
   const activeProject = paths.profile
   const manager = new DesktopProjectManager(paths, resources)
-  // Dock and Finder launches inherit only launchd's environment; every Host shares one login-shell read.
-  const loginShellRead = new AbortController()
-  // The probe runs in its own process group, which outlives Desktop unless the read is aborted.
-  app.on('will-quit', () => { loginShellRead.abort() })
-  const loginShell = readDesktopLoginShellEnvironment(process.env, resolveDesktopLoginShellConfig(process.env), {
-    signal: loginShellRead.signal,
-  }).then((result) => {
+  // The installed-update runner supplies its own isolated environment. Shell startup files could replace it.
+  const loginShell = qualification ? Promise.resolve(process.env) : readLoginShell()
+  async function readLoginShell(): Promise<NodeJS.ProcessEnv> {
+    // The probe runs in its own process group, which outlives Desktop unless the read is aborted.
+    const controller = new AbortController()
+    app.on('will-quit', () => { controller.abort() })
+    const result = await readDesktopLoginShellEnvironment(process.env, resolveDesktopLoginShellConfig(process.env), {
+      signal: controller.signal,
+    })
     for (const failure of result.failures) console.warn(`desktop login shell: ${failure.shell} failed (${failure.reason})`)
     return result.environment
-  })
+  }
   let hostEnvironment: NodeJS.ProcessEnv = process.env
   const prepareHostEnvironment = async (): Promise<void> => {
     hostEnvironment = { ...await loginShell, ...(sealedDeployment?.environment ?? {}) }

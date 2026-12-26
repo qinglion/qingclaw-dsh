@@ -1260,6 +1260,9 @@ describe('desktop main startup', () => {
     vi.stubEnv('DSH_DESKTOP_UPDATE_JOURNAL_DIR', join(root, 'journals'))
     const host = await readyForUpdate()
     expect(harness.app.setAppLogsPath).toHaveBeenCalledWith(join(userData, 'logs'))
+    expect(harness.loginShell).not.toHaveBeenCalled()
+    expect(host.options.environment?.DSH_TEST_LOGIN_SHELL).toBeUndefined()
+    expect(host.options.environment?.DSH_HOME).toBe(join(root, 'dsh-home'))
     expect(harness.app.setAsDefaultProtocolClient).not.toHaveBeenCalled()
     expect(install).not.toHaveBeenCalled()
     expect(host.options.environment?.QINGCLAW_DESKTOP_UPDATE_QUALIFICATION).toBe('1')
@@ -1276,6 +1279,7 @@ describe('desktop main startup', () => {
     expect(harness.app.setAsDefaultProtocolClient.mock.calls).toEqual([['qingclaw']])
     expect(install).toHaveBeenCalledTimes(platform === 'linux' ? 1 : 0)
     expect(host.options.environment?.QINGCLAW_DESKTOP_UPDATE_QUALIFICATION).toBe('0')
+    expect(harness.loginShell).toHaveBeenCalledTimes(1)
   })
 
   it('persists opt-in update evidence from the real main entry without private diagnostics', async () => {
