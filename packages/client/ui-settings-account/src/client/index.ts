@@ -34,6 +34,7 @@ import { DesktopOnboardingEntry, type DesktopOnboardingInjected } from './Deskto
 import { readOnboardingApiKeyPresence } from './onboarding-credentials.ts'
 import { refreshAfterReturn } from './account-refresh.ts'
 import { AccountAvatarLoader } from './account-avatar.ts'
+import { createRoleBindings } from './account-ui.ts'
 export type { AccountSectionInjected, AccountSectionProps } from './AccountSection.tsx'
 export type { AccountMenuProps } from './AccountMenu.tsx'
 export type { AccountSnapshot } from './AccountSection.tsx'
@@ -78,9 +79,15 @@ export function apply(ctx: Context): void {
   ctx.effect(() => () => { avatar.dispose() }, 'account: profile picture lifetime')
   /** @param locale - requested language. @returns client metadata with the current timezone. */
   const client = (locale: string) => accountClientMetadata(locale, process.env.DSH_CLIENT_VERSION)
+  const roles = createRoleBindings()
+  const accountChanged = (reset: boolean): void => {
+    if (reset) roles.update()
+    ctx.emit('account-ui/change', snapshot, reset)
+  }
   ctx.provide('accountUi', {
     getSnapshot: () => snapshot,
     clientMetadata: client,
+    whenRole: roles.whenRole,
     // Read lazily: the shared host and its channel exist later in this apply.
     openPlatformPage: (page, onClose) => platformPages.open(page, onClose),
   })
@@ -91,19 +98,25 @@ export function apply(ctx: Context): void {
     if (refreshing !== undefined) return refreshing
     const generation = revision
     const read = async <K extends keyof AccountDetails>(field: K,
-      query: () => Promise<AccountDetails[K] | null>) => {
+      query: () => Promise<AccountDetails[K] | null>,
+      onCurrent?: (value: AccountDetails[K] | null) => void) => {
       let value: AccountDetails[K] | null
       try { value = await query() }
       catch { value = { status: 'failed' } }
       if (value?.status === 'failed') console.error('[deepseek-account] account read failed', { field })
-      if (generation === revision && value !== null) publish({ ...snapshot, details: { ...snapshot.details, [field]: value } })
+      if (generation !== revision) return
+      onCurrent?.(value)
+      if (value !== null) publish({ ...snapshot, details: { ...snapshot.details, [field]: value } })
     }
     const request = Promise.all([
       read('profile', async () => {
         const result = await ctx.remote.account.getProfile(client(ctx.locale.getSnapshot().active))
         if (!result.ok) throw new Error('account profile failed')
-        if (generation === revision && result.value?.status === 'ready') avatar.setUrl(result.value.value.avatarUrl)
         return result.value
+      }, (value) => {
+        const profile = value?.status === 'ready' ? value.value : undefined
+        if (profile) avatar.setUrl(profile.avatarUrl)
+        if (!snapshot.failed) roles.update(profile)
       }),
       read('balance', async () => {
         const result = await ctx.remote.account.getBalance(client(ctx.locale.getSnapshot().active))
@@ -122,7 +135,7 @@ export function apply(ctx: Context): void {
       name: 'account', open: signal => ctx.remote.account.watch(signal), ended: () => new Error('account stream ended'),
       carrierFailed: () => {
         publish({ ...snapshot, failed: true })
-        ctx.emit('account-ui/change', snapshot, true)
+        accountChanged(true)
       },
     })
     let accountGeneration = 0
@@ -137,7 +150,7 @@ export function apply(ctx: Context): void {
       browser.dispose()
       const { loginFailed: _loginFailed, ...current } = snapshot
       publish({ ...current, view: undefined, details: undefined, avatar: undefined, failed: false, loginVisible: false })
-      ctx.emit('account-ui/change', snapshot, true)
+      accountChanged(true)
       return stream.dispose()
     }
     void (async () => {
@@ -166,7 +179,7 @@ export function apply(ctx: Context): void {
         })
         browser.update(view)
         frame.accept()
-        ctx.emit('account-ui/change', snapshot, reset)
+        accountChanged(reset)
         if (initialize) void (async () => {
           try {
             const initialized = await ctx.remote.models.initializeDefaultModel()
@@ -180,7 +193,7 @@ export function apply(ctx: Context): void {
     })().catch(() => {
       if (!grant.ended) {
         publish({ ...snapshot, failed: true })
-        ctx.emit('account-ui/change', snapshot, true)
+        accountChanged(true)
       }
     })
   })

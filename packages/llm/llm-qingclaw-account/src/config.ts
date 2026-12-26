@@ -4,7 +4,7 @@ import type { Volatile } from '@deepseek-ai/cordis'
 import { isVolatile } from '@deepseek-ai/cosmokit'
 import z from '@deepseek-ai/schemastery'
 import {
-  catalogModelFields, deepSeekConfigFields, modelListingConfigFields, resolveAdapterOptions,
+  listedAccountConfigFields, resolveModelOverrides, resolveAdapterOptions,
   resolveListingTiming,
 } from '@deepseek-ai/dsh-llm-deepseek'
 import type {
@@ -50,16 +50,8 @@ export interface Config extends Omit<ProtocolConfig, 'models'>, ModelListingConf
   audioModel: Volatile<string>
 }
 
-const { models: _protocolCatalog, ...protocolFields } = deepSeekConfigFields
-const modelOverride: z<ModelOverride> = z.object({
-  ...catalogModelFields,
-  inputModalities: z.array(z.union(['text', 'image'] as const)),
-})
-
 export const Config = z.object({
-  ...protocolFields,
-  ...modelListingConfigFields,
-  modelOverrides: z.dict(modelOverride).default({}).volatile(),
+  ...listedAccountConfigFields,
   modelTokenTimeoutMs: z.number().min(Number.MIN_VALUE).max(MAX_TIMER_DELAY_MS)
     .default(DEFAULT_MODEL_TOKEN_TIMEOUT_MS).volatile(),
   maxSubagentStreams: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_SUBAGENT_STREAMS),
@@ -125,23 +117,6 @@ export function plainOptions(config: Config): Options {
   return Object.fromEntries(Object.entries(config).map(([key, value]) => [key, isVolatile(value) ? value.get() : value]))
 }
 
-/** Keep only fields an override explicitly declares. */
-function resolveOverride(id: string, override: Readonly<Record<string, unknown>>): ModelOverride {
-  if (id.length === 0) throw new Error('llm-qingclaw-account: modelOverrides keys must be non-empty model ids')
-  if (Object.hasOwn(override, 'id')) throw new Error(`llm-qingclaw-account: modelOverrides.${id} sets "id", which is its key`)
-  const declared: ModelOverride = {}
-  for (const [key, value] of Object.entries(override)) {
-    if (value === undefined || (Array.isArray(value) && value.length === 0)) continue
-    Reflect.set(declared, key, value)
-  }
-  try {
-    resolveAdapterOptions({ models: [{ inputModalities: ['text', 'image'], ...declared, id }] })
-  } catch (error) {
-    throw new Error(`llm-qingclaw-account: modelOverrides.${id} is invalid: ${String(error)}`, { cause: error })
-  }
-  return declared
-}
-
 /**
  * Resolve raw QingClaw settings into validated protocol, listing, and token-exchange facts.
  * @param options - plain QingClaw account options.
@@ -193,7 +168,7 @@ export function resolveOptions(options: Options, environment?: LaunchEnvironment
         : new URL('/auth-api/v0/dsh/models', new URL(protocol.baseURL).origin).href,
       ...timing,
     },
-    modelOverrides: Object.fromEntries(Object.entries(modelOverrides).map(([id, override]) => [id, resolveOverride(id, override)])),
+    modelOverrides: resolveModelOverrides(modelOverrides, 'llm-qingclaw-account'),
     modelTokenTimeoutMs,
     maxSubagentStreams,
     imageReadBatchSize,

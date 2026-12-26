@@ -2,6 +2,8 @@
 import type { Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
+import { catalogModelFields, deepSeekConfigFields, resolveAdapterOptions } from './config.ts'
+import type { ModelOverride } from './listed-catalog.ts'
 
 /** Default deadline of one model-listing request and of a first-use wait. */
 export const DEFAULT_MODELS_TIMEOUT_MS = 5_000
@@ -23,6 +25,47 @@ export interface ModelListingConfig {
 export const modelListingConfigFields = {
   modelsTimeoutMs: z.number().min(Number.MIN_VALUE).max(MAX_TIMER_DELAY_MS).default(DEFAULT_MODELS_TIMEOUT_MS).volatile(),
   modelsMaxAgeMs: z.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_MODELS_MAX_AGE_MS).volatile(),
+}
+
+const { models: _protocolCatalog, ...protocolFields } = deepSeekConfigFields
+const modelOverride: z<ModelOverride> = z.object({
+  ...catalogModelFields,
+  // An absent list parses as [], which inherits the listed modalities.
+  inputModalities: z.array(z.union(['text', 'image'] as const)),
+})
+
+/** Account routes use listed models with field overrides in place of a local catalog. */
+export const listedAccountConfigFields = {
+  ...protocolFields,
+  ...modelListingConfigFields,
+  modelOverrides: z.dict(modelOverride).default({}).volatile(),
+}
+
+/**
+ * Validate each declared override before the account listing is available.
+ * @param overrides - parsed fields keyed by model id.
+ * @param owner - account plugin name for configuration diagnostics.
+ * @returns fields explicitly supplied by the account configuration.
+ */
+export function resolveModelOverrides(
+  overrides: Readonly<Record<string, ModelOverride>>, owner: string,
+): Record<string, ModelOverride> {
+  return Object.fromEntries(Object.entries(overrides).map(([id, override]) => {
+    if (id.length === 0) throw new Error(`${owner}: modelOverrides keys must be non-empty model ids`)
+    if (Object.hasOwn(override, 'id')) throw new Error(`${owner}: modelOverrides.${id} sets "id", which is its key`)
+    const declared: ModelOverride = {}
+    for (const [key, value] of Object.entries<unknown>(override)) {
+      if (value === undefined || (Array.isArray(value) && value.length === 0)) continue
+      Reflect.set(declared, key, value)
+    }
+    try {
+      // The listing supplies the final modalities, so allow image fields during this check.
+      resolveAdapterOptions({ models: [{ inputModalities: ['text', 'image'], ...declared, id }] })
+    } catch (error) {
+      throw new Error(`${owner}: modelOverrides.${id} is invalid: ${String(error)}`, { cause: error })
+    }
+    return [id, declared]
+  }))
 }
 
 /** Plain listing options accepted by {@link resolveListingTiming}. */

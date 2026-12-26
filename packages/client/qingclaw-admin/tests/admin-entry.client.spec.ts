@@ -31,6 +31,7 @@ it('registers the admin section only for an administrator and removes it on sign
   await vi.waitFor(() => {
     expect(c.ctx.slots.entries('main').find(entry => entry.options.key === 'qingclaw-admin')).toBeDefined()
   })
+  expect(c.mock.remote.account.getProfile).toHaveBeenCalledOnce()
   const entry = c.ctx.slots.entries('main').find(candidate => candidate.options.key === 'qingclaw-admin')!
   expect(entry.inject?.()).toEqual({ role: 'admin', userId: 'admin-user' })
   const panellist = c.ctx.slots.entries('sidebar.panellist').find(row => row.options.id === 'qingclaw-admin')

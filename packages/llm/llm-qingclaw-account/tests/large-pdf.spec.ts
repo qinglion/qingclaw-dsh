@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { mkdtemp, open, rmdir, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -157,12 +158,20 @@ describe('withLargePdf', () => {
     }
   }, 30_000)
 
-  it.runIf(runtime && process.platform !== 'win32')('seeks past a 5 GiB sparse hole on disk', async () => {
+  const sparse = process.platform !== 'win32' || process.env.DSH_TEST_WINDOWS_SPARSE === '1'
+  it.runIf(runtime && sparse)('seeks past a 5 GiB sparse hole on disk', async () => {
     const { size, parts } = sparsePdf([100, 5 * 1024 * MiB, 100])
     const folder = await mkdtemp(join(tmpdir(), 'qingclaw-pdf-'))
     const path = join(folder, 'sparse.pdf')
     const file = await open(path, 'wx+', 0o600)
     try {
+      // NTFS requires an explicit sparse flag. Never write the large offset
+      // unless the opted-in Windows runner successfully enabled it.
+      if (process.platform === 'win32') {
+        const root = process.env.SystemRoot
+        if (!root) throw new Error('Missing Windows system directory')
+        execFileSync(join(root, 'System32', 'fsutil.exe'), ['sparse', 'setflag', path], { windowsHide: true })
+      }
       for (const { data, offset } of parts) await file.write(data, 0, data.length, offset)
       await file.sync()
       const info = await file.stat()

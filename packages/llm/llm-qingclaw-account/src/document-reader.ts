@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { extname } from 'node:path'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { BATCH_PAGES, MAX_LARGE_PDF_PAGES } from './large-pdf.ts'
-import { readPdfBatches, submitPdfOrder, type PdfInput, type PendingBatch } from './pdf-batches.ts'
+import { interruptedPages, readPdfBatches, submitPdfOrder, type PdfInput, type PendingBatch } from './pdf-batches.ts'
 import { readDocument } from './document-routing.ts'
 import { refreshAmountHint } from './ocr-quality.ts'
 import { PdfProgress } from './ocr-resume.ts'
@@ -301,7 +301,7 @@ export class DocumentReader {
       input, args, indexes, cached: disk?.pages ?? scope.files.get(key)?.pages, pending, upload, signal, run,
       cachedReceipt: scope.files.get(key)?.receipt,
       checkpoint: (total, pages, settled, receipt) => {
-        signal.throwIfAborted()
+        if (pages.length && !settled) signal.throwIfAborted()
         const eligible = reusablePages(pages, pending)
         if (disk) disk.save(total, pending, eligible, settled)
         if (!disk || receipt) remember(scope.files, key, total, {
@@ -361,7 +361,7 @@ export class DocumentReader {
           const resumable = [...pending.values()].every(group => !group.blocked
             && (!requested || group.indexes.length < requested.size)
             && group.indexes.every(index => requested ? requested.has(index) : index >= start))
-          if (resumable) {
+          if (resumable || [...pending.values()].some(group => group.blocked)) {
             const total = count || await checkedCount(bytes, indexes ?? [start], signal)
             return this.batches(scope, key, memoryPdf(key, bytes, total), args, indexes, upload, signal, run, disk, pending)
           }
@@ -390,6 +390,8 @@ export class DocumentReader {
       .map(page => refreshAmountHint(page, run.policy?.amountPatterns)) ?? []
     const missing = requested?.filter(index => !restored?.pages.has(index))
     const selected = hits.length ? missing : range
+    const paused = pending?.get('[]')?.interrupted
+    const localOnly = paused && (!missing || interruptedPages(pending, missing).length > 0)
     let fresh: OcrDocument | undefined
     let order: string | undefined
     const send: typeof upload = !pending ? upload : async (payload, current, subset) => {
@@ -397,20 +399,21 @@ export class DocumentReader {
       order = JSON.stringify(group)
       const prior = pending.get(order)
       if (!prior && pending.size) throw new MediaArgumentError('Check the previous OCR order before changing page ranges.')
+      signal.throwIfAborted()
       return submitPdfOrder(pending, group, () => { disk?.save(count ?? 0, pending) },
         id => upload(payload, current, subset, id))
     }
     if (missing?.length !== 0) {
-      fresh = await readDocument(bytes, args.path, args.source, send, signal, {
+      fresh = await readDocument(bytes, args.path, localOnly ? 'local' : args.source, send, signal, {
         ...(selected ? { indexes: selected } : {}), inspectImages: args.inspect_images === true, quality: args.quality ?? 'fast', run,
       })
     }
-    signal.throwIfAborted()
+    if (!order || !fresh?.processing.cloud_ocr_pages) signal.throwIfAborted()
     const pages = [...hits, ...(fresh?.pages ?? [])].sort((a, b) => a.index - b.index)
     const total = count ?? pages.length
     // Local fallback can be shown now. Caching it as a cloud result would
     // remove pages from the exact selection needed to resume a pending order.
-    const cacheable = args.source !== 'cloud' || (fresh?.processing.cloud_ocr_pages ?? 0) > 0
+    const cacheable = !localOnly && (args.source !== 'cloud' || (fresh?.processing.cloud_ocr_pages ?? 0) > 0)
     if (fresh && cacheable) {
       let settled: readonly number[] | undefined
       if (pending && order && fresh.processing.cloud_ocr_pages) {
@@ -424,14 +427,17 @@ export class DocumentReader {
         remember(files, key, total, { ...fresh, pages: eligible }, pdf, settled)
       }
     }
+    signal.throwIfAborted()
     const processing = processingTotals(pages, fresh ? fresh.processing.cloud_ocr_pages : 0)
+    if (localOnly) processing.pdf_order_check_pages = interruptedPages(pending, pages.map(page => page.index))
     if (hits.length) processing.cached_pages = hits.map(page => page.index + 1)
     if (indexes) processing.selected_pages = indexes.map(index => index + 1)
     // Preserve the original provider receipt only when reusing the whole document.
     const receipt = fresh ?? (!range ? cached?.receipt : undefined)
     return {
       ...receipt, pages, page_count: pages.length, ...(range ? { source_page_count: total } : {}), processing,
-      ...(pending?.size && !receipt?.note ? { note: 'Check the previous unconfirmed OCR order before retrying.' } : {}),
+      ...(localOnly ? { note: 'A prior OCR upload was interrupted. Only local text was used. Check the original order before another paid read.' }
+        : pending?.size && !receipt?.note ? { note: 'Check the previous unconfirmed OCR order before retrying.' } : {}),
     }
   }
 }

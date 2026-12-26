@@ -7,8 +7,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 
 import type {} from '@deepseek-ai/cordis-plugin-loader'
-import type {} from '@deepseek-ai/dsh-settings'
 import { ProviderConfig, resolveProfiles, rowProfile } from './config.ts'
+import { configureProviderSettings } from './provider-settings.ts'
 import type { ProviderRowConfig } from './config.ts'
 import type {} from './registry.ts'
 
@@ -27,6 +27,5 @@ export function apply(ctx: Context, config: ProviderRowConfig): void {
   }, { prepend: true })
   const registration = ctx.piAiProviders.register(config.provider, rowProfile(config))
   ctx.on('loader/volatile-update', () => { registration.replace(rowProfile(config)) })
-  // The Models page shows this row's route, so settings generates no page of its own for the row.
-  ctx.inject(['settings'], (child) => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
+  configureProviderSettings(ctx)
 }

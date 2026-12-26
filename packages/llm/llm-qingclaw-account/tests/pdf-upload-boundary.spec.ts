@@ -20,7 +20,7 @@ interface Stamp {
   unused?: boolean
   attached?: boolean
 }
-type Sample = typeof forms[number] | typeof files[number] | Stamp
+type Sample = typeof forms[number] | typeof files[number] | 'annotated resources' | Stamp
 type Mode = 'memory' | 'range'
 
 function stream(body: string, attributes = '') {
@@ -73,9 +73,13 @@ function sample(kind: Sample, mode: Mode, mixed = false): Uint8Array | PdfInput 
       draw = ' /Shared Do'
       extra = [stream('BT /F1 12 Tf 5 60 Td (SecondFormOnly) Tj ET',
         '/Type /XObject /Subtype /Form /BBox [0 0 240 100] /Resources << ' + font + ' >>')]
-      if (kind === 'indirect resources') {
+      if (kind === 'indirect resources' || kind === 'annotated resources') {
         shared = '9 0 R'
         extra.push(resources)
+        if (kind === 'annotated resources') {
+          page = '/Annots [10 0 R]'
+          extra.push('<< /Type /Annot /Subtype /Square /Rect [5 5 40 30] >>')
+        }
       }
       if (kind === 'indirect XObject dictionary') {
         shared = '<< ' + font + ' /XObject 9 0 R >>'
@@ -159,7 +163,7 @@ async function recognize(kind: Sample, mode: Mode, page: number | undefined, pyt
   }
 }
 
-function mixedInput(kind: 'page AF' | 'indirect resources') {
+function mixedInput(kind: 'page AF' | 'annotated resources') {
   const input = sample(kind, 'range', true)
   if (input instanceof Uint8Array) throw new Error('Expected a range input.')
   return input
@@ -285,7 +289,7 @@ describe.runIf(runtime)('mixed PDF batch preflight', { timeout: 30_000 }, () => 
     const reader = new DocumentReader()
     const upload = vi.fn(recognizeUpload)
     const owner = {}
-    const input = sample('indirect resources', mode, true)
+    const input = sample('annotated resources', mode, true)
     const parse = () => reader.read(owner, input, { path: 'example.pdf', source: 'auto' }, upload, undefined, { runtime: runtime! })
     try {
       const result = await parse()
@@ -316,7 +320,7 @@ describe.runIf(runtime)('mixed PDF batch preflight', { timeout: 30_000 }, () => 
     } finally { await reader.dispose() }
   })
 
-  it.each(['page AF', 'page attachment', 'indirect resources'] as const)('also isolates %s in an explicit small PDF selection', async (kind) => {
+  it.each(['page AF', 'page attachment', 'annotated resources'] as const)('isolates %s in an explicit small PDF selection', async (kind) => {
     const data = sample(kind, 'memory', true)
     const reader = new DocumentReader()
     const upload = vi.fn(recognizeUpload)
@@ -337,7 +341,7 @@ describe.runIf(runtime)('mixed PDF batch preflight', { timeout: 30_000 }, () => 
     } finally { await reader.dispose() }
   })
 
-  it.each(['page AF', 'indirect resources'] as const)('isolates %s and submits only the other requested pages', async (kind) => {
+  it.each(['page AF', 'annotated resources'] as const)('isolates %s and submits only the other requested pages', async (kind) => {
     const reader = new DocumentReader()
     const upload = vi.fn(recognizeUpload)
     const owner = {}
@@ -366,7 +370,7 @@ describe.runIf(runtime)('mixed PDF batch preflight', { timeout: 30_000 }, () => 
     const reader = new DocumentReader()
     const upload = vi.fn(recognizeUpload)
     try {
-      const result = await reader.read({}, mixedInput('indirect resources'), {
+      const result = await reader.read({}, mixedInput('annotated resources'), {
         path: 'example.pdf', source: 'auto', pages: [1, 3, 4],
       }, upload, undefined, { runtime: runtime! })
       expect(upload).toHaveBeenCalledOnce()
@@ -467,9 +471,18 @@ describe.runIf(runtime)('desktop PDF cloud upload', () => {
   })
 
   for (const mode of ['memory', 'range'] as const) {
-    it.each(['page AF', ...forms] as const)(mode + ' withholds selected page with associated file or unused form (%s)', async (kind) => {
+    it.each(['page AF', 'annotated resources'] as const)(mode + ' withholds unverified page resources (%s)', async (kind) => {
       const { upload } = await recognize(kind, mode, 1, runtime)
       expect(upload).not.toHaveBeenCalled()
+    })
+
+    it.each(forms)(mode + ' removes an unused form belonging to the other page (%s)', async (kind) => {
+      const { upload, result } = await recognize(kind, mode, 1, runtime)
+      expect(upload).toHaveBeenCalledOnce()
+      const bytes = upload.mock.calls[0]![0]
+      expect(Buffer.from(bytes).toString('latin1')).not.toMatch(/SecondFormOnly|\/Shared\b/u)
+      expect((await readPdfText(bytes)).map(page => page.text)).toEqual(['First'])
+      expect(result?.processing.cloud_ocr_pages).toBe(1)
     })
 
     it.each(forms)(mode + ' submits only the selected page and its drawn form (%s)', async (kind) => {

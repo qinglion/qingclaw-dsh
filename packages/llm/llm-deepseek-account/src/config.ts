@@ -4,7 +4,7 @@ import z from '@deepseek-ai/schemastery'
 import { isVolatile } from '@deepseek-ai/cosmokit'
 import type { LaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment'
 import {
-  catalogModelFields, deepSeekConfigFields, modelListingConfigFields, modelListingURL, resolveAdapterOptions, resolveListingTiming,
+  listedAccountConfigFields, resolveModelOverrides, modelListingURL, resolveAdapterOptions, resolveListingTiming,
 } from '@deepseek-ai/dsh-llm-deepseek'
 import type {
   Config as ProtocolConfig, ListingSettings, ModelListingConfig, ModelListingOptions, ModelOverride, Options as ProtocolOptions,
@@ -17,18 +17,8 @@ export interface Config extends Omit<ProtocolConfig, 'models'>, ModelListingConf
   modelOverrides: Volatile<Record<string, ModelOverride>>
 }
 
-const { models: _protocolCatalog, ...protocolFields } = deepSeekConfigFields
-
-const modelOverride: z<ModelOverride> = z.object({
-  ...catalogModelFields,
-  // No default, unlike a models entry: an absent list materializes as [], which reads as inherited.
-  inputModalities: z.array(z.union(['text', 'image'] as const)),
-})
-
 export const Config = z.object({
-  ...protocolFields,
-  ...modelListingConfigFields,
-  modelOverrides: z.dict(modelOverride).default({}).volatile(),
+  ...listedAccountConfigFields,
 })
 
 /** Plain account options accepted by {@link resolveAccountOptions}. */
@@ -55,25 +45,6 @@ export function plainAccountOptions(config: Config): AccountOptions {
   return Object.fromEntries(Object.entries(config).map(([key, value]) => [key, isVolatile(value) ? value.get() : value]))
 }
 
-/** Keep an override's declared fields: parsed configuration carries unset fields as `undefined` and unset arrays as `[]`. */
-function resolveOverride(id: string, override: Readonly<Record<string, unknown>>): ModelOverride {
-  if (id.length === 0) throw new Error('llm-deepseek-account: modelOverrides keys must be non-empty model ids')
-  if (Object.hasOwn(override, 'id')) throw new Error(`llm-deepseek-account: modelOverrides.${id} sets "id", which is its key`)
-  const declared: ModelOverride = {}
-  for (const [key, value] of Object.entries(override)) {
-    if (value === undefined || (Array.isArray(value) && value.length === 0)) continue
-    Reflect.set(declared, key, value)
-  }
-  try {
-    // Cross-field rules also involve the entry an override meets once a listing loads,
-    // so an image-capable stand-in checks each declared field here.
-    resolveAdapterOptions({ models: [{ inputModalities: ['text', 'image'], ...declared, id }] })
-  } catch (error) {
-    throw new Error(`llm-deepseek-account: modelOverrides.${id} is invalid: ${String(error)}`, { cause: error })
-  }
-  return declared
-}
-
 /**
  * The one explicit resolve step from raw account settings to validated facts.
  * Settings updates can reach it without schema validation, so every bound is judged here.
@@ -92,6 +63,6 @@ export function resolveAccountOptions(options: AccountOptions, environment?: Lau
   return {
     protocol,
     catalog: { url: modelListingURL(protocol.baseURL), ...timing },
-    modelOverrides: Object.fromEntries(Object.entries(modelOverrides).map(([id, override]) => [id, resolveOverride(id, override)])),
+    modelOverrides: resolveModelOverrides(modelOverrides, 'llm-deepseek-account'),
   }
 }

@@ -10,7 +10,7 @@ const runtime = process.env.DSH_PRIMARY_RUNTIME
 
 // Both gaps follow the last object's header, so only startxref moves.
 // Generate the gap on demand to keep the large fixture out of memory.
-function paddedPdf(kind: 'between' | 'stream') {
+function paddedPdf(kind: 'between' | 'stream', comments = false) {
   const padding = kind === 'between' ? 21 * MiB : MiB
   const source = kind === 'between'
     ? Buffer.from(annotatedPdf({ count: 255, pages: [237, 238] })).toString('ascii')
@@ -20,11 +20,15 @@ function paddedPdf(kind: 'between' | 'stream') {
   const head = Buffer.from(source.slice(0, position))
   const tail = Buffer.from(source.slice(position).replace(/startxref\n\d+/u, 'startxref\n' + String(xref + padding)))
   const size = head.length + padding + tail.length
+  const line = Buffer.from('%' + 'x'.repeat(125) + '\r\n')
   let received = 0
   const read = async (offset: number, length: number) => {
     received += length
     if (offset < 0 || offset + length > size || length > 256 * 1024 || received > 2 * MiB) throw new Error('unbounded read')
     const bytes = Buffer.alloc(length, 32)
+    if (comments) {
+      for (let i = 0; i < length; i++) bytes[i] = line[(offset + i - head.length + padding) % line.length]!
+    }
     if (offset < head.length) head.copy(bytes, 0, offset)
     const start = head.length + padding
     if (offset + length > start) tail.copy(bytes, Math.max(0, start - offset), Math.max(0, offset - start))
@@ -33,8 +37,8 @@ function paddedPdf(kind: 'between' | 'stream') {
   return { size, read, received: () => received }
 }
 
-it.runIf(runtime)('skips long whitespace after indirect annotations and continues with later pages', async () => {
-  const source = paddedPdf('between')
+it.runIf(runtime).each([false, true])('skips padding after indirect annotations and continues (comments=%s)', async (comments) => {
+  const source = paddedPdf('between', comments)
   const signal = AbortSignal.timeout(15_000)
   await withLargePdf(source.size, source.read, signal, async (pdf) => {
     expect(pdf.count).toBe(255)
@@ -49,6 +53,26 @@ it.runIf(runtime)('skips long whitespace after indirect annotations and continue
       expect(seen).toEqual(indexes)
     }
   }, runtime)
+  expect(source.received()).toBeLessThan(2 * MiB)
+}, 20_000)
+
+it('isolates a stalled comment scan and preserves later pages without a desktop parser', async () => {
+  const source = paddedPdf('between', true)
+  const signal = AbortSignal.timeout(15_000)
+  await withLargePdf(source.size, source.read, signal, async (pdf) => {
+    const seen = []
+    for await (const batch of pdf.split([237, 254])) {
+      if (batch.bytes) {
+        expect(batch.indexes).toEqual([254])
+        expect((await readPdfText(batch.bytes, signal))[0]?.text).toBe('Page 255')
+      } else {
+        expect(batch.indexes).toEqual([237])
+        expect(batch.reason).toBe('export_failed')
+      }
+      seen.push(...batch.indexes)
+    }
+    expect(seen).toEqual([237, 254])
+  })
   expect(source.received()).toBeLessThan(2 * MiB)
 }, 20_000)
 

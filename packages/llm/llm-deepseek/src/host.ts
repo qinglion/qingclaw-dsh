@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type {} from '@deepseek-ai/dsh-fs'
-import { resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
+import { resolveImageAttachmentAccess, type LlmConfigurableProvider } from '@deepseek-ai/dsh-llm'
 import { getOrCreateAnonymousUserId, type AnonymousUserId } from '@deepseek-ai/dsh-anonymous-user-id'
 import { deepEqualJson } from '@deepseek-ai/dsh-util-values'
 import { DeepSeekAdapter } from './adapter.ts'
@@ -35,6 +35,23 @@ export function createModelListingCache<C extends ListingCredentialInput>(
   })
   ctx.effect(() => () => cache.dispose(), `${owner}: model listing`)
   return cache
+}
+
+/**
+ * Publish one account route and track changes to its model override diagnostics.
+ * @param ctx - account provider context.
+ * @param entry - provider settings entry, initially without diagnostics.
+ * @returns a reporter for each subsequent authenticated discovery.
+ */
+export function registerListedProvider(ctx: Context, entry: LlmConfigurableProvider): (errors: readonly string[]) => void {
+  const directory = ctx.llm.registerConfigurableProviders([entry])
+  let reportedError: string | undefined
+  return (errors) => {
+    const error = errors.length === 0 ? undefined : errors.join('; ')
+    if (error === reportedError) return
+    reportedError = error
+    directory.replace([error === undefined ? entry : { ...entry, error }])
+  }
 }
 
 /**

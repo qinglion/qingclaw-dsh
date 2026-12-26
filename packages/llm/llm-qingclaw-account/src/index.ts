@@ -12,7 +12,7 @@ import type { ToolDefinition, ToolExecution } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import {
-  catalogModelInfo, createModelListingCache, listedRate, refuseListedModel,
+  catalogModelInfo, createModelListingCache, registerListedProvider, listedRate, refuseListedModel,
   resolveAdapterOptions, resolveListedCatalog,
 } from '@deepseek-ai/dsh-llm-deepseek'
 import type {
@@ -690,18 +690,7 @@ export function apply(ctx: Context, config: Config): void {
     settingsNs: ctx.fiber.entry?.options.id ?? name,
     settingsPath: [],
   }
-  const directory = ctx.llm.registerConfigurableProviders([entry])
-  let reportedError: string | undefined
-  const discovered = (view: ListingView): AccountConnection => {
-    const connection = activeConnection(view)
-    const error = connection.catalog.overrideErrors.length === 0 ? undefined : connection.catalog.overrideErrors.join('; ')
-    if (error !== reportedError) {
-      reportedError = error
-      directory.replace([error === undefined ? entry : { ...entry, error }])
-    }
-    return connection
-  }
-
+  const reportOverrides = registerListedProvider(ctx, entry)
   registerAccountAdapter<AccountConnection>(ctx, PROVIDER, keys, billing, {
     providerName: 'QingClaw Account',
     maxSubagentStreams,
@@ -713,7 +702,8 @@ export function apply(ctx: Context, config: Config): void {
     discoverModels: async (provider) => {
       const view = await accountView()
       if (!view.authenticated) return []
-      const { offered, badges } = discovered(view).catalog
+      const { offered, badges, overrideErrors } = activeConnection(view).catalog
+      reportOverrides(overrideErrors)
       const entries = new Map(view.listing?.entries.map(entry => [entry.id, entry]))
       return offered.map((model) => {
         const info = catalogModelInfo(provider, model, badges.get(model.id))

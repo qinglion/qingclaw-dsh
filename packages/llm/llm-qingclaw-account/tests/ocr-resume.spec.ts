@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { copyFile, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -472,6 +472,53 @@ it('uses a distinct lock name and releases it after a checkpoint read', async ()
   expect((await readdir(owner.dir)).some(name => name.endsWith('.lock'))).toBe(false)
 })
 
+it.each([
+  { count: 2, subset: false }, { count: 4, subset: true }, { count: 17, subset: true },
+])('does not resubmit a checkpoint captured during dispatch (pages=$count, selection=$subset)', async ({ count, subset }) => {
+  const original = await scope()
+  const restored = { ...original, dir: await mkdtemp(join(dir, 'restored-')) }
+  const data = annotatedPdf({ count, pages: [] })
+  const selection = subset ? [1, 3] : [1, 2]
+  const args = { path: 'example.pdf', source: 'cloud' as const, ...(subset ? { pages: selection } : {}) }
+  const upload = vi.fn(async () => {
+    // Capture only the committed journal. The restarted reader never sees
+    // the first process's receipt, as with a kill after the server accepted.
+    await copyFile(join(original.dir, 'resume-v1.sqlite'), join(restored.dir, 'resume-v1.sqlite'))
+    return { page_count: 2, pages: [0, 1].map(index => ({ index, text: 'accepted', finish_reason: 'stop' })) }
+  })
+  const first = new DocumentReader()
+  try { await first.read({}, data, args, upload, undefined, { resume: original }) }
+  finally { await first.dispose() }
+  const neverUpload = vi.fn(async () => { throw new Error('Second upload') })
+  for (const pages of [selection, [1], selection]) {
+    const reader = new DocumentReader()
+    try {
+      const request = subset || pages.length === 1 ? { ...args, pages } : args
+      const result = await reader.read({}, data, request, neverUpload, undefined, { resume: restored })
+      expect(result.processing).toMatchObject({ cloud_ocr_pages: 0, pdf_order_check_pages: pages })
+      expect(result.pages.map(p => p.text)).toEqual(pages.map(n => 'Page ' + String(n)))
+      expect(result.note).toMatch(/order/i)
+    } finally { await reader.dispose() }
+  }
+  expect(upload).toHaveBeenCalledOnce()
+  expect(neverUpload).not.toHaveBeenCalled()
+  if (!subset) return
+  const fresh = vi.fn(async () => ({
+    page_count: 1, pages: [{ index: 0, text: 'new page', finish_reason: 'stop' }],
+  }))
+  for (const protectedPage of selection) {
+    const reader = new DocumentReader()
+    try {
+      const pages = [protectedPage, 2].sort((a, b) => a - b)
+      const result = await reader.read({}, data, { ...args, pages }, fresh, undefined, { resume: restored })
+      expect(result.processing.pdf_order_check_pages).toEqual([protectedPage])
+      expect(result.pages.find(page => page.index === 1)?.text).toBe('new page')
+      expect(result.processing.cloud_ocr_pages).toBe(protectedPage === 1 ? 1 : 0)
+    } finally { await reader.dispose() }
+  }
+  expect(fresh).toHaveBeenCalledOnce()
+})
+
 it('keeps a pending order for recovered annotations through cancellation and restart', async () => {
   const data = annotatedPdf()
   const args = { path: 'marked.pdf', pages: [1], source: 'cloud' as const }
@@ -482,7 +529,9 @@ it('keeps a pending order for recovered annotations through cancellation and res
     orders.push(id)
     if (orders.length === 1) {
       controller.abort()
-      signal?.throwIfAborted()
+      if (!signal) throw new Error('Missing cancellation signal')
+      if (!signal.aborted) await new Promise((resolve) => { signal.addEventListener('abort', resolve, { once: true }) })
+      signal.throwIfAborted()
     }
     return { page_count: 1, pages: [{ index: 0, text: 'recognized', finish_reason: 'stop' }] }
   })
@@ -501,10 +550,18 @@ it('keeps a pending order for recovered annotations through cancellation and res
   expect(orders).toEqual([orders[0], orders[0]])
 })
 
-it.each([2, 17])('keeps the original order retryable after a cancelled selection and a narrower read (%i pages)', async (count) => {
+it.each([
+  { count: 2, range: false, partial: false }, { count: 17, range: false, partial: false },
+  { count: 17, range: true, partial: false }, { count: 2, range: false, partial: true },
+])('preserves a verified receipt during cancellation ($count pages, range=$range, partial=$partial)', async ({ count, range, partial }) => {
   const reader = new DocumentReader()
   const owner = {}
-  const data = annotatedPdf({ count, pages: [] })
+  const bytes = annotatedPdf({ count, pages: [] })
+  const data = range ? {
+    size: bytes.length, key: 'case-v1',
+    verify: async (signal: AbortSignal) => { signal.throwIfAborted() },
+    read: async (offset: number, length: number) => bytes.slice(offset, offset + length),
+  } : bytes
   const run = { resume: await scope() }
   const controller = new AbortController()
   const orders: string[] = []
@@ -512,19 +569,23 @@ it.each([2, 17])('keeps the original order retryable after a cancelled selection
     if (!id) throw new Error('Missing PDF order')
     orders.push(id)
     if (orders.length === 1) controller.abort()
-    return { page_count: 2, pages: [0, 1].map(index => ({ index, text: 'recognized', finish_reason: 'stop' })) }
+    return { page_count: 2, pages: [0, 1].map(index => ({
+      index, text: 'recognized', finish_reason: partial && index === 1 ? 'length' : 'stop',
+    })) }
   }
   const read = (pages: number[], signal?: AbortSignal) =>
     reader.read(owner, data, { path: 'case.pdf', source: 'cloud', pages }, upload, signal, run)
   try {
     await expect(read([1, 2], controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
-    expect((await read([1])).pages[0]?.text).toBe('Page 1')
+    const narrower = await read([1])
+    expect(narrower.pages[0]?.text).toBe('recognized')
+    expect(narrower.processing).toMatchObject({ cloud_ocr_pages: 0, cached_pages: [1] })
     expect(orders).toHaveLength(1)
     const resumed = await read([1, 2])
-    expect(resumed.processing.cloud_ocr_pages).toBe(2)
+    expect(resumed.processing.cloud_ocr_pages).toBe(0)
     expect(resumed.note).toBeUndefined()
     expect((await read([1, 2])).processing.cached_pages).toEqual([1, 2])
-    expect(orders).toEqual([orders[0], orders[0]])
+    expect(orders).toHaveLength(1)
   } finally {
     await reader.dispose()
   }
@@ -535,7 +596,7 @@ it.each([2, 17])('rechecks cloud eligibility after local preflight prevented an 
   const owner = {}
   const data = annotatedPdf({ count, pages: [] })
   const run = { resume: await scope(), runtime: 'test-runtime' }
-  vi.spyOn(largePdf, 'inspectPdfUpload').mockResolvedValue(1).mockResolvedValueOnce(2)
+  vi.spyOn(largePdf, 'inspectPdfUpload').mockResolvedValue({ count: 1 }).mockResolvedValueOnce({ count: 2 })
   const upload = vi.fn(async () => ({ page_count: 1, pages: [{ index: 0, text: 'recognized', finish_reason: 'stop' }] }))
   const read = () => reader.read(owner, data, { path: 'case.pdf', source: 'cloud', pages: [2] }, upload, undefined, run)
   try {
