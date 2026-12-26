@@ -20,13 +20,14 @@ export function observeAssistantBody(body: HTMLElement, visible: () => void): ((
   function watch(): void {
     current?.disconnect()
     current = undefined
-    if (doc.visibilityState !== 'visible' || !target || !block) return
+    if (doc.visibilityState !== 'visible' || !target) return
     current = new IntersectionObserver((entries, observer) => {
       const entry = entries.at(-1)
       if (current !== observer || doc.visibilityState !== 'visible' || !entry?.isIntersecting
         || entry.target !== target || entry.intersectionRect.width <= 0 || entry.intersectionRect.height <= 0
         || !target.isConnected || block.parentElement !== body || block.lastElementChild !== target
-        || target.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false) return
+        || (typeof target.checkVisibility === 'function'
+          && !target.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))) return
       stop()
       visible()
     })

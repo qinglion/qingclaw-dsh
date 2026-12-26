@@ -27,7 +27,7 @@ function fixture() {
       this.notify([{
         target: this.target!, isIntersecting: true, intersectionRect, intersectionRatio: 1,
         rootBounds: null, boundingClientRect: intersectionRect, time: performance.now(),
-      }], this as IntersectionObserver)
+      }], this)
     }
     readonly root = null
     readonly rootMargin = '0px'
@@ -68,6 +68,17 @@ it('requires the final paragraph to intersect a visible document, and reports on
   observers[1]!.intersect()
   expect(visible).toHaveBeenCalledOnce()
   expect(observers[1]!.disconnect).toHaveBeenCalledOnce()
+})
+
+it('checks CSS visibility when supported and keeps intersection as the fallback', () => {
+  const { observers, visible, renderAnswer } = fixture()
+  const last = renderAnswer().getByText('Final paragraph')
+  Object.defineProperty(last, 'checkVisibility', { configurable: true, value: () => false })
+  observers[0]!.intersect()
+  expect(visible).not.toHaveBeenCalled()
+  Object.defineProperty(last, 'checkVisibility', { value: undefined })
+  observers[0]!.intersect()
+  expect(visible).toHaveBeenCalledOnce()
 })
 
 it('ignores streamed output, unsupported browsers and late callbacks after unmount', () => {

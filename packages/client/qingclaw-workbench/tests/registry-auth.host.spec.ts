@@ -37,7 +37,8 @@ it('exchanges the account grant for a registry token once and reuses it until it
     const login = fetchMock.mock.calls[1]?.[1] as RequestInit
     expect(fetchMock.mock.calls[1]?.[0]).toEqual(new URL('-/user/org.couchdb.user:qc-7', registry))
     expect(login.method).toBe('PUT')
-    expect(JSON.parse(String(login.body))).toEqual({ name: 'qc-7', password: grant().password, type: 'user', roles: [] })
+    if (typeof login.body !== 'string') throw new Error('Expected a JSON body')
+    expect(JSON.parse(login.body)).toEqual({ name: 'qc-7', password: grant().password, type: 'user', roles: [] })
   } finally { vi.unstubAllGlobals() }
 })
 
@@ -46,7 +47,7 @@ it('exchanges again when the token is about to expire, when the account session 
   const ctx = new Context()
   ctx.provide('deepseekAccount', { getPlatformSession: async () => session })
   const access = new WorkbenchRegistryAccess(ctx, new AbortController().signal)
-  const fetchMock = vi.fn<typeof fetch>(async url => String(url).includes('read-grant')
+  const fetchMock = vi.fn<typeof fetch>(async url => (url instanceof Request ? url.url : String(url)).includes('read-grant')
     ? answered(grant(30_000)) : answered({ token: 'registry-bearer' }))
   vi.stubGlobal('fetch', fetchMock)
   try {

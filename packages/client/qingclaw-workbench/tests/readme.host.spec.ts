@@ -49,13 +49,14 @@ it('reads the exact package README or localized detail under native plugin rules
         cacheTtlMs: 300_000, fetchTimeoutMs: 5, maxResponseBytes: 64 * 1024 })
       const asked: string[] = []
       vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (url, options) => {
-        asked.push(String(url))
-        if (String(url).endsWith('/workbenches/index.json')) return Response.json({ schemaVersion: 1, workbenches: [entry] })
-        if (String(url).endsWith('/auth-api/v0/dsh/registry/read-grant')) {
+        const href = url instanceof Request ? url.url : String(url)
+        asked.push(href)
+        if (href.endsWith('/workbenches/index.json')) return Response.json({ schemaVersion: 1, workbenches: [entry] })
+        if (href.endsWith('/auth-api/v0/dsh/registry/read-grant')) {
           expect(options?.headers).toMatchObject({ 'X-DSH-Auth-Token': 'platform-token' })
           return Response.json(grant)
         }
-        if (String(url).includes('/-/user/org.couchdb.user:')) return Response.json({ token: 'registry-token' })
+        if (href.includes('/-/user/org.couchdb.user:')) return Response.json({ token: 'registry-token' })
         await delay(30, undefined, { signal: options?.signal ?? undefined })
         return new Response(new Uint8Array(bytes))
       }))

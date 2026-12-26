@@ -21,6 +21,7 @@ function setup(events: DiagnosticEvent[] = []) {
 }
 
 it('keeps the receipt and visibility independent and shares only allowed fields in a manual preview', async () => {
+  vi.useFakeTimers()
   const { ctx, fetch, nativePreview, preview, attempt } = setup()
   const privatePayload = { ...attempt, elapsedMs: 520, text: 'private', sessionId: 'sensitive' }
   ctx.emit('chat/assistant-rendered', attempt)
@@ -28,7 +29,7 @@ it('keeps the receipt and visibility independent and shares only allowed fields 
   ctx.emit('chat/assistant-rendered', { ...attempt, startedAt: attempt.startedAt - 1 })
   expect(nativePreview).not.toHaveBeenCalled()
   const network = {
-    at: expect.any(Number), category: 'network', phase: 'network', outcome: 'succeeded',
+    at: Date.now(), category: 'network', phase: 'network', outcome: 'succeeded',
     operation_id: attempt.operationId, duration_ms: 520,
   }
   expect((await preview())?.events).toEqual([network])
@@ -37,7 +38,7 @@ it('keeps the receipt and visibility independent and shares only allowed fields 
   ctx.emit('chat/assistant-settled', privatePayload)
   expect(diagnosticsSchema.parse(await preview()).events).toEqual([
     network,
-    { at: expect.any(Number), category: 'runtime', phase: 'render', outcome: 'succeeded', operation_id: attempt.operationId },
+    { at: Date.now(), category: 'runtime', phase: 'render', outcome: 'succeeded', operation_id: attempt.operationId },
   ])
   expect(fetch).not.toHaveBeenCalled()
 })

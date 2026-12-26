@@ -53,7 +53,11 @@ function selectDocument(files: ReadonlyMap<string, Buffer | null>, language: str
   for (const locale of locales) {
     const config = read('locale/' + locale + '.json')
     if (config === undefined) continue
-    const detail: unknown = JSON.parse(config).meta?.detail
+    const value: unknown = JSON.parse(config)
+    if (value === null) throw new Error('Invalid workbench locale')
+    if (typeof value !== 'object' || !('meta' in value)) continue
+    const { meta } = value
+    const detail = meta && typeof meta === 'object' && 'detail' in meta ? meta.detail : undefined
     if (detail === undefined) continue
     if (typeof detail !== 'string' || !/\.(?:md|markdown)$/iu.test(detail) ||
       detail.includes('\\') || detail.split('/').some(part => ['', '.', '..'].includes(part))) throw new Error('Invalid workbench document path')
@@ -89,7 +93,7 @@ export async function readRegistryReadme(
   const response = await fetch(url, {
     signal, redirect: 'error', credentials: 'omit', headers: { authorization: 'Bearer ' + token },
   })
-  if (!response.ok) throw new Error('Workbench archive HTTP ' + response.status)
+  if (!response.ok) throw new Error('Workbench archive HTTP ' + String(response.status))
   const source = await documentationFiles(await readBoundedBody(response, 100 * 1024 * 1024), entry)
   signal.throwIfAborted()
   return selectDocument(source, language)

@@ -277,8 +277,8 @@ function AssignOwner({ t, revision, busy, save }: {
   save: (id: string) => Promise<boolean>
 }) {
   const [open, setOpen] = useState(false)
-  const closeSearch = useCallback(() => setOpen(false), [])
-  const openSearch = useCallback(() => setOpen(true), [])
+  const closeSearch = useCallback(() => { setOpen(false) }, [])
+  const openSearch = useCallback(() => { setOpen(true) }, [])
   return open ? <OwnerSearch t={t} busy={busy} revision={revision} save={save} cancel={closeSearch}/>
     : <Button size="sm" variant="ghost" disabled={busy} onClick={openSearch}>{t('assignOwner')}</Button>
 }
@@ -292,7 +292,7 @@ function OwnerSearch({ t, revision, busy, save, cancel }: {
 }) {
   const [query, setQuery] = useState('')
   const users = useList('users', query, revision)
-  const changeQuery = useCallback((event: ChangeEvent<HTMLInputElement>) => setQuery(event.target.value), [])
+  const changeQuery = useCallback((event: ChangeEvent<HTMLInputElement>) => { setQuery(event.target.value) }, [])
   const eligible = users.rows.filter(user => user.role !== 'user')
   return <form className={css.row} onSubmit={(event) => {
     event.preventDefault()
@@ -322,14 +322,14 @@ function PublicationRow({ t, item, busy, canReview, blocked, mutate }: {
   const [reason, setReason] = useState('')
   const id = String(item.id)
   const publish = useCallback(() => { void mutate('list', { id }, 'queued') }, [mutate, id])
-  const delist = useCallback(async () => {
-    if (await mutate('delist', { id }, 'delisted')) setConfirmDelist(false)
+  const delist = useCallback(() => {
+    void mutate('delist', { id }, 'delisted').then((ok) => { if (ok) setConfirmDelist(false) })
   }, [mutate, id])
-  const askToDelist = useCallback(() => setConfirmDelist(true), [])
-  const cancelDelist = useCallback(() => setConfirmDelist(false), [])
-  const askToReturn = useCallback(() => setReturning(true), [])
-  const cancelReturn = useCallback(() => setReturning(false), [])
-  const changeReason = useCallback((event: ChangeEvent<HTMLInputElement>) => setReason(event.target.value), [])
+  const askToDelist = useCallback(() => { setConfirmDelist(true) }, [])
+  const cancelDelist = useCallback(() => { setConfirmDelist(false) }, [])
+  const askToReturn = useCallback(() => { setReturning(true) }, [])
+  const cancelReturn = useCallback(() => { setReturning(false) }, [])
+  const changeReason = useCallback((event: ChangeEvent<HTMLInputElement>) => { setReason(event.target.value) }, [])
   return <article className={css.publication}>
     <div className={css.rowHeader}>
       <div className={css.identity}><h3>{item.version}</h3><Tag tone={stateTone[item.state]}>{t(item.state)}</Tag></div>

@@ -21,7 +21,7 @@ export function WorkbenchPanelIcon({ size, iconUrl }: PanelIconProps): ReactNode
   const [failed, setFailed] = useState<string>()
   if (!iconUrl || failed === iconUrl) return <IconSparkleRegular size={size} />
   return <span className={css.frame} style={{ width: size, height: size }}>
-    <img src={iconUrl} alt="" referrerPolicy="no-referrer" onError={() => setFailed(iconUrl)} />
+    <img src={iconUrl} alt="" referrerPolicy="no-referrer" onError={() => { setFailed(iconUrl) }} />
   </span>
 }
 

@@ -48,7 +48,7 @@ const detachedChat = chatSnapshotFixture({})
 const useDetachedChat: ChatNodeViewProps['useChat'] = bindSnapshotSelector({
   subscribe: () => () => {},
   getSnapshot: () => detachedChat,
-} as never)
+})
 
 interface MessageItemProps {
   readonly node: ConversationNode

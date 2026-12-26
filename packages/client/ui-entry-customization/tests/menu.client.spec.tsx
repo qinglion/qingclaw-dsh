@@ -175,7 +175,7 @@ async function bench(
     'sidebar.right.tab.guide.actions': { kind: 'list', scope: 'root' },
   }, Frame)
   const visibility = createSnapshotStore(sidebarMenu)
-  const config = { showSidebarMenu: { ...visibility, get: visibility.getSnapshot } }
+  const config = { showSidebarMenu: { ...visibility, get: () => visibility.getSnapshot() } }
   const plugin = await runtime.mount({ inject: [...inject], apply }, config)
   const view = runtime.renderRoot()
   return { runtime, openList, startSession, track, plugin, view, visibility }

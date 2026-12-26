@@ -73,5 +73,6 @@ it('routes registry inventory and owner assignments to the admin API', async () 
   const [url, request] = website.mock.calls[1]!
   expect(url.pathname).toBe('/auth-api/v0/dsh/registry/packages/owner')
   expect(request.method).toBe('PATCH')
-  expect(JSON.parse(String(request.body))).toEqual({ package_name: '@qinglion/demo', owner_id: '42' })
+  if (typeof request.body !== 'string') throw new Error('Expected a JSON body')
+  expect(JSON.parse(request.body)).toEqual({ package_name: '@qinglion/demo', owner_id: '42' })
 })

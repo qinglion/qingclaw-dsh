@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MarketListingEntry, MarketListingVersion, MarketSearchResult } from '@deepseek-ai/dsh-api-remotes/client'
-import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-test-runtime'
+import { bindSnapshotSelector, responsiveHooks } from '@deepseek-ai/dsh-client-test-runtime'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { LocaleSnapshot } from '@deepseek-ai/dsh-client-locale/client'
 import { DiscoverSection, type DiscoverSectionProps } from '../src/client/DiscoverSection.tsx'
@@ -93,8 +93,9 @@ function renderTab(state: Partial<DiscoverState> = {}, dictionary: Record<Plugin
   const update = vi.fn()
   const openPackage = vi.fn()
   const unused = () => { throw new Error('unused standard prop') }
-  const props: DiscoverSectionProps = Object.assign({
+  const props: DiscoverSectionProps = {
     t: translator(dictionary), install, update, openPackage, ...actions,
+    page: undefined, openPage: unused, closePage: unused, useTheme: unused, ...responsiveHooks(),
     resolveText: (text: string | Record<string, string>) => typeof text === 'string' ? text : text[language] ?? text.en ?? '',
     useDiscover: bindSnapshotSelector(store),
     useLocale: bindSnapshotSelector(locale),
@@ -102,7 +103,7 @@ function renderTab(state: Partial<DiscoverState> = {}, dictionary: Record<Plugin
     usePanelInfo: unused, useRemoteAccess: unused, useSessions: unused, useSessionRetainInfo: unused,
     useSessionStatus: unused, useResource: unused, useWorkspaces: unused, useWorkspaceAccess: unused,
     useSessionAccess: unused, useContextMenu: unused,
-  })
+  }
   render(<DiscoverSection {...props} />)
   const set = (next: Partial<DiscoverState>): void => { act(() => { store.set({ ...store.getSnapshot(), ...next }) }) }
   /** Show the selected listing answering `query`, as the Controller publishes it. */

@@ -399,6 +399,21 @@ it('offers a top-up on low balances as well as exhausted balances', () => {
   }
 })
 
+it('preserves media catalog messages and falls back to HTTP status for malformed errors', async () => {
+  const send = vi.fn(async (url: URL) => {
+    switch (url.searchParams.get('kind')) {
+      case 'image': return Response.json({ error: 'Catalog unavailable' }, { status: 422 })
+      case 'video': return Response.json({ error: { code: 'busy' } }, { status: 503 })
+      default: return new Response('Bad Gateway', { status: 502 })
+    }
+  })
+  vi.stubGlobal('__DSH_TRANSPORT__', { fetch: send })
+  render(<MediaSettingsSection {...props(signedIn)} />)
+  await waitFor(() => {
+    expect(screen.getAllByRole('alert').map(node => node.textContent)).toEqual(['Catalog unavailable', 'HTTP 503', 'HTTP 502'])
+  })
+})
+
 it('saves a media choice independently and reads it back when settings reopens', async () => {
   const preferences = new Map<string, string>()
   const send = vi.fn(async (url: URL, init: RequestInit) => {

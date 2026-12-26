@@ -9,7 +9,7 @@ import type { AssistantDelivery } from './contract/chat-nodes.ts'
  * @returns A random correlation token and, only with protocol and HTTP evidence, elapsed time.
  */
 export function assistantDelivery(event: SessionEvent<'assistant/message'>): (AssistantDelivery & { elapsedMs?: number }) | undefined {
-  if (event.surfaceOp !== 'append' || event.data.interrupted || !event.data.stream?.length) return
+  if (event.surfaceOp !== 'append' || event.data.interrupted || !Array.isArray(event.data.stream)) return
   const end = lastAssistantStreamChunk(event.data.stream, 'finish')
   if (end?.reason.kind !== 'stop' || !end.requestTiming) return
   const { deliveryOperationId, startedAt, responseBodyEndMs, sseEnd } = end.requestTiming

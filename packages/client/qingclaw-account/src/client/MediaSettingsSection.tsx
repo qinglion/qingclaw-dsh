@@ -21,9 +21,12 @@ async function catalogRequest(kind: Kind, signal?: AbortSignal, id?: string): Pr
     method: id === undefined ? 'GET' : 'POST', signal: signal ?? null,
     ...(id === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) }),
   })
-  const value = await response.json()
-  if (!response.ok) throw new Error(value.error || 'HTTP ' + response.status)
-  return value as Catalog
+  if (!response.ok) {
+    const value: unknown = await response.json().catch(() => null)
+    const error = value && typeof value === 'object' && 'error' in value ? value.error : undefined
+    throw new Error(typeof error === 'string' && error ? error : 'HTTP ' + String(response.status))
+  }
+  return await response.json() as Catalog
 }
 
 function ModelField({ kind, t, revision }: { kind: Kind; t: Props['t']; revision: number }) {
@@ -36,8 +39,10 @@ function ModelField({ kind, t, revision }: { kind: Kind; t: Props['t']; revision
     setCatalog(undefined)
     void catalogRequest(kind, controller.signal).then((value) => {
       if (!controller.signal.aborted) setCatalog(value)
-    }).catch((e: Error) => { if (!controller.signal.aborted) setError(e.message) })
-    return () => controller.abort()
+    }).catch((e: unknown) => {
+      if (!controller.signal.aborted) setError(e instanceof Error ? e.message : String(e))
+    })
+    return () => { controller.abort() }
   }, [kind, revision])
   const save = async (id: string) => {
     setSaving(true)
@@ -67,7 +72,7 @@ function ModelField({ kind, t, revision }: { kind: Kind; t: Props['t']; revision
 /** Choose the generation model independently of the current chat model. */
 export function MediaSettingsSection({ t }: Props) {
   const [revision, setRevision] = useState(0)
-  const refresh = useCallback(() => setRevision(n => n + 1), [])
+  const refresh = useCallback(() => { setRevision(n => n + 1) }, [])
   return <section className={css.page}>
     <h2 className={css.heading}>{t('mediaNav')}</h2>
     <p className={css.hint}>{t('mediaHint')}</p>

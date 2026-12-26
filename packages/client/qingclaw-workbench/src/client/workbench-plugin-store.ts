@@ -108,7 +108,7 @@ export interface WorkbenchPluginStore {
   uninstall(id: string): Promise<void>
   setEnabled(id: string, enabled: boolean): Promise<void>
   setFavorite(id: string, favorite: boolean): void
-  subscribe(listener: () => void): () => void
+  subscribe(this: void, listener: () => void): () => void
   dispose(): void
 }
 
