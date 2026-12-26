@@ -11,7 +11,7 @@ import { deadline } from '@deepseek-ai/dsh-timeout'
 export async function waitForRequest<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return work
   const cancelled = Promise.withResolvers<never>()
-  const abort = () => cancelled.reject(signal.reason)
+  const abort = () => { cancelled.reject(signal.reason) }
   signal.addEventListener('abort', abort, { once: true })
   if (signal.aborted) abort()
   try {

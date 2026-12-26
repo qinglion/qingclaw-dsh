@@ -32,14 +32,19 @@ function fixture(options: { signedIn?: boolean } = {}) {
       return orders.get(key)
     },
   })
-  const emit = (data: object, provider = 'deepseek-account', id = 'sess-1') => {
-    const chat = { id, requestContext: () => ({ provider, model: 'deepseek-v4.1-flash' }) }
+  const emit = (data: object, provider = 'deepseek-account', id = 'sess-1', model: string | null = 'deepseek-v4.1-flash') => {
+    const chat = { id, requestContext: () => ({ provider, model }) }
     ctx.emit('session/event', chat as never, { type: 'assistant/message', data } as never)
   }
   const usage = {
     inputTokens: 10, outputTokens: 20, cacheReadTokens: 3, cacheWriteTokens: 4, reasoningTokens: 5,
   }
   return { ctx, emit, usage }
+}
+
+function reportBody(body: RequestInit['body']): unknown {
+  if (typeof body !== 'string') throw new Error('Expected a JSON report body')
+  return JSON.parse(body)
 }
 
 function ok(): Response {
@@ -49,7 +54,7 @@ function ok(): Response {
 it('reports one completed step with its exact token accounting', async () => {
   const calls: { url: string; init: RequestInit }[] = []
   vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
-    calls.push({ url: String(input), init: init ?? {} })
+    calls.push({ url: input instanceof Request ? input.url : String(input), init: init ?? {} })
     return ok()
   })
   const { emit, usage } = fixture()
@@ -59,7 +64,7 @@ it('reports one completed step with its exact token accounting', async () => {
   await vi.waitFor(() => { expect(calls).toHaveLength(1) })
   expect(calls[0]!.url).toBe('https://platform.test/auth-api/v0/dsh/model/usage')
   expect(new Headers(calls[0]!.init.headers).get('x-dsh-auth-token')).toBe('device-token')
-  const body = JSON.parse(String(calls[0]!.init.body))
+  const body = reportBody(calls[0]!.init.body)
   expect(body).toMatchObject({
     request_id: 'sess-1:1:2',
     session_id: 'sess-1',
@@ -72,13 +77,13 @@ it('reports one completed step with its exact token accounting', async () => {
       output_tokens_details: { thinking_tokens: 5 },
     },
   })
-  expect(body.occurred_at).toMatch(/^\d{4}-\d{2}-\d{2}T/u)
+  expect(body).toHaveProperty('occurred_at', expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/u))
 })
 
 it('reports each step once and ignores other routes, missing usage, and missing models', async () => {
-  const calls: string[] = []
+  const calls: unknown[] = []
   vi.stubGlobal('fetch', async (_input: string | URL | Request, init?: RequestInit) => {
-    calls.push(String(init?.body))
+    calls.push(reportBody(init?.body))
     return ok()
   })
   const { emit, usage } = fixture()
@@ -90,7 +95,19 @@ it('reports each step once and ignores other routes, missing usage, and missing 
   emit({ turn: 2, step: 1 })
 
   await vi.waitFor(() => { expect(calls).toHaveLength(2) })
-  expect(calls.map(body => JSON.parse(body).request_id)).toEqual(['sess-1:1:1', 'sess-1:1:2'])
+  expect(calls).toMatchObject([{ request_id: 'sess-1:1:1' }, { request_id: 'sess-1:1:2' }])
+})
+
+it('does not consume a step when the request context has no usable model', async () => {
+  const fetch = vi.fn(async () => ok())
+  vi.stubGlobal('fetch', fetch)
+  const { emit, usage } = fixture()
+  const step = { turn: 1, step: 1, usage }
+  emit(step, 'deepseek-account', 'sess-1', null)
+  await Promise.resolve()
+  expect(fetch).not.toHaveBeenCalled()
+  emit(step)
+  await vi.waitFor(() => { expect(fetch).toHaveBeenCalledOnce() })
 })
 
 it('skips reporting while signed out', async () => {
@@ -124,7 +141,7 @@ it('does not log a report cancelled by disposal', async () => {
   const { ctx, emit, usage } = fixture()
   vi.stubGlobal('fetch', (_input: string | URL | Request, init?: RequestInit) => new Promise((_resolve, reject) => {
     if (init?.signal?.aborted === true) { reject(new Error('aborted')); return }
-    init?.signal?.addEventListener('abort', () => reject(new Error('aborted')))
+    init?.signal?.addEventListener('abort', () => { reject(new Error('aborted')) })
   }))
 
   emit({ turn: 1, step: 1, usage })

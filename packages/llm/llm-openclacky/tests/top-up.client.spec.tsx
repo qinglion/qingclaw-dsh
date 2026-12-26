@@ -32,7 +32,7 @@ it.each([
     </section>)}
   </>)
   const open = vi.spyOn(window, 'open').mockReturnValue(null)
-  onTestFinished(() => open.mockRestore())
+  onTestFinished(() => { open.mockRestore() })
   const view = runtime.renderRoot()
   expect(within(view.getByRole('region', { name: 'llm-pi-ai' })).queryByRole('button')).toBeNull()
   expect(open).not.toHaveBeenCalled()

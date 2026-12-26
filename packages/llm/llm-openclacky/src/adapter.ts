@@ -104,16 +104,18 @@ export class OpenclackyAdapter extends LlmAdapter {
    * @param signal - cancellation for this lookup.
    * @returns model metadata stamped with this route.
    */
-  override async resolveModel(provider: string, model: string, _signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
-    const entry = this.requireModel(model)
-    return {
-      provider,
-      id: entry.id,
-      name: entry.name,
-      inputModalities: [...entry.input],
-      context: { contextWindow: entry.contextWindow },
-      defaultMaxTokens: entry.maxTokens,
-    }
+  override resolveModel(provider: string, model: string, _signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
+    return new Promise((resolve) => {
+      const entry = this.requireModel(model)
+      resolve({
+        provider,
+        id: entry.id,
+        name: entry.name,
+        inputModalities: [...entry.input],
+        context: { contextWindow: entry.contextWindow },
+        defaultMaxTokens: entry.maxTokens,
+      })
+    })
   }
 
   /**

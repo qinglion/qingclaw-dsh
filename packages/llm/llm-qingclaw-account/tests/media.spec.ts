@@ -15,6 +15,7 @@ import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as QingClawAccount from '../src/index.ts'
+import { normalizedMediaOutputDirectory } from '../src/media-output-path.ts'
 import {
   dataUrlOf, imageMediaTypeOf, isHostedReference, mediaKindOf, MediaArgumentError,
   readVideoArgs, resolutionOf, SMART_DURATION, VIDEO_RATIOS, videoSynthesisRequest,
@@ -211,6 +212,13 @@ function mediaRoutes(
   })
   return { calls, fetcher, exhaustBalance }
 }
+
+it('keeps Unicode directory components and rejects embedded controls', () => {
+  expect(normalizedMediaOutputDirectory('相册/👩‍⚖️/e\u0301')).toBe('相册/👩‍⚖️/e\u0301')
+  for (const code of [0, 9, 10, 31]) {
+    expect(() => normalizedMediaOutputDirectory('相册/图' + String.fromCharCode(code) + '片')).toThrow()
+  }
+})
 
 it('advertises the media arguments to both native and PTC chat models', async () => {
   const { registered } = await mount()
@@ -598,6 +606,7 @@ describe('direct media generation', () => {
     const result = await tool.execute({ prompt: 'river', n: 3 }, { callId: 'river' })
     const batch = JSON.parse(String(result)) as { error: string; failures: { index: number; error: string }[] }
     expect(batch).toMatchObject({ status: 'partial', results: [{ id: ids[1] }, { id: ids[2] }], failures: [{ index: 1 }] })
+    expect(batch.error).toContain('第1张：')
     expect(batch.error).toContain('media_get')
     expect(batch.failures[0]!.error).toContain(ids[0])
     const get = registered.find(item => item.name === 'media_get')!

@@ -72,9 +72,10 @@ it.each([
   const { requests, run } = await route(model)
   await run([ask], tools)
   expect(requests).toHaveLength(1)
-  const body = JSON.parse(requests[0]!)
-  expect(body).toMatchObject({ model, [field]: expect.any(Array) })
-  expect(body.tools).toHaveLength(tools.length)
+  const body: unknown = JSON.parse(requests[0]!)
+  expect(body).toMatchObject({ model })
+  expect(body).toHaveProperty(field, expect.any(Array))
+  expect(body).toHaveProperty('tools.length', tools.length)
 })
 
 it('prices only the active pi-ai protocol and leaves Converse on the neutral estimate', async () => {

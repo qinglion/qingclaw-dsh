@@ -86,7 +86,8 @@ describe('QingclawWebTools.search', () => {
   it('uses requested page text with source metadata and falls back to a summary on empty pages', async () => {
     const tools = provider({
       request: async (_input, init) => {
-        expect(JSON.parse(String(init?.body))).toEqual({
+        if (typeof init?.body !== 'string') throw new Error('Expected a JSON search body')
+        expect(JSON.parse(init.body)).toEqual({
           query: 'source', count: 10, need_content: true, ori_question: 'public question', localization: '192.0.2.1',
         })
         return respond({ results: [

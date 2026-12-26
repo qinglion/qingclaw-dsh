@@ -1,11 +1,18 @@
 import { EventEmitter } from 'node:events'
-import { BrowserWindow, type BrowserWindowConstructorOptions } from 'electron'
+import {
+  BrowserWindow, type BrowserWindowConstructorOptions, type PermissionCheckHandlerHandlerDetails, type WebContents,
+  type WindowOpenHandlerResponse,
+} from 'electron'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { MobilePairingWindow } from '../src/mobile-pairing-window.ts'
 import type { RemoteMobileBridgeSnapshot } from '../src/mobile/remote-mobile-bridge.ts'
 
 const windows: TestWindow[] = []
 const bootstrap = 'http://127.0.0.1:34001/desktop?k=fixture'
+type CheckPermission = (
+  contents: Pick<WebContents, 'getURL'>, permission: string, origin: string,
+  details: Pick<PermissionCheckHandlerHandlerDetails, 'embeddingOrigin'>,
+) => boolean
 class TestWindow extends EventEmitter {
   readonly show = vi.fn()
   readonly focus = vi.fn()
@@ -13,9 +20,9 @@ class TestWindow extends EventEmitter {
   readonly setContentSize = vi.fn()
   readonly loadURL = vi.fn().mockResolvedValue(undefined)
   readonly webContents = Object.assign(new EventEmitter(), {
-    setWindowOpenHandler: vi.fn(),
+    setWindowOpenHandler: vi.fn<(handler: () => WindowOpenHandlerResponse) => void>(),
     getURL: vi.fn(() => 'http://127.0.0.1:34001/desktop'),
-    session: { setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn() },
+    session: { setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn<(handler: CheckPermission) => void>() },
   })
   destroyed = false
   constructor(readonly options?: BrowserWindowConstructorOptions) {
@@ -43,7 +50,8 @@ it('opens one isolated local management page only after the desktop requests it'
   expect(bridge.start).toHaveBeenCalledTimes(1)
   expect(windows).toHaveLength(1)
   const win = windows[0]!
-  expect(win.options?.webPreferences).toMatchObject({ partition: expect.stringMatching(/^qingclaw-pairing-/),
+  expect(win.options?.webPreferences?.partition).toMatch(/^qingclaw-pairing-/)
+  expect(win.options?.webPreferences).toMatchObject({
     sandbox: true, contextIsolation: true, nodeIntegration: false, devTools: false })
   expect(win.options?.webPreferences).not.toHaveProperty('preload')
   expect(win.loadURL).toHaveBeenCalledWith(bootstrap)
@@ -82,7 +90,7 @@ it('fits short connection states and the QR page without changing the window wid
 it('keeps the relay after the management window closes and stops it only when the app exits', async () => {
   const { bridge, pairing, parent } = kit()
   await pairing.open(parent, '连接手机')
-  bridge.snapshot.mockReturnValue({ ...bridge.snapshot(), paired: true } as RemoteMobileBridgeSnapshot)
+  bridge.snapshot.mockReturnValue({ ...bridge.snapshot(), paired: true })
   windows[0]!.destroy()
   expect(bridge.stop).not.toHaveBeenCalled()
   await pairing.dispose({ preserveRoom: true })

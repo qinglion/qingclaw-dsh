@@ -283,12 +283,13 @@ export class DeepSeekAccount extends TypertRemoteService {
   @Remote
   async getUsageLedger(session: LedgerSessionId, turn: number, client: AccountClientMetadata): Promise<AccountLedger | null> {
     const lifetime = this.detailsLifetime
+    const current = () => this.detailsLifetime === lifetime && !this.removing && !this.closed
     const stored = await this.readCurrentGrant(lifetime)
-    if (!stored || this.removing || this.closed) return null
+    if (!stored || !current()) return null
     try {
       const payload = await requestLedger(this.origin, session, turn, stored.token,
         AbortSignal.any([lifetime.signal, AbortSignal.timeout(this.requestTimeout)]), this.detailHeaders(client))
-      if (this.detailsLifetime !== lifetime || this.removing || this.closed) return null
+      if (!current()) return null
       return parseLedger(payload, session, turn)
     } catch (error) {
       if (error instanceof AccountUnauthorizedError && this.detailsLifetime === lifetime) {

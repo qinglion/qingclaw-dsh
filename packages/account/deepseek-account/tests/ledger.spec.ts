@@ -46,7 +46,7 @@ async function fixture(origin = 'https://account.example', timeout = 3000) {
   }))
   await grant('fixture-grant')
   await ctx.plugin(DeepSeekAccount, { platformOrigin: origin, allowLoopbackHttp: true, requestTimeoutMs: timeout })
-  return { account: ctx.deepseekAccount, grant, signOut: () => ctx.credentials.deleteRecord(key) }
+  return { account: ctx.deepseekAccount, credentials: ctx.credentials, grant, signOut: () => ctx.credentials.deleteRecord(key) }
 }
 
 it('keeps decimal microcredits and hidden account fields out of unrelated rows over HTTP', async () => {
@@ -167,6 +167,31 @@ it.each([200, 401])('ignores a previous grant’s late %i response after switchi
   deferred.resolve(Response.json({ code: 0, data: { biz_code: 0, biz_data: wire } }, { status }))
   expect(await read).toBeNull()
   expect((await account.getPlatformSession())?.token).toBe('replacement')
+})
+
+it('discards a late ledger while sign-out is still deleting the local grant', async () => {
+  const { account, credentials } = await fixture()
+  const response = Promise.withResolvers<Response>()
+  const fetch = vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValue(Response.json({ code: 0, data: { biz_code: 0, biz_data: null } }))
+    .mockImplementationOnce(() => response.promise)
+  const read = account.getUsageLedger(session, 4, client)
+  await vi.waitFor(() => { expect(fetch).toHaveBeenCalledOnce() })
+  const resume = Promise.withResolvers<undefined>()
+  const remove = credentials.deleteRecord.bind(credentials)
+  const pending = vi.spyOn(credentials, 'deleteRecord').mockImplementationOnce(async (key) => {
+    await resume.promise
+    await remove(key)
+  })
+  const signOut = account.signOut(client)
+  try {
+    await vi.waitFor(() => { expect(pending).toHaveBeenCalledOnce() })
+    response.resolve(Response.json({ code: 0, data: { biz_code: 0, biz_data: wire } }))
+    expect(await read).toBeNull()
+  } finally {
+    resume.resolve(undefined)
+    await signOut
+  }
 })
 
 const paidTools = [

@@ -55,7 +55,7 @@ export function installUsageReport(ctx: Context, provider: string, billing: Pick
   ctx.on('session/event', (session, event) => {
     if (event.type !== 'assistant/message') return
     const context = session.requestContext()
-    if (context?.provider !== provider || context.model === undefined) return
+    if (context?.provider !== provider || typeof context.model !== 'string') return
     const usage = event.data.usage
     if (usage === undefined) return
     const { turn, step } = event.data

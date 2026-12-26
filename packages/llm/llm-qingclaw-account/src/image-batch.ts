@@ -24,7 +24,7 @@ export async function imageResults(requests: Promise<string>[], signal: AbortSig
     }
   }
   if (!failures.length) return JSON.stringify({ status: 'completed', results })
-  const error = failures.map(item => '第' + item.index + '张：' + item.error).join('；')
+  const error = failures.map(item => '第' + String(item.index) + '张：' + item.error).join('；')
   if (!results.length) {
     const first = settled[0]
     if (first?.status === 'rejected' && first.reason instanceof LlmError) {

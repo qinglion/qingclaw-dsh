@@ -26,7 +26,10 @@ export function brandDictionaries(raw: DesktopDictionaries): DesktopDictionaries
     ])) as DesktopMessages
   return {
     en: rename(raw.en, QINGCLAW_DESKTOP_DISTRIBUTION.shortName),
-    zh: { ...rename(raw.zh, QINGCLAW_DESKTOP_DISTRIBUTION.productName), welcomeDescription: QINGCLAW_DESKTOP_DISTRIBUTION.welcome.description },
+    zh: {
+      ...rename(raw.zh, QINGCLAW_DESKTOP_DISTRIBUTION.productName),
+      welcomeDescription: QINGCLAW_DESKTOP_DISTRIBUTION.welcome.description,
+    },
     ja: rename(raw.ja, QINGCLAW_DESKTOP_DISTRIBUTION.shortName),
     es: rename(raw.es, QINGCLAW_DESKTOP_DISTRIBUTION.shortName),
     fr: rename(raw.fr, QINGCLAW_DESKTOP_DISTRIBUTION.shortName),

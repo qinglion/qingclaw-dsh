@@ -42,10 +42,10 @@ export interface LedgerFailure { readonly path: string; readonly reason: string 
 export function globMatcher(glob: string): RegExp {
   let pattern = ''
   for (let index = 0; index < glob.length; index += 1) {
-    const char = glob[index]
+    const char = glob.charAt(index)
     if (char === '*') {
       if (glob[index + 1] === '*') { pattern += '.*'; index += 1 } else pattern += '[^/]*'
-    } else if ('\\.+?()[]{}^$|'.includes(char ?? '')) {
+    } else if ('\\.+?()[]{}^$|'.includes(char)) {
       pattern += `\\${char}`
     } else pattern += char
   }
