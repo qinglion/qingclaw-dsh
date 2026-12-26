@@ -149,7 +149,8 @@ export class AccountRequestTiming {
     }
     if (this.officialChat && sse && response.body) {
       this.choiceState = 'open'
-      return new Response(this.terminal.monitor(response.body), response)
+      const signal = init.signal ?? (input instanceof Request ? input.signal : undefined)
+      return new Response(this.terminal.monitor(response.body, signal), response)
     }
     return response
   }
@@ -260,6 +261,9 @@ export class AccountRequestTiming {
     if (this.interruption) this.fields.streamInterruption = this.interruption
     // The decoded reader can see DONE even when raw HTTP diagnostics are unavailable.
     if (this.confirmedDone && chunk.reason.kind !== 'aborted') this.fields.decodedSseEnd = 'done'
+    if (this.officialChat && chunk.reason.kind === 'error' && this.terminal.readerBoundary) {
+      this.fields.sdkTerminalBoundary = this.terminal.readerBoundary
+    }
     if (this.uncompressedSse && this.terminal.complete && this.fields.responseBodyEndMs !== undefined) {
       this.fields.sseEnd = 'done'
     }

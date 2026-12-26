@@ -311,6 +311,52 @@ it.each([
   await vi.waitFor(() => { expect(refreshUsage.mock.calls).toEqual([['long-lived-device-session']]) })
 })
 
+it.each([
+  ['empty', 'EMPTY_RESPONSE', 'normal'],
+  ['invalid', 'INVALID_TOOL_ARGUMENTS', 'always'],
+  ['missing-stop', 'TRANSPORT', 'always'],
+  ['filtered', 'PI_AI_ERROR', 'always'],
+  ['extra', 'EMPTY_RESPONSE', 'always'],
+  ['duplicate', 'EMPTY_RESPONSE', 'normal'],
+] as const)('does not resend after the SDK stops at an ambiguous terminal boundary (%s)', async (scenario, code, policy) => {
+  const tool = { index: 0, id: 'save', type: 'function', function: { name: 'write', arguments: '{' } }
+  let reply = completionStream([])
+  if (scenario === 'invalid') reply = completionStream([{ tool_calls: [tool] }], 'tool_calls')
+  if (scenario === 'filtered') reply = completionStream(undefined, 'content_filter')
+  let wire = await reply.text()
+  if (scenario === 'missing-stop') {
+    wire = (await completionStream().text()).split('\n\n').filter(frame => !frame.includes('"finish_reason":"stop"')).join('\n\n')
+  }
+  const crlf = wire.replaceAll('\n', '\r\n')
+  const trailing = scenario === 'extra' || scenario === 'duplicate'
+  const extra = scenario === 'extra' ? 'trailer' : 'data: [DONE]\n\n'
+  const parts = trailing ? [wire + extra] : [crlf.slice(0, -1), '\n']
+  let consumed = 0
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (consumed === parts.length) controller.close()
+      else controller.enqueue(Buffer.from(parts[consumed++]!))
+    },
+  }, { highWaterMark: 0 })
+  const response = new Response(body, { headers: reply.headers })
+  const { send, requests, refreshUsage } = await recoveryHarness([Promise.resolve(response), 'success'], policy, true)
+  const events = await send()
+  expect(requests).toHaveLength(1)
+  expect(events.some(event => event.type === 'llm/retry' || event.type === 'tool/call')).toBe(false)
+  const attempts = events.filter(event => event.type === 'assistant/attempt')
+  expect(attempts).toHaveLength(1)
+  const finish = lastAssistantStreamChunk(attempts[0]!.data.stream, 'finish')
+  expect(finish?.reason).toMatchObject({ kind: 'error', failure: { code } })
+  expect(finish?.requestTiming).not.toHaveProperty('sseEnd')
+  if (trailing || consumed < parts.length) {
+    expect(finish?.requestTiming).not.toHaveProperty('decodedSseEnd')
+    expect(finish?.requestTiming?.sdkTerminalBoundary).toBe(trailing ? 'trailing-bytes' : 'terminal-cr')
+  } else {
+    expect(finish?.requestTiming?.decodedSseEnd).toBe('done')
+  }
+  await vi.waitFor(() => { expect(refreshUsage.mock.calls).toEqual([['long-lived-device-session']]) })
+})
+
 it('preserves ordinary retry for a custom endpoint with an empty reply', async () => {
   const { send, requests } = await recoveryHarness([Promise.resolve(completionStream([])), 'success'], 'normal', false)
   const events = await send()

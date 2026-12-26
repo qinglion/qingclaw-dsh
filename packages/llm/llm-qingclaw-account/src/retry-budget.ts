@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { lastAssistantStreamChunk } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { BillingContext } from './billing-context.ts'
+import { hasTerminalEvidence } from './response-end.ts'
 
 /** The gateway stopped reading the chat body before creating a model order. */
 export const UPLOAD_INTERRUPTED = 'ACCOUNT_UPLOAD_INTERRUPTED'
@@ -37,7 +38,7 @@ export function installRetryBudget(ctx: Context, provider: string, billing: Bill
     invalidReplies.delete(session)
     if (finish?.reason.kind !== 'error') return
     // A gateway terminal frame can accompany an unusable reply. The order may have settled.
-    if (finish.requestTiming?.decodedSseEnd === 'done'
+    if (hasTerminalEvidence(finish.requestTiming)
       && ['TRANSPORT', 'EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'PI_AI_ERROR'].includes(finish.reason.failure.code)) {
       invalidReplies.add(session)
       return

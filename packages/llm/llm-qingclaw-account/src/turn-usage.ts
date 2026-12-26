@@ -3,6 +3,7 @@ import { lastAssistantStreamChunk } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-session'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { STREAM_INTERRUPTED } from './retry-budget.ts'
+import { hasTerminalEvidence } from './response-end.ts'
 
 /**
  * Refresh the same grant after completed turns and unusable replies that may already have settled.
@@ -40,7 +41,7 @@ export function installTurnUsageRefresh(ctx: Context, provider: string): void {
     if (event.type === 'assistant/message' && session.requestContext()?.provider === provider) turn.used = true
     if (event.type === 'assistant/attempt') {
       turn.attempted = session.requestContext()?.provider === provider
-      turn.received = turn.attempted && lastAssistantStreamChunk(event.data.stream, 'finish')?.requestTiming?.decodedSseEnd === 'done'
+      turn.received = turn.attempted && hasTerminalEvidence(lastAssistantStreamChunk(event.data.stream, 'finish')?.requestTiming)
     }
     if (event.type !== 'turn/end') return
     turns.delete(session)
