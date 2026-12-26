@@ -472,6 +472,49 @@ it('clears the batch after a failed refresh so the next click can retry', async 
   } finally { store.dispose(); root(); await ctx.fiber.dispose() }
 })
 
+it('waits for the account stream to recover before refreshing the catalogue and installed bundles', async () => {
+  const catalog = vi.fn(async () => ({ ok: true, value: { entries: [progressEntry], stale: false } }))
+  const bundles = vi.fn(async () => ({ ok: true, value: [updateBundle(progressEntry)] }))
+  const { ctx, store, root, setEntitlement } = await mountProgress({ ...licensed, catalog, bundles })
+  try {
+    await store.load()
+    expect(store.availableUpdates()).toHaveLength(1)
+    catalog.mockClear()
+    bundles.mockClear()
+    const pending = deferred<Answer<ProEntitlement>>()
+    setEntitlement(() => pending.promise)
+    const refresh = store.refreshEntitlement()
+    ctx.emit('account-ui/change', { view: undefined, failed: true }, true)
+    pending.resolve(licensed.entitlement())
+    await refresh
+    expect(store.availableUpdates()).toHaveLength(0)
+    expect(catalog).not.toHaveBeenCalled()
+    expect(bundles).not.toHaveBeenCalled()
+    setEntitlement(licensed.entitlement)
+    ctx.emit('account-ui/change', { view: undefined, failed: false }, true)
+    await vi.waitFor(() => { expect(store.availableUpdates()).toHaveLength(1) })
+    expect(catalog).toHaveBeenCalledTimes(1)
+    expect(bundles).toHaveBeenCalledTimes(1)
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
+it('refreshes after an old catalogue read settles across a disconnect and reconnect', async () => {
+  const prior = deferred<Answer<ProEntitlement>>()
+  const entitlement = vi.fn(async () => licensed.entitlement()).mockImplementationOnce(() => prior.promise)
+  const { ctx, store, root } = await mountProgress({
+    signedIn: licensed.signedIn, entitlement,
+    bundles: async () => ({ ok: true, value: [updateBundle(progressEntry)] }),
+  })
+  try {
+    await vi.waitFor(() => { expect(entitlement).toHaveBeenCalledTimes(1) })
+    ctx.emit('account-ui/change', { view: undefined, failed: true }, true)
+    ctx.emit('account-ui/change', { view: undefined, failed: false }, true)
+    prior.resolve(licensed.entitlement())
+    await vi.waitFor(() => { expect(entitlement).toHaveBeenCalledTimes(2) })
+    expect(store.availableUpdates()).toHaveLength(1)
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})
+
 it('does not submit a selection under different credentials when the account changes during refresh', async () => {
   const { ctx, store, root, updateWorkbench } = await mountProgress({
     ...licensed, bundles: async () => ({ ok: true, value: [updateBundle(progressEntry)] }),

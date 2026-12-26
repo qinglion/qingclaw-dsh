@@ -449,6 +449,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
 
   async function read(refresh: boolean): Promise<void> {
     const before = inventoryRevision
+    const account = accountRevision
     // Bound the whole directory read, including the entitlement check. Abandon
     // its snapshot on timeout so a later retry cannot inherit a stuck read.
     const snapshot = await localReply(Promise.all([
@@ -459,7 +460,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     const [catalog, bundles, entitlement] = snapshot
     if (!catalog.ok) throw new Error(catalog.error.message)
     if (!bundles.ok) throw new Error(bundles.error.message)
-    licence = entitlement
+    if (account === accountRevision) licence = entitlement
     entries = catalog.value.entries
     for (const entry of entries) {
       if (entry.engines) rejectedCandidates.delete(entry.packageName)
@@ -818,7 +819,11 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     const targets = availableUpdates(selected)
     if (!targets.length || pending.size || revision !== accountRevision) {
       batch = undefined
-      if (offline) showNotice('loadError')
+      if (revision !== accountRevision) {
+        showNotice('updatesChanged')
+        // Let the new account's read finish before offering another attempt.
+        await reading?.catch(() => undefined)
+      } else if (offline) showNotice('loadError')
       else if (licence?.active === false) showNotice('proRequired')
       else if (!licence) showNotice(ctx.accountUi.getSnapshot().view?.status === 'credential-stored' ? 'loadError' : 'signInRequired')
       else showNotice('updatesChanged')
@@ -864,8 +869,9 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
 
   /** Re-read the licence without reloading the directory, for a viewer back from the subscription page. */
   async function refreshEntitlement(): Promise<void> {
+    const account = accountRevision
     const next = await readEntitlement()
-    if (disposed) return
+    if (disposed || account !== accountRevision) return
     licence = next
     notify()
   }
@@ -926,8 +932,25 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     ctx.remote.$on('plugin-manager/changed', profileChanged),
     ctx.on('connection/reset', profileChanged),
     // A licence that starts or lapses elsewhere changes which action the market offers.
-    ctx.on('account-ui/change', (_state, reset) => {
-      if (reset) { accountRevision++; dismissUpdateBatch() }
+    ctx.on('account-ui/change', (state, reset) => {
+      if (reset || state.failed) {
+        accountRevision++
+        licence = undefined
+        dismissUpdateBatch()
+      }
+      // A broken account stream also signals Host shutdown. The next live
+      // account frame refreshes the directory once the connection returns.
+      if (state.failed) {
+        notify()
+        return
+      }
+      if (reset && reading) {
+        // A read already in flight belongs to the previous account.
+        const current = accountRevision
+        const afterRead = (): void => { if (!disposed && accountRevision === current) changed() }
+        void reading.then(afterRead, afterRead)
+        return
+      }
       changed()
     }),
     ctx.slots.subscribe('main', () => { syncSidebars(); notify() }),
