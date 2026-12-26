@@ -73,7 +73,7 @@ function hasUsablePage(local: OcrDocument): boolean {
 
 async function checkPdfUpload(
   payload: Uint8Array, expected: number | undefined, runtime?: string, signal?: AbortSignal,
-): Promise<number | undefined> {
+): Promise<{ count: number | undefined; bytes: Uint8Array }> {
   if (payload.byteLength > 20 * 1024 * 1024) {
     throw new MediaArgumentError('The extracted pages exceed 20 MiB. Select fewer pages. No file was uploaded.')
   }
@@ -83,7 +83,8 @@ async function checkPdfUpload(
   signal?.throwIfAborted()
   if (runtime && count !== undefined) {
     const inspected = await inspectPdfUpload(payload, runtime, selected, signal ?? new AbortController().signal)
-    if (inspected !== count) throw new MediaArgumentError('The PDF readers disagree about the page count. No file was uploaded.')
+    if (inspected.count !== count) throw new MediaArgumentError('The PDF readers disagree about the page count. No file was uploaded.')
+    if (inspected.bytes) return { count, bytes: inspected.bytes }
   } else {
     // Outside the desktop, conservatively reject recognizable file references
     // and selected graphics that cannot be checked for shared resources.
@@ -100,7 +101,7 @@ async function checkPdfUpload(
       }
     }
   }
-  return count
+  return { count, bytes: payload }
 }
 
 /**
@@ -135,17 +136,25 @@ export async function readDocument(
     }
     signal?.throwIfAborted()
     const selectedCount = indexes?.length ?? (batch?.whole ? undefined : batch?.count)
-    try {
-      options.run?.checkUpload?.(payload.byteLength)
-    } catch (error) {
-      // Only a known local capability rejection can be repeated in a batch notice.
-      if (batch && error instanceof MediaArgumentError) batch.restriction = error.message
-      throw error
+    function checkSize() {
+      try {
+        options.run?.checkUpload?.(payload.byteLength)
+      } catch (error) {
+        // Only a known local capability rejection can be repeated in a batch notice.
+        if (batch && error instanceof MediaArgumentError) batch.restriction = error.message
+        throw error
+      }
     }
+    checkSize()
     let count: number | undefined
     if (/\.pdf$/iu.test(path)) {
       try {
-        count = await checkPdfUpload(payload, selectedCount, options.run?.runtime, signal)
+        const checked = await checkPdfUpload(payload, selectedCount, options.run?.runtime, signal)
+        count = checked.count
+        if (checked.bytes !== payload) {
+          payload = checked.bytes
+          checkSize()
+        }
       } catch (error) {
         markRefusal(batch, indexes, error)
         throw error
@@ -201,12 +210,15 @@ export async function readDocument(
       if (!hasUsablePage(local) && (attempt.started || !batch)) throw error
       return { ...local, processing: processingTotals(local.pages, attempt.started ? null : 0), note: `Cloud OCR failed. Using available local text. ${errorText(error)}` }
     }
-    if (cloud.processing.unresolved_pages.length === 0) return cloud
+    if (cloud.processing.unresolved_pages.length === 0 || signal?.aborted) return cloud
     try {
       const local = await localRead()
       if (local.page_count !== cloud.page_count) throw new LlmError('Cloud page count differs from the document.', 'INVALID_RESPONSE')
       return mergePages(local, cloud)
     } catch (error) {
+      // Preserve the verified receipt for the journal before the reader
+      // reports cancellation. Local recovery is optional at this point.
+      if (signal?.aborted) return cloud
       checkCancellation(signal, error)
       return { ...cloud, note: `Local recovery could not complete the cloud result. ${errorText(error)}` }
     }

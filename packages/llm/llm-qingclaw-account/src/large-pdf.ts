@@ -259,16 +259,17 @@ async function openPdf(size: number, input: ReadRange | Uint8Array, signal: Abor
  * @param runtime - trusted primary runtime.
  * @param selected - check shared drawing resources when other pages were excluded.
  * @param signal - stops the child process on cancellation.
- * @returns page count as seen by the second reader.
+ * @returns page count and, when unused graphics were removed, the verified replacement upload.
  */
 export async function inspectPdfUpload(
   bytes: Uint8Array, runtime: string, selected: boolean, signal: AbortSignal,
-): Promise<number> {
+): Promise<{ count: number; bytes?: Uint8Array }> {
   const result = await pythonPdf({
     ...parserLimits, runtime, signal, size: bytes.length, inspect: selected ? 'selection' : 'whole',
     read: (offset, length) => Promise.resolve(bytes.subarray(offset, offset + length)),
   }, [])
-  return result.count
+  if (result.bytes) await verifyPdfSelection(result.bytes, result.count, signal)
+  return result
 }
 
 /**

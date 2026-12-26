@@ -71,12 +71,17 @@ class Output(io.BytesIO):
         if self.tell() + len(value) > cap:
             raise Limit()
         return super().write(value)
-def inspect_upload(reader, selected):
+def emit(out):
+    out.seek(0)
+    while data := out.read(49152):
+        print("d", base64.b64encode(data).decode("ascii"))
+def inspect_upload(reader, selected, rewritten=False):
     from pypdf.generic import ArrayObject, ContentStream, DictionaryObject, IndirectObject, StreamObject
     # Follow the serialized object graph, including objects inside compressed
     # streams. Page counts and visible text cannot account for embedded files.
     pending = [reader.root_object]
-    seen, dictionaries = set(), {}
+    seen, dictionaries, graphics = set(), {}, set()
+    prune = selected and not rewritten
     while pending:
         obj = pending.pop()
         if isinstance(obj, IndirectObject):
@@ -95,23 +100,32 @@ def inspect_upload(reader, selected):
                 "/Type" in obj and obj["/Type"] == "/EmbeddedFile"
             ) or ("/Subtype" in obj and obj["/Subtype"] == "/FileAttachment"):
                 sys.exit(23)
+            if rewritten and isinstance(obj, StreamObject) and "/Subtype" in obj and obj["/Subtype"] in ("/Image", "/Form"):
+                graphics.add(id(obj))
+            if prune and (any(k in obj for k in ("/OC", "/OCProperties", "/CharProcs", "/Pattern", "/AcroForm",
+                                                 "/SMask", "/Alternates", "/AA", "/AP", "/Ref"))
+                          or ("/Annots" in obj and obj["/Annots"])):
+                # Other appearance streams and drawing contexts may resolve
+                # names from the page. Never remove their resources by guesswork.
+                prune = False
             if selected and "/XObject" in obj:
                 resources = obj["/XObject"]
-                if not isinstance(resources, DictionaryObject):
+                if type(resources) is not DictionaryObject:
                     sys.exit(24)
                 dictionaries[id(resources)] = resources
             pending.extend(obj.values())
-    if not dictionaries:
+    if not dictionaries and not graphics:
         return
     # A shared resource dictionary can carry a different page's form or
     # image. Require a drawing operator on a submitted page or nested form.
-    visited, painted = set(), set()
+    visited, painted, used = set(), set(), {}
     def drawings(stream, resources, owner):
-        if stream is None or "/XObject" not in resources:
+        if "/XObject" not in resources:
             return
         objects = resources["/XObject"]
+        names = used.setdefault(id(objects), set())
         key = (id(owner), id(objects))
-        if key in visited:
+        if stream is None or key in visited:
             return
         visited.add(key)
         if not isinstance(stream, ContentStream):
@@ -121,6 +135,7 @@ def inspect_upload(reader, selected):
                 continue
             name, = args
             item = objects[name]
+            names.add(name)
             painted.add(id(item))
             if item["/Subtype"] == "/Form":
                 drawings(item, item["/Resources"] if "/Resources" in item else resources, item)
@@ -153,8 +168,37 @@ def inspect_upload(reader, selected):
         if "/Annots" in page:
             for entry in page["/Annots"]:
                 stamp_drawings(entry.get_object(), page)
-    if any(id(objects[name]) not in painted for objects in dictionaries.values() for name in objects):
+    # A thumbnail or another reference outside the resource table can
+    # keep a removed image or form alive in the rebuilt file.
+    if not graphics.issubset(painted):
         sys.exit(26)
+    if all(id(objects[name]) in painted for objects in dictionaries.values() for name in objects):
+        return
+    if not prune:
+        sys.exit(26)
+    # Only the dictionaries of actual page and form content streams can
+    # be edited. A shared dictionary keeps the union of all their Do calls.
+    for key, names in used.items():
+        objects = dictionaries[key]
+        for name in list(objects):
+            item = objects[name]
+            if not isinstance(item, StreamObject) or item["/Subtype"] not in ("/Image", "/Form"):
+                sys.exit(26)
+            if name not in names:
+                del objects[name]
+    # Rebuild from reachable pages only. An incremental save could leave
+    # detached streams in the payload even after removing their references.
+    writer = PdfWriter()
+    for page in reader.pages:
+        writer.add_page(page)
+    out = Output()
+    writer.write(out)
+    out.seek(0)
+    checked = PdfReader(out, strict=True)
+    if len(checked.pages) != len(reader.pages):
+        sys.exit(26)
+    inspect_upload(checked, True, rewritten=True)
+    emit(out)
 try:
     reader = PdfReader(Document(Source()), strict=True)
     root = reader.root_object
@@ -217,9 +261,7 @@ try:
                     writer.add_annotation(target, square(entry.get_object(), page))
         out = Output()
         writer.write(out)
-        out.seek(0)
-        while data := out.read(49152):
-            print("d", base64.b64encode(data).decode("ascii"))
+        emit(out)
 except Limit:
     sys.exit(22)
 except Exception:
@@ -287,7 +329,7 @@ export async function pythonPdf(
       } else if (command === 'n' && !count) {
         count = Number(value)
         if (!Number.isSafeInteger(count) || count < 1 || count > maxPages) throw invalid
-      } else if (command === 'd' && count && indexes.length && value && value.length <= 65536) {
+      } else if (command === 'd' && count && (indexes.length || mode === 2) && value && value.length <= 65536) {
         const data = Buffer.from(value, 'base64')
         written += data.length
         if (written > batchBytes) throw invalid

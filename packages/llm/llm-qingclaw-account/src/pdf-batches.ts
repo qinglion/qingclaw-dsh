@@ -51,6 +51,24 @@ export interface PendingBatch {
   id: string
   indexes: readonly number[]
   blocked?: true
+  /** The process might have stopped between submission and saving its receipt. */
+  interrupted?: true
+}
+
+/**
+ * Keep interrupted or conflicting orders separate from new uploads.
+ * @param orders - outstanding orders for this document and configuration.
+ * @param requested - original zero-based pages still needed in this read.
+ * @returns one-based page numbers that need order verification.
+ */
+export function interruptedPages(orders: ReadonlyMap<string, PendingBatch>, requested: readonly number[]): number[] {
+  const affected = new Set<number>()
+  for (const order of orders.values()) {
+    if (!order.interrupted && !(order.blocked && order.indexes.length)) continue
+    if (!order.indexes.length) return requested.map(index => index + 1)
+    for (const index of order.indexes) affected.add(index)
+  }
+  return requested.filter(index => affected.has(index)).map(index => index + 1)
 }
 
 /**
@@ -70,15 +88,18 @@ export async function submitPdfOrder(
   const previous = orders.get(key)
   if (previous?.blocked) throw new LlmError('OCR order already submitted. Check its status before retrying.', 'HTTP_409')
   const id = previous?.id ?? randomUUID()
-  orders.set(key, { id, indexes })
+  // Persist the stop before dispatch so that even an older client cannot
+  // resubmit after an unclean exit. Verified pages replace it atomically.
+  orders.set(key, { id, indexes, blocked: true, interrupted: true })
   checkpoint()
   try {
     return await submit(id)
   } catch (error) {
-    if (error instanceof LlmError && error.code === 'HTTP_409') {
-      orders.set(key, { id, indexes, blocked: true })
-      checkpoint()
-    }
+    // A handled transport failure can retry the same ID. A duplicate
+    // response cannot be replayed and must remain blocked.
+    const conflict = error instanceof LlmError && error.code === 'HTTP_409'
+    orders.set(key, conflict ? { id, indexes, blocked: true } : { id, indexes })
+    checkpoint()
     throw error
   }
 }
@@ -157,6 +178,8 @@ export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
     const hits = requested.flatMap(index => cached?.get(index) ?? [])
       .map(page => refreshAmountHint(page, request.run.policy?.amountPatterns))
     const remaining = requested.filter(index => !cached?.has(index))
+    const review = interruptedPages(request.pending, remaining)
+    const held = new Set(review)
     const pages = [...hits]
     const cloud = { confirmed: 0, interrupted: false }
     const withheld: number[] = []
@@ -171,6 +194,12 @@ export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
     // successful batch was shortened by splitting or local page recovery.
     const free = new Set(remaining)
     const groups: number[][] = []
+    // Keep protected pages separate, even when this selection contains only
+    // part of the original order. Other pages can still be uploaded.
+    if (held.size) {
+      groups.push(review.map(page => page - 1))
+      for (const page of review) free.delete(page - 1)
+    }
     for (const order of request.pending.values()) {
       if (order.indexes.length && order.indexes.every(page => free.has(page))) {
         groups.push([...order.indexes])
@@ -208,7 +237,8 @@ export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
       const order: { key?: string } = {}
       const send = batchUpload(request, originals, order, pdf.count, whole)
       try {
-        result = await readDocument(bytes, args.path, cloud.interrupted ? 'local' : args.source, send, signal,
+        const localOnly = cloud.interrupted || positions.some(offset => held.has(originalIndex(originals, offset) + 1))
+        result = await readDocument(bytes, args.path, localOnly ? 'local' : args.source, send, signal,
           { inspectImages: args.inspect_images === true, quality: args.quality ?? 'fast', run: request.run,
             batch: attempt, ...(offsets ? { indexes: offsets } : {}) })
         if (result.page_count !== positions.length) {
@@ -230,7 +260,9 @@ export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
         const missing = positions.map(unavailable)
         result = { pages: missing, page_count: missing.length, processing: processingTotals(missing, 0), note: 'Not uploaded.' }
       }
-      await input.verify(signal)
+      // Recheck the version before saving a paid result, even if the final
+      // reader cancels during this check. Do not start another upload.
+      await input.verify(order.key && result.processing.cloud_ocr_pages ? AbortSignal.timeout(5000) : signal)
       const mapPage = (page: OcrPage) => ({ ...page, index: originalIndex(originals, page.index) })
       const refused = attempt.refused
       if (refused && refused.length > 1 && !attempt.catalog && !order.key
@@ -295,6 +327,7 @@ export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
       throw new LlmError('The assembled PDF has missing or duplicated pages.', 'INVALID_RESPONSE')
     }
     const processing = processingTotals(pages, cloud.interrupted ? null : cloud.confirmed)
+    if (review.length) processing.pdf_order_check_pages = review
     if (withheld.length) processing.pdf_upload_blocked_pages = withheld.sort((a, b) => a - b)
     if (cloud.interrupted) {
       processing.confirmed_cloud_ocr_pages = cloud.confirmed

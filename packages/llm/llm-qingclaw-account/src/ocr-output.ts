@@ -41,6 +41,8 @@ export interface OcrDocument {
     pdf_invalid_export_pages?: number[]
     /** A structural upload check withheld these pages. They may still have usable local text. */
     pdf_upload_blocked_pages?: number[]
+    /** Original pages read locally because a previous upload has no durable outcome. */
+    pdf_order_check_pages?: number[]
     review_pages?: number[]
     unchecked_image_pages?: number[]
     blank_pages?: number[]
