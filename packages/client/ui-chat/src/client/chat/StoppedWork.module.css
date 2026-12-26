@@ -35,8 +35,10 @@
   overflow-wrap: anywhere;
   cursor: pointer;
 }
-.file:hover {
-  text-decoration: underline;
+@media (hover: hover) {
+  .file:hover {
+    text-decoration: underline;
+  }
 }
 .more {
   cursor: pointer;
