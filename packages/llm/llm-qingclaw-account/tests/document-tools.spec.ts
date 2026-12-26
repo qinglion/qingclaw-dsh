@@ -11,7 +11,7 @@ import { LlmRuntime } from '@deepseek-ai/dsh-llm'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as QingClawAccount from '../src/index.ts'
 import * as localDocument from '../src/local-document.ts'
-import { readPdfText } from '../src/local-pdf.ts'
+import { readPdfText, selectPdfPages } from '../src/local-pdf.ts'
 import * as macOcr from '../src/mac-document-ocr.ts'
 import { annotatedPdf, textPdf } from './annotated-pdf.ts'
 
@@ -1100,6 +1100,36 @@ it('applies the agent’s current OCR declaration to byte limits, modes and page
   await lookup.execute({}, exec)
   await parse.execute(args, exec)
   expect(cloud).toHaveBeenCalledTimes(2)
+})
+
+it('allows fewer pages after a declared byte limit rejected a PDF before creating any order', async () => {
+  const profileDir = await mkdtemp(join(tmpdir(), 'qc-ocr-limits-'))
+  profiles.push(profileDir)
+  const sourceText = textPdf(['first', 'second'])
+  const bytes = Buffer.from(sourceText)
+  const one = (await selectPdfPages(bytes, [0])).length
+  const two = (await selectPdfPages(bytes, [0, 1])).length
+  expect(two).toBeGreaterThan(one)
+  const maxBytes = Math.floor((one + two) / 2)
+  const cloud = vi.fn(() => ({ page_count: 1, pages: [{ index: 0, text: 'received', finish_reason: 'stop' }] }))
+  const grant = serve(cloud)
+  vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+    if (typeof init?.body !== 'string' || !init.body.includes('capabilities')) return grant(input, init)
+    return Promise.resolve(Response.json({ schema_version: 1, models: [], tools: {
+      ocr: { model: 'ocr', version: 'v1', formats: ['pdf'], max_bytes: maxBytes },
+    } }))
+  })
+  const { registered } = await mount({ profileDir, sourceText })
+  const exec = { agent: { session: { id: 'pdf-limit' } }, signal: new AbortController().signal }
+  await tool(registered, 'media_capabilities').execute({}, exec)
+  const parse = tool(registered, 'parse_document')
+  const args = { path: 'sample.pdf', source: 'cloud' }
+  const declined = String(await parse.execute({ ...args, pages: [1, 2] }, exec))
+  expect(declined).toContain('文件未上传')
+  expect(JSON.parse(declined.split('\n')[0]!)).toMatchObject({ cloud_ocr_pages: 0 })
+  expect(cloud).not.toHaveBeenCalled()
+  expect(String(await parse.execute({ ...args, pages: [1] }, exec))).toContain('received')
+  expect(cloud).toHaveBeenCalledOnce()
 })
 
 /** A valid source with a large unreferenced gap before its cross-reference table. */

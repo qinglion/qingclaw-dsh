@@ -13,6 +13,7 @@ interface RangeRequest {
   readonly batchBytes: number
   readonly maxPages: number
   readonly readBytes: number
+  readonly inspect?: 'whole' | 'selection'
 }
 
 // Only fixed program text and integer arguments reach the interpreter. A fresh
@@ -23,7 +24,7 @@ try:
     from pypdf import PdfReader, PdfWriter
 except ImportError:
     sys.exit(21)
-size, budget, cap, max_pages, block, *pages = map(int, sys.argv[1:])
+size, budget, cap, max_pages, block, inspect, *pages = map(int, sys.argv[1:])
 class Limit(Exception):
     pass
 class Source(io.RawIOBase):
@@ -69,6 +70,90 @@ class Output(io.BytesIO):
         if self.tell() + len(value) > cap:
             raise Limit()
         return super().write(value)
+def inspect_upload(reader, selected):
+    from pypdf.generic import ArrayObject, ContentStream, DictionaryObject, IndirectObject, StreamObject
+    # Follow the serialized object graph, including objects inside compressed
+    # streams. Page counts and visible text cannot account for embedded files.
+    pending = [reader.root_object]
+    seen, dictionaries = set(), {}
+    while pending:
+        obj = pending.pop()
+        if isinstance(obj, IndirectObject):
+            key = (obj.idnum, obj.generation)
+            if key in seen:
+                continue
+            seen.add(key)
+            obj = obj.get_object()
+        if isinstance(obj, ArrayObject):
+            pending.extend(obj)
+        elif isinstance(obj, DictionaryObject):
+            # Resource names are arbitrary. A font called /AF is not an
+            # associated-files array, including when referenced indirectly.
+            if any(k in obj and not (isinstance(obj[k], DictionaryObject) and obj[k].get("/Type") == "/Font")
+                   for k in ("/AF", "/EF", "/EmbeddedFiles")) or (
+                "/Type" in obj and obj["/Type"] == "/EmbeddedFile"
+            ) or ("/Subtype" in obj and obj["/Subtype"] == "/FileAttachment"):
+                sys.exit(23)
+            if selected and "/XObject" in obj:
+                resources = obj["/XObject"]
+                if not isinstance(resources, DictionaryObject):
+                    sys.exit(26)
+                dictionaries[id(resources)] = resources
+            pending.extend(obj.values())
+    if not dictionaries:
+        return
+    # A shared resource dictionary can carry a different page's form or
+    # image. Require a drawing operator on a submitted page or nested form.
+    visited, painted = set(), set()
+    def drawings(stream, resources, owner):
+        if stream is None or "/XObject" not in resources:
+            return
+        objects = resources["/XObject"]
+        key = (id(owner), id(objects))
+        if key in visited:
+            return
+        visited.add(key)
+        if not isinstance(stream, ContentStream):
+            stream = ContentStream(stream, reader)
+        for args, op in stream.operations:
+            if op != b"Do":
+                continue
+            name, = args
+            item = objects[name]
+            painted.add(id(item))
+            if item["/Subtype"] == "/Form":
+                drawings(item, item["/Resources"] if "/Resources" in item else resources, item)
+    def stamp_drawings(item, page):
+        # A viewer paints a visible stamp's normal appearance separately from
+        # page content. Do not treat other states or hidden stamps as drawn.
+        if not isinstance(item, DictionaryObject) or item.get("/Subtype") != "/Stamp" or "/AP" not in item:
+            return
+        flags = item["/F"] if "/F" in item else 0
+        if flags & (1 | 2 | 32 | 256) or "/OC" in item or "/AS" in item:
+            return
+        if "/CA" in item and not 0 < item["/CA"] <= 1:
+            return
+        appearance = item["/AP"]
+        if type(appearance) is not DictionaryObject or set(appearance) != {"/N"}:
+            return
+        normal = appearance["/N"]
+        if not isinstance(normal, StreamObject) or normal.get("/Subtype") != "/Form" or "/OC" in normal:
+            return
+        x0, y0, x1, y1 = item["/Rect"]
+        for left, bottom, right, top in (page.mediabox, page.cropbox):
+            if max(x0, left) >= min(x1, right) or max(y0, bottom) >= min(y1, top):
+                return
+        left, bottom, right, top = normal["/BBox"]
+        if left < right and bottom < top and "/Resources" in normal:
+            drawings(normal, normal["/Resources"], normal)
+    for page in reader.pages:
+        if "/Resources" in page and "/XObject" in page["/Resources"]:
+            drawings(page.get_contents(), page["/Resources"], page)
+        if "/Annots" in page:
+            for entry in page["/Annots"]:
+                stamp_drawings(entry.get_object(), page)
+    if any(id(objects[name]) not in painted for objects in dictionaries.values() for name in objects):
+        sys.exit(26)
 try:
     reader = PdfReader(Document(Source()), strict=True)
     root = reader.root_object
@@ -78,15 +163,57 @@ try:
     if not 1 <= count <= max_pages or count != len(reader.pages):
         sys.exit(25)
     print("n", count)
-    if pages:
+    if inspect:
+        inspect_upload(reader, inspect == 2)
+    elif pages:
+        from math import isfinite
+        from pypdf.generic import ArrayObject, DictionaryObject, NameObject, TextStringObject
+        lengths = {"/Rect": (4,), "/C": (0, 1, 3, 4), "/IC": (0, 1, 3, 4), "/Border": (3,)}
+        def number(value):
+            return isinstance(value, (int, float)) and isfinite(value)
+        def square(item, page):
+            # Only direct values can enter the new annotation. add_annotation
+            # supplies the destination page reference without cloning the source.
+            if type(item) is not DictionaryObject or "/Subtype" not in item or "/Rect" not in item:
+                raise Limit()
+            if "/P" in item and item.raw_get("/P") != page.indirect_reference:
+                raise Limit()
+            mark = DictionaryObject()
+            for key, value in item.items():
+                if key == "/P":
+                    continue
+                if key in ("/Type", "/Subtype"):
+                    valid = isinstance(value, NameObject) and value == ("/Annot" if key == "/Type" else "/Square")
+                elif key in lengths:
+                    valid = isinstance(value, ArrayObject) and len(value) in lengths[key] and all(map(number, value))
+                    if valid and key in ("/C", "/IC"):
+                        valid = all(0 <= n <= 1 for n in value)
+                    if valid and key == "/Border":
+                        valid = all(n >= 0 for n in value)
+                elif key == "/Contents":
+                    valid = isinstance(value, TextStringObject) and len(value) <= 4096
+                elif key == "/F":
+                    valid = isinstance(value, int) and 0 <= value < 2**32
+                elif key == "/CA":
+                    valid = number(value) and 0 <= value <= 1
+                else:
+                    raise Limit()
+                if not valid:
+                    raise Limit()
+                mark[key] = value
+            return mark
         writer = PdfWriter()
         for index in pages:
             page = reader.pages[index]
-            # Cross-page links, embedded files and active actions do not belong
-            # to the exported page content. Never follow them into other pages.
-            if "/AF" in page or ("/Annots" in page and page["/Annots"]):
+            if "/AF" in page:
                 raise Limit()
-            writer.add_page(page, excluded_keys=("/AA", "/AF", "/Annots"))
+            target = writer.add_page(page, excluded_keys=("/AA", "/AF", "/Annots"))
+            if "/Annots" in page:
+                annotations = page["/Annots"]
+                if not isinstance(annotations, ArrayObject):
+                    raise Limit()
+                for entry in annotations:
+                    writer.add_annotation(target, square(entry.get_object(), page))
         out = Output()
         writer.write(out)
         out.seek(0)
@@ -98,12 +225,15 @@ except Exception:
     sys.exit(24)
 `
 
+/** A parser rejection can leave a page unresolved without masking a source I/O failure. */
+export class PdfParserError extends MediaArgumentError {}
+
 function unavailable(): MediaArgumentError {
-  return new MediaArgumentError('The desktop PDF reader needs bundled Python with pypdf for this file. Restore the desktop runtime or split the PDF into smaller files.')
+  return new PdfParserError('The desktop PDF reader needs bundled Python with pypdf for this file. Restore the desktop runtime or split the PDF into smaller files.')
 }
 
 /**
- * Open the trusted primary runtime for documents too large for PDF.js addressing or memory.
+ * Use the trusted desktop runtime for a bounded export, metadata or upload inspection.
  * @param request - file size, authorized read callback, cancellation and per-batch bounds.
  * @param indexes - zero-based selection, or an empty list for metadata only.
  * @returns page count and an optional bounded export. An unexportable selection has no bytes.
@@ -115,7 +245,9 @@ export async function pythonPdf(
   signal.throwIfAborted()
   if (!isAbsolute(runtime)) throw unavailable()
   const python = join(runtime, 'dependencies/python', process.platform === 'win32' ? 'python.exe' : 'bin/python3')
-  const numbers = [size, windowBytes, batchBytes, maxPages, readBytes, ...indexes]
+  const mode = request.inspect === 'selection' ? 2 : request.inspect === 'whole' ? 1 : 0
+  if (mode && indexes.length) throw new MediaArgumentError('Inspect only the final PDF payload.')
+  const numbers = [size, windowBytes, batchBytes, maxPages, readBytes, mode, ...indexes]
   const child = spawn(python, ['-I', '-B', '-u', '-c', program, ...numbers.map(String)], {
     cwd: runtime, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
     env: { SystemRoot: process.env.SystemRoot, WINDIR: process.env.SystemRoot },
@@ -128,7 +260,7 @@ export async function pythonPdf(
   child.stdin.on('error', stop)
   signal.addEventListener('abort', stop, { once: true })
   const timeout = setTimeout(stop, 60_000)
-  const invalid = new MediaArgumentError('Could not read this PDF with the bundled parser. Check the original or split it into smaller files.')
+  const invalid = new PdfParserError('Could not read this PDF with the bundled parser. Check the original or split it into smaller files.')
   try {
     let remaining = windowBytes
     let count = 0
@@ -161,8 +293,9 @@ export async function pythonPdf(
     const code = await closed
     signal.throwIfAborted()
     if (code === 21 || !child.pid) throw unavailable()
-    if (code === 23) throw new MediaArgumentError('Cannot export PDF pages containing file attachments.')
-    if (code === 25) throw new MediaArgumentError(`A PDF must contain between 1 and ${maxPages} pages.`)
+    if (code === 23) throw new PdfParserError('Cannot export PDF pages containing file attachments.')
+    if (code === 25) throw new PdfParserError(`A PDF must contain between 1 and ${maxPages} pages.`)
+    if (code === 26) throw new PdfParserError('The selected PDF retains unused graphics from shared resources. No file was uploaded.')
     if (count && indexes.length && (code === 22 || code === 24)) return { count }
     if (code !== 0 || !count) throw invalid
     return written ? { count, bytes: Buffer.concat(output) } : { count }

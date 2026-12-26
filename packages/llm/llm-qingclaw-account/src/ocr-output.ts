@@ -103,7 +103,18 @@ export function cloudOcrDocument(result: Record<string, unknown>, quality: 'fast
 const PREVIEW_LIMIT = 7_500
 const NOISY_OCR = new Set(['column_placeholders', 'repeated_text', 'replacement_characters'])
 
+// Diagnostics repeat on every preview. Leave room for page text and a cursor even after a long gateway error.
+function diagnostic(text: string, limit: number): string {
+  if (text.length <= limit) return text
+  let end = limit - 1
+  if (/[\uD800-\uDBFF]/u.test(text.charAt(end - 1))) end--
+  return text.slice(0, end) + '…'
+}
+
 function previewText(page: OcrPage): string {
+  if (page.quality_reason === 'annotation_text_unchecked') {
+    return [page.text, '[Check the original page for unread annotation or form text.]'].filter(Boolean).join('\n')
+  }
   if (page.quality === 'review' && page.quality_reason && NOISY_OCR.has(page.quality_reason)) {
     // Do not spend the preview budget on a failed table or a runaway transcription.
     return [page.text_layer, '[OCR omitted for review: ' + page.quality_reason + ']'].filter(Boolean).join('\n')
@@ -153,7 +164,8 @@ export function formatOcrPreview(result: OcrDocument, offset = 0, startPage?: nu
     processed_pages: result.page_count,
     ...coverage(result.processing),
   }
-  const header = [JSON.stringify(info), result.note].filter(Boolean).join('\n')
+  const note = typeof result.note === 'string' ? diagnostic(result.note, 1_024) : undefined
+  const header = [JSON.stringify(info), note].filter(Boolean).join('\n')
   const chunks: string[] = []
   let shown = 0
   // Reserve space for a cursor in the first line, which survives downstream tool-result clipping.
@@ -166,9 +178,9 @@ export function formatOcrPreview(result: OcrDocument, offset = 0, startPage?: nu
     }
     if (!text) continue
     let warning = ''
-    if (page.quality === 'review' && page.quality_reason && !NOISY_OCR.has(page.quality_reason)) {
-      const confidence = page.confidence === undefined ? '' : ', confidence ' + page.confidence.toFixed(2)
-      warning = ' [review: ' + page.quality_reason + confidence + ']'
+    if (page.quality === 'review' && typeof page.quality_reason === 'string' && !NOISY_OCR.has(page.quality_reason)) {
+      const confidence = typeof page.confidence === 'number' ? ', confidence ' + page.confidence.toFixed(2) : ''
+      warning = ' [review: ' + diagnostic(page.quality_reason, 128) + confidence + ']'
     }
     const label = '\n\nPage ' + String(page.index + 1) + warning + '\n'
     let end = Math.min(text.length, start + Math.max(0, remaining - label.length))
@@ -180,10 +192,10 @@ export function formatOcrPreview(result: OcrDocument, offset = 0, startPage?: nu
     }
     if (end < text.length) {
       const cursor = { displayed_pages: shown, truncated: true, next_page: page.index + 1, next_offset: end }
-      return [JSON.stringify({ ...cursor, ...info }), result.note].filter(Boolean).join('\n') + chunks.join('')
+      return [JSON.stringify({ ...cursor, ...info }), note].filter(Boolean).join('\n') + chunks.join('')
     }
   }
-  return [JSON.stringify({ displayed_pages: shown, ...info }), result.note].filter(Boolean).join('\n') + chunks.join('')
+  return [JSON.stringify({ displayed_pages: shown, ...info }), note].filter(Boolean).join('\n') + chunks.join('')
 }
 
 /**

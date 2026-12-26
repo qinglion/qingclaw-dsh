@@ -10,13 +10,12 @@ import { refreshAmountHint } from './ocr-quality.ts'
 import { MediaArgumentError } from './media.ts'
 import { processingTotals, type OcrDocument, type OcrPage } from './ocr-output.ts'
 
-/** A range reader bound to one authorized source version. */
-export interface PdfInput {
+/** A bounded in-memory snapshot or a range reader bound to one authorized source version. */
+export type PdfInput = {
   key: string
   size: number
-  read(offset: number, length: number, signal: AbortSignal): Promise<Uint8Array>
   verify(signal: AbortSignal): Promise<void>
-}
+} & ({ data: Uint8Array } | { read(offset: number, length: number, signal: AbortSignal): Promise<Uint8Array> })
 
 /**
  * Choose a read method before allocating any document buffers.
@@ -139,7 +138,8 @@ function unavailable(index: number): OcrPage {
  */
 export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
   const { input, signal, args, indexes, cached } = request
-  return withLargePdf(input.size, (offset, length) => input.read(offset, length, signal), signal, async (pdf) => {
+  const source = 'data' in input ? input.data : (offset: number, length: number) => input.read(offset, length, signal)
+  return withLargePdf(input.size, source, signal, async (pdf) => {
     await input.verify(signal)
     const start = (args.start_page ?? 1) - 1
     if (start >= pdf.count || indexes?.some(index => index >= pdf.count)) {
@@ -184,7 +184,8 @@ export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
       const send = batchUpload(request, batch.indexes, order, pdf.count)
       try {
         result = await readDocument(batch.bytes, args.path, interrupted ? 'local' : args.source, send, signal,
-          { inspectImages: args.inspect_images === true, quality: args.quality ?? 'fast', run: request.run })
+          { inspectImages: args.inspect_images === true, quality: args.quality ?? 'fast', run: request.run,
+            batchPageCount: batch.indexes.length })
         if (result.page_count !== batch.indexes.length) {
           throw new LlmError('The OCR batch does not match the extracted pages.', 'INVALID_RESPONSE')
         }
@@ -210,9 +211,15 @@ export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
         }
       }
       if (result.usage !== undefined) usage.push(result.usage)
-      if (result.note && count !== null) notices.add('Some pages required local recovery. Check unresolved_pages.')
+      if (result.note && count !== null) {
+        notices.add(count === 0
+          ? 'Some pages could not be prepared for cloud OCR and were not uploaded. Check unresolved_pages.'
+          : 'Some pages required local recovery. Check unresolved_pages.')
+      }
       pages.push(...mapped)
-      request.checkpoint(pdf.count, mapped, settled)
+      // A cloud retry needs the original pending group and any later batches
+      // that ran locally after the interruption. Keep their text in this reply.
+      if (args.source !== 'cloud' || (count ?? 0) > 0) request.checkpoint(pdf.count, mapped, settled)
     }
     await input.verify(signal)
     pages.sort((left, right) => left.index - right.index)

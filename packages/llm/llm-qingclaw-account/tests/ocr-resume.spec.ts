@@ -6,6 +6,8 @@ import { Context } from '@deepseek-ai/cordis'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { PdfProgress, resumeScope } from '../src/ocr-resume.ts'
 import { DocumentReader } from '../src/document-reader.ts'
+import * as largePdf from '../src/large-pdf.ts'
+import * as localPdf from '../src/local-pdf.ts'
 import { annotatedPdf } from './annotated-pdf.ts'
 
 let dir: string
@@ -87,6 +89,89 @@ it('recovers an ordinary PDF without charging twice and keeps explicit accuracy 
   expect(upload).toHaveBeenCalledTimes(2)
 })
 
+it.each([2, 17])('disposes the reader during the initial page count of a %i-page PDF', async (count) => {
+  const reader = new DocumentReader()
+  const data = annotatedPdf({ count })
+  const args = { path: 'marked.pdf', source: 'cloud' as const, pages: [1] }
+  const upload = vi.fn(async () => ({ page_count: 1, pages: [{ index: 0, text: 'one', finish_reason: 'stop' }] }))
+  const read = reader.read({}, data, args, upload, undefined, { resume: await scope() })
+  const aborted = expect(read).rejects.toMatchObject({ name: 'AbortError' })
+  await reader.dispose()
+  await aborted
+  expect(upload).not.toHaveBeenCalled()
+})
+
+it.each([1, 2])('keeps an upload alive only for another reader of the same selection (second page %i)', async (secondPage) => {
+  const reader = new DocumentReader()
+  const data = annotatedPdf({ count: 2 })
+  const owner = {}
+  const run = { resume: await scope() }
+  const args = { path: 'marked.pdf', source: 'cloud' as const, pages: [1] }
+  const controller = new AbortController()
+  const started = Promise.withResolvers<AbortSignal>()
+  const release = Promise.withResolvers<undefined>()
+  vi.spyOn(localPdf, 'pdfPageCount').mockResolvedValue(2)
+  const upload = vi.fn(async (_bytes: Uint8Array, signal?: AbortSignal) => {
+    if (!signal) throw new Error('Missing upload signal')
+    started.resolve(signal)
+    await release.promise
+    signal.throwIfAborted()
+    return { page_count: 1, pages: [{ index: 0, text: 'one', finish_reason: 'stop' }] }
+  })
+  const first = reader.read(owner, data, args, upload, controller.signal, run)
+  const second = reader.read(owner, data, { ...args, pages: [secondPage] }, upload, undefined, run)
+  try {
+    const signal = await started.promise
+    controller.abort()
+    await expect(first).rejects.toMatchObject({ name: 'AbortError' })
+    const aborted = signal.aborted
+    release.resolve(undefined)
+    const result = await second
+    expect(aborted).toBe(secondPage !== 1)
+    expect(result.pages.map(item => item.index)).toEqual([secondPage - 1])
+    expect(upload).toHaveBeenCalledOnce()
+    if (secondPage === 1) expect(result.processing.cloud_ocr_pages).toBe(1)
+    else expect(result.note).toContain('previous OCR order')
+  } finally {
+    release.resolve(undefined)
+    await reader.dispose()
+  }
+})
+
+it('propagates an earlier failure without replaying the same checkpoint under a new live owner', async () => {
+  const reader = new DocumentReader()
+  const run = { resume: await scope() }
+  const args = { path: 'marked.pdf', source: 'cloud' as const }
+  const failure = new DOMException('Request cancelled by transport', 'AbortError')
+  const upload = vi.fn(async () => { throw failure })
+  const data = annotatedPdf({ count: 2 })
+  try {
+    const read = () => reader.read({}, data, args, upload, undefined, run)
+    await Promise.all([expect(read()).rejects.toBe(failure), expect(read()).rejects.toBe(failure)])
+    expect(upload).toHaveBeenCalledOnce()
+  } finally {
+    await reader.dispose()
+  }
+})
+
+it('does not resubmit a timed-out cloud read for a concurrent owner of the same checkpoint', async () => {
+  const reader = new DocumentReader()
+  const run = { resume: await scope() }
+  const args = { path: 'marked.pdf', source: 'cloud' as const, pages: [1] }
+  const upload = vi.fn(async () => { throw new Error('test timeout') })
+  const data = annotatedPdf({ count: 2 })
+  try {
+    const read = () => reader.read({}, data, args, upload, undefined, run)
+    for (const result of await Promise.all([read(), read()])) {
+      expect(result.processing.cloud_ocr_pages).toBeNull()
+      expect(result.pages[0]?.text).toBe('Page 1')
+    }
+    expect(upload).toHaveBeenCalledOnce()
+  } finally {
+    await reader.dispose()
+  }
+})
+
 it('retires an idle document as a whole after thirty days', async () => {
   const owner = await scope()
   const now = Date.now()
@@ -144,6 +229,88 @@ it('keeps a pending order for recovered annotations through cancellation and res
   expect((await read()).processing).toMatchObject({ unresolved_pages: [], cloud_ocr_pages: 1 })
   expect((await read()).processing).toMatchObject({ cached_pages: [1], cloud_ocr_pages: 0 })
   expect(orders).toEqual([orders[0], orders[0]])
+})
+
+it.each([2, 17])('keeps the original order retryable after a cancelled selection and a narrower read (%i pages)', async (count) => {
+  const reader = new DocumentReader()
+  const owner = {}
+  const data = annotatedPdf({ count, pages: [] })
+  const run = { resume: await scope() }
+  const controller = new AbortController()
+  const orders: string[] = []
+  const upload = async (_bytes: Uint8Array, _signal?: AbortSignal, _pages?: readonly number[], id?: string) => {
+    if (!id) throw new Error('Missing PDF order')
+    orders.push(id)
+    if (orders.length === 1) controller.abort()
+    return { page_count: 2, pages: [0, 1].map(index => ({ index, text: 'recognized', finish_reason: 'stop' })) }
+  }
+  const read = (pages: number[], signal?: AbortSignal) =>
+    reader.read(owner, data, { path: 'case.pdf', source: 'cloud', pages }, upload, signal, run)
+  try {
+    await expect(read([1, 2], controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    expect((await read([1])).pages[0]?.text).toBe('Page 1')
+    expect(orders).toHaveLength(1)
+    const resumed = await read([1, 2])
+    expect(resumed.processing.cloud_ocr_pages).toBe(2)
+    expect(resumed.note).toBeUndefined()
+    expect((await read([1, 2])).processing.cached_pages).toEqual([1, 2])
+    expect(orders).toEqual([orders[0], orders[0]])
+  } finally {
+    await reader.dispose()
+  }
+})
+
+it.each([2, 17])('rechecks cloud eligibility after local preflight prevented an upload (%i pages)', async (count) => {
+  const reader = new DocumentReader()
+  const owner = {}
+  const data = annotatedPdf({ count, pages: [] })
+  const run = { resume: await scope(), runtime: 'test-runtime' }
+  vi.spyOn(largePdf, 'inspectPdfUpload').mockResolvedValue(1).mockResolvedValueOnce(2)
+  const upload = vi.fn(async () => ({ page_count: 1, pages: [{ index: 0, text: 'recognized', finish_reason: 'stop' }] }))
+  const read = () => reader.read(owner, data, { path: 'case.pdf', source: 'cloud', pages: [2] }, upload, undefined, run)
+  try {
+    const local = await read()
+    expect(local.processing.cloud_ocr_pages).toBe(0)
+    expect(local.pages[0]?.text).toBe('Page 2')
+    expect(upload).not.toHaveBeenCalled()
+    expect((await read()).pages[0]?.text).toBe('recognized')
+    expect((await read()).processing.cached_pages).toEqual([2])
+    expect(upload).toHaveBeenCalledOnce()
+  } finally {
+    await reader.dispose()
+  }
+})
+
+it('retries interrupted and locally recovered batches but reuses the confirmed cloud batch in memory', async () => {
+  const reader = new DocumentReader()
+  const owner = {}
+  const data = annotatedPdf({ count: 33, pages: [] })
+  const input = {
+    key: 'ranged', size: data.length, verify: async (signal: AbortSignal) => { signal.throwIfAborted() },
+    read: async (offset: number, length: number) => data.subarray(offset, offset + length),
+  }
+  const orders: (string | undefined)[] = []
+  const upload = async (payload: Uint8Array, _signal?: AbortSignal, _pages?: readonly number[], id?: string) => {
+    orders.push(id)
+    if (orders.length === 2) throw new Error('Connection interrupted')
+    const pages = (await localPdf.readPdfText(payload)).map(({ text }, index) => ({ index, text, finish_reason: 'stop' }))
+    return { page_count: pages.length, pages }
+  }
+  const read = () => reader.read(owner, input, { path: 'case.pdf', source: 'cloud' }, upload)
+  try {
+    const partial = await read()
+    expect(partial.processing).toMatchObject({ cloud_ocr_pages: null, confirmed_cloud_ocr_pages: 16 })
+    expect(partial.pages.at(-1)?.text).toBe('Page 33')
+    expect(orders).toHaveLength(2)
+    expect((await read()).processing).toMatchObject({
+      cloud_ocr_pages: 17, cached_pages: Array.from({ length: 16 }, (_, index) => index + 1),
+    })
+    expect(orders).toHaveLength(4)
+    expect(orders[1]).toBeDefined()
+    expect(orders[1]).toBe(orders[2])
+  } finally {
+    await reader.dispose()
+  }
 })
 
 it('retains a confirmed paid page for review without billing it a second time', async () => {

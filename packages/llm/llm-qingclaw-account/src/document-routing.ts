@@ -1,7 +1,8 @@
 /** Document extraction order and page-level cloud fallback for parse_document. @module */
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { readLocalDocument } from './local-document.ts'
-import { pdfPageCount, selectPdfPages, type LocalReadOptions } from './local-pdf.ts'
+import { drawsPdfImage, selectPdfPages, wholePdfUploadCount, type LocalReadOptions } from './local-pdf.ts'
+import { inspectPdfUpload } from './large-pdf.ts'
 import { MediaArgumentError } from './media.ts'
 import { cloudOcrDocument, processingTotals } from './ocr-output.ts'
 import type { OcrDocument } from './ocr-output.ts'
@@ -48,6 +49,38 @@ function hasUsablePage(local: OcrDocument): boolean {
   return local.processing.unresolved_pages.length === 0 || local.pages.some(page => page.text.trim().length > 0)
 }
 
+async function checkPdfUpload(
+  payload: Uint8Array, expected: number | undefined, runtime?: string, signal?: AbortSignal,
+): Promise<number | undefined> {
+  if (payload.byteLength > 20 * 1024 * 1024) {
+    throw new MediaArgumentError('The extracted pages exceed 20 MiB. Select fewer pages. No file was uploaded.')
+  }
+  // Both kinds of serialized selections already passed verifyPdfSelection.
+  const selected = expected !== undefined
+  const count = selected ? expected : await wholePdfUploadCount(payload, signal)
+  signal?.throwIfAborted()
+  if (runtime && count !== undefined) {
+    const inspected = await inspectPdfUpload(payload, runtime, selected, signal ?? new AbortController().signal)
+    if (inspected !== count) throw new MediaArgumentError('The PDF readers disagree about the page count. No file was uploaded.')
+  } else {
+    // Outside the desktop, conservatively reject recognizable file references
+    // and selected graphics that cannot be checked for shared resources.
+    const raw = Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength).toString('latin1')
+    if (/\/(?:AF|EF|EmbeddedFiles?|FileAttachment)(?=[\s/<>[\]()])/u.test(raw)) {
+      throw new MediaArgumentError('Cannot upload a PDF containing file attachments.')
+    }
+    if (selected && raw.includes('/XObject')) {
+      // Streams in a PDF.js export have uncompressed dictionaries. A lone
+      // image can be matched to a paint operation without guessing its name.
+      const singleScan = raw.match(/\/Subtype\s*\/Image\b/gu)?.length === 1 && !/\/Subtype\s*\/Form\b/u.test(raw)
+      if (!singleScan || !await drawsPdfImage(payload, signal)) {
+        throw new MediaArgumentError('Need the bundled PDF reader to check graphics in selected pages. No file was uploaded.')
+      }
+    }
+  }
+  return count
+}
+
 /**
  * Read locally unless cloud is preferred. A scoped request never falls back to uploading the entire file.
  * @param bytes - file contents already admitted by the session filesystem.
@@ -60,7 +93,7 @@ function hasUsablePage(local: OcrDocument): boolean {
  */
 export async function readDocument(
   bytes: Uint8Array, path: string, source: unknown, upload: CloudUpload, signal?: AbortSignal,
-  options: LocalReadOptions = {},
+  options: LocalReadOptions & { readonly batchPageCount?: number } = {},
 ): Promise<OcrDocument> {
   signal?.throwIfAborted()
   const localRead = () => readLocalDocument(bytes, path, signal, options)
@@ -77,9 +110,12 @@ export async function readDocument(
       }
     }
     signal?.throwIfAborted()
-    if (/\.pdf$/iu.test(path) && payload.byteLength > 20 * 1024 * 1024) {
-      throw new MediaArgumentError('The extracted pages exceed 20 MiB. Select fewer pages. No file was uploaded.')
-    }
+    const selectedCount = indexes?.length ?? options.batchPageCount
+    options.run?.checkUpload?.(payload.byteLength)
+    const count = /\.pdf$/iu.test(path)
+      ? await checkPdfUpload(payload, selectedCount, options.run?.runtime, signal)
+      : undefined
+    signal?.throwIfAborted()
     attempt.started = true
     const trace = options.run?.trace
     let result: OcrDocument
@@ -93,7 +129,12 @@ export async function readDocument(
       }
       throw error
     }
-    if (!indexes) return result
+    if (!indexes) {
+      if (count !== undefined && count !== result.page_count) {
+        throw new LlmError('Cloud page count differs from the document.', 'INVALID_RESPONSE')
+      }
+      return result
+    }
     if (result.page_count !== indexes.length) {
       throw new LlmError('Cloud OCR returned a different number of pages than were submitted.', 'INVALID_RESPONSE')
     }
@@ -109,13 +150,6 @@ export async function readDocument(
     let cloud: OcrDocument
     try {
       cloud = await cloudRead(options.indexes)
-      if (!options.indexes && /\.pdf$/iu.test(path)) {
-        // A provider can return a self-consistent but incomplete list of pages.
-        const count = await pdfPageCount(bytes, signal).catch((error: unknown) => { checkCancellation(signal, error) })
-        if (count !== undefined && count !== cloud.page_count) {
-          throw new LlmError('Cloud page count differs from the document.', 'INVALID_RESPONSE')
-        }
-      }
     } catch (error) {
       checkCancellation(signal, error)
       let local: OcrDocument
@@ -125,7 +159,7 @@ export async function readDocument(
         checkCancellation(signal, localError)
         throw error
       }
-      if (!hasUsablePage(local)) throw error
+      if (!hasUsablePage(local) && (attempt.started || !options.batchPageCount)) throw error
       return { ...local, processing: processingTotals(local.pages, attempt.started ? null : 0), note: `Cloud OCR failed. Using available local text. ${errorText(error)}` }
     }
     if (cloud.processing.unresolved_pages.length === 0) return cloud
@@ -149,7 +183,9 @@ export async function readDocument(
     return cloudRead(options.indexes)
   }
 
-  const missing = local.processing.unresolved_pages.map(number => number - 1)
+  // An unverified annotation is a review warning, not permission to order a paid pass.
+  const missing = local.pages.filter(page => page.finish_reason !== 'stop' && page.quality_reason !== 'annotation_text_unchecked')
+    .map(page => page.index)
   if (missing.length === 0) return local
   const subset = options.indexes !== undefined || missing.length < local.page_count
   try {
@@ -158,7 +194,7 @@ export async function readDocument(
     return mergePages(local, cloud)
   } catch (error) {
     checkCancellation(signal, error)
-    if (!hasUsablePage(local)) throw error
+    if (!hasUsablePage(local) && (attempt.started || !options.batchPageCount)) throw error
     return { ...local, processing: processingTotals(local.pages, attempt.started ? null : 0), note: `Cloud OCR could not complete the unread pages. ${errorText(error)}` }
   }
 }

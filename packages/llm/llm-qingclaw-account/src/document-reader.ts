@@ -9,6 +9,7 @@ import { PdfProgress } from './ocr-resume.ts'
 import type { OcrRun } from './ocr-run.ts'
 import { pdfPageCount } from './local-pdf.ts'
 import { MediaArgumentError } from './media.ts'
+import { waitForRequest } from './network-recovery.ts'
 import { processingTotals, type OcrDocument, type OcrPage } from './ocr-output.ts'
 
 /** Tool arguments. Page numbers are one-based, offsets are zero-based UTF-16 positions. */
@@ -33,6 +34,8 @@ interface CachedFile {
 
 interface ReadJob {
   key: string
+  request: string
+  resumeDir: string | undefined
   indexes: number[] | undefined
   controller: AbortController
   readers: number
@@ -144,7 +147,7 @@ export class DocumentReader {
   private readonly active = new Set<ReadJob>()
   private largeJob: Promise<void> = Promise.resolve()
 
-  /** Invalidate recognized content and cancel work authenticated by the old account. */
+  /** Invalidate recognized content and cancel active reads, including PDF page counting. */
   clear(): void {
     this.sessions = new WeakMap()
     for (const job of this.active) job.controller.abort()
@@ -180,38 +183,30 @@ export class DocumentReader {
     if (owner) this.sessions.set(owner, scope)
     const identity = bytes instanceof Uint8Array ? createHash('sha256').update(bytes).digest('hex') : bytes.key
     const format = extname(args.path).toLowerCase()
-    // A small scan may still contain hundreds of pages. Give it the same
-    // checkpoint interval without sending it back through the filesystem.
-    if (bytes instanceof Uint8Array && run.resume && format === '.pdf') {
-      const data = bytes
-      const count = await pdfPageCount(data, signal).catch(() => { signal?.throwIfAborted(); return 0 })
-      if (count > BATCH_PAGES) {
-        bytes = {
-          key: identity, size: data.byteLength,
-          read: async (offset, length, current) => {
-            current.throwIfAborted()
-            return new Uint8Array(data.subarray(offset, offset + length))
-          },
-          verify: async (current) => { current.throwIfAborted() },
-        }
-      }
-    }
     const key = JSON.stringify([identity, format, run.resume && createHash('sha256').update(run.resume.secret).digest('hex'),
       args.source ?? 'auto', args.purpose ?? 'text_recognition', args.inspect_images ?? false, args.quality ?? 'fast',
       ...(capability ? [capability] : [])])
-    const request = key + JSON.stringify([indexes, args.start_page])
-    const existing = scope.jobs.get(request)
+    const resumeDir = run.resume?.dir
+    const request = key + JSON.stringify([indexes, args.start_page, resumeDir])
+    // The durable session and account can survive a live owner replacement.
+    // Join an identical request even if its first receipt is still uncertain.
+    const existing = run.resume
+      ? [...this.active].find(job => job.request === request && !job.controller.signal.aborted)
+      : scope.jobs.get(request)
     if (existing && !existing.controller.signal.aborted) return join(existing, signal)
-    // Wait only for already running, overlapping reads. Disjoint page ranges run independently.
+    // Distinct live session objects may share a single checkpoint. Even a cancelled
+    // writer must close its handle before another reader restores the order journal.
     const wanted = indexes && new Set(indexes)
-    const overlaps = [...scope.jobs.values()].filter(job => job.key === key && !job.controller.signal.aborted
-      && (run.resume !== undefined || !wanted || !job.indexes || job.indexes.some(index => wanted.has(index))))
+    const previous = run.resume ? this.active : scope.jobs.values()
+    const overlaps = [...previous].filter((job) => {
+      if (job.key !== key || job.resumeDir !== resumeDir) return false
+      if (run.resume) return true
+      return !job.controller.signal.aborted && (!wanted || !job.indexes || job.indexes.some(index => wanted.has(index)))
+    })
     const controller = new AbortController()
     const job: ReadJob = {
-      key, indexes, controller, readers: 0,
-      result: (bytes instanceof Uint8Array
-        ? this.recognize(scope.files, key, bytes, args, indexes, upload, controller.signal, overlaps, run)
-        : this.large(scope, key, bytes, args, indexes, upload, controller.signal, run)).finally(() => {
+      key, request, resumeDir, indexes, controller, readers: 0,
+      result: this.recognize(scope, key, bytes, args, indexes, upload, controller.signal, overlaps, run).finally(() => {
         this.active.delete(job)
         if (scope.jobs.get(request) === job) scope.jobs.delete(request)
       }),
@@ -250,17 +245,44 @@ export class DocumentReader {
   }
 
   private async recognize(
-    files: Map<string, CachedFile>, key: string, bytes: Uint8Array, args: DocumentArgs,
+    scope: SessionReads, key: string, bytes: Uint8Array | PdfInput, args: DocumentArgs,
     indexes: number[] | undefined, upload: Parameters<typeof readDocument>[3], signal: AbortSignal, overlaps: ReadJob[], run: OcrRun,
   ): Promise<OcrDocument> {
     if (overlaps.length) {
-      await Promise.all(overlaps.map(job => join(job, signal)))
+      // Only an identical request shares the upload. Waiting for the checkpoint
+      // must not keep another caller's cancelled upload alive.
+      const settled = overlaps.map(async (job) => {
+        try {
+          await job.result
+        } catch (error) {
+          const prior = job.controller.signal
+          if (!run.resume || !prior.aborted || error !== prior.reason) throw error
+        }
+      })
+      await waitForRequest(Promise.all(settled), signal)
       signal.throwIfAborted()
     }
+    if (!(bytes instanceof Uint8Array)) return this.large(scope, key, bytes, args, indexes, upload, signal, run)
     const pdf = extname(args.path).toLowerCase() === '.pdf'
+    // Count within the shared job so sign-out and disposal also stop this step.
+    if (pdf && run.resume) {
+      const count = await pdfPageCount(bytes, signal).catch(() => { signal.throwIfAborted(); return 0 })
+      signal.throwIfAborted()
+      if (count > BATCH_PAGES) {
+        const input: PdfInput = {
+          key, size: bytes.byteLength, data: bytes,
+          verify(current) {
+            current.throwIfAborted()
+            return Promise.resolve()
+          },
+        }
+        return this.large(scope, key, input, args, indexes, upload, signal, run)
+      }
+    }
     const disk = pdf && run.resume ? await PdfProgress.open(run.resume, key) : undefined
     try {
-      return await this.small(files, key, bytes, args, indexes, upload, signal, run, disk, pdf)
+      signal.throwIfAborted()
+      return await this.small(scope.files, key, bytes, args, indexes, upload, signal, run, disk, pdf)
     } finally {
       disk?.close()
     }
@@ -301,7 +323,10 @@ export class DocumentReader {
     signal.throwIfAborted()
     const pages = [...hits, ...(fresh?.pages ?? [])].sort((a, b) => a.index - b.index)
     const total = count ?? pages.length
-    if (disk && fresh) {
+    // Local fallback can be shown now. Caching it as a cloud result would
+    // remove pages from the exact selection needed to resume a pending order.
+    const cacheable = args.source !== 'cloud' || (fresh?.processing.cloud_ocr_pages ?? 0) > 0
+    if (disk && fresh && cacheable) {
       let settled: readonly number[] | undefined
       if (order && fresh.processing.cloud_ocr_pages) {
         const group = disk.pending.get(order)?.indexes
@@ -310,7 +335,7 @@ export class DocumentReader {
       }
       disk.save(total, disk.pending, fresh.pages, settled)
     }
-    if (fresh && !fresh.note && fresh.processing.cloud_ocr_pages !== null) {
+    if (fresh && cacheable && !fresh.note && fresh.processing.cloud_ocr_pages !== null) {
       remember(files, key, total, fresh, pdf)
     }
     const processing = processingTotals(pages, fresh ? fresh.processing.cloud_ocr_pages : 0)
