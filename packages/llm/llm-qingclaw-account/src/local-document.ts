@@ -13,7 +13,11 @@ function embeddedPage(page: LocalPdfPage, index: number): OcrPage {
   const { text, needsOcr } = page
   if (needsOcr) return { index, text, finish_reason: 'unresolved', source: 'unresolved' }
   const layer: OcrPage = { index, text, finish_reason: 'stop', source: 'text_layer' }
-  if (page.uncheckedImages) {
+  if (page.uncheckedAnnotationText) {
+    layer.finish_reason = 'review'
+    layer.quality = 'review'
+    layer.quality_reason = 'annotation_text_unchecked'
+  } else if (page.uncheckedImages) {
     layer.quality = 'unchecked'
     layer.quality_reason = 'embedded_images'
   } else if (!text) {

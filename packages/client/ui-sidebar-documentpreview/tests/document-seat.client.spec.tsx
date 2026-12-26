@@ -102,6 +102,21 @@ async function boot() {
 }
 
 describe('document extension seat', () => {
+  it('gives media playback to the native player without an initial whole-file or text read', async () => {
+    const reset = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
+    try {
+      const h = await boot()
+      h.open('clip.mp4')
+      const player = await screen.findByLabelText('clip.mp4', { selector: 'video' })
+      expect(player.getAttribute('src')).toContain('api/workspace-media?sessionId=documents&path=clip.mp4&v=v1&revision=')
+      fireEvent.loadedMetadata(player)
+      expect(h.read).not.toHaveBeenCalled()
+      expect(h.bytes).not.toHaveBeenCalled()
+      await h.rt.dispose()
+      runtime = undefined
+    } finally { reset.mockRestore() }
+  })
+
   it.each(['notes.unknown', '/other/notes.unknown', 'C:/other/notes.unknown', '//host/share/notes.unknown'])(
     'reads %s through its addressed Session rather than the mounted Tab Session',
     async (path) => {

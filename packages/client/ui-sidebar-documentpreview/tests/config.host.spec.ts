@@ -1,4 +1,4 @@
-/** The Host entry declares the browser preview limits as synced Config and serves nothing itself. */
+/** Host preview limits and optional HTTP integration. */
 import { Context } from '@deepseek-ai/cordis'
 import { expect, it, onTestFinished } from 'vitest'
 import * as host from '../src/index.ts'
@@ -21,7 +21,7 @@ it('accepts legacy newFilePreview values and keeps the old default', () => {
   for (const newFilePreview of [true, false]) expect(host.Config({ newFilePreview }).newFilePreview.get()).toBe(newFilePreview)
 })
 
-it('activates without Host behavior', async () => {
+it('activates without an HTTP carrier', async () => {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
   const fiber = ctx.plugin(host, {})

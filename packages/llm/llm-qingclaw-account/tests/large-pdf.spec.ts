@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { withLargePdf, type LargePdf } from '../src/large-pdf.ts'
-import { readPdfText } from '../src/local-pdf.ts'
+import { readPdfText, selectPdfPages } from '../src/local-pdf.ts'
+import { annotatedPdf, textPdf } from './annotated-pdf.ts'
 
 const MiB = 1024 * 1024
 
@@ -66,6 +67,57 @@ async function collect(pdf: LargePdf, indexes: number[]) {
 }
 
 describe('withLargePdf', () => {
+  it.each([true, false])('keeps page order and square annotations across cold exports (indirect: %s)', async (indirect) => {
+    const file = annotatedPdf({ indirect })
+    const signal = new AbortController().signal
+    const read = async (offset: number, length: number) => file.subarray(offset, offset + length)
+    const indexes = Array.from({ length: 17 }, (_, i) => i)
+    const batches = await withLargePdf(file.length, read, signal, pdf => collect(pdf, indexes))
+    expect(batches.map(batch => batch.indexes)).toEqual([indexes.slice(0, 16), [16]])
+    const text = []
+    for (const batch of batches) text.push(...(await readPdfText(batch.bytes!)).map(page => page.text))
+    expect(text).toEqual(indexes.map(i => `Page ${i + 1}`))
+
+    const [single] = await withLargePdf(file.length, read, signal, pdf => collect(pdf, [0]))
+    expect(single?.bytes).toBeInstanceOf(Uint8Array)
+    const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
+    const task = getDocument({ data: single!.bytes! })
+    try {
+      const pdf = await task.promise
+      expect(pdf.numPages).toBe(1)
+      expect(await (await pdf.getPage(1)).getAnnotations()).toMatchObject([{ subtype: 'Square' }])
+    } finally {
+      await task.destroy()
+    }
+  })
+
+  it.each(['cancel', 'denied'])('propagates %s during an indirect annotation range read', async (cause) => {
+    const file = annotatedPdf()
+    const offset = Buffer.from(file).indexOf('obj\n[')
+    expect(offset).toBeGreaterThan(4096)
+    const controller = new AbortController()
+    const error = new Error(cause)
+    const read = async (start: number, length: number) => {
+      if (start <= offset && offset < start + length) {
+        if (cause === 'denied') throw error
+        controller.abort(error)
+      }
+      return file.subarray(start, start + length)
+    }
+    await expect(withLargePdf(file.length, read, controller.signal, pdf => collect(pdf, [0]))).rejects.toBe(error)
+  })
+
+  it.each([true, false])('refuses embedded files on the selected page only (indirect: %s)', async (indirect) => {
+    const file = Buffer.from(textPdf(['first', 'file', 'last'], { pages: [2], indirect, kind: 'attachment' }))
+    await expect(selectPdfPages(file, [1])).rejects.toThrow('attachments')
+    const read = async (offset: number, length: number) => file.subarray(offset, offset + length)
+    const batches = await withLargePdf(file.length, read, new AbortController().signal, pdf => collect(pdf, [0, 1, 2]))
+    expect(batches.map(batch => batch.indexes)).toEqual([[0], [1], [2]])
+    expect(batches[0]?.bytes).toBeInstanceOf(Uint8Array)
+    expect(batches[1]).toEqual({ indexes: [1], reason: 'invalid_export' })
+    expect(batches[2]?.bytes).toBeInstanceOf(Uint8Array)
+  })
+
   it.each([513, 1536])('reads only selected pages of a sparse PDF exceeding %i MiB', async (mib) => {
     const { size, read } = sparsePdf([100, mib * MiB, 100])
     expect(size).toBeGreaterThan(mib * MiB)
@@ -155,14 +207,14 @@ describe('withLargePdf', () => {
     const { size, read } = sparsePdf([11 * MiB, 11 * MiB, 21 * MiB, 100])
     const batches = await withLargePdf(size, read, new AbortController().signal, pdf => collect(pdf, [0, 1, 2, 3]))
     expect(batches.map(batch => batch.indexes)).toEqual([[0], [1], [2], [3]])
-    expect(batches[2]).toEqual({ indexes: [2] })
+    expect(batches[2]).toEqual({ indexes: [2], reason: 'oversized' })
     for (const index of [0, 1, 3]) expect(batches[index]!.bytes!.byteLength).toBeLessThanOrEqual(20 * MiB)
   }, 30_000)
 
   it('recovers from an over-budget range without reading the entire oversized page', async () => {
     const { size, read } = sparsePdf([120 * MiB, 100])
     const batches = await withLargePdf(size, read, new AbortController().signal, pdf => collect(pdf, [0, 1]))
-    expect(batches[0]).toEqual({ indexes: [0] })
+    expect(batches[0]).toEqual({ indexes: [0], reason: 'read_limit' })
     expect(batches[1]?.bytes).toBeInstanceOf(Uint8Array)
     expect(read.mock.calls.reduce((sum, [, length]) => sum + length, 0)).toBeLessThan(MiB)
   }, 30_000)

@@ -547,8 +547,8 @@ export function apply(ctx: Context, config: Config): void {
             try {
               const owner = exec?.agent?.session ?? exec?.agent
               const resume = pdf && exec?.agent?.session ? await resumeScope(ctx, exec.agent.session.id) : undefined
+              const checkUpload = (size: number) => { limits.check(args.path, size, purpose) }
               const document = await documents.read(owner, bytes, args, async (payload, signal, _indexes, order) => {
-                limits.check(args.path, payload.byteLength, purpose)
                 const form = new FormData()
                 form.append('file', new Blob([new Uint8Array(payload)]), fileNameOf(args.path))
                 form.append('purpose', purpose)
@@ -563,7 +563,9 @@ export function apply(ctx: Context, config: Config): void {
                   if (limit.aborted) throw new LlmError('Cloud OCR timed out. Check the order before retrying.', 'TIMEOUT')
                   throw error
                 }
-              }, exec?.signal, { trace, policy, ...(runtime ? { runtime } : {}), ...(resume ? { resume } : {}) }, limits.identity)
+              }, exec?.signal, {
+                trace, policy, checkUpload, ...(runtime ? { runtime } : {}), ...(resume ? { resume } : {}),
+              }, limits.identity)
               options.signal?.throwIfAborted()
               const counts = document.processing
               const partial = counts.unresolved_pages.length > 0 || counts.cloud_ocr_pages === null

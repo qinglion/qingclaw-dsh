@@ -49,6 +49,41 @@ it('forwards upload bytes and cancellation with Host credentials while keeping t
   expect(await response.text()).toBe('stream')
 })
 
+it('forwards a media seek with Host credentials and preserves the partial response length', async () => {
+  const fetch = vi.fn().mockResolvedValue(new Response('tail', { status: 206, headers: {
+    'content-type': 'video/mp4', 'accept-ranges': 'bytes', 'content-range': 'bytes 40000000-40000003/40000004',
+    'content-length': '4', 'set-cookie': 'private',
+  } }))
+  vi.stubGlobal('fetch', fetch)
+  const request = new Request('dsh-app://app/api/media', { headers: { range: 'bytes=40000000-' } })
+  const response = await forwardWebRequest(request, 'http://127.0.0.1:1234/', 'session=owned')
+  const [, init] = fetch.mock.calls[0] as [URL, RequestInit]
+  expect(new Headers(init.headers).get('range')).toBe('bytes=40000000-')
+  expect(new Headers(init.headers).get('cookie')).toBe('session=owned')
+  expect(response.status).toBe(206)
+  expect(response.headers.get('set-cookie')).toBeNull()
+  expect(response.headers.get('accept-ranges')).toBe('bytes')
+  expect(response.headers.get('content-range')).toBe('bytes 40000000-40000003/40000004')
+  expect(response.headers.get('content-length')).toBe('4')
+  expect(await response.text()).toBe('tail')
+})
+
+it.each([
+  [200, 'audio/mpeg', 'bytes', undefined, '4'],
+  [206, 'video/webm', 'bytes', 'identity', '4'],
+  [200, 'audio/mpeg', 'bytes', 'gzip', null],
+  [200, 'audio/mpeg', 'none', undefined, null],
+  [206, 'application/pdf', 'bytes', undefined, null],
+  [416, 'video/mp4', 'bytes', undefined, null],
+] as const)('relays length only for seekable media (%i, %s, %s, %s)', async (status, type, ranges, encoding, expected) => {
+  const headers = new Headers({ 'content-type': type, 'accept-ranges': ranges, 'content-length': '4' })
+  if (encoding) headers.set('content-encoding', encoding)
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('body', { status, headers })))
+  const response = await forwardWebRequest(new Request('dsh-app://app/api/media'), 'http://127.0.0.1:1234/', 'session=owned')
+  expect(response.headers.get('content-encoding')).toBeNull()
+  expect(response.headers.get('content-length')).toBe(expected)
+})
+
 it('drops connection-level headers the Host wrote for its own transport', async () => {
   const fetch = vi.fn().mockResolvedValue(new Response('body', { headers: {
     'transfer-encoding': 'chunked', connection: 'keep-alive', 'keep-alive': 'timeout=5', trailer: 'x', te: 'trailers',

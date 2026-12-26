@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { readLocalDocument } from '../src/local-document.ts'
+import { readDocument } from '../src/document-routing.ts'
+import { formatOcrPreview } from '../src/ocr-output.ts'
 import { pdfPageCount, readPdfText, selectPdfPages } from '../src/local-pdf.ts'
 import * as macOcr from '../src/mac-document-ocr.ts'
 
@@ -17,6 +19,10 @@ function twoPagePdf(first: string, second: string, attachment = false): Uint8Arr
     '<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceGray /Length 1 >>\nstream\nA\nendstream',
   ]
   if (attachment) objects.push('<< /Type /Filespec /F (extra.txt) /EF << /F 11 0 R >> >>', stream('attached text'))
+  return assemblePdf(objects)
+}
+
+function assemblePdf(objects: string[]): Uint8Array {
   let file = '%PDF-1.7\n'
   const offsets = ['0000000000 65535 f \n']
   for (const [index, object] of objects.entries()) {
@@ -27,7 +33,105 @@ function twoPagePdf(first: string, second: string, attachment = false): Uint8Arr
   return Buffer.from(file + `xref\n0 ${offsets.length}\n${offsets.join('')}trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`)
 }
 
+// Stale form values and annotation comments intentionally differ from the drawn appearance.
+function markedPage(kind: string, body = '', flags = '/F 4', mode: number | 'missing' = 0): Uint8Array {
+  const resources = '/Resources << /Font << /F1 3 0 R >> /XObject << /Im 8 0 R >> >>'
+  const form = kind === 'Widget' ? '/AcroForm << /Fields [6 0 R] >>' : ''
+  const field = kind === 'Widget' ? '/FT /Tx /T (receipt) /V (stale value)' : ''
+  const border = '1 1 298 58 re S'
+  const ref = mode === 'missing' ? '' : '/AP << /N 7 0 R >>'
+  const appearance = kind === 'Square' || kind === 'Link' || mode === 'missing' ? border : border + ` BT ${mode} Tr /F1 24 Tf 10 14 Td (Paid 12000.00) Tj ET`
+  return assemblePdf([
+    `<< /Type /Catalog /Pages 2 0 R ${form} >>`,
+    '<< /Type /Pages /Count 1 /Kids [4 0 R] >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 300] ${resources} /Contents 5 0 R /Annots [6 0 R] >>`,
+    `<< /Length ${body.length} >>\nstream\n${body}\nendstream`,
+    `<< /Type /Annot /Subtype /${kind} /P 4 0 R /Rect [50 100 350 160] ${flags} /Contents (private comment)
+      /DA (/F1 24 Tf 0 g) ${ref} ${field} >>`,
+    `<< /Type /XObject /Subtype /Form /BBox [0 0 300 60] ${resources} /Length ${appearance.length} >>\nstream\n${appearance}\nendstream`,
+    '<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceGray /Length 1 >>\nstream\nA\nendstream',
+  ])
+}
+
 describe('readPdfText', () => {
+  it.each(['FreeText', 'Widget'])('reads the visible %s appearance without exposing metadata or paying for OCR', async (kind) => {
+    const upload = vi.fn(async () => { throw new Error('unexpected upload') })
+    for (const header of ['', 'BT /F1 18 Tf 50 250 Td (Transaction) Tj ET']) {
+      const file = markedPage(kind, header)
+      const document = await readDocument(file, 'bill.pdf', 'auto', upload, undefined, { inspectImages: true })
+      expect(document.pages).toEqual([{
+        index: 0, text: header ? 'Transaction\nPaid 12000.00' : 'Paid 12000.00', finish_reason: 'stop', source: 'text_layer',
+      }])
+      expect(document.processing.blank_pages).toBeUndefined()
+    }
+    expect(upload).not.toHaveBeenCalled()
+  })
+
+  it('omits hidden appearances and flags unread annotation text without requesting paid OCR', async () => {
+    const upload = vi.fn(async () => { throw new Error('unexpected upload') })
+    const hidden = await readDocument(markedPage('FreeText', '', '/F 2'), 'hidden.pdf', 'auto', upload)
+    expect(hidden.pages[0]?.text).toBe('')
+    const password = await readDocument(markedPage('Widget', '', '/F 4 /Ff 8192'), 'protected.pdf', 'auto', upload)
+    expect(password.pages[0]?.text).toBe('')
+    const stamp = await readDocument(markedPage('Stamp'), 'marked.pdf', 'auto', upload)
+    expect(stamp.processing).toMatchObject({ review_pages: [1], unresolved_pages: [1] })
+    expect(stamp.processing.blank_pages).toBeUndefined()
+    expect(formatOcrPreview(stamp)).toContain('Check the original page')
+    expect(upload).not.toHaveBeenCalled()
+  })
+
+  it('distinguishes plain annotation borders from scans behind form text', async () => {
+    const upload = vi.fn(async () => { throw new Error('unexpected upload') })
+    for (const kind of ['Square', 'Link']) {
+      const doc = await readDocument(markedPage(kind), 'shape.pdf', 'auto', upload)
+      expect(doc.pages[0]?.text).toBe('')
+      expect(doc.processing.unresolved_pages).toEqual([])
+    }
+    expect(upload).not.toHaveBeenCalled()
+    const scan = markedPage('Widget', 'q 400 0 0 300 0 0 cm /Im Do Q')
+    expect(await readPdfText(scan)).toEqual([{ text: 'Paid 12000.00', needsOcr: true }])
+    const outlines = markedPage('Widget', '50 50 200 200 re f')
+    expect(await readPdfText(outlines)).toEqual([{ text: 'Paid 12000.00', needsOcr: true }])
+  })
+
+  it.each([3, 7])('keeps the body and warns about invisible or clip-only form text (%i Tr)', async (mode) => {
+    const upload = vi.fn(async () => { throw new Error('unexpected upload') })
+    const file = markedPage('Widget', 'BT /F1 18 Tf 50 250 Td (Transaction) Tj ET', '/F 4', mode)
+    const result = await readDocument(file, 'bill.pdf', 'auto', upload)
+    expect(result.pages[0]).toMatchObject({ text: 'Transaction', finish_reason: 'review', quality_reason: 'annotation_text_unchecked' })
+    expect(formatOcrPreview(result)).toContain('Transaction\n[Check the original page')
+    expect(upload).not.toHaveBeenCalled()
+  })
+
+  it.each(['Widget', 'FreeText'])('flags %s without an appearance instead of copying metadata or claiming a blank page', async (kind) => {
+    const upload = vi.fn(async () => { throw new Error('unexpected upload') })
+    const result = await readDocument(markedPage(kind, '', '/F 4', 'missing'), 'form.pdf', 'auto', upload)
+    expect(result.pages[0]).toMatchObject({ text: '', quality_reason: 'annotation_text_unchecked' })
+    expect(result.processing).toMatchObject({ unresolved_pages: [1], review_pages: [1] })
+    expect(result.processing.blank_pages).toBeUndefined()
+    expect(upload).not.toHaveBeenCalled()
+  })
+
+  it('does not pass password fields to native or cloud OCR even on a scan or a malformed content stream', async () => {
+    const upload = vi.fn(async () => { throw new Error('unexpected upload') })
+    const native = vi.spyOn(macOcr, 'recognizeMacPages').mockResolvedValue([{ text: 'unexpected native OCR' }])
+    const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
+    try {
+      for (const body of ['q 400 0 0 300 0 0 cm /Im Do Q', '2 Do']) {
+        const file = markedPage('Widget', body, '/F 4 /Ff 8192', 'missing')
+        const result = await readDocument(file, 'secret.pdf', 'auto', upload, undefined, { inspectImages: true })
+        expect(result.pages[0]).toMatchObject({ text: '', quality_reason: 'annotation_text_unchecked' })
+        expect(result.processing.unresolved_pages).toEqual([1])
+      }
+      expect(native).not.toHaveBeenCalled()
+      expect(upload).not.toHaveBeenCalled()
+    } finally {
+      platform.mockRestore()
+      native.mockRestore()
+    }
+  })
+
   it('reads Chinese text using bundled CMaps, preserves a blank second page and leaves caller bytes intact', async () => {
     const bytes = twoPagePdf('BT /F1 16 Tf 30 100 Td <4E2D6587> Tj ET', '')
     const original = new Uint8Array(bytes)
@@ -55,6 +159,12 @@ describe('readPdfText', () => {
     expect(normal.pages[0]).toMatchObject({ text: '中文', quality: 'unchecked', finish_reason: 'stop' })
     expect(normal.processing).toMatchObject({ unchecked_image_pages: [1], blank_pages: [2] })
     expect((await readPdfText(bytes, undefined, { inspectImages: true }))[0]).toEqual({ text: '中文', needsOcr: true })
+  })
+
+  it('counts verified form text when deciding whether a tiny logo needs OCR', async () => {
+    const bytes = markedPage('Widget', 'q 7 0 0 7 4 4 cm /Im Do Q')
+    expect(await readPdfText(bytes)).toEqual([{ text: 'Paid 12000.00', needsOcr: false, uncheckedImages: true }])
+    expect(await readPdfText(bytes, undefined, { inspectImages: true })).toEqual([{ text: 'Paid 12000.00', needsOcr: true }])
   })
 
   it('checks full-page scans under long headers but defers images behind body text until requested', async () => {

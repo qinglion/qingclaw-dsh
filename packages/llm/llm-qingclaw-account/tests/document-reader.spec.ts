@@ -1,13 +1,41 @@
 /** Session, cancellation and coverage contracts for document recognition. */
 import { describe, expect, it, vi } from 'vitest'
 import { DocumentReader } from '../src/document-reader.ts'
+import { readPdfText } from '../src/local-pdf.ts'
 import { formatOcrPreview, processingTotals, type OcrPage } from '../src/ocr-output.ts'
+import { textPdf } from './annotated-pdf.ts'
 
 const bytes = new Uint8Array([1, 2, 3])
 const args = { path: 'reports/input.png', source: 'cloud' } as const
 const receipt = { page_count: 1, pages: [{ index: 0, text: 'recognized', finish_reason: 'stop' }] }
 
 describe('DocumentReader', () => {
+  it.each([
+    ['invalid', 'pdf_export_failed_pages'],
+    ['attachment', 'pdf_invalid_export_pages'],
+  ] as const)('keeps a page with an %s annotation out of uploads without blaming the file size', async (kind, field) => {
+    const data = Buffer.from(textPdf(['first', 'blocked', 'last'], { pages: [2], indirect: true, kind }))
+    const input = {
+      key: 'annotated', size: data.length, verify: async (signal: AbortSignal) => { signal.throwIfAborted() },
+      read: async (offset: number, length: number) => data.subarray(offset, offset + length),
+    }
+    const reader = new DocumentReader()
+    const upload = vi.fn(async (_payload: Uint8Array) => receipt)
+    try {
+      const result = await reader.read({}, input, { path: 'marked.pdf', source: 'cloud' }, upload)
+      expect(result.processing).toMatchObject({
+        unresolved_pages: [2], oversized_or_unsplittable_pages: [2], [field]: [2], cloud_ocr_pages: 2,
+      })
+      expect(result.processing.oversized_pages).toBeUndefined()
+      expect(result.note).toContain('not uploaded')
+      expect(result.note).not.toContain('20 MiB')
+      const sent = await Promise.all(upload.mock.calls.map(([payload]) => readPdfText(payload)))
+      expect(sent.flat().map(page => page.text)).toEqual(['first', 'last'])
+    } finally {
+      await reader.dispose()
+    }
+  })
+
   it('keeps large diagnostic lists from hiding the preview or changing complete results', () => {
     const pages = Array.from({ length: 10_000 }, (_, index): OcrPage => ({
       index, text: 'check', source: 'local_ocr', finish_reason: index % 2 ? 'stop' : 'review',
@@ -104,6 +132,32 @@ it('keeps questionable numbers visible beside the reason and measured confidence
   const preview = formatOcrPreview({ pages, page_count: 1, source_page_count: 13, processing: processingTotals(pages, 0) })
   expect(preview).toContain('Page 5 [review: low_confidence, confidence 0.30]\n7359.40')
   expect(preview).toContain('"review_pages":[5]')
+})
+
+it('advances preview cursors through text despite oversized diagnostics with surrogate pairs', () => {
+  const text = '🦁金额'.repeat(2_900)
+  const note = 'OCR failure ' + '😕'.repeat(5_000)
+  const pages: OcrPage[] = [{
+    index: 1, text, source: 'local_ocr', finish_reason: 'review', quality: 'review',
+    quality_reason: '🚩'.repeat(5_000),
+  }]
+  const result = { pages, page_count: 1, processing: processingTotals(pages, null), note }
+  let seen = ''
+  for (let step = 0; step < 4; step++) {
+    const preview = formatOcrPreview(result, seen.length, 2)
+    expect(preview.length).toBeLessThanOrEqual(7_500)
+    expect(preview.isWellFormed()).toBe(true)
+    expect(preview).toContain('OCR failure ')
+    expect(preview).toContain('Page 2 [review: ')
+    const info = JSON.parse(preview.split('\n')[0]!) as { truncated?: boolean; next_offset?: number }
+    const chunk = preview.split('\n').at(-1)!
+    expect(chunk.length).toBeGreaterThan(0)
+    seen += chunk
+    if (!info.truncated) break
+    expect(info.next_offset).toBe(seen.length)
+  }
+  expect(seen).toBe(text)
+  expect(result.note).toBe(note)
 })
 
 it('reconstructs a 120-page document from preview cursors without dropping text or changing page numbers', () => {

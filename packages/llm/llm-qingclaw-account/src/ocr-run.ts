@@ -8,6 +8,8 @@ export interface OcrRun {
   readonly runtime?: string
   readonly resume?: ResumeScope
   readonly trace?: OcrTrace
+  /** Check the serialized upload against the current provider before recording a pending order. */
+  readonly checkUpload?: (size: number) => void
 }
 
 /** Fixed categories prevent operating-system error strings from escaping the device. */

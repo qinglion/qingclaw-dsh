@@ -1,7 +1,8 @@
 /** Per-user QingClaw gateway API-key exchange and caching. */
 import { Buffer } from 'node:buffer'
 import type { DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
-import { attributionHeaders, LlmError } from '@deepseek-ai/dsh-llm'
+import { LlmError } from '@deepseek-ai/dsh-llm'
+import { credentialPost, credentialResponseError } from './model-credential.ts'
 import { recoverRequest } from './network-recovery.ts'
 import { z } from 'zod'
 
@@ -201,16 +202,11 @@ export class ModelKeyCache {
   }
 
   private async exchange(session: PlatformSession, signal: AbortSignal): Promise<Pick<CachedKey, 'key' | 'directTools'>> {
-    signal.throwIfAborted()
-    const headers = new Headers(attributionHeaders())
-    for (const [name, value] of Object.entries(session.requestHeaders ?? {})) headers.set(name, value)
-    headers.set('accept', 'application/json')
-    headers.set('content-type', 'application/json')
-    headers.set('x-dsh-auth-token', session.token)
+    const init = credentialPost(session, signal)
     const url = new URL(KEY_PATH, session.origin).href
     let response: Response
     try {
-      response = await this.request(url, { method: 'POST', headers, body: '{}', redirect: 'error', signal })
+      response = await this.request(url, init)
     } catch (error) {
       signal.throwIfAborted()
       throw new LlmError('QingClaw model-key exchange failed.', 'TRANSPORT', { cause: error })
@@ -250,9 +246,7 @@ export class ModelKeyCache {
     try {
       body = await readJson(response)
     } catch (error) {
-      signal.throwIfAborted()
-      if (error instanceof LlmError) throw error
-      throw new LlmError('QingClaw model-key response was interrupted.', 'TRANSPORT', { cause: error })
+      throw credentialResponseError('model-key', signal, error)
     }
     const parsed = responseEnvelope.safeParse(body)
     if (!parsed.success) throw invalidResponse('has an unexpected envelope', parsed.error)

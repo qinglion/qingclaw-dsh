@@ -27,6 +27,9 @@
       "path": "../../identity/anonymous-user-id"
     },
     {
+      "path": "../../util/atomic-write"
+    },
+    {
       "path": "../../account/deepseek-account"
     },
     {
