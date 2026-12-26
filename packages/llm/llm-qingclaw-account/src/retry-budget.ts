@@ -24,15 +24,25 @@ const transportFailures = new Set([
  * @param billing - lookup for the active step's payment identity.
  */
 export function installRetryBudget(ctx: Context, provider: string, billing: BillingContext): void {
+  const invalidReplies = new WeakSet<Session>()
   const failedMs = new WeakMap<Session, number>()
   ctx.on('session/event', (session, event) => {
     if (event.type === 'step/start' || event.type === 'turn/end' || event.type === 'request/context') {
+      invalidReplies.delete(session)
       failedMs.delete(session)
       return
     }
     if (event.type !== 'assistant/attempt' || session.requestContext()?.provider !== provider) return
     const finish = lastAssistantStreamChunk(event.data.stream, 'finish')
-    if (finish?.reason.kind !== 'error' || !transportFailures.has(finish.reason.failure.code)) return
+    invalidReplies.delete(session)
+    if (finish?.reason.kind !== 'error') return
+    // A gateway terminal frame can accompany an unusable reply. The order may have settled.
+    if (finish.requestTiming?.decodedSseEnd === 'done'
+      && ['TRANSPORT', 'EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'PI_AI_ERROR'].includes(finish.reason.failure.code)) {
+      invalidReplies.add(session)
+      return
+    }
+    if (!transportFailures.has(finish.reason.failure.code)) return
     const timing = finish.requestTiming
     const duration = timing?.totalMs
     if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) return
@@ -51,6 +61,7 @@ export function installRetryBudget(ctx: Context, provider: string, billing: Bill
     const { failure } = reason
     const route = config.provider
     if (route !== provider) return next()
+    if (reason.kind === 'error' && invalidReplies.has(agent.session)) return Promise.resolve(undefined)
     if (failure.code === 'ACCOUNT_QUOTA' || failure.code === 'ACCOUNT_ORDER_CHECK' || failure.code === STREAM_INTERRUPTED) {
       return Promise.resolve(undefined)
     }

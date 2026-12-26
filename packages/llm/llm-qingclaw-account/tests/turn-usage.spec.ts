@@ -26,7 +26,7 @@ function fixture() {
     return {
       start: () => { emit('turn/start', { turn: 1 }) },
       answer: () => { emit('assistant/message', { turn: 1 }) },
-      attempt: () => { emit('assistant/attempt', { turn: 1 }) },
+      attempt: () => { emit('assistant/attempt', { turn: 1, stream: [] }) },
       end: (kind: string, code?: string) => { emit('turn/end', { turn: 1, reason: { kind, error: { code } } }) },
     }
   }

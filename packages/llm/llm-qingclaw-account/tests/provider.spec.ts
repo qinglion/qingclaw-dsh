@@ -214,6 +214,40 @@ async function recoveryHarness(
   return { ctx, agent, loop, send, requests, taskClasses, chatHeaders, clock, bodies, refreshUsage }
 }
 
+it.each([
+  ['missing-stop', 'TRANSPORT', 'normal'],
+  ['empty', 'EMPTY_RESPONSE', 'always'],
+  ['incomplete-arguments', 'INVALID_TOOL_ARGUMENTS', 'normal'],
+  ['filtered', 'PI_AI_ERROR', 'always'],
+] as const)('keeps the first error after the gateway finishes the reply (%s)', async (scenario, code, policy) => {
+  const tool = { index: 0, id: 'save', type: 'function', function: { name: 'write', arguments: '{' } }
+  const response = scenario === 'incomplete-arguments' ? completionStream([{ tool_calls: [tool] }], 'tool_calls')
+    : scenario === 'filtered' ? completionStream(undefined, 'content_filter')
+      : scenario === 'empty' ? completionStream([])
+        : completionStream()
+  const wire = await response.text()
+  const body = scenario === 'missing-stop' ? wire.split('\n\n').filter(frame => !frame.includes('"finish_reason":"stop"')).join('\n\n') : wire
+  const reply = new Response(body, { headers: response.headers })
+  const { send, requests, refreshUsage } = await recoveryHarness([Promise.resolve(reply), 'success'], policy, true)
+  const events = await send()
+  expect(requests).toHaveLength(1)
+  expect(events.some(event => event.type === 'llm/retry' || event.type === 'tool/call')).toBe(false)
+  const attempts = events.filter(event => event.type === 'assistant/attempt')
+  expect(attempts).toHaveLength(1)
+  expect(lastAssistantStreamChunk(attempts[0]!.data.stream, 'finish')).toMatchObject({
+    requestTiming: { decodedSseEnd: 'done' }, reason: { kind: 'error', failure: { code } },
+  })
+  expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'error', error: { code } } } })
+  await vi.waitFor(() => expect(refreshUsage.mock.calls).toEqual([['long-lived-device-session']]))
+})
+
+it('preserves ordinary retry for a custom endpoint with an empty reply', async () => {
+  const { send, requests } = await recoveryHarness([Promise.resolve(completionStream([])), 'success'], 'normal', false)
+  const events = await send()
+  expect(requests).toHaveLength(2)
+  expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+})
+
 it.each(['tool-eof', 'tool-error', 'stop-eof', 'stop-error', 'read-error'] as const)(
   'preserves partial work without dispatching tools or retrying after %s in always mode',
   async (scenario) => {
