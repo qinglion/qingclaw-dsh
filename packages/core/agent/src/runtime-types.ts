@@ -398,6 +398,13 @@ declare module '@deepseek-ai/cordis' {
     ): void
 
     /**
+     * A direct submission must wait for maintenance, including maintenance started by an insertion listener.
+     * @param payload - Owning agent and the message still awaiting a wake.
+     * @mode emit
+     */
+    'agent/inbox/postponed'(this: Scoped<Agent>, payload: { agent: Agent; message: UserMessage }): void
+
+    /**
      * One message entered the live inbox.
      * @param payload.agent - the agent whose inbox changed.
      * @param payload.message - the inserted message.

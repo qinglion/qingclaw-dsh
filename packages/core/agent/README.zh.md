@@ -111,7 +111,7 @@ await handle.agent.whenIdle()
 
 `Inbox` 暴露待处理的 `nextTurn` 与 `nextStep` 消息，并通过 `append`、`prepend`、`replace`、`remove`、`clear` 与 `splice` 变更它们。普通删除和 `clear()` 都是持久取消。在步骤边界，循环的内部实现会通过纯删除 splice 领取待处理输入。实时通知刻意采用逐消息的最小载荷：`agent/inbox/inserted { message }`、`agent/inbox/claimed { message, turn }` 与 `agent/inbox/discarded { message }`。
 
-会话控制器在等待 Agent 或附件前发出 `agent/input-preparing`。通过 `onDelivery` 将本地检查绑定到本次提问或恢复操作。只有用户主动恢复队列时才调用 `wake({ resumeQueue: true })`。自动唤醒和因其他任务推迟的唤醒都不携带这项授权。`agent/inbox/claiming` 监听器可在事件派发时同步调用 `defer(ids)`，传入一个解析为待保留消息 ID 集合的 Promise。驱动器停止时，请根据事件携带的中止信号结束检查。
+会话控制器在等待 Agent 或附件前发出 `agent/input-preparing`。通过 `onDelivery` 将本地检查绑定到本次提问或恢复操作。只有用户主动恢复队列时才调用 `wake({ resumeQueue: true })`。自动唤醒和因其他任务推迟的唤醒都不携带这项授权。`agent/inbox/claiming` 监听器可在事件派发时同步调用 `defer(ids)`，传入一个解析为待保留消息 ID 集合的 Promise。驱动器停止时，请根据事件携带的中止信号结束检查。直接提交的消息如果需要等待维护结束，入队后还会发出 `agent/inbox/postponed`。
 
 ### 持久模型选择
 

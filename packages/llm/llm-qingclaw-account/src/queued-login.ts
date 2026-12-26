@@ -60,7 +60,9 @@ export function installQueuedLogin(ctx: Context, provider: string, billing: Bill
   ctx.on('agent/input-preparing', ({ sessionId, onDelivery }) => {
     const live = ctx.get('agents')?.get(sessionId)
     if (live?.session.header.origin === 'subagent') return
-    const owner = capture(false)
+    const owner: Entry = live && live.model.current()?.provider !== provider
+      ? { restored: true, outside: true, parked: true, identity: null }
+      : capture(false)
     onDelivery((agent, id) => {
       if (agent.session.header.origin === 'subagent' || agent.model.current()?.provider !== provider) return
       const session = agent.session
@@ -94,12 +96,21 @@ export function installQueuedLogin(ctx: Context, provider: string, billing: Bill
     if (entries.size) waiting.set(agent.session, entries)
   })
   ctx.on('agent/inbox/inserted', ({ agent, message }) => {
-    const existing = waiting.get(agent.session)
-    // An ordinary idle prompt still starts synchronously unless earlier entries need a check.
-    if (agent.status !== 'running' && !existing?.size) return
-    if (!personal(message.source.kind) || agent.session.header.origin === 'subagent' || agent.model.current()?.provider !== provider) return
-    const entries = existing ?? new Map<MessageId, Entry>()
-    if (!entries.has(message.id)) entries.set(message.id, capture(false))
+    if (!personal(message.source.kind) || agent.session.header.origin === 'subagent') return
+    const entries = waiting.get(agent.session) ?? new Map<MessageId, Entry>()
+    if (entries.has(message.id)) return
+    const outside = agent.model.current()?.provider !== provider
+    // A direct, synchronous idle wake takes its login from the opening turn.
+    if (!outside && agent.status !== 'running' && !entries.size) return
+    // A local prompt has no account grant. Leave it alone until an account model is selected.
+    entries.set(message.id, outside ? { restored: true, outside, parked: true, identity: null } : capture(false))
+    waiting.set(agent.session, entries)
+  })
+  ctx.on('agent/inbox/postponed', ({ agent, message }) => {
+    if (!personal(message.source.kind) || agent.session.header.origin === 'subagent') return
+    const entries = waiting.get(agent.session) ?? new Map<MessageId, Entry>()
+    if (entries.has(message.id) || agent.model.current()?.provider !== provider) return
+    entries.set(message.id, capture(false))
     waiting.set(agent.session, entries)
   })
   ctx.on('agent/inbox/discarded', ({ agent, message }) => {
@@ -144,26 +155,32 @@ export function installQueuedLogin(ctx: Context, provider: string, billing: Bill
     return held
   }
 
-  function protectedQueue(session: Session, selected: string | undefined) {
-    const entries = waiting.get(session)
-    if (selected !== provider && entries && [...entries.values()].every(entry => entry.outside)) return
-    return entries
+  function guarded(
+    entries: Map<MessageId, Entry>, candidates: readonly { id: MessageId }[], selected: string | undefined,
+  ) {
+    return candidates.filter(({ id }) => {
+      const entry = entries.get(id)
+      return entry && (!entry.outside || selected === provider)
+    })
   }
 
   ctx.on('agent/inbox/claiming', ({ agent, signal, defer, resumeQueue }) => {
-    const entries = protectedQueue(agent.session, agent.model.current()?.provider)
+    const entries = waiting.get(agent.session)
     if (!entries?.size) return
-    if (resumeQueue) {
-      // Only a manual resume may adopt an unowned queue restored from disk.
-      let restored = resumes.get(agent.session)
-      for (const [id, entry] of entries) {
-        if (entry.restored) entries.set(id, restored ??= capture(true, signal))
-        else entry.parked = false
-      }
-    }
     const { nextTurn, nextStep } = agent.inbox
     const candidates = [...nextTurn, ...nextStep]
-    defer(blocked(entries, candidates, signal).then((held) => {
+    const checked = guarded(entries, candidates, agent.model.current()?.provider)
+    if (!checked.length) return
+    if (resumeQueue) {
+      // Only a manual resume may adopt unowned input from disk or another route.
+      let restored = resumes.get(agent.session)
+      for (const { id } of checked) {
+        const entry = entries.get(id)
+        if (entry?.restored) entries.set(id, restored ??= capture(true, signal))
+        else if (entry) entry.parked = false
+      }
+    }
+    defer(blocked(entries, checked, signal).then((held) => {
       // A newer command must get its own check even if every original entry was blocked.
       if (resumeQueue && held.size && nextTurn === agent.inbox.nextTurn && nextStep === agent.inbox.nextStep
         && candidates.every(item => held.has(item.id))) {
@@ -173,9 +190,11 @@ export function installQueuedLogin(ctx: Context, provider: string, billing: Bill
     }))
   })
   ctx.on('agent/pre-step', async ({ agent, messages, modelSelection, signal }, next) => {
-    const entries = protectedQueue(agent.session, modelSelection.provider)
-    if (entries?.size && messages.some(message => entries.has(message.id))) {
-      const held = await blocked(entries, messages, signal, agent.session)
+    const entries = waiting.get(agent.session)
+    if (!entries?.size) return next()
+    const checked = guarded(entries, messages, modelSelection.provider)
+    if (checked.length) {
+      const held = await blocked(entries, checked, signal, agent.session)
       if (held.size) throw new LlmError('无法确认待发消息的原登录账号，消息已保留在队列中。', 'ABORTED')
     }
     return next()

@@ -1118,9 +1118,74 @@ describe('QingClaw gateway order attribution', () => {
     },
   )
 
+  it('requires explicit resumption when queued local input would move to an account', async () => {
+    const { ctx, agent, send, bodies } = await recoveryHarness([])
+    const local = new MockAdapter([textResponse('local')])
+    ctx.llm.registerAdapter(['local'], local)
+    agent.model.select({ provider: 'local', model: 'local-chat' })
+    const queued = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Local only' }] })
+    const stop = ctx.on('agent/pre-step', (event, next) => {
+      stop()
+      event.agent.followup(queued)
+      event.agent.model.select({ provider: 'deepseek-account', model: 'qwen-plus' })
+      return next()
+    })
+    await send()
+    expect(local.requests).toHaveLength(1)
+    expect(bodies).toHaveLength(0)
+    expect(agent.inbox.nextTurn).toEqual([queued])
+    await send()
+    expect(bodies).toHaveLength(1)
+    expect(JSON.stringify(bodies[0]?.messages)).not.toContain('Local only')
+    agent.wake({ resumeQueue: true })
+    await agent.whenIdle()
+    expect(bodies).toHaveLength(2)
+    expect(JSON.stringify(bodies[1]?.messages)).toContain('Local only')
+    expect(agent.inbox.nextTurn).toEqual([])
+  })
+
+  it.each(['already', 'listener', 'prepend', 'same'] as const)(
+    'remembers the original sender when maintenance postpones a direct followup (%s)', async (mode) => {
+      const { ctx, agent, bodies, send } = await recoveryHarness([])
+      const account = await ctx.deepseekAccount.getPlatformSession()
+      if (!account) throw new Error('Expected the test login')
+      const login = vi.spyOn(ctx.deepseekAccount, 'getPlatformSession').mockResolvedValue(account)
+      const pending = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Before maintenance' }] })
+      const gate = Promise.withResolvers<undefined>()
+      let job: Promise<void> | undefined
+      const hold = () => { job = agent.runMaintenance(() => gate.promise) }
+      if (mode === 'listener' || mode === 'prepend') {
+        const remove = ctx.on('agent/inbox/inserted', () => {
+          remove()
+          hold()
+        }, { prepend: mode === 'prepend' })
+      } else hold()
+      try {
+        agent.followup(pending)
+        expect(job).toBeDefined()
+        if (mode !== 'same') login.mockResolvedValue({ ...account, token: 'next-login' })
+      } finally {
+        gate.resolve(undefined)
+        await job
+        await agent.whenIdle()
+      }
+      if (mode === 'same') {
+        expect(bodies).toHaveLength(1)
+        expect(agent.inbox.nextTurn).toEqual([])
+        return
+      }
+      expect(bodies).toHaveLength(0)
+      await send()
+      expect(bodies).toHaveLength(1)
+      expect(JSON.stringify(bodies[0]?.messages)).not.toContain('Before maintenance')
+      expect(agent.inbox.nextTurn).toEqual([pending])
+    },
+  )
+
   it.each([
     ['next-turn', 'resume'], ['next-step', 'resume'], ['next-turn', 'fork'],
     ['next-turn', 'switch'], ['next-turn', 'local'], ['next-turn', 'manual'], ['next-turn', 'manual-switch'],
+    ['next-turn', 'local-fresh'],
   ] as const)(
     'checks pending user input at the active queue route (%s, %s)', async (target, route) => {
       const { ctx, agent, send, bodies } = await recoveryHarness([])
@@ -1166,6 +1231,14 @@ describe('QingClaw gateway order attribution', () => {
         if (at === undefined) throw new Error('Expected the queued input')
         const child = await restored.session.readonlyView().fork(SessionId('child'), { at })
         restored = (await ctx.agents.createFromData(child, { agentOptions })).agent
+      }
+      if (route === 'local-fresh') {
+        restored.model.select({ provider: 'local', model: 'local-chat' })
+        await send(restored)
+        expect(local.requests).toHaveLength(1)
+        expect(bodies).toHaveLength(0)
+        expect(restored.inbox.nextTurn).toEqual([queued])
+        return
       }
       if (route === 'switch') restored.model.select({ provider: 'deepseek-account', model: 'qwen-plus' })
       restored.wake()

@@ -169,7 +169,13 @@ export class ReactLoopAgent implements Agent {
     const wakingAfterAbort = wakeup && this.phase.kind !== 'idle' && this.phase.abort.signal.aborted
     const resolvedTarget = wakingAfterAbort ? 'next-turn' : target
     this.inbox.splice(resolvedTarget, Infinity, 0, [message])
-    if (wakeup) this.wakeDriver(wakingAfterAbort)
+    if (!wakeup) return
+    // A listener can reserve maintenance while the message is being inserted.
+    if (this.phase.kind === 'maintenance') {
+      const pending = resolvedTarget === 'next-turn' ? this.inbox.nextTurn : this.inbox.nextStep
+      if (pending.some(item => item.id === message.id)) this.dispatch.emit('agent/inbox/postponed', { message })
+    }
+    this.wakeDriver(wakingAfterAbort)
   }
 
   followup(input: UserMessage): void {

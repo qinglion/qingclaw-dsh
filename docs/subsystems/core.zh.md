@@ -1099,6 +1099,25 @@ Types: [Scoped](scope.zh.md) · [UserMessage](session.zh.md)
 
 Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
 
+<a id="agentinboxpostponed--emit"></a>
+
+#### `agent/inbox/postponed` — emit
+
+A direct submission must wait for maintenance, including maintenance started by an insertion listener.
+
+```ts cordis-catalog
+/**
+ * A direct submission must wait for maintenance, including maintenance started by an insertion listener.
+ * @param payload - Owning agent and the message still awaiting a wake.
+ * @mode emit
+ */
+'agent/inbox/postponed'(this: Scoped<Agent>, payload: { agent: Agent; message: UserMessage }): void
+```
+
+Types: [Scoped](scope.zh.md) · [UserMessage](session.zh.md)
+
+Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
+
 <a id="agentinput-preparing--emit"></a>
 
 #### `agent/input-preparing` — emit

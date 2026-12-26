@@ -7173,6 +7173,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'payload', description: '.message - the inserted message. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
   },
   {
+    name: 'agent/inbox/postponed',
+    mode: 'emit',
+    signature: '\'agent/inbox/postponed\'(this: Scoped<Agent>, payload: { agent: Agent; message: UserMessage }): void',
+    summary: 'A direct submission must wait for maintenance, including maintenance started by an insertion listener.',
+    description: 'A direct submission must wait for maintenance, including maintenance started by an insertion listener.',
+    parameters: [{ name: 'payload', description: 'Owning agent and the message still awaiting a wake.' }],
+  },
+  {
     name: 'agent/input-preparing',
     mode: 'emit',
     signature: '\'agent/input-preparing\'( payload: { sessionId: SessionId; onDelivery(bind: (agent: Agent, id?: MessageId) => Disposable | void): void }, ): void',
