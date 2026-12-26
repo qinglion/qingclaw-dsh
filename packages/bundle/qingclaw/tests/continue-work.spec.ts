@@ -1,6 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createTestAgent, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createUserMessage, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import * as ToolTodo from '@deepseek-ai/dsh-tool-todo'
@@ -41,7 +41,7 @@ async function setup(script: StreamChunk[][], remaining = 55) {
   const adapter = new MockAdapter(script)
   ctx.llm.registerAdapter(['deepseek-account'], adapter)
   const sessionId = SessionId('paused')
-  const agent = await ctx.agentLoop.create(sessionId, { provider: 'deepseek-account', model: 'mock' })
+  const agent = await createTestAgent(ctx, sessionId, { provider: 'deepseek-account', model: 'mock' })
   async function send() {
     agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Finish the report.' }] }))
     await agent.whenIdle()

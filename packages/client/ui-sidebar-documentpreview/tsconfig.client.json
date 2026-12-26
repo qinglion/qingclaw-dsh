@@ -68,6 +68,9 @@
       "path": "../../util/workspace-path"
     },
     {
+      "path": "../../session/working-directory"
+    },
+    {
       "path": "../connection/tsconfig.client.json"
     },
     {

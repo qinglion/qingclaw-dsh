@@ -1,6 +1,6 @@
 {
-  "upstreamTag": "dsh-v0.4.0-alpha.1",
-  "base": "d99b502107c5b37d00a5a13d5e9b4f49490a444e",
+  "upstreamTag": "dsh-v0.4.0-alpha.2",
+  "base": "0b19c82bc58e1517f2a053b9fc1ef23e1d322630",
   "entries": [
     {
       "glob": "apps/desktop/installer/**",

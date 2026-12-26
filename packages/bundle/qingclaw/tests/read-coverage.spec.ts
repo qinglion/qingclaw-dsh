@@ -4,7 +4,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { createUserMessage, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createTestAgent, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import * as Qingclaw from '../src/index.ts'
 
@@ -47,7 +47,7 @@ async function harness(...turns: Result[][][]) {
   }
   const adapter = new MockAdapter(script)
   ctx.llm.registerAdapter(['mock'], adapter)
-  const agent = await ctx.agentLoop.create(brandString<SessionId>('coverage'), { provider: 'mock', model: 'mock' })
+  const agent = await createTestAgent(ctx, brandString<SessionId>('coverage'), { provider: 'mock', model: 'mock' })
   agent.ctx.tools.register({
     name: 'read', description: 'Return a line window',
     parameters: { type: 'object', properties: { limit: { type: 'integer' } } },

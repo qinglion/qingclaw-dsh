@@ -5,7 +5,7 @@ import * as ToolFs from '@deepseek-ai/dsh-tool-fs'
 import { Context } from '@deepseek-ai/cordis'
 import { agentEvents } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createTestAgent, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { PtcInspectableValue, PtcRuntime, type PtcRunRequest, type PtcRunResult, type PtcRunSpec } from '@deepseek-ai/dsh-ptc-runtime'
@@ -144,7 +144,7 @@ describe('Office text previews', () => {
       const bundle = await ctx.plugin(Qingclaw)
       const config = { provider: 'mock', model: 'mock' }
       ctx.llm.registerAdapter(['mock'], new MockAdapter([]))
-      const agent = await ctx.agentLoop.create(brandString<SessionId>('office-resume'), config)
+      const agent = await createTestAgent(ctx, brandString<SessionId>('office-resume'), config)
       agent.session.append('request/header', { reason: 'initial', header: {
         config, tools: [{ name, description: 'Prior tool', parameters: { type: 'object' } }],
       } })
@@ -175,8 +175,8 @@ describe('Office text previews', () => {
     const adapter = new MockAdapter([textResponse('Ready'), textResponse('Done')])
     ctx.llm.registerAdapter(['mock'], adapter)
     const config = { provider: 'mock', model: 'mock' }
-    const agent = await ctx.agentLoop.create(brandString<SessionId>('office-invoked'), config)
-    const other = await ctx.agentLoop.create(brandString<SessionId>('office-unrelated'), config)
+    const agent = await createTestAgent(ctx, brandString<SessionId>('office-invoked'), config)
+    const other = await createTestAgent(ctx, brandString<SessionId>('office-unrelated'), config)
     for (const text of ['/office', 'Continue']) {
       agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
       await agent.whenIdle()
@@ -236,7 +236,7 @@ describe('Office text previews', () => {
       textResponse('Done'),
     ])
     ctx.llm.registerAdapter(['mock'], adapter)
-    const agent = await ctx.agentLoop.create(brandString<SessionId>('word-ptc'), { provider: 'mock', model: 'mock' })
+    const agent = await createTestAgent(ctx, brandString<SessionId>('word-ptc'), { provider: 'mock', model: 'mock' })
     agent.followup(createUserMessage({ content: [{ type: 'text', text: '只读 sample.docx 正文' }], source: { kind: 'user' } }))
     await agent.whenIdle()
     const result = agent.session.snapshotEvents().findLast(e => e.type === 'tool/result')?.data.message
@@ -289,7 +289,7 @@ describe('Office text previews', () => {
       textResponse('Done'),
     ])
     ctx.llm.registerAdapter(['mock'], adapter)
-    const agent = await ctx.agentLoop.create(brandString<SessionId>('office-preview'), { provider: 'mock', model: 'mock' })
+    const agent = await createTestAgent(ctx, brandString<SessionId>('office-preview'), { provider: 'mock', model: 'mock' })
     expect(ctx.tools.getRegistration('office_read', agent)).toBeUndefined()
     expect(ctx.tools.getRegistration('word_format', agent)).toBeUndefined()
     agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Read the header.' }], source: { kind: 'user' } }))

@@ -1,7 +1,7 @@
 /** Exercise script outcome notices through the loop, shell and post-execute policy. */
 import { Context } from '@deepseek-ai/cordis'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createTestAgent, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { PostToolDecision } from '@deepseek-ai/dsh-tools'
@@ -37,7 +37,7 @@ it.skipIf(process.platform === 'win32')('notices a masked failure after a real b
   ])
   ctx.llm.registerAdapter(['mock'], adapter)
   const run = async (name: string) => {
-    const agent = await ctx.agentLoop.create(SessionId(name), { provider: 'mock', model: 'mock' })
+    const agent = await createTestAgent(ctx, SessionId(name), { provider: 'mock', model: 'mock' })
     agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Explain HTTP 503' }] }))
     await agent.whenIdle()
     return agent.session.snapshotEvents()
@@ -67,7 +67,7 @@ function foreground(stdout = '', stderr = '', exitCode = 0) {
 
 async function fixtures() {
   const { ctx, policy } = await harness()
-  const agent = await ctx.agentLoop.create(SessionId('test'), { provider: 'mock', model: 'mock' })
+  const agent = await createTestAgent(ctx, SessionId('test'), { provider: 'mock', model: 'mock' })
   let response: object | null
   for (const name of ['bash', 'pwsh', 'read']) {
     ctx.tools.register({

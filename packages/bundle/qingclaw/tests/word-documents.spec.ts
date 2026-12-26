@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createTestAgent, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import LocalAttachments from '@deepseek-ai/dsh-attachment-local'
 import { createUserMessage, ToolCallId, type StreamChunk, type LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -46,7 +46,7 @@ async function harness(script: StreamChunk[][] = []) {
   await ctx.plugin(ToolFs, { documentPreviews: true })
   const adapter = new Vision(script)
   ctx.llm.registerAdapter(['mock'], adapter)
-  const agent = await ctx.agentLoop.create(SessionId('read-word'), { provider: 'mock', model: 'mock' }, { cwd: dir })
+  const agent = await createTestAgent(ctx, SessionId('read-word'), { provider: 'mock', model: 'mock' }, { cwd: dir })
   const call = async (file: string, params: object = {}) => {
     const batch = await ctx.tools.execute({
       agent, signal: new AbortController().signal,

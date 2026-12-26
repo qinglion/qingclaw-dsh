@@ -17,8 +17,8 @@ function fixture(bytes = 10) {
     return { ...file, offset, data, eof: offset + data.length === bytes }
   })
   const files: Pick<WorkspaceFiles, 'scopeOf' | 'stat' | 'readBytes'> = {
-    scopeOf: async sessionId => sessionId === 's1' ? { sessionId, workspaceRoot: '/work' } : undefined,
-    stat: async (_scope, path) => ({ ...file, absolutePath: '/work/' + path }),
+    scopeOf: async sessionId => sessionId === 's1' ? { sessionId, roots: [{ host: { kind: 'local' }, rootDir: '/work' }, { host: { kind: 'exec-host', id: 'build' }, rootDir: '/work' }] } : undefined,
+    stat: async (_scope, { path }) => ({ ...file, absolutePath: '/work/' + path }),
     readBytes,
   }
   const request = (init?: RequestInit, query = clip) => serveMedia(
@@ -26,6 +26,18 @@ function fixture(bytes = 10) {
   )
   return { request, readBytes, file, files }
 }
+
+it('uses the addressed host for metadata and every playback window', async () => {
+  const { request, readBytes, files } = fixture()
+  const stat = vi.spyOn(files, 'stat')
+  const response = await request({}, 'sessionId=s1&path=/work/clip.mp4&hostId=build&v=v1')
+  expect(await response.text()).toBe('0123456789')
+  const location = { path: '/work/clip.mp4', hostId: 'build' }
+  expect(stat.mock.calls[0]![1]).toEqual(location)
+  expect(readBytes.mock.calls.map(call => call[1])).toEqual([location, location, location])
+  expect((await request({}, clip + '&hostId=')).status).toBe(400)
+  expect(stat).toHaveBeenCalledOnce()
+})
 
 it('serves the full video through successive workspace windows', async () => {
   const { request, readBytes } = fixture()

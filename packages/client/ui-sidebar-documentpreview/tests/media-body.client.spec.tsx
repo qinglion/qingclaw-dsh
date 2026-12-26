@@ -37,9 +37,10 @@ it('uses the addressed Session and file version, retries and stops each replaced
   view.rerender(<MediaBody {...props} content={{ ...content, revision: 2 }} />)
   expect(retried.hasAttribute('src')).toBe(false)
   expect(new URL(view.container.querySelector('video')!.src).searchParams.get('v')).toBe('v2')
-  view.rerender(<MediaBody {...props} resourceAddress={sessionFileAddress('demo', 'voice.wav')} />)
+  view.rerender(<MediaBody {...props} resourceAddress={sessionFileAddress('demo', '/work/voice.wav', 'build')} />)
   const audio = view.container.querySelector('audio')!
-  expect(new URL(audio.src).searchParams.get('path')).toBe('voice.wav')
+  expect(new URL(audio.src).searchParams.get('path')).toBe('/work/voice.wav')
+  expect(new URL(audio.src).searchParams.get('hostId')).toBe('build')
   view.unmount()
   expect(audio.hasAttribute('src')).toBe(false)
   expect(reset).toHaveBeenCalledTimes(4)

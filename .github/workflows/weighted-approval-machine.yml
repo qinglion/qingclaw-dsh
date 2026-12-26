@@ -28,38 +28,43 @@ on:
 permissions: {}
 
 env:
-  # Experimental TypeScript compiler switch (docs/development.md#typescript-project-layout).
-  DSH_EXPERIMENTAL_TYPESCRIPT_COMPILER: ${{ vars.DSH_EXPERIMENTAL_TYPESCRIPT_COMPILER }}
+  # Legacy TypeScript 6 compiler switch (docs/development.md#typescript-project-layout).
+  DSH_LEGACY_TYPESCRIPT_COMPILER: ${{ vars.DSH_LEGACY_TYPESCRIPT_COMPILER }}
 
 jobs:
   review_coverage:
     # The review-area check is advisory and runs in a job without the PAT or the weighted-approval
     # environment. Its result is data for the comment only; it never changes the weighted decision.
     if: >-
-      (vars.DSH_APPROVAL_REVIEW_SCOPE == 'all' || (vars.DSH_APPROVAL_REVIEW_SCOPE != '' &&
-        (github.event_name == 'workflow_run' && github.event.workflow_run.display_title == format('weighted-approval-review-event:{0}', vars.DSH_APPROVAL_REVIEW_SCOPE) ||
-        vars.DSH_APPROVAL_REVIEW_SCOPE == format('{0}', inputs.pull_number || github.event.pull_request.number || github.event.issue.number)))) &&
-      (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) &&
-      (github.event_name != 'pull_request_target' || github.event.pull_request.state == 'open') &&
-      (github.event_name != 'pull_request_target' || github.event.action != 'edited' || github.event.changes.base.ref != null ||
-        (github.event.changes.title != null &&
-          ((contains(github.event.changes.title.from, '[no-product-change]') || contains(github.event.changes.title.from, '[no-product-changes]')) !=
-           (contains(github.event.pull_request.title, '[no-product-change]') || contains(github.event.pull_request.title, '[no-product-changes]')) ||
-           (contains(github.event.changes.title.from, '[no-tech-change]') || contains(github.event.changes.title.from, '[no-tech-changes]')) !=
-           (contains(github.event.pull_request.title, '[no-tech-change]') || contains(github.event.pull_request.title, '[no-tech-changes]'))))) &&
-      (github.event_name != 'pull_request_target' || github.event.action != 'review_requested' ||
-        (contains(github.event.pull_request.title, '[no-product-change]') || contains(github.event.pull_request.title, '[no-product-changes]')) ||
-        (contains(github.event.pull_request.title, '[no-tech-change]') || contains(github.event.pull_request.title, '[no-tech-changes]'))) &&
-      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') &&
-      (github.event_name != 'issue_comment' || (github.event.issue.pull_request && github.event.issue.state == 'open' &&
-        github.event.comment.user.id != 345756341 &&
-        (contains(github.event.comment.body, '/delegate') || contains(github.event.changes.body.from, '/delegate'))))
+      github.repository == 'deepseek-ai/deepseek-harness' && (
+        (vars.DSH_APPROVAL_REVIEW_SCOPE == 'all' || (vars.DSH_APPROVAL_REVIEW_SCOPE != '' &&
+          (github.event_name == 'workflow_run' && github.event.workflow_run.display_title == format('weighted-approval-review-event:{0}', vars.DSH_APPROVAL_REVIEW_SCOPE) ||
+          vars.DSH_APPROVAL_REVIEW_SCOPE == format('{0}', inputs.pull_number || github.event.pull_request.number || github.event.issue.number)))) &&
+        (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) &&
+        (github.event_name != 'pull_request_target' || github.event.pull_request.state == 'open') &&
+        (github.event_name != 'pull_request_target' || github.event.action != 'edited' || github.event.changes.base.ref != null ||
+          (github.event.changes.body != null && (github.event.pull_request.user.login == 'turtle2099' || github.event.pull_request.user.id == 324794412)) ||
+          (github.event.changes.title != null &&
+            ((contains(github.event.changes.title.from, '[no-product-change]') || contains(github.event.changes.title.from, '[no-product-changes]')) !=
+             (contains(github.event.pull_request.title, '[no-product-change]') || contains(github.event.pull_request.title, '[no-product-changes]')) ||
+             (contains(github.event.changes.title.from, '[no-tech-change]') || contains(github.event.changes.title.from, '[no-tech-changes]')) !=
+             (contains(github.event.pull_request.title, '[no-tech-change]') || contains(github.event.pull_request.title, '[no-tech-changes]'))))) &&
+        (github.event_name != 'pull_request_target' || github.event.action != 'review_requested' ||
+          (contains(github.event.pull_request.title, '[no-product-change]') || contains(github.event.pull_request.title, '[no-product-changes]')) ||
+          (contains(github.event.pull_request.title, '[no-tech-change]') || contains(github.event.pull_request.title, '[no-tech-changes]'))) &&
+        (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') &&
+        (github.event_name != 'issue_comment' || (github.event.issue.pull_request && github.event.issue.state == 'open' &&
+          github.event.comment.user.id != 345756341 &&
+          (contains(github.event.comment.body, '/delegate') || contains(github.event.changes.body.from, '/delegate'))))
+      )
     name: weighted approval review coverage
     permissions: {}
     concurrency:
       group: >-
         weighted-approval-review-coverage-${{ ((github.event_name == 'pull_request_target' && (github.event.pull_request.state != 'open' ||
-        (github.event.action == 'edited' && github.event.changes.base.ref == null && (github.event.changes.title == null ||
+        (github.event.action == 'edited' && github.event.changes.base.ref == null &&
+        (github.event.changes.body == null || (github.event.pull_request.user.login != 'turtle2099' && github.event.pull_request.user.id != 324794412)) &&
+        (github.event.changes.title == null ||
         ((contains(github.event.changes.title.from, '[no-product-change]') || contains(github.event.changes.title.from, '[no-product-changes]')) ==
         (contains(github.event.pull_request.title, '[no-product-change]') || contains(github.event.pull_request.title, '[no-product-changes]')) &&
         (contains(github.event.changes.title.from, '[no-tech-change]') || contains(github.event.changes.title.from, '[no-tech-changes]')) ==
@@ -81,6 +86,7 @@ jobs:
     outputs:
       review_result: ${{ steps.review.outputs.review_result }}
       head_sha: ${{ steps.target.outputs.head_sha }}
+      pr_author: ${{ steps.target.outputs.pr_author }}
     steps:
       - name: Create read token
         id: read-token
@@ -158,7 +164,9 @@ jobs:
       # targets a different pull request's group, or no evaluation exists when the scope is unset.
       group: >-
         weighted-approval-machine-${{ ((github.event_name == 'pull_request_target' && (github.event.pull_request.state != 'open' ||
-        (github.event.action == 'edited' && github.event.changes.base.ref == null && (github.event.changes.title == null ||
+        (github.event.action == 'edited' && github.event.changes.base.ref == null &&
+        (github.event.changes.body == null || (github.event.pull_request.user.login != 'turtle2099' && github.event.pull_request.user.id != 324794412)) &&
+        (github.event.changes.title == null ||
         ((contains(github.event.changes.title.from, '[no-product-change]') || contains(github.event.changes.title.from, '[no-product-changes]')) ==
         (contains(github.event.pull_request.title, '[no-product-change]') || contains(github.event.pull_request.title, '[no-product-changes]')) &&
         (contains(github.event.changes.title.from, '[no-tech-change]') || contains(github.event.changes.title.from, '[no-tech-changes]')) ==
@@ -176,24 +184,27 @@ jobs:
         github.event.workflow_run.display_title) }}
       cancel-in-progress: false
     if: >-
-      !cancelled() && (vars.DSH_APPROVAL_REVIEW_SCOPE == 'all' || (vars.DSH_APPROVAL_REVIEW_SCOPE != '' &&
-        (github.event_name == 'workflow_run' && github.event.workflow_run.display_title == format('weighted-approval-review-event:{0}', vars.DSH_APPROVAL_REVIEW_SCOPE) ||
-        vars.DSH_APPROVAL_REVIEW_SCOPE == format('{0}', inputs.pull_number || github.event.pull_request.number || github.event.issue.number)))) &&
-      (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) &&
-      (github.event_name != 'pull_request_target' || github.event.pull_request.state == 'open') &&
-      (github.event_name != 'pull_request_target' || github.event.action != 'edited' || github.event.changes.base.ref != null ||
-        (github.event.changes.title != null &&
-          ((contains(github.event.changes.title.from, '[no-product-change]') || contains(github.event.changes.title.from, '[no-product-changes]')) !=
-           (contains(github.event.pull_request.title, '[no-product-change]') || contains(github.event.pull_request.title, '[no-product-changes]')) ||
-           (contains(github.event.changes.title.from, '[no-tech-change]') || contains(github.event.changes.title.from, '[no-tech-changes]')) !=
-           (contains(github.event.pull_request.title, '[no-tech-change]') || contains(github.event.pull_request.title, '[no-tech-changes]'))))) &&
-      (github.event_name != 'pull_request_target' || github.event.action != 'review_requested' ||
-        (contains(github.event.pull_request.title, '[no-product-change]') || contains(github.event.pull_request.title, '[no-product-changes]')) ||
-        (contains(github.event.pull_request.title, '[no-tech-change]') || contains(github.event.pull_request.title, '[no-tech-changes]'))) &&
-      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') &&
-      (github.event_name != 'issue_comment' || (github.event.issue.pull_request && github.event.issue.state == 'open' &&
-        github.event.comment.user.id != 345756341 &&
-        (contains(github.event.comment.body, '/delegate') || contains(github.event.changes.body.from, '/delegate'))))
+      github.repository == 'deepseek-ai/deepseek-harness' && (
+        !cancelled() && (vars.DSH_APPROVAL_REVIEW_SCOPE == 'all' || (vars.DSH_APPROVAL_REVIEW_SCOPE != '' &&
+          (github.event_name == 'workflow_run' && github.event.workflow_run.display_title == format('weighted-approval-review-event:{0}', vars.DSH_APPROVAL_REVIEW_SCOPE) ||
+          vars.DSH_APPROVAL_REVIEW_SCOPE == format('{0}', inputs.pull_number || github.event.pull_request.number || github.event.issue.number)))) &&
+        (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) &&
+        (github.event_name != 'pull_request_target' || github.event.pull_request.state == 'open') &&
+        (github.event_name != 'pull_request_target' || github.event.action != 'edited' || github.event.changes.base.ref != null ||
+          (github.event.changes.body != null && (github.event.pull_request.user.login == 'turtle2099' || github.event.pull_request.user.id == 324794412)) ||
+          (github.event.changes.title != null &&
+            ((contains(github.event.changes.title.from, '[no-product-change]') || contains(github.event.changes.title.from, '[no-product-changes]')) !=
+             (contains(github.event.pull_request.title, '[no-product-change]') || contains(github.event.pull_request.title, '[no-product-changes]')) ||
+             (contains(github.event.changes.title.from, '[no-tech-change]') || contains(github.event.changes.title.from, '[no-tech-changes]')) !=
+             (contains(github.event.pull_request.title, '[no-tech-change]') || contains(github.event.pull_request.title, '[no-tech-changes]'))))) &&
+        (github.event_name != 'pull_request_target' || github.event.action != 'review_requested' ||
+          (contains(github.event.pull_request.title, '[no-product-change]') || contains(github.event.pull_request.title, '[no-product-changes]')) ||
+          (contains(github.event.pull_request.title, '[no-tech-change]') || contains(github.event.pull_request.title, '[no-tech-changes]'))) &&
+        (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') &&
+        (github.event_name != 'issue_comment' || (github.event.issue.pull_request && github.event.issue.state == 'open' &&
+          github.event.comment.user.id != 345756341 &&
+          (contains(github.event.comment.body, '/delegate') || contains(github.event.changes.body.from, '/delegate'))))
+      )
     name: weighted approval review
     environment: weighted-approval
     runs-on: ubuntu-latest
@@ -274,6 +285,7 @@ jobs:
           COMMENT_APP_SLUG: ${{ steps.comment-token.outputs.app-slug }}
           REVIEW_RESULT_JSON: ${{ needs.review_coverage.outputs.review_result }}
           REVIEW_RESULT_HEAD_SHA: ${{ needs.review_coverage.outputs.head_sha }}
+          REVIEW_RESULT_AUTHOR: ${{ needs.review_coverage.outputs.pr_author }}
           DSH_APPROVAL_REVIEW_SCOPE: ${{ vars.DSH_APPROVAL_REVIEW_SCOPE }}
           DSH_PRODUCT_APPROVAL_TEAM: ${{ vars.DSH_PRODUCT_APPROVAL_TEAM }}
         run: node .github/review-ownership/publish-approval.mjs

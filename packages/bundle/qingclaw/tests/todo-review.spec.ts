@@ -4,7 +4,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { buildSessionHeader, type SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createTestAgent, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import * as ToolTodo from '@deepseek-ai/dsh-tool-todo'
 import { MockAdapter, maxTokensResponse, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import { PtcRuntime, type PtcRunRequest, type PtcRunResult, type PtcRunSpec } from '@deepseek-ai/dsh-ptc-runtime'
@@ -46,7 +46,7 @@ async function createAgent(adapter: MockAdapter, mode: 'native' | 'ptc' = 'nativ
   await ctx.plugin(ToolTodo, { allowParallelInProgress: true })
   await ctx.plugin(Qingclaw)
   ctx.llm.registerAdapter([provider], adapter)
-  return ctx.agentLoop.create(brandString<SessionId>('todo-review'), { provider, model: 'mock' })
+  return createTestAgent(ctx, brandString<SessionId>('todo-review'), { provider, model: 'mock' })
 }
 
 async function runTurn(agent: Agent, prompt: string, reason: 'completed' | 'max-tokens' = 'completed'): Promise<readonly SessionEvent[]> {

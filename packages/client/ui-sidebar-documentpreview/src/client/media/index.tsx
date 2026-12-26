@@ -18,7 +18,7 @@ type MediaProps = Pick<DocumentPreviewProps, 'content' | 'resourceAddress' | 'us
 /** @param props - Session file and tab revision. @returns A player once file metadata is available. */
 export function MediaBody({ content, resourceAddress, useResource, t }: MediaProps) {
   const { value, failure } = useResource<'file'>(resourceAddress)
-  const { sessionId, path } = hostFileOf(resourceAddress)
+  const { sessionId, path, hostId } = hostFileOf(resourceAddress)
   const type = mediaType(path)
   if (content.kind !== 'renderer' || !type) return null
   if (!value) {
@@ -27,6 +27,7 @@ export function MediaBody({ content, resourceAddress, useResource, t }: MediaPro
   }
   // A retry needs a fresh media URL even when the file version has not changed.
   const query = new URLSearchParams({ sessionId, path, v: value.version, revision: String(content.revision) })
+  if (hostId !== undefined) query.set('hostId', hostId)
   const source = `${WORKSPACE_MEDIA_PATH.slice(1)}?${query}`
   return <Player key={source} source={source} version={value.version} audio={type.startsWith('audio/')}
     name={path.split(/[\\/]/u).pop() ?? path} content={content} t={t} />

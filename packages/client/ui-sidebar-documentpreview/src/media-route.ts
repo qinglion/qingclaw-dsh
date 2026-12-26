@@ -1,5 +1,6 @@
 /** Versioned, seekable audio and video responses for the document player. */
 import type { WorkspaceFiles, WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
+import type { WorkspaceLocation } from '@deepseek-ai/dsh-api-workspace-files/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { mediaType } from './media.ts'
 
@@ -31,7 +32,7 @@ type MediaFiles = Pick<WorkspaceFiles, 'scopeOf' | 'stat' | 'readBytes'>
 
 /** Each pull borrows one configured byte window and never retains earlier windows. */
 function mediaStream(
-  files: MediaFiles, scope: WorkspaceFileScope, path: string, version: string,
+  files: MediaFiles, scope: WorkspaceFileScope, location: WorkspaceLocation, version: string,
   range: Interval, signal: AbortSignal,
 ): ReadableStream<Uint8Array> {
   let offset = range.start
@@ -40,7 +41,7 @@ function mediaStream(
   return new ReadableStream({
     async pull(controller) {
       active.throwIfAborted()
-      const chunk = await files.readBytes(scope, path, { range: { offset } }, active)
+      const chunk = await files.readBytes(scope, location, { range: { offset } }, active)
       active.throwIfAborted()
       if (chunk.version !== version || chunk.data.byteLength === 0) {
         controller.error(new DOMException('Media file changed during playback', 'NotReadableError'))
@@ -70,6 +71,9 @@ export async function serveMedia(files: MediaFiles, request: Request, lifetime: 
   const version = params.get('v')
   const fail = (status: number) => new Response(null, { status, headers: baseHeaders })
   if (!sessionId || !path || !version || path.includes('\0')) return fail(400)
+  const hostId = params.get('hostId')
+  if (hostId !== null && (!hostId || hostId.includes('\0'))) return fail(400)
+  const location: WorkspaceLocation = hostId === null ? { path } : { path, hostId }
   const type = mediaType(path)
   if (!type) return fail(415)
   const signal = AbortSignal.any([request.signal, lifetime])
@@ -77,7 +81,7 @@ export async function serveMedia(files: MediaFiles, request: Request, lifetime: 
     signal.throwIfAborted()
     const scope = await files.scopeOf(sessionId as SessionId, signal)
     if (!scope) return fail(404)
-    const file = await files.stat(scope, path, signal)
+    const file = await files.stat(scope, location, signal)
     if (file.version !== version) return fail(409)
     const size = file.bytes
     if (size === undefined || !Number.isSafeInteger(size) || size < 0) return fail(422)
@@ -92,7 +96,7 @@ export async function serveMedia(files: MediaFiles, request: Request, lifetime: 
     }
     headers.set('Content-Length', String(range.end - range.start + 1))
     if (value !== null) headers.set('Content-Range', `bytes ${range.start}-${range.end}/${size}`)
-    const body = request.method === 'HEAD' || size === 0 ? null : mediaStream(files, scope, path, version, range, signal)
+    const body = request.method === 'HEAD' || size === 0 ? null : mediaStream(files, scope, location, version, range, signal)
     return new Response(body, { status: value === null ? 200 : 206, headers })
   } catch (error) {
     if (signal.aborted) return fail(499)
