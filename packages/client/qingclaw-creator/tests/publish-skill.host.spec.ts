@@ -14,7 +14,7 @@ it('permits creator discovery, identifies the exact npm user on every load, and 
   onTestFinished(() => ctx.fiber.dispose())
   ctx.provide('skills', { registerProvider(factory: (control: SkillProviderControl) => SkillProvider) {
     provider = factory({ signal: signal.signal, invalidate })
-    return () => signal.abort()
+    return () => { signal.abort() }
   } })
   ctx.provide('deepseekAccount', {
     getPlatformSession: async () => token && { origin: 'https://platform.test', token, requestHeaders: {} },
@@ -31,7 +31,7 @@ it('permits creator discovery, identifies the exact npm user on every load, and 
   const control = new AbortController()
   ctx.skills.registerProvider = (factory) => {
     provider = factory({ signal: control.signal, invalidate })
-    return () => control.abort()
+    return () => { control.abort() }
   }
   const stop = registerPublishSkill(ctx)
   try {

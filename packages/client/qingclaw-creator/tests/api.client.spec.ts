@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
-import { getMyPackages } from '../src/client/api.ts'
+import { getMyPackages, submitListing } from '../src/client/api.ts'
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
@@ -27,4 +27,29 @@ it('titles a package by its listed application, then its newest one, then its pa
   ])
   const rows = await getMyPackages(new AbortController().signal)
   expect(rows.map(row => row.title)).toEqual(['自媒体工作台', 'Blender 助手新版', '@qinglion/plain'])
+})
+
+it('preserves the desktop fetch receiver and falls back when a shell has no HTTP hook', async () => {
+  const local = { status: 204, async fetch() { return new Response(null, { status: this.status }) } }
+  const fallback = vi.fn(async () => new Response(null, { status: 204 }))
+  vi.stubGlobal('fetch', fallback)
+  vi.stubGlobal('__DSH_TRANSPORT__', local)
+  const submit = () => submitListing('@qinglion/desk', '1.0.0', new AbortController().signal)
+  await expect(submit()).resolves.toBeUndefined()
+  expect(fallback).not.toHaveBeenCalled()
+  vi.stubGlobal('__DSH_TRANSPORT__', {})
+  await expect(submit()).resolves.toBeUndefined()
+  expect(fallback).toHaveBeenCalledOnce()
+})
+
+it('preserves textual listing refusals and falls back to HTTP status for structured errors', async () => {
+  const send = vi.fn()
+    .mockResolvedValueOnce(Response.json({ message: 'denied', error: 'fallback' }, { status: 403 }))
+    .mockResolvedValueOnce(Response.json({ message: {}, error: 'conflict' }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ error: {} }, { status: 503 }))
+  vi.stubGlobal('fetch', send)
+  const submit = () => submitListing('@qinglion/desk', '1.0.0', new AbortController().signal)
+  await expect(submit()).rejects.toMatchObject({ message: 'denied', cause: 403 })
+  await expect(submit()).rejects.toMatchObject({ message: 'conflict', cause: 409 })
+  await expect(submit()).rejects.toMatchObject({ message: 'HTTP 503', cause: 503 })
 })

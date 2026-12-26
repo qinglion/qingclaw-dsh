@@ -4,7 +4,7 @@ import { lstat, open, realpath } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { promisify } from 'node:util'
 import { gunzip } from 'node:zlib'
-import { Parser } from 'tar'
+import { Parser, type ReadEntry } from 'tar'
 import { listingMetadataIssues } from './listing.ts'
 import { detectPluginProject, findPluginPackages, packageDirectory } from './project.ts'
 
@@ -32,16 +32,22 @@ async function readArchive(bytes: Buffer): Promise<{ manifest: Record<string, un
   await new Promise<void>((resolve, reject) => {
     const parser = new Parser({ strict: true, maxMetaEntrySize: 16384 })
     parser.on('error', reject).on('end', resolve)
-    parser.on('ignoredEntry', () => parser.abort(new Error('Unsupported archive entry')))
-    parser.on('entry', (entry) => {
-      const path = String(entry.path).replace(/\/$/, '')
+    parser.on('ignoredEntry', () => { parser.abort(new Error('Unsupported archive entry')) })
+    parser.on('entry', (entry: ReadEntry) => {
+      const path = entry.path.replace(/\/$/, '')
       if (!['File', 'Directory'].includes(entry.type) || !path.startsWith('package/')
           || path.split('/').some(part => !part || part === '..' || part === '.') || /[\\\x00-\x1f]/.test(path)
-          || paths.size >= 20000 || paths.has(path)) return parser.abort(new Error('Invalid package file'))
+          || paths.size >= 20000 || paths.has(path)) {
+        parser.abort(new Error('Invalid package file'))
+        return
+      }
       paths.add(path)
       if (entry.type === 'File') files.set(path.slice('package/'.length), entry.size)
       if (path === 'package/package.json') {
-        if (entry.type !== 'File' || entry.size > 256 * 1024) return parser.abort(new Error('Invalid manifest'))
+        if (entry.type !== 'File' || entry.size > 256 * 1024) {
+          parser.abort(new Error('Invalid manifest'))
+          return
+        }
         entry.on('data', (chunk: Buffer) => chunks.push(chunk))
       }
       entry.resume()

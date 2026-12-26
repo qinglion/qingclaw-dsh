@@ -186,6 +186,7 @@ export function createProjectAccess(ctx: Context): () => Promise<boolean> {
   // Directory probes are local and repeat while the user edits. Share the role lookup for this
   // grant; writes (registry publish and listing) are independently authorized by their server.
   let role: { token: string; until: number; check: Promise<boolean> } | undefined
+  const currentCheck = () => role?.check
   return async (): Promise<boolean> => {
     const session = await ctx.deepseekAccount.getPlatformSession()
     if (!session) { role = undefined; return false }
@@ -195,7 +196,7 @@ export function createProjectAccess(ctx: Context): () => Promise<boolean> {
     }).then(profile => profile?.status === 'ready' && (profile.value.role === 'admin' || profile.value.role === 'creator')).catch(() => false)
     role = { token: session.token, until: Date.now() + 120_000, check }
     const allowed = await check
-    if (!allowed && role?.check === check) role = undefined
+    if (!allowed && currentCheck() === check) role = undefined
     return allowed
   }
 }

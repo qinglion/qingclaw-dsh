@@ -48,7 +48,8 @@ async function fixture() {
     expect(url.origin).toBe('https://npm.qingclaw.com')
     expect(new Headers(init.headers).has('x-dsh-auth-token')).toBe(false)
     if (url.pathname.includes('/-/user/')) {
-      expect(JSON.parse(String(init.body))).toMatchObject({ password, name: target.account })
+      if (typeof init.body !== 'string') throw new Error('Expected a JSON body')
+      expect(JSON.parse(init.body)).toMatchObject({ password, name: target.account })
       return Response.json({ token: 'test-bearer' })
     }
     // The version check reads the private registry with the account's token.
@@ -212,7 +213,10 @@ function creatorHost(allowed: () => Promise<boolean>, ctx?: Context) {
   })
   const host = new Context()
   host.provide('tools', { register })
-  host.provide('deepseekAccount', { ...ctx?.deepseekAccount, watch: () => updates })
+  host.provide('deepseekAccount', {
+    getPlatformSession: async () => ctx ? ctx.deepseekAccount.getPlatformSession() : null,
+    watch: () => updates,
+  })
   registerPublishTool(host, allowed)
   onTestFinished(async () => { updates.end(); await host.fiber.dispose() })
   return { register, remove, setAccount }
@@ -223,16 +227,16 @@ it('offers publishing to signed-in creators, revoking discovery and execution af
   const read = vi.fn(async () => allowed)
   const host = creatorHost(read)
   host.setAccount(true)
-  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
+  await vi.waitFor(() => { expect(read).toHaveBeenCalledOnce() })
   expect(host.register).not.toHaveBeenCalled()
   allowed = true
   host.setAccount(true)
-  await vi.waitFor(() => expect(host.register).toHaveBeenCalledOnce())
+  await vi.waitFor(() => { expect(host.register).toHaveBeenCalledOnce() })
   const [tool] = host.register.mock.calls[0]!
   expect(tool.name).toBe('qingclaw_publish_package')
   allowed = false
   host.setAccount(false)
-  await vi.waitFor(() => expect(host.remove).toHaveBeenCalledOnce())
+  await vi.waitFor(() => { expect(host.remove).toHaveBeenCalledOnce() })
   const execute = await toolSession(tool, '/unused')
   expect(await execute({ packageName: '@qinglion/editor', version: '1.0.0', archive: 'editor.tgz',
     integrity: 'sha512-unused', account: 'qc-11' })).toMatchObject({ isError: true, error: { message: '当前青狮账号没有发布权限。' } })
@@ -243,7 +247,7 @@ it('ignores a creator lookup that completes after sign-out', async () => {
   const read = vi.fn(() => role.promise)
   const host = creatorHost(read)
   host.setAccount(true)
-  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
+  await vi.waitFor(() => { expect(read).toHaveBeenCalledOnce() })
   host.setAccount(false)
   await new Promise<void>(resolve => setImmediate(resolve))
   role.resolve(true)
@@ -280,7 +284,7 @@ it('binds the package the user chose to the session so a later request needs no 
       integrity: 'sha512-' + createHash('sha512').update(bytes).digest('base64'), account: 'qc-11' }
     const host = creatorHost(async () => true, f.ctx)
     host.setAccount(true)
-    await vi.waitFor(() => expect(host.register).toHaveBeenCalledOnce())
+    await vi.waitFor(() => { expect(host.register).toHaveBeenCalledOnce() })
     const [tool] = host.register.mock.calls[0]!
     // The registry records whatever bytes this package publishes.
     upload.mockImplementation(async (_manifest: unknown, bytes: Buffer) => {
@@ -292,5 +296,24 @@ it('binds the package the user chose to the session so a later request needs no 
     // The session keeps that choice: resolving again would report two candidates.
     expect(await execute(args)).toMatchObject({ isError: false, value: { directory: 'b' } })
     await expect(inspectArchive(f.directory, args)).rejects.toThrow('多个目录')
+  } finally { await f.remove() }
+})
+
+it.each([
+  { versions: null },
+  { versions: [] },
+  { versions: { '1.0.0': null } },
+  { versions: { '1.0.0': { dist: { integrity: '' } } } },
+  { versions: { '1.0.0': { dist: { integrity: '   ' } } } },
+])('stops before uploading when the registry version map is invalid (%j)', async ({ versions }) => {
+  const f = await fixture()
+  try {
+    f.fetch.mockResolvedValueOnce(Response.json(f.grant))
+      .mockResolvedValueOnce(Response.json({ token: 'test-bearer' }))
+      .mockResolvedValueOnce(Response.json({ name: f.target.packageName, versions }))
+    await expect(publishPackage(f.ctx, () => f.directory, f.target, signal())).rejects.toThrow(
+      versions === null || Array.isArray(versions) ? '包信息无效' : '版本缺少完整性记录',
+    )
+    expect(upload).not.toHaveBeenCalled()
   } finally { await f.remove() }
 })

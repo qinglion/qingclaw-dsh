@@ -10,7 +10,8 @@ const sourceFile = fileURLToPath(new URL('../skills/qingclaw-plugin-publish/SKIL
 /** Only the live account can supply the non-secret registry username embedded in the skill. */
 async function resolveUsername(ctx: Context, signal: AbortSignal): Promise<string | undefined> {
   const session = await ctx.deepseekAccount.getPlatformSession()
-  if (!session || signal.aborted) return
+  if (!session) return
+  signal.throwIfAborted()
   const headers = new Headers(session.requestHeaders)
   headers.set('X-DSH-Auth-Token', session.token)
   headers.set('accept', 'application/json')
@@ -44,7 +45,7 @@ export function registerPublishSkill(ctx: Context): () => void {
         if (event.type === 'credentials-changed') invalidate()
       }
     })().catch(() => { if (!control.signal.aborted) invalidate() })
-    control.signal.addEventListener('abort', () => clearTimeout(timer), { once: true })
+    control.signal.addEventListener('abort', () => { clearTimeout(timer) }, { once: true })
     const candidate: Omit<SkillCandidate, 'locator'> = {
       name, description: '把当前插件或工作台的确定版本发布到青狮 npm 私服。',
       provider: 'qingclaw-creator', source: 'bundled', rank: BUNDLED_SKILL_RANK,

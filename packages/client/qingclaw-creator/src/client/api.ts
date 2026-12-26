@@ -1,6 +1,6 @@
 import { CREATOR_PATH, type CreatorPackage } from '../types.ts'
 
-type Transport = { __DSH_TRANSPORT__?: { fetch(url: URL, init: RequestInit): Promise<Response> } }
+type Transport = { __DSH_TRANSPORT__?: { fetch?(url: URL, init: RequestInit): Promise<Response> } }
 /**
  * Use the shell's owner-peer transport when running in Desktop.
  * @param url - Host route to request.
@@ -8,8 +8,8 @@ type Transport = { __DSH_TRANSPORT__?: { fetch(url: URL, init: RequestInit): Pro
  * @returns HTTP response from the Host.
  */
 export function creatorFetch(url: URL, init: RequestInit): Promise<Response> {
-  const send = (globalThis as Transport).__DSH_TRANSPORT__?.fetch ?? globalThis.fetch
-  return send(url, init)
+  const transport = (globalThis as Transport).__DSH_TRANSPORT__
+  return transport?.fetch?.(url, init) ?? globalThis.fetch(url, init)
 }
 
 async function request<T>(action: string, signal: AbortSignal, post = false, fields: Record<string, string> = {}): Promise<T> {
@@ -17,8 +17,13 @@ async function request<T>(action: string, signal: AbortSignal, post = false, fie
   url.search = new URLSearchParams({ action, ...fields }).toString()
   const response = await creatorFetch(url, { method: post ? 'POST' : 'GET', headers: post ? { 'content-type': 'application/json' } : {}, signal })
   if (response.status === 204) return undefined as T
-  const data = await response.json().catch(() => null)
-  if (!response.ok || data === null) throw new Error(data?.message || data?.error || `HTTP ${response.status}`, { cause: response.status })
+  const data: unknown = await response.json().catch(() => null)
+  if (!response.ok || data === null) {
+    const detail = data && typeof data === 'object' ? data : {}
+    const message = 'message' in detail && typeof detail.message === 'string' ? detail.message : ''
+    const error = 'error' in detail && typeof detail.error === 'string' ? detail.error : ''
+    throw new Error(message || error || `HTTP ${response.status}`, { cause: response.status })
+  }
   return data as T
 }
 

@@ -42,32 +42,36 @@ function PackageList({ t }: { t: Translate }) {
   useEffect(() => {
     const controller = new AbortController()
     lifecycle.current = controller
+    setPending(false)
     setStatus('loading')
     void getMyPackages(controller.signal).then((rows) => {
       if (!controller.signal.aborted) { setPackages(rows); setStatus('ready') }
-    }).catch((error) => { if (!controller.signal.aborted) {
+    }).catch((error: unknown) => { if (!controller.signal.aborted) {
       setStatus('error'); setNotice({ tone: 'error', title: t('noticeReadFailed'), text: errorMessage(error, t) })
     } })
-    return () => controller.abort()
+    return () => { controller.abort() }
   }, [revision, t])
   const selected = packages.find(row => row.name === active)
   const submitVersion = useCallback(async (event: MouseEvent<HTMLButtonElement>) => {
     if (!selected) return
     const version = event.currentTarget.value
     const signal = lifecycle.current?.signal
-    if (!signal || signal.aborted || pending) return
+    if (!signal || pending) return
+    const activeRequest = () => !signal.aborted
+    if (!activeRequest()) return
     setPending(true); setNotice(undefined)
     try {
       await submitListing(selected.name, version, signal)
-      if (!signal.aborted) { setNotice({ tone: 'success', title: t('submitted') }); reload(n => n + 1) }
+      if (activeRequest()) { setNotice({ tone: 'success', title: t('submitted') }); reload(n => n + 1) }
     } catch (error) {
-      if (!signal.aborted) {
+      if (activeRequest()) {
         setNotice({ tone: 'error', title: t('noticeListingRefused'), text: errorMessage(error, t) })
         if (error instanceof Error && error.cause === 409) reload(n => n + 1)
       }
     }
-    finally { if (!signal.aborted) setPending(false) }
+    finally { if (activeRequest()) setPending(false) }
   }, [selected, pending, t])
+  const request = useCallback((event: MouseEvent<HTMLButtonElement>) => { void submitVersion(event) }, [submitVersion])
   const goBack = useCallback(() => { select(undefined); setNotice(undefined) }, [])
   const refresh = useCallback(() => { setNotice(undefined); reload(n => n + 1) }, [])
   return <section className={css.body}>
@@ -91,7 +95,7 @@ function PackageList({ t }: { t: Translate }) {
         <div className={css.actions}><span>{t(labels[item.market_state ?? ''] ?? 'unlisted')}</span>
           {item.listing_blocked_by_version && item.market_state !== 'superseded' && <span>{t('versionBlocked')}</span>}
           {!item.listing_blocked_by_version && (!item.market_state || item.market_state === 'rejected' || item.market_state === 'delisted') &&
-            <Button disabled={pending} value={item.version} onClick={submitVersion}>{t('request')}</Button>}</div>
+            <Button disabled={pending} value={item.version} onClick={request}>{t('request')}</Button>}</div>
         {item.review_note && <p className={css.muted}>{item.review_note}</p>}
       </li>)}</ul>
     </>}

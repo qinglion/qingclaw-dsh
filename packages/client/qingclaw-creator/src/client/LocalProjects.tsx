@@ -54,7 +54,7 @@ export function LocalProjects({ workspaces, resume, t }: {
     {loading ? <p>{t('loading')}</p> : rows.length ? <ul className={css.list}>
       {rows.map(row => <li className={css.row} key={row.workspace.workspaceId}>
         <div>
-          <button className={css.package} onClick={() => resume(row.workspace.workspaceId)}>
+          <button className={css.package} onClick={() => { resume(row.workspace.workspaceId) }}>
             {row.project?.title ?? row.workspace.title}</button>
           <p className={css.muted}>{row.project ? row.project.name + ' · ' + row.workspace.title : t('unrecognizedRoot')}</p>
         </div>

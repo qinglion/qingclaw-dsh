@@ -20,14 +20,18 @@ async function publishedIntegrity(
   })
   if (response.status === 404) return
   if (!response.ok) throw new Error('无法核对私服版本，请稍后重试。')
-  const packument = await response.json() as { name?: string; versions?: Record<string, { dist?: { integrity?: unknown } }> }
-  if (packument.name !== target.packageName || typeof packument.versions !== 'object' || !packument.versions) {
+  const packument: unknown = await response.json()
+  if (!packument || typeof packument !== 'object' || !('name' in packument) || packument.name !== target.packageName
+      || !('versions' in packument) || !packument.versions || typeof packument.versions !== 'object'
+      || Array.isArray(packument.versions)) {
     throw new Error('私服返回的包信息无效。')
   }
-  const version = packument.versions[target.version]
-  if (!version) return
-  if (typeof version.dist?.integrity !== 'string') throw new Error('私服版本缺少完整性记录。')
-  return version.dist.integrity
+  if (!Object.hasOwn(packument.versions, target.version)) return
+  const version: unknown = (packument.versions as Record<string, unknown>)[target.version]
+  const dist = version && typeof version === 'object' && 'dist' in version ? version.dist : undefined
+  const integrity = dist && typeof dist === 'object' && 'integrity' in dist ? dist.integrity : undefined
+  if (typeof integrity !== 'string' || !integrity.trim()) throw new Error('私服版本缺少完整性记录。')
+  return integrity
 }
 
 
@@ -106,7 +110,7 @@ export async function publishPackage(
   if (alreadyPublished) return { ...result, status: 'already_published' }
   const endpoint = new URL(registryUrl)
   const transport = endpoint.protocol === 'https:' ? new HttpsAgent() : new HttpAgent()
-  const abortUpload = () => transport.destroy()
+  const abortUpload = () => { transport.destroy() }
   signal.addEventListener('abort', abortUpload, { once: true })
   let failureCode = ''
   try {

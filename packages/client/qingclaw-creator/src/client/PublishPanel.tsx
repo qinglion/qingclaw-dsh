@@ -154,6 +154,8 @@ export function PublishPanel({ sessionId, directoryOf, publish, t }: Pick<Props,
       setListing({ kind: 'failed', message: error instanceof Error && error.message ? error.message : t('loadFailure') })
     }
   }, [candidate, t])
+  const listVersion = useCallback(() => { void requestListing() }, [requestListing])
+  const chooseDirectory = useCallback(() => { void associate() }, [associate])
   const reload = useCallback(() => { refresh(n => n + 1) }, [])
   const changeDirectory = useCallback(() => { writeBinding(key, undefined); reload() }, [key, reload])
   const publishVersion = useCallback(() => { if (candidate) publish(sessionId, candidate) }, [publish, sessionId, candidate])
@@ -182,7 +184,7 @@ export function PublishPanel({ sessionId, directoryOf, publish, t }: Pick<Props,
       {next !== undefined && <p className={css.hint}>{t('publishNext')} {next}</p>}
       <div className={css.actions}>
         <Button variant="outline" onClick={publishVersion}>{t('publish')}</Button>
-        <Button variant="ghost" disabled={listing.kind === 'pending'} onClick={requestListing}>
+        <Button variant="ghost" disabled={listing.kind === 'pending'} onClick={listVersion}>
           {t('publishList')}</Button>
         {candidate.directory === '.' ? null : <Button variant="ghost" onClick={changeDirectory}>
           {t('publishChange')}</Button>}
@@ -194,7 +196,7 @@ export function PublishPanel({ sessionId, directoryOf, publish, t }: Pick<Props,
       <div className={css.chooseRow}>
         <Input value={entry} placeholder={t('publishDirectory')} aria-label={t('publishDirectory')}
           onChange={changeEntry} />
-        <Button variant="outline" disabled={!entry.trim()} onClick={associate}>{t('publishUse')}</Button>
+        <Button variant="outline" disabled={!entry.trim()} onClick={chooseDirectory}>{t('publishUse')}</Button>
       </div>
       {view.warning !== undefined && <p className={css.hint}>{t('publishRootWarning')} {view.warning}</p>}
       {missing !== undefined && <CreatorNotice tone="error" title={missing}>

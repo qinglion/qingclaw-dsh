@@ -129,3 +129,21 @@ it('allows relisting the highest delisted version and keeps superseded or lower 
   fireEvent.click(screen.getByRole('button', { name: zh.request }))
   await waitFor(() => { expect(submitListing).toHaveBeenCalledWith(name, highest, expect.any(AbortSignal)) })
 })
+
+it('unlocks listing after a locale switch cancels an outstanding request', async () => {
+  const item = { name: '@qinglion/desk', title: 'Desk', description: '', latest_version: '1.0.0', versions: [{ version: '1.0.0' }] }
+  vi.mocked(getMyPackages).mockResolvedValue([item])
+  const prior = Promise.withResolvers<null>()
+  vi.mocked(submitListing).mockReturnValueOnce(prior.promise)
+  const ui = mount()
+  fireEvent.click(await screen.findByRole('button', { name: item.title }))
+  fireEvent.click(screen.getByRole('button', { name: zh.request }))
+  const signal = vi.mocked(submitListing).mock.calls[0]![2]
+  const next = { userId: '9', t: (key: keyof typeof zh) => zh[key], resume: vi.fn(), useWorkspaces: workspaces() }
+  ui.rerender(<CreatorCenter {...next as ComponentProps<typeof CreatorCenter>} />)
+  expect(signal.aborted).toBe(true)
+  prior.resolve(null)
+  const button = await screen.findByRole('button', { name: zh.request })
+  expect(button.hasAttribute('disabled')).toBe(false)
+  expect(screen.queryByText(zh.submitted)).toBeNull()
+})
