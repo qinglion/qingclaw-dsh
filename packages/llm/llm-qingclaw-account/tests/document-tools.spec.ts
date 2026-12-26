@@ -13,6 +13,7 @@ import * as QingClawAccount from '../src/index.ts'
 import * as localDocument from '../src/local-document.ts'
 import { readPdfText, selectPdfPages } from '../src/local-pdf.ts'
 import * as macOcr from '../src/mac-document-ocr.ts'
+import * as windowsOcr from '../src/windows-document-ocr.ts'
 import { annotatedPdf, textPdf } from './annotated-pdf.ts'
 
 const contexts: Context[] = []
@@ -381,6 +382,7 @@ describe('parse_document', () => {
     const request = vi.fn()
     vi.stubGlobal('fetch', request)
     vi.spyOn(macOcr, 'recognizeMacPages').mockRejectedValue(new Error('Decoder unavailable'))
+    vi.spyOn(windowsOcr, 'recognizeWindowsPages').mockRejectedValue(new Error('Decoder unavailable'))
     const { registered, writeText } = await mount({ sourceText: 'unreadable image bytes' })
     const parse = tool(registered, 'parse_document')
     const summary = '"local_ocr_pages":0,"cloud_ocr_pages":0,"unresolved_pages":[1]'
@@ -413,6 +415,7 @@ describe('parse_document', () => {
     ['slides.pptx', 'auto'],
   ])('uploads the original %s once when local decoding cannot complete', async (path, source) => {
     vi.spyOn(macOcr, 'recognizeMacPages').mockRejectedValue(new Error('Image could not be decoded'))
+    vi.spyOn(windowsOcr, 'recognizeWindowsPages').mockRejectedValue(new Error('Image could not be decoded'))
     const sourceText = 'These bytes were read successfully but the local parser cannot decode them.'
     const cloud = vi.fn((_url: string, _body: FormData) => ({
       page_count: 1, pages: [{ index: 0, text: 'From cloud', finish_reason: 'stop' }],
