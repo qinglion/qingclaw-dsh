@@ -14,6 +14,7 @@ export type ToolKeys = Pick<ModelKeyCache, 'resolveBound' | 'isCurrent' | 'rejec
 export type ToolTokens = Pick<ModelTokenCache, 'resolveWithOrigin' | 'reject'>
 
 interface GatewayTool {
+  checkOwner(check: (binding: string) => void): Promise<void>
   post(request: typeof fetch, body: string | FormData, headers: HeadersInit, signal?: AbortSignal, retry?: boolean): Promise<Response>
   failure(status: number, text: string): Promise<LlmError>
 }
@@ -46,6 +47,12 @@ export async function gatewayTool(
   const url = new URL('/auth-api/v0/dsh/tools/' + operation, relay?.origin ?? new URL(baseURL).origin)
   let bearer = relay?.token ?? key.key
   return {
+    async checkOwner(check) {
+      if (!await waitForRequest(keys.isCurrent(key), signal)) {
+        throw new LlmError('QingClaw account changed during web retrieval.', 'ABORTED')
+      }
+      check(key.sessionKey)
+    },
     async post(request, body, headers, attemptSignal, retry = false) {
       if (retry) {
         const current = relay && await waitForRequest(tokens.resolveWithOrigin(key.sessionKey), attemptSignal)

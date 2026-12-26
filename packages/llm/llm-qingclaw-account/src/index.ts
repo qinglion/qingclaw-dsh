@@ -154,6 +154,10 @@ export function apply(ctx: Context, config: Config): void {
   const { maxSubagentStreams, maxConcurrentImages, imageReadBatchSize, imageReadPreviewBytes } = settings()
   installTurnUsageRefresh(ctx, PROVIDER)
   const billing = new BillingContext(ctx)
+  ctx.on('agent/pre-step', async ({ agent, step, modelSelection, signal }, next) => {
+    if (step === 1 && modelSelection.provider === PROVIDER) await billing.beginTurnLogin(agent.session, signal)
+    return next()
+  }, { prepend: true })
   installRetryBudget(ctx, PROVIDER, billing)
   installUsageReport(ctx, PROVIDER, billing)
   const tokens = new ModelTokenCache({
@@ -467,7 +471,7 @@ export function apply(ctx: Context, config: Config): void {
           using batch = deadline(exec.signal, timeout, kind === 'image' ? 'IMAGE_BATCH_TIMEOUT' : 'MEDIA_SUBMISSION_TIMEOUT')
           const operation = { ...exec, signal: batch.signal }
           const gateway = binding?.gateway ?? await connectMedia()
-          await gateway.checkOwner()
+          await gateway.checkOwner((login) => { billing.checkTurnLogin(exec.agent?.session, login) })
           const current = await website.model(kind, batch.signal)
           if (binding && (current.id !== model?.model || binding.origin !== settings().protocol.baseURL)) {
             throw new MediaArgumentError('所选模型已更改。请先用 media_capabilities 刷新，再确认模型和参数。')

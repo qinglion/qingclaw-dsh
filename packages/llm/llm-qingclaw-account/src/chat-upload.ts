@@ -82,6 +82,7 @@ export class ChatUploadTransport {
    */
   async send(op: ChatUpload): Promise<Response> {
     const { input, init, timing, order } = op
+    await checkLogin(op, init.signal ?? undefined)
     const url = input instanceof Request ? input.url : String(input)
     const auth = init.headers.get('authorization')
     const body = init.body

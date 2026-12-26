@@ -79,6 +79,7 @@ export class ModelKeyCache {
   private readonly pending = new Set<Promise<CachedKey>>()
   private cached: CachedKey | undefined
   private inflight: { readonly sessionKey: string; readonly promise: Promise<CachedKey> } | undefined
+  private issued = new WeakSet<CachedKey>()
   private reconciliations = new WeakMap<CachedKey, Promise<void>>()
   private closed = false
 
@@ -126,7 +127,9 @@ export class ModelKeyCache {
       if (this.closed || !current || sessionKey(current) !== key || this.inflight?.promise !== operation) {
         throw new LlmError('QingClaw account changed during the model-key exchange.', 'ABORTED')
       }
-      return (this.cached = { sessionKey: key, ...grant })
+      this.cached = { sessionKey: key, ...grant }
+      this.issued.add(this.cached)
+      return this.cached
     }).finally(() => {
       this.pending.delete(operation)
       if (this.inflight?.promise === operation) this.inflight = undefined
@@ -134,6 +137,16 @@ export class ModelKeyCache {
     this.inflight = { sessionKey: key, promise: operation }
     this.pending.add(operation)
     return await operation
+  }
+
+  /**
+   * Verify a chat reply against the device login even if a concurrent request renewed the gateway key.
+   * @param key - The key used for the accepted request.
+   * @returns Whether the same login still owns the reply.
+   */
+  async ownsReply(key: CachedKey): Promise<boolean> {
+    const session = await this.account.getPlatformSession()
+    return !this.closed && this.issued.has(key) && session !== null && sessionKey(session) === key.sessionKey
   }
 
   /**
@@ -185,6 +198,7 @@ export class ModelKeyCache {
 
   /** Clear all cached keys without changing the device session. */
   clear(): void {
+    this.issued = new WeakSet()
     this.reconciliations = new WeakMap()
     if (this.cached === undefined && this.inflight === undefined) return
     this.lifetime.abort(new LlmError('QingClaw account signed out.', 'ABORTED'))

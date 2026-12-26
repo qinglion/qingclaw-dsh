@@ -111,6 +111,8 @@ export class QingclawWebTools implements WebSearchProvider, WebFetchProvider {
     try {
       const tool = await gatewayTool(this.deps.keys, this.deps.tokens, this.deps.baseURL(), path, signal)
       if (!tool) throw new WebError('Sign in to QingClaw to use web retrieval.', 'WEB_PROVIDER_CREDENTIAL_MISSING')
+      const check = (binding: string) => this.deps.billing?.checkTurnLogin(undefined, binding)
+      await tool.checkOwner(check)
       const response = await tool.post(this.deps.request ?? fetch, JSON.stringify(body), {
         ...attribution,
         'content-type': 'application/json',
@@ -119,8 +121,9 @@ export class QingclawWebTools implements WebSearchProvider, WebFetchProvider {
       }, signal)
       if (!response.ok) throw await tool.failure(response.status, await response.text().catch(() => ''))
       text = await response.text()
+      await tool.checkOwner(check)
     } catch (error) {
-      if (signal?.aborted === true) {
+      if (signal?.aborted === true || (error instanceof LlmError && error.code === 'ABORTED')) {
         throw new WebError('QingClaw web retrieval was cancelled.', 'WEB_ABORTED', { cause: error })
       }
       if (error instanceof WebError) throw error

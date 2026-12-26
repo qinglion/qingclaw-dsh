@@ -45,7 +45,7 @@ export interface GatewayMedia {
   /** Exchange one encoded workspace image for an account-bound upload handle. */
   asset(data: string, signal?: AbortSignal): Promise<string>
   /** Verify that the selected generation still belongs to the same login. */
-  checkOwner(): Promise<void>
+  checkOwner(check?: (binding: string) => void): Promise<void>
   request(id: string, signal?: AbortSignal, submit?: Submission): Promise<z.infer<typeof receipt>>
   videoContent(this: void, task: string, signal?: AbortSignal): Promise<Response>
 }
@@ -228,5 +228,8 @@ export async function gatewayMedia(keys: ModelKeyCache, baseURL: string, readTok
     return response
   }
 
-  return { request, videoContent, capabilities, asset, checkOwner: () => current('request') }
+  return { request, videoContent, capabilities, asset, async checkOwner(check) {
+    await current('request')
+    if (key) check?.(key.sessionKey)
+  } }
 }

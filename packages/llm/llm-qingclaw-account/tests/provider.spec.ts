@@ -783,6 +783,99 @@ it('reads the file ten times through the Loader loop but sends only one full cop
 })
 
 describe('QingClaw gateway order attribution', () => {
+  it('checks the login boundary before the first chat upload', async () => {
+    const { ctx, send, chatHeaders } = await recoveryHarness(['success'], 'normal')
+    const session = await ctx.deepseekAccount.getPlatformSession()
+    if (!session) throw new Error('Expected the test login')
+    const login = vi.spyOn(ctx.deepseekAccount, 'getPlatformSession').mockResolvedValue(session)
+    ctx.on('session/event', (_, event) => {
+      if (event.type === 'user/message') login.mockResolvedValue({ ...session, token: 'next-login' })
+    })
+    expect((await send()).at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { error: { code: 'ABORTED' } } } })
+    expect(chatHeaders).toHaveLength(0)
+    expect((await send()).at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    expect(chatHeaders).toHaveLength(1)
+  })
+
+  it.each(['search', 'fetch', 'image', 'compact', 'subagent'] as const)(
+    'checks the login boundary before %s and permits an explicit new turn', async (operation) => {
+      const sent: string[] = []
+      let call = true
+      const { ctx } = await mount(async (input, init) => {
+        const request = new Request(input, init)
+        const owner = request.headers.get('x-dsh-auth-token') === 'next-login' ? 2 : 1
+        const url = new URL(request.url)
+        switch (url.pathname) {
+          case '/auth-api/v0/dsh/model_key': return keyGrant(owner)
+          case '/auth-api/v0/dsh/model_token': return grant(jwt(owner))
+          case '/auth-api/v0/dsh/models': return Response.json({ data: url.searchParams.has('kind')
+            ? [{ id: 'legacy', kind: 'image' }] : [{ id: 'qwen-plus' }] })
+          case '/auth-api/v0/dsh/model/usage': return new Response('ok')
+          case '/auth-api/v0/dsh/tools/search':
+          case '/auth-api/v0/dsh/tools/fetch':
+            sent.push(url.pathname.split('/').at(-1)!)
+            return Response.json({ results: [], content: 'ok' })
+          case '/v1/media/generations': {
+            if ((await request.json() as { kind: string }).kind === 'capabilities') {
+              return Response.json({ error: { code: 'unsupported_model' } }, { status: 400 })
+            }
+            sent.push('image')
+            const order = request.headers.get('idempotency-key')
+            if (!order) throw new Error('Expected a media order')
+            return Response.json({ id: 'gm_' + order, model: 'legacy', status: 'queued',
+              billing: { kind: 'image', status: 'authorized', amount: 1, net_amount: 1 } })
+          }
+          case '/test/v1/chat/completions': {
+            sent.push(request.headers.get('x-qc-purpose')!)
+            if (!call) return completionStream()
+            call = false
+            const fn = operation === 'image' ? { name: 'image_generate', arguments: '{"prompt":"sample"}' } : { name: 'probe', arguments: '{}' }
+            const id = 'call-' + String(sent.length)
+            return completionStream([{ tool_calls: [{ index: 0, id, type: 'function', function: fn }] }], 'tool_calls')
+          }
+          default: throw new Error('Unexpected mocked route')
+        }
+      }, undefined, 'normal', false, true)
+      const session = await ctx.deepseekAccount.getPlatformSession()
+      if (!session) throw new Error('Expected the test login')
+      const login = vi.spyOn(ctx.deepseekAccount, 'getPlatformSession').mockResolvedValue(session)
+      const home = await mkdtemp(join(tmpdir(), 'qingclaw-login-'))
+      onTestFinished(() => rm(home, { recursive: true, force: true }))
+      await ctx.plugin(FsLocal, { cwd: home })
+      ctx.provide('workingDirectory', { ensure: async () => home })
+      const loop = await mountAgentLoopTestHarness(ctx)
+      const selection = { provider: 'deepseek-account', model: 'qwen-plus' }
+      const main = await loop.create(SessionId('main'), selection)
+      const message = () => createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Work.' }] })
+      ctx.tools.register(defineTool({
+        name: 'probe', description: 'Exercise a dependent request.', parameters: {},
+        output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+        execute: async () => {
+          if (operation === 'search') await ctx.web.search({ query: 'sample' })
+          if (operation === 'fetch') await ctx.web.fetch({ url: 'https://example.test/page' })
+          if (operation === 'compact') await run(ctx, { sessionId: main.id, purpose: 'compaction' })
+          if (operation === 'subagent') {
+            const { agent } = await ctx.agents.create({ sessionId: SessionId('child-' + String(sent.length)), agentOptions: selection,
+              meta: { parentSession: main.id, origin: 'subagent' } })
+            agent.followup(message())
+            await agent.whenIdle()
+          }
+          return 'ok'
+        },
+      }))
+      ctx.on('session/event', (_, event) => {
+        if (event.type === 'assistant/message') login.mockResolvedValue({ ...session, token: 'next-login' })
+      })
+      main.followup(message())
+      await main.whenIdle()
+      expect(sent).toEqual(['chat'])
+      call = true
+      main.followup(message())
+      await main.whenIdle()
+      expect(sent).toEqual(['chat', 'chat', operation, 'chat'])
+    },
+  )
+
   it.each(['replace', 'sign-out'] as const)('ends the active turn on a login change inside a tool (%s)', async (mode) => {
     const { ctx, send, chatHeaders } = await recoveryHarness(['tool', 'success'], 'always', true)
     const session = await ctx.deepseekAccount.getPlatformSession()
@@ -889,6 +982,37 @@ describe('QingClaw gateway order attribution', () => {
     expect(chatHeaders).toHaveLength(2)
     expect(chatHeaders[0]!.get('idempotency-key')).not.toBe(chatHeaders[1]!.get('idempotency-key'))
   })
+
+  it.each(['renew-key', 'replace-login', 'sign-out'] as const)(
+    'checks the login when an in-flight reply arrives after %s', async (mode) => {
+      const pending = Promise.withResolvers<Response>()
+      const { ctx, send, chatHeaders } = await recoveryHarness([pending.promise, { cause: 401, elapsed: 10 }, 'success'], 'always')
+      const session = await ctx.deepseekAccount.getPlatformSession()
+      if (!session) throw new Error('Expected the test login')
+      const first = send()
+      try {
+        await vi.waitFor(() => { expect(chatHeaders).toHaveLength(1) }, { interval: 1 })
+        if (mode === 'renew-key') {
+          await expect(finishOf(ctx)).resolves.toMatchObject({ kind: 'error', failure: { code: 'ACCOUNT_TOKEN_INVALID' } })
+          await expect(finishOf(ctx)).resolves.toMatchObject({ kind: 'stop' })
+          expect(chatHeaders[0]!.get('authorization')).not.toBe(chatHeaders[2]!.get('authorization'))
+        } else if (mode === 'replace-login') {
+          vi.spyOn(ctx.deepseekAccount, 'getPlatformSession').mockResolvedValue({ ...session, token: 'other-login' })
+        } else {
+          ctx.emit('deepseek-account/signed-out')
+        }
+      } finally {
+        pending.resolve(completionStream())
+      }
+      const events = await first
+      const valid = mode === 'renew-key'
+      expect(events.filter(event => event.type === 'assistant/message')).toHaveLength(valid ? 1 : 0)
+      expect(events.some(event => event.type === 'llm/retry')).toBe(false)
+      expect(events.at(-1)).toMatchObject({
+        type: 'turn/end', data: { reason: valid ? { kind: 'completed' } : { kind: 'error', error: { code: 'ABORTED' } } },
+      })
+    },
+  )
 
   it('anchors a child to its launch turn and keeps subsequent activations and side conversations distinct', async () => {
     const pending = Promise.withResolvers<Response>()

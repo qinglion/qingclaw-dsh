@@ -4,6 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { LlmError, type GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { sessionKey } from './model-key.ts'
+import { waitForRequest } from './network-recovery.ts'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 
 type Purpose = 'chat' | 'subagent' | 'compact' | 'title' | 'tool' | 'media' | 'memory' | 'other'
@@ -15,6 +16,7 @@ type TaskName = (typeof taskNames)[keyof typeof taskNames][number]
 interface Root {
   id: SessionId
   turn?: number
+  owner?: TurnLogin
 }
 interface TurnLogin {
   readonly identity: string
@@ -131,7 +133,9 @@ export class BillingContext {
     ctx.on('deepseek-account/signed-out', () => { this.epoch++ })
     ctx.on('session/event', (session, event) => {
       if (event.type === 'turn/start') {
-        this.turnLogins.delete(session)
+        const owner = this.roots.get(session)?.owner
+        if (owner) this.turnLogins.set(session, owner)
+        else this.turnLogins.delete(session)
         this.turns.set(session, event.data.turn)
       } else if (event.type === 'user/message') {
         const pending = this.queued.get(session)
@@ -201,7 +205,10 @@ export class BillingContext {
     const parent = this.initiator()
     if (!parent || parent.id !== child.header.parentSession) return
     const turn = parent.id === id ? this.turns.get(parent) : this.roots.get(parent)?.turn
-    if (turn !== undefined) this.roots.set(child, { id, turn })
+    if (turn !== undefined) {
+      const owner = this.turnLogins.get(parent)
+      this.roots.set(child, { id, turn, ...owner && { owner } })
+    }
   }
 
   /**
@@ -218,12 +225,25 @@ export class BillingContext {
   }
 
   /**
+   * Pin the device login before the first step prepares the model request.
+   * @param session - The active agent's live session.
+   * @param signal - Cancel a pending credential read when the step stops.
+   */
+  async beginTurnLogin(session: Session, signal: AbortSignal): Promise<void> {
+    if (this.turnLogins.has(session)) return
+    const epoch = this.epoch
+    const login = await waitForRequest(this.ctx.deepseekAccount.getPlatformSession(), signal)
+    if (login) this.turnLogins.set(session, { identity: turnIdentity(sessionKey(login)), epoch })
+  }
+
+  /**
    * Reject a continuation under another login. A tool cannot establish ownership.
    * @param session - Live session object of the calling agent.
    * @param binding - Current login of the paid operation, or null after sign-out.
    */
   checkTurnLogin(session: Session | undefined, binding: string | null): void {
-    const owner = session && this.turnLogins.get(session)
+    const active = session ?? this.initiator()
+    const owner = active && this.turnLogins.get(active)
     if (owner && (binding === null || owner.epoch !== this.epoch || owner.identity !== turnIdentity(binding))) {
       throw new LlmError('青狮账号已切换，已停止本轮任务。', 'ABORTED')
     }
@@ -244,9 +264,9 @@ export class BillingContext {
     const initiated = session && initiator === session
     // Auxiliary requests can share the causal turn, never its model order.
     const step = initiated && request.sessionId !== undefined && request.purpose === undefined ? this.steps.get(session) : undefined
-    if (step && session) {
-      if (this.turnLogins.has(session)) this.checkTurnLogin(session, binding)
-      else this.turnLogins.set(session, { identity: turnIdentity(binding), epoch: this.epoch })
+    if (session && (initiated || purpose === 'compact')) this.checkTurnLogin(session, binding)
+    if (step && session && !this.turnLogins.has(session)) {
+      this.turnLogins.set(session, { identity: turnIdentity(binding), epoch: this.epoch })
     }
     const order = step ? (step.order ??= new ChatOrder(binding)) : new ChatOrder(binding)
     const headers = this.headers(purpose, id, session, step, initiated ? this.turns.get(session) : undefined)

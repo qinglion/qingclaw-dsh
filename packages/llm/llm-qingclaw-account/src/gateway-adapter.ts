@@ -271,7 +271,7 @@ async function * accountChunks(
     ...(request.maxTokens === undefined && defaultMaxTokens !== undefined ? { maxTokens: defaultMaxTokens } : {}),
   }, {
     apiKey: binding.key,
-    onProviderStreamEvent: event => timing.observeChoice(event),
+    onProviderStreamEvent: (event) => { timing.observeChoice(event) },
     onPayload: async (body: unknown) => {
       let cache = images?.get(binding)
       if (images && !cache) {
@@ -349,6 +349,10 @@ async function * accountChunks(
     },
   }, imageLimits)
   for await (const chunk of chunks) {
+    if (chunk.type === 'finish' && chunk.reason.kind !== 'error' && chunk.reason.kind !== 'aborted'
+      && !await waitForRequest(keys.ownsReply(binding), options.signal)) {
+      throw new LlmError('青狮账号已切换，已停止接收旧任务的回复。', 'ABORTED')
+    }
     if (chunk.type === 'finish' && chunk.reason.kind === 'error') {
       if (failure) throw failure
       // A provider failure after admission cannot establish the wallet balance or settlement.
