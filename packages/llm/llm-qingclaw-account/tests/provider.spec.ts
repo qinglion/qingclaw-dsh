@@ -253,6 +253,14 @@ it.each([
   ['same-frame', 'normal', 1],
   ['legacy-stop', 'normal', 1],
   ['parallel', 'normal', 2],
+  ['filtered-stop', 'always', 0],
+  ['truncated-stop', 'normal', 0],
+  ['network-stop', 'always', 0],
+  ['missing-id', 'normal', 0],
+  ['missing-name', 'always', 0],
+  ['late-id', 'normal', 1],
+  ['alternate-stop', 'always', 1],
+  ['custom-no-id', 'normal', 1],
   ['empty-existing', 'normal', 2],
   ['empty-unseen', 'always', 0],
   ['empty-alias', 'always', 0],
@@ -275,6 +283,14 @@ it.each([
     'same-frame': [event([call(0)], 'tool_calls')],
     'legacy-stop': [event([call(0)]), stop],
     parallel: [event([call(0), call(1)]), finish, stop],
+    'filtered-stop': [event([call(0)]), event([], 'content_filter'), stop],
+    'truncated-stop': [event([call(0), call(1)]), event([], 'length'), finish],
+    'network-stop': [event([call(0)]), event([], 'network_error'), finish],
+    'missing-id': [event([call(0), { ...call(1), id: ' ' }]), finish],
+    'missing-name': [event([{ ...call(0), function: { arguments: '{}' } }, call(1)]), finish],
+    'late-id': [event([{ ...call(0, '{'), id: undefined }]), event([{ index: 0, id: 'tool-0', function: { arguments: '}' } }]), finish],
+    'alternate-stop': [event([call(0, '')]), event([], 'function_call'), event([], 'end')],
+    'custom-no-id': [event([{ ...call(0), id: '' }]), finish],
     'empty-existing': [event([call(0), call(1)]), finish, event([{ index: 1, function: { arguments: '' } }])],
     'empty-unseen': [event([call(0)]), finish, event([{ index: 1, function: { arguments: '' } }])],
     'empty-alias': [event([call(0), { ...call(0, ''), index: 1 }]), finish, event([{ index: 1, function: { arguments: '' } }])],
@@ -289,7 +305,7 @@ it.each([
       controller.close()
     },
   }), { headers: { 'content-type': 'text/event-stream' } })
-  const { agent, send, requests, refreshUsage } = await recoveryHarness([Promise.resolve(reply), 'success'], policy, scenario !== 'custom-route')
+  const { agent, send, requests, refreshUsage } = await recoveryHarness([Promise.resolve(reply), 'success'], policy, !scenario.startsWith('custom-'))
   const execute = vi.fn(async () => 'saved')
   agent.ctx.tools.register(defineTool({
     name: 'write', description: 'Save the report.', parameters: {},

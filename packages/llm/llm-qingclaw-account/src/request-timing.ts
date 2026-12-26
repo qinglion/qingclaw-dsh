@@ -12,6 +12,10 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
+function nonblank(value: unknown): boolean {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
 function requestOf(event: unknown): unknown {
   return isObject(event) ? event.request : undefined
 }
@@ -29,8 +33,9 @@ export class AccountRequestTiming {
   private terminal = new ResponseEnd()
   private uncompressedSse = false
   private officialChat = false
-  private choiceState?: 'open' | 'finished' | 'empty-tail' | 'late-tool'
-  private unnamedTool = false
+  private choiceState?: 'open' | 'finished' | 'late-tool'
+  private unsuccessfulFinish = false
+  private toolState?: 'present' | 'invalid'
   private unsubscribe?: () => void
 
   /**
@@ -101,7 +106,8 @@ export class AccountRequestTiming {
     this.mark('fetchStartMs')
     this.terminal = new ResponseEnd()
     delete this.choiceState
-    this.unnamedTool = false
+    this.unsuccessfulFinish = false
+    delete this.toolState
     this.uncompressedSse = false
     delete this.fields.responseBodyEndMs
     delete this.fields.gatewayAdmissionWaitMs
@@ -212,8 +218,14 @@ export class AccountRequestTiming {
     if (!this.choiceState || this.choiceState === 'late-tool' || !isObject(event) || !Array.isArray(event.choices)) return
     const choice: unknown = event.choices[0]
     if (!isObject(choice)) return
+    // The SDK keeps the last finish reason. A later stop cannot authorize tools after a
+    // length limit, a filter or a provider error. Preserve the SDK's successful aliases.
+    const reason = choice.finish_reason
+    if (reason && reason !== 'stop' && reason !== 'end' && reason !== 'tool_calls' && reason !== 'function_call') {
+      this.unsuccessfulFinish = true
+    }
     if (this.choiceState === 'open') {
-      if (choice.finish_reason) this.choiceState = 'finished'
+      if (reason) this.choiceState = 'finished'
       return
     }
     const calls = isObject(choice.delta) ? choice.delta.tool_calls : undefined
@@ -223,12 +235,15 @@ export class AccountRequestTiming {
     const empty = calls.every((call: unknown) =>
       isObject(call) && !call.id && !call.custom && !call.extra_content
       && isObject(call.function) && !call.function.name && call.function.arguments === '')
-    this.choiceState = empty ? 'empty-tail' : 'late-tool'
+    if (!empty) this.choiceState = 'late-tool'
   }
 
-  /** An event after the provider's finish added a tool delta or created an unnamed block. */
-  get lateTool(): boolean {
-    return this.choiceState === 'late-tool' || (this.choiceState === 'empty-tail' && this.unnamedTool)
+  /** Reject the entire official tool batch when its completion or identities are inconsistent. */
+  get toolBatchError(): string | undefined {
+    if (this.choiceState === 'late-tool') return '模型在回复结束后又发送了工具片段，本次工具调用未执行。'
+    if (this.toolState === 'invalid') return '模型返回的工具调用缺少标识或名称，本次工具调用未执行。'
+    if (this.toolState && this.unsuccessfulFinish) return '模型返回的结束原因不一致，本次工具调用未执行。'
+    return undefined
   }
 
   /** Only a fully observed terminal frame on the official route confirms a decoded receipt. */
@@ -254,7 +269,11 @@ export class AccountRequestTiming {
       this.fields.firstBlockType = chunk.blockType
     }
     if (chunk.type === 'text-delta' && chunk.text) this.mark('firstTextMs')
-    if (chunk.type === 'block-end' && chunk.block.type === 'tool-call' && !chunk.block.name) this.unnamedTool = true
+    if (this.choiceState && chunk.type === 'block-end' && chunk.block.type === 'tool-call') {
+      const { id, name } = chunk.block
+      if (!nonblank(id) || !nonblank(name)) this.toolState = 'invalid'
+      else this.toolState ??= 'present'
+    }
     if (chunk.type !== 'finish') return chunk
     this.close()
     this.mark('totalMs')
