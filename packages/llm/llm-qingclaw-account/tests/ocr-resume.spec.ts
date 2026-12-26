@@ -1,13 +1,15 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { Context } from '@deepseek-ai/cordis'
+import { LlmError } from '@deepseek-ai/dsh-llm'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { PdfProgress, resumeScope } from '../src/ocr-resume.ts'
 import { DocumentReader } from '../src/document-reader.ts'
 import * as largePdf from '../src/large-pdf.ts'
 import * as localPdf from '../src/local-pdf.ts'
+import * as localDocument from '../src/local-document.ts'
 import { annotatedPdf } from './annotated-pdf.ts'
 
 let dir: string
@@ -233,7 +235,6 @@ it('retires an idle document as a whole after thirty days', async () => {
 })
 
 it('stops resending a conflicted order even in a new process scope', async () => {
-  const { LlmError } = await import('@deepseek-ai/dsh-llm')
   const { OcrTrace } = await import('../src/ocr-run.ts')
   const upload = vi.fn(async () => { throw new LlmError('Already submitted.', 'HTTP_409') })
   for (let i = 0; i < 2; i++) {
@@ -246,6 +247,229 @@ it('stops resending a conflicted order even in a new process scope', async () =>
     await reader.dispose()
   }
   expect(upload).toHaveBeenCalledOnce()
+})
+
+it('retains the original order and stops after a conflict on a memory-only whole PDF', async () => {
+  const reader = new DocumentReader()
+  const owner = {}
+  const orders: (string | undefined)[] = []
+  const upload = vi.fn(async (_payload: Uint8Array, _signal?: AbortSignal, _pages?: readonly number[], id?: string) => {
+    orders.push(id)
+    if (orders.length === 1) throw new LlmError('No receipt', 'TIMEOUT')
+    throw new LlmError('Already submitted.', 'HTTP_409')
+  })
+  const read = () => reader.read(owner, new Uint8Array([1, 2]), { path: 'case.pdf', source: 'cloud' }, upload)
+  try {
+    await expect(read()).rejects.toMatchObject({ code: 'TIMEOUT' })
+    await expect(read()).rejects.toMatchObject({ code: 'HTTP_409' })
+    await expect(read()).rejects.toMatchObject({ code: 'HTTP_409' })
+    expect(orders).toHaveLength(2)
+    expect(orders[0]).toBeTruthy()
+    expect(orders[1]).toBe(orders[0])
+  } finally { await reader.dispose() }
+})
+
+it('keeps the first 32 unconfirmed orders when memory is full and allows the original order to finish', async () => {
+  const reader = new DocumentReader()
+  const owner = {}
+  vi.spyOn(localPdf, 'wholePdfUploadCount').mockResolvedValue(1)
+  vi.spyOn(localDocument, 'readLocalDocument').mockRejectedValue(new Error('Unavailable'))
+  const orders: (string | undefined)[] = []
+  const upload = async (_payload: Uint8Array, _signal?: AbortSignal, _pages?: readonly number[], id?: string) => {
+    orders.push(id)
+    if (orders.length <= 32) throw new LlmError('No receipt', 'TIMEOUT')
+    return { page_count: 1, pages: [{ index: 0, text: 'Complete', finish_reason: 'stop' }] }
+  }
+  const read = (index: number) => reader.read(owner, Uint8Array.of(index), { path: 'case.pdf', source: 'cloud' }, upload)
+  try {
+    for (let i = 0; i < 32; i++) await expect(read(i)).rejects.toMatchObject({ code: 'TIMEOUT' })
+    await expect(read(32)).rejects.toThrow('Check pending OCR orders')
+    expect(new Set(orders).size).toBe(32)
+    expect((await read(0)).processing.cloud_ocr_pages).toBe(1)
+    expect(orders[32]).toBe(orders[0])
+    expect((await read(32)).processing.cloud_ocr_pages).toBe(1)
+    expect(new Set(orders).size).toBe(33)
+  } finally { await reader.dispose() }
+})
+
+it.each([-1, 1])('does not silently resubmit after losing PDF checkpoint slot %i', async (slot) => {
+  const resume = await scope()
+  const args = { path: 'case.pdf', source: 'cloud' as const }
+  const file = annotatedPdf({ count: 2, pages: [] })
+  const upload = vi.fn(async () => ({
+    page_count: 2, pages: [0, 1].map(index => ({ index, text: 'Complete', finish_reason: 'stop' })),
+  }))
+  const read = async () => {
+    const reader = new DocumentReader()
+    try { return await reader.read({}, file, args, upload, undefined, { resume }) }
+    finally { await reader.dispose() }
+  }
+  expect((await read()).processing.cloud_ocr_pages).toBe(2)
+  const db = new DatabaseSync(join(resume.dir, 'resume-v1.sqlite'))
+  try {
+    const removed = db.prepare('DELETE FROM progress WHERE slot=?').run(slot)
+    expect(removed.changes).toBe(1)
+  } finally { db.close() }
+  await expect(read()).rejects.toMatchObject({ code: 'OCR_PROGRESS' })
+  expect(upload).toHaveBeenCalledOnce()
+})
+
+it.each([
+  { count: 4, selection: [1, 3], persistent: true },
+  { count: 4, selection: [1, 3], persistent: false },
+  { count: 2, selection: [1, 2], persistent: false },
+  { count: 31, selection: [3, 25], persistent: false },
+  { count: 21, selection: Array.from({ length: 19 }, (_, i) => i + 1), persistent: false },
+])('resumes an outstanding selection before widening to all $count pages (persistent=$persistent)', async ({ count, selection, persistent }) => {
+  const file = annotatedPdf({ count, pages: [] })
+  const run = persistent ? { resume: await scope() } : {}
+  const owner = {}
+  let reader = new DocumentReader()
+  const orders: string[] = []
+  const sent: number[][] = []
+  const upload = async (payload: Uint8Array, _signal?: AbortSignal, _pages?: readonly number[], id?: string) => {
+    if (!id) throw new Error('Missing PDF order')
+    orders.push(id)
+    const pages = (await localPdf.readPdfText(payload)).map(({ text }, index) => ({ index, text, finish_reason: 'stop' }))
+    sent.push(pages.map(page => Number(page.text.split(' ')[1])))
+    if (orders.length <= 2) throw new LlmError('No receipt', 'TIMEOUT')
+    return { page_count: pages.length, pages }
+  }
+  const read = (pages?: number[]) => reader.read(owner, file,
+    { path: 'case.pdf', source: 'cloud', ...(pages ? { pages } : {}) }, upload, undefined, run)
+  try {
+    expect((await read(selection)).processing.cloud_ocr_pages).toBeNull()
+    expect((await read(selection)).processing.cloud_ocr_pages).toBeNull()
+    if (persistent) {
+      await reader.dispose()
+      reader = new DocumentReader()
+    }
+    const all = Array.from({ length: count }, (_, i) => i + 1)
+    const restored = await read()
+    expect(restored.processing.cloud_ocr_pages).toBe(count)
+    expect(restored.pages.map(p => p.index + 1)).toEqual(all)
+    expect(sent.slice(0, 3)).toEqual([selection, selection, selection])
+    expect(new Set(orders.slice(0, 3)).size).toBe(1)
+    expect(new Set(orders.slice(2)).size).toBe(orders.length - 2)
+    expect(sent.slice(3).flat()).toEqual(all.filter(n => !selection.includes(n)))
+    expect((await read()).processing.cached_pages).toEqual(all)
+  } finally { await reader.dispose() }
+})
+
+it('preserves a memory-only PDF order across a changed selection after a lost response', async () => {
+  const reader = new DocumentReader()
+  const owner = {}
+  const file = annotatedPdf({ count: 3, pages: [] })
+  const orders: (string | undefined)[] = []
+  const upload = async (payload: Uint8Array, _signal?: AbortSignal, _pages?: readonly number[], id?: string) => {
+    orders.push(id)
+    if (orders.length === 1) throw new LlmError('No receipt', 'TIMEOUT')
+    const pages = (await localPdf.readPdfText(payload)).map(({ text }, index) => ({ index, text, finish_reason: 'stop' }))
+    return { page_count: pages.length, pages }
+  }
+  const read = (pages: number[]) => reader.read(owner, file, { path: 'case.pdf', pages, source: 'cloud' }, upload)
+  try {
+    expect((await read([1, 3])).processing.cloud_ocr_pages).toBeNull()
+    expect((await read([3])).pages[0]?.text).toBe('Page 3')
+    expect(orders).toHaveLength(1)
+    expect((await read([3, 1])).processing.cloud_ocr_pages).toBe(2)
+    expect(orders[0]).toBeTruthy()
+    expect(orders).toEqual([orders[0], orders[0]])
+    expect((await read([1, 3])).processing.cached_pages).toEqual([1, 3])
+  } finally { await reader.dispose() }
+})
+
+it.each([
+  { count: 2, persistent: false }, { count: 2, persistent: true }, { count: 17, persistent: true },
+])('keeps auto-mode pages in their pending group after local recovery ($count pages, persistent=$persistent)', async ({ count, persistent }) => {
+  const reader = new DocumentReader()
+  const owner = {}
+  const file = annotatedPdf({ count, pages: [] })
+  const run = persistent ? { resume: await scope() } : {}
+  const local = localDocument.readLocalDocument
+  let recovered = false
+  vi.spyOn(localDocument, 'readLocalDocument').mockImplementation(async (...args) => {
+    const result = await local(...args)
+    if (!recovered) {
+      for (const row of result.pages) row.finish_reason = 'review'
+      result.processing.unresolved_pages = result.pages.map(row => row.index + 1)
+    }
+    return result
+  })
+  const orders: (string | undefined)[] = []
+  const upload = async (_payload: Uint8Array, _signal?: AbortSignal, _pages?: readonly number[], id?: string) => {
+    orders.push(id)
+    if (orders.length === 1) throw new LlmError('No receipt', 'TIMEOUT')
+    return { page_count: 2, pages: [0, 1].map(index => ({ index, text: 'Complete', finish_reason: 'stop' })) }
+  }
+  const read = (pages: number[]) => reader.read(owner, file, { path: 'example.pdf', pages, source: 'auto' }, upload, undefined, run)
+  try {
+    expect((await read([1, 2])).processing.cloud_ocr_pages).toBeNull()
+    recovered = true
+    expect((await read([1])).pages[0]?.text).toBe('Page 1')
+    recovered = false
+    expect((await read([1, 2])).processing.cloud_ocr_pages).toBe(2)
+    expect(orders[0]).toBeTruthy()
+    expect(orders).toEqual([orders[0], orders[0]])
+    expect((await read([1, 2])).processing.cached_pages).toEqual([1, 2])
+  } finally { await reader.dispose() }
+})
+
+it.each(['ranged', 'short'])('retains paid review pages without disk storage for a %s PDF', async (mode) => {
+  const reader = new DocumentReader()
+  const owner = {}
+  const data = annotatedPdf({ count: 2, pages: [] })
+  const input = mode === 'short' ? data : {
+    key: 'ranged', size: data.length, verify: async (signal: AbortSignal) => { signal.throwIfAborted() },
+    read: async (offset: number, length: number) => data.subarray(offset, offset + length),
+  }
+  vi.spyOn(localDocument, 'readLocalDocument').mockRejectedValue(new Error('Local OCR unavailable.'))
+  const upload = vi.fn(async () => ({ page_count: 1, pages: [{ index: 0, text: '人民币38.590.43元', finish_reason: 'stop' }] }))
+  const read = () => reader.read(owner, input, { path: 'scan.pdf', pages: [2], source: 'cloud', quality: 'accurate' }, upload)
+  try {
+    expect((await read()).processing).toMatchObject({ review_pages: [2], unresolved_pages: [2], cloud_ocr_pages: 1 })
+    expect((await read()).processing).toMatchObject({ review_pages: [2], unresolved_pages: [2], cached_pages: [2], cloud_ocr_pages: 0 })
+    expect(upload).toHaveBeenCalledOnce()
+  } finally { await reader.dispose() }
+})
+
+it.each(['ranged', 'short'])('prevents repeat orders for a paid page exceeding the %s memory cache', async (mode) => {
+  const reader = new DocumentReader()
+  const owner = {}
+  const data = annotatedPdf({ count: 2, pages: [] })
+  const input = mode === 'short' ? data : {
+    key: 'ranged', size: data.length, verify: async (signal: AbortSignal) => { signal.throwIfAborted() },
+    read: async (offset: number, length: number) => data.subarray(offset, offset + length),
+  }
+  const body = 'abc'.repeat(1_400_000)
+  const receipt = (text: string) => ({ page_count: 1, pages: [{ index: 0, text, finish_reason: 'stop' }] })
+  const upload = vi.fn(async () => receipt('Second')).mockResolvedValueOnce(receipt(body))
+  const read = (pages?: number[]) => reader.read(owner, input, { path: 'example.pdf', source: 'cloud', ...(pages ? { pages } : {}) }, upload)
+  try {
+    const first = await read([1])
+    expect(first.pages[0]?.text.length).toBe(body.length)
+    await expect(read([1])).rejects.toMatchObject({ code: 'OCR_CACHE_LIMIT' })
+    expect(first.note).toContain('memory cache')
+    await expect(read()).rejects.toMatchObject({ code: 'OCR_CACHE_LIMIT' })
+    expect((await read([2])).pages[0]?.text).toBe('Second')
+    expect((await read([2])).processing.cached_pages).toEqual([2])
+    await expect(read([1, 2])).rejects.toMatchObject({ code: 'OCR_CACHE_LIMIT' })
+    expect(upload).toHaveBeenCalledTimes(2)
+  } finally { await reader.dispose() }
+})
+
+it('uses a distinct lock name and releases it after a checkpoint read', async () => {
+  const owner = await scope()
+  const { createHmac } = await import('node:crypto')
+  const key = 'sample'
+  const secret = createHmac('sha256', owner.secret).update(key).digest('hex')
+  await PdfProgress.use(owner, key, new AbortController().signal, async () => {
+    const names = (await readdir(owner.dir)).filter(name => name.endsWith('.lock'))
+    expect(names).toHaveLength(1)
+    expect(names[0]).not.toContain(secret)
+    expect(names[0]).not.toContain(key)
+  })
+  expect((await readdir(owner.dir)).some(name => name.endsWith('.lock'))).toBe(false)
 })
 
 it('keeps a pending order for recovered annotations through cancellation and restart', async () => {

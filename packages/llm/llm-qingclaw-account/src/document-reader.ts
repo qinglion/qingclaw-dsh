@@ -1,7 +1,8 @@
 /** Session-owned recognition of authorized file bytes. @module */
 import { createHash } from 'node:crypto'
 import { extname } from 'node:path'
-import { BATCH_PAGES } from './large-pdf.ts'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
+import { BATCH_PAGES, MAX_LARGE_PDF_PAGES } from './large-pdf.ts'
 import { readPdfBatches, submitPdfOrder, type PdfInput, type PendingBatch } from './pdf-batches.ts'
 import { readDocument } from './document-routing.ts'
 import { refreshAmountHint } from './ocr-quality.ts'
@@ -30,13 +31,14 @@ interface CachedFile {
   receipt?: Omit<OcrDocument, 'pages' | 'page_count' | 'processing'>
   pages: Map<number, OcrPage>
   size: number
+  /** Paid pages whose text did not fit. The final slot covers larger provider-only files. */
+  omitted?: Uint8Array
 }
 
 interface ReadJob {
   key: string
   request: string
   resumeDir: string | undefined
-  indexes: number[] | undefined
   controller: AbortController
   readers: number
   result: Promise<OcrDocument>
@@ -49,6 +51,22 @@ interface SessionReads {
 }
 
 const CACHE_BYTES = 8 * 1024 * 1024
+const MAX_PENDING_ORDERS = 32
+
+// Keep uncertain order IDs separate from the page cache. Refuse new work
+// instead of evicting an order that might already have been charged.
+class LiveOrders extends Map<string, PendingBatch> {
+  constructor(private readonly scope: SessionReads) { super() }
+
+  override set(name: string, batch: PendingBatch): this {
+    if (!this.has(name)) {
+      let total = 0
+      for (const orders of this.scope.pending.values()) total += orders.size
+      if (total >= MAX_PENDING_ORDERS) throw new MediaArgumentError('Check pending OCR orders before submitting another document.')
+    }
+    return super.set(name, batch)
+  }
+}
 
 function selection(args: DocumentArgs): number[] | undefined {
   if (args.start_page !== undefined && (!Number.isSafeInteger(args.start_page) || args.start_page < 1 || args.output_path !== undefined)) {
@@ -93,20 +111,50 @@ async function checkedCount(bytes: Uint8Array, indexes: readonly number[], signa
   return count
 }
 
+// A later local read may recover part of a timed-out auto-mode group. Show
+// that text now, but keep the exact order retryable if local OCR fails again.
+function reusablePages(pages: OcrPage[], pending?: ReadonlyMap<string, PendingBatch>): OcrPage[] {
+  if (!pending?.size || !pages.length) return pages
+  const waiting = new Set<number>()
+  for (const { indexes } of pending.values()) {
+    if (!indexes.length) return []
+    for (const index of indexes) waiting.add(index)
+  }
+  return pages.filter(page => !waiting.has(page.index))
+}
+
+function memoryPdf(key: string, data: Uint8Array, pageCount: number): PdfInput {
+  return {
+    key, data, size: data.byteLength, pageCount,
+    verify(current) {
+      current.throwIfAborted()
+      return Promise.resolve()
+    },
+  }
+}
+
 function remember(
   files: Map<string, CachedFile>, key: string, total: number, result: OcrDocument, pdf: boolean,
+  settled: readonly number[] = [],
 ): void {
   const { pages, page_count, processing, ...receipt } = result
   const file: CachedFile = files.get(key) ?? { total, pages: new Map<number, OcrPage>(), size: 0 }
+  const paid = new Set(settled)
   for (const page of pages) {
-    if (page.finish_reason !== 'stop' || file.pages.has(page.index)) continue
+    if ((page.finish_reason !== 'stop' && !paid.has(page.index)) || file.pages.has(page.index)) continue
     const size = JSON.stringify(page).length * 2
-    if (file.size + size > CACHE_BYTES) continue
+    if (file.size + size > CACHE_BYTES) {
+      if (paid.has(page.index)) {
+        const omitted = file.omitted ??= new Uint8Array(Math.min(total, MAX_LARGE_PDF_PAGES) + 1)
+        omitted[Math.min(page.index, MAX_LARGE_PDF_PAGES)] = 1
+      }
+      continue
+    }
     file.pages.set(page.index, page)
     file.size += size
   }
   // Only PDF inputs support independent retries of the uncached pages.
-  if (!file.pages.size || (!pdf && file.pages.size !== total)) return
+  if ((!file.pages.size && !file.omitted) || (!pdf && file.pages.size !== total)) return
   if (page_count === total && !processing.unresolved_pages.length && file.pages.size === total && !file.receipt) {
     const size = JSON.stringify(receipt).length * 2
     if (file.size + size <= CACHE_BYTES) {
@@ -196,16 +244,14 @@ export class DocumentReader {
     if (existing && !existing.controller.signal.aborted) return join(existing, signal)
     // Distinct live session objects may share a single checkpoint. Even a cancelled
     // writer must close its handle before another reader restores the order journal.
-    const wanted = indexes && new Set(indexes)
     const previous = run.resume ? this.active : scope.jobs.values()
     const overlaps = [...previous].filter((job) => {
       if (job.key !== key || job.resumeDir !== resumeDir) return false
-      if (run.resume) return true
-      return !job.controller.signal.aborted && (!wanted || !job.indexes || job.indexes.some(index => wanted.has(index)))
+      return run.resume !== undefined || format === '.pdf' || !job.controller.signal.aborted
     })
     const controller = new AbortController()
     const job: ReadJob = {
-      key, request, resumeDir, indexes, controller, readers: 0,
+      key, request, resumeDir, controller, readers: 0,
       result: this.recognize(scope, key, bytes, args, indexes, upload, controller.signal, overlaps, run).finally(() => {
         this.active.delete(job)
         if (scope.jobs.get(request) === job) scope.jobs.delete(request)
@@ -216,29 +262,53 @@ export class DocumentReader {
     return join(job, signal)
   }
 
+  private withOrders(
+    scope: SessionReads, key: string, signal: AbortSignal, run: OcrRun,
+    read: (disk: PdfProgress | undefined, pending: Map<string, PendingBatch>) => Promise<OcrDocument>,
+  ): Promise<OcrDocument> {
+    return PdfProgress.use(run.resume, key, signal, async (disk) => {
+      if (disk) return read(disk, disk.pending)
+      const pending = scope.pending.get(key) ?? new LiveOrders(scope)
+      scope.pending.set(key, pending)
+      try {
+        const result = await read(undefined, pending)
+        const omitted = scope.files.get(key)?.omitted
+        if (!omitted || !result.pages.some(page => omitted[Math.min(page.index, MAX_LARGE_PDF_PAGES)])) return result
+        const warning = 'Paid OCR pages exceeded the memory cache. Keep this result. Check the original order before another paid read.'
+        return { ...result, note: [warning, result.note].filter(Boolean).join(' ') }
+      } finally {
+        if (!pending.size) scope.pending.delete(key)
+      }
+    })
+  }
+
   private large(
     scope: SessionReads, key: string, input: PdfInput, args: DocumentArgs, indexes: number[] | undefined,
     upload: Parameters<typeof readDocument>[3], signal: AbortSignal, run: OcrRun,
   ): Promise<OcrDocument> {
-    const read = this.largeJob.then(() => PdfProgress.use(run.resume, key, signal, async (disk) => {
-      const pending = disk?.pending ?? scope.pending.get(key) ?? new Map<string, PendingBatch>()
-      scope.pending.set(key, pending)
-      // Retain uncertain orders separately from the page cache. Do not silently evict an active order.
-      try {
-        return await readPdfBatches({
-          input, args, indexes, cached: disk?.pages ?? scope.files.get(key)?.pages, pending, upload, signal, run,
-          checkpoint: (total, pages, settled) => {
-            signal.throwIfAborted()
-            if (disk) disk.save(total, pending, pages, settled)
-            else remember(scope.files, key, total, { pages, page_count: pages.length, processing: processingTotals(pages, 0) }, true)
-          },
-        })
-      } finally {
-        if (disk || !pending.size) scope.pending.delete(key)
-      }
-    }))
+    const read = this.largeJob.then(() => this.withOrders(scope, key, signal, run, (disk, pending) =>
+      this.batches(scope, key, input, args, indexes, upload, signal, run, disk, pending)))
     this.largeJob = read.then(() => undefined, () => undefined)
     return read
+  }
+
+  private batches(
+    scope: SessionReads, key: string, input: PdfInput, args: DocumentArgs, indexes: number[] | undefined,
+    upload: Parameters<typeof readDocument>[3], signal: AbortSignal, run: OcrRun,
+    disk: PdfProgress | undefined, pending: Map<string, PendingBatch>,
+  ): Promise<OcrDocument> {
+    return readPdfBatches({
+      input, args, indexes, cached: disk?.pages ?? scope.files.get(key)?.pages, pending, upload, signal, run,
+      cachedReceipt: scope.files.get(key)?.receipt,
+      checkpoint: (total, pages, settled, receipt) => {
+        signal.throwIfAborted()
+        const eligible = reusablePages(pages, pending)
+        if (disk) disk.save(total, pending, eligible, settled)
+        if (!disk || receipt) remember(scope.files, key, total, {
+          ...receipt, pages: eligible, page_count: eligible.length, processing: processingTotals(eligible, 0),
+        }, true, settled)
+      },
+    })
   }
 
   private async recognize(
@@ -253,11 +323,20 @@ export class DocumentReader {
           await job.result
         } catch (error) {
           const prior = job.controller.signal
-          if (!run.resume || !prior.aborted || error !== prior.reason) throw error
+          if (!prior.aborted || error !== prior.reason) throw error
         }
       })
       await waitForRequest(Promise.all(settled), signal)
       signal.throwIfAborted()
+    }
+    const omitted = !run.resume && scope.files.get(key)?.omitted
+    if (omitted) {
+      const start = Math.min((args.start_page ?? 1) - 1, MAX_LARGE_PDF_PAGES)
+      const blocked = indexes ? indexes.some(index => omitted[Math.min(index, MAX_LARGE_PDF_PAGES)]) : omitted.includes(1, start)
+      if (blocked) {
+        throw new HarnessError('A paid page exceeded the memory cache. Use the earlier result or select other pages. No file was uploaded.',
+          'OCR_CACHE_LIMIT')
+      }
     }
     if (!(bytes instanceof Uint8Array)) return this.large(scope, key, bytes, args, indexes, upload, signal, run)
     const pdf = extname(args.path).toLowerCase() === '.pdf'
@@ -266,30 +345,39 @@ export class DocumentReader {
       // structural refusal. Keep it on the journaled batch path even for a
       // short in-memory PDF. Never expand an unscoped damaged-file recovery.
       const selected = run.runtime && args.source !== 'local' && ((indexes?.length ?? 0) > 1 || (args.start_page ?? 1) > 1)
-      const needsOrders = selected || scope.pending.has(key)
-      const count = needsOrders || run.resume
+      const automatic = run.runtime && (args.source ?? 'auto') === 'auto' && !indexes && (args.start_page ?? 1) === 1
+      const count = selected || automatic || run.resume
         ? await pdfPageCount(bytes, signal).catch(() => { signal.throwIfAborted(); return 0 }) : 0
       signal.throwIfAborted()
-      if (count > BATCH_PAGES || needsOrders) {
-        const input: PdfInput = {
-          key, size: bytes.byteLength, data: bytes, pageCount: count,
-          verify(current) {
-            current.throwIfAborted()
-            return Promise.resolve()
-          },
-        }
-        return this.large(scope, key, input, args, indexes, upload, signal, run)
+      if (count > BATCH_PAGES || selected || (automatic && count > 0)) {
+        return this.large(scope, key, memoryPdf(key, bytes, count), args, indexes, upload, signal, run)
       }
+      return this.withOrders(scope, key, signal, run, async (disk, pending) => {
+        // A wider request cannot replace an uncertain selection with a new
+        // whole-document order. Resume the complete group under the same lock.
+        if (pending.size && !pending.has('[]')) {
+          const requested = indexes && new Set(indexes)
+          const start = (args.start_page ?? 1) - 1
+          const resumable = [...pending.values()].every(group => !group.blocked
+            && (!requested || group.indexes.length < requested.size)
+            && group.indexes.every(index => requested ? requested.has(index) : index >= start))
+          if (resumable) {
+            const total = count || await checkedCount(bytes, indexes ?? [start], signal)
+            return this.batches(scope, key, memoryPdf(key, bytes, total), args, indexes, upload, signal, run, disk, pending)
+          }
+        }
+        return this.small(scope.files, key, bytes, args, indexes, upload, signal, run, disk, pending)
+      })
     }
-    return PdfProgress.use(pdf ? run.resume : undefined, key, signal, disk =>
-      this.small(scope.files, key, bytes, args, indexes, upload, signal, run, disk, pdf))
+    return this.small(scope.files, key, bytes, args, indexes, upload, signal, run)
   }
 
   private async small(
     files: Map<string, CachedFile>, key: string, bytes: Uint8Array, args: DocumentArgs,
     indexes: number[] | undefined, upload: Parameters<typeof readDocument>[3], signal: AbortSignal,
-    run: OcrRun, disk: PdfProgress | undefined, pdf: boolean,
+    run: OcrRun, disk?: PdfProgress, pending?: Map<string, PendingBatch>,
   ): Promise<OcrDocument> {
+    const pdf = pending !== undefined
     const cached = files.get(key)
     const restored = disk ? (disk.total ? disk : undefined) : cached
     const start = (args.start_page ?? 1) - 1
@@ -304,12 +392,12 @@ export class DocumentReader {
     const selected = hits.length ? missing : range
     let fresh: OcrDocument | undefined
     let order: string | undefined
-    const send: typeof upload = !disk ? upload : async (payload, current, subset) => {
+    const send: typeof upload = !pending ? upload : async (payload, current, subset) => {
       const group = subset ?? []
       order = JSON.stringify(group)
-      const prior = disk.pending.get(order)
-      if (!prior && disk.pending.size) throw new MediaArgumentError('Check the previous OCR order before changing page ranges.')
-      return submitPdfOrder(disk.pending, group, () => { disk.save(count ?? 0, disk.pending) },
+      const prior = pending.get(order)
+      if (!prior && pending.size) throw new MediaArgumentError('Check the previous OCR order before changing page ranges.')
+      return submitPdfOrder(pending, group, () => { disk?.save(count ?? 0, pending) },
         id => upload(payload, current, subset, id))
     }
     if (missing?.length !== 0) {
@@ -323,17 +411,18 @@ export class DocumentReader {
     // Local fallback can be shown now. Caching it as a cloud result would
     // remove pages from the exact selection needed to resume a pending order.
     const cacheable = args.source !== 'cloud' || (fresh?.processing.cloud_ocr_pages ?? 0) > 0
-    if (disk && fresh && cacheable) {
+    if (fresh && cacheable) {
       let settled: readonly number[] | undefined
-      if (order && fresh.processing.cloud_ocr_pages) {
-        const group = disk.pending.get(order)?.indexes
+      if (pending && order && fresh.processing.cloud_ocr_pages) {
+        const group = pending.get(order)?.indexes
         settled = group?.length ? group : fresh.pages.map(page => page.index)
-        disk.pending.delete(order)
+        pending.delete(order)
       }
-      disk.save(total, disk.pending, fresh.pages, settled)
-    }
-    if (fresh && cacheable && !fresh.note && fresh.processing.cloud_ocr_pages !== null) {
-      remember(files, key, total, fresh, pdf)
+      const eligible = reusablePages(fresh.pages, pending)
+      if (disk) disk.save(total, disk.pending, eligible, settled)
+      if (pdf || (!fresh.note && fresh.processing.cloud_ocr_pages !== null)) {
+        remember(files, key, total, { ...fresh, pages: eligible }, pdf, settled)
+      }
     }
     const processing = processingTotals(pages, fresh ? fresh.processing.cloud_ocr_pages : 0)
     if (hits.length) processing.cached_pages = hits.map(page => page.index + 1)
@@ -342,7 +431,7 @@ export class DocumentReader {
     const receipt = fresh ?? (!range ? cached?.receipt : undefined)
     return {
       ...receipt, pages, page_count: pages.length, ...(range ? { source_page_count: total } : {}), processing,
-      ...(disk?.pending.size && !receipt?.note ? { note: 'Check the previous unconfirmed OCR order before retrying.' } : {}),
+      ...(pending?.size && !receipt?.note ? { note: 'Check the previous unconfirmed OCR order before retrying.' } : {}),
     }
   }
 }

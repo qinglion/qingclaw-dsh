@@ -95,7 +95,8 @@ export class PdfProgress {
   ): Promise<T> {
     signal.throwIfAborted()
     if (!scope) return operation(undefined)
-    const name = createHmac('sha256', scope.secret).update(key).digest('hex')
+    // The lock filename must never expose the document encryption key.
+    const name = createHmac('sha256', scope.secret).update('qingclaw:pdf:lock:v1\0').update(key).digest('hex')
     try {
       return await withFileLock(join(scope.dir, name), async () => {
         const progress = await PdfProgress.open(scope, key)
@@ -138,19 +139,25 @@ export class PdfProgress {
       // Evict whole documents only. Never split the order journal from its pages.
       db.prepare('DELETE FROM progress WHERE doc IN (SELECT doc FROM progress GROUP BY doc HAVING max(updated) < ?)')
         .run(Date.now() - RETENTION)
+      let expected: number | undefined
       for (const row of db.prepare('SELECT slot, data FROM progress WHERE doc=?').iterate(handle.id)) {
         if (typeof row.slot !== 'number' || !(row.data instanceof Uint8Array)) throw new HarnessError('Invalid PDF checkpoint.', 'OCR_PROGRESS')
         const plain = handle.decode(row.slot, row.data)
         if (row.slot === -1) {
           handle.lastHeader = row.data
-          const saved = JSON.parse(plain) as { total: number; orders: [string, PendingBatch][] }
+          const saved = JSON.parse(plain) as { total: number; orders: [string, PendingBatch][]; storedPages?: number }
           handle.total = saved.total
+          expected = saved.storedPages
           for (const [name, batch] of saved.orders) handle.pending.set(name, batch)
         } else {
           const page = JSON.parse(plain) as OcrPage
           if (page.index !== row.slot || typeof page.finish_reason !== 'string') throw new HarnessError('Invalid PDF page.', 'OCR_PROGRESS')
           handle.pages.set(row.slot, page)
         }
+      }
+      // Older headers omit the count. Even those must accompany every page.
+      if ((!handle.lastHeader && handle.pages.size) || (expected !== undefined && expected !== handle.pages.size)) {
+        throw new HarnessError('Missing PDF checkpoint records.', 'OCR_PROGRESS')
       }
       return handle
     } catch (cause) {
@@ -193,9 +200,10 @@ export class PdfProgress {
       if (this.lastHeader ? !(previous instanceof Uint8Array && Buffer.from(previous).equals(this.lastHeader)) : previous !== undefined) {
         throw new HarnessError('PDF progress changed in another reader. Reopen the document.', 'OCR_CONCURRENT_READER')
       }
-      const header = put(-1, { total, orders: [...orders] })
       // An imperfect paid response must not become a fresh order on every preview.
       for (const page of pages) if (page.finish_reason === 'stop' || settled.includes(page.index)) put(page.index, page)
+      const storedPages = this.db.prepare('SELECT COUNT(*) AS n FROM progress WHERE doc=? AND slot>=0').get(this.id)?.n
+      const header = put(-1, { total, orders: [...orders], storedPages })
       this.db.exec('COMMIT')
       this.lastHeader = header
     } catch (cause) {

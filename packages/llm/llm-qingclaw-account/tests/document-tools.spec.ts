@@ -338,7 +338,7 @@ describe('parse_document', () => {
     expect(cloud).toHaveBeenCalledOnce()
   })
 
-  it.each(['', '地 '.repeat(200), 'Col1 '.repeat(25)])('does not save or cache unusable cloud OCR', async (text) => {
+  it.each(['', '地 '.repeat(200), 'Col1 '.repeat(25)])('keeps unusable paid OCR for review without saving or resubmitting it', async (text) => {
     const response = vi.fn(() => ({ page_count: 1, pages: [{ index: 0, text, finish_reason: 'stop' }] }))
     vi.stubGlobal('fetch', serve(response))
     const { registered, writeText } = await mount()
@@ -352,7 +352,11 @@ describe('parse_document', () => {
       expect(preview).toContain('OCR omitted for review')
     }
     await expect(parse.execute({ ...args, output_path: 'no.json' }, exec)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
-    expect(response).toHaveBeenCalledTimes(2)
+    const repeated = String(await parse.execute(args, exec))
+    expect(JSON.parse(repeated.split('\n')[0]!)).toMatchObject({
+      review_pages: [1], unresolved_pages: [1], cached_pages: [1], cloud_ocr_pages: 0,
+    })
+    expect(response).toHaveBeenCalledOnce()
     expect(writeText).not.toHaveBeenCalled()
   })
 

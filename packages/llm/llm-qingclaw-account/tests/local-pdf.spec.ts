@@ -91,6 +91,8 @@ describe('readPdfText', () => {
     expect(upload).not.toHaveBeenCalled()
     const scan = markedPage('Widget', 'q 400 0 0 300 0 0 cm /Im Do Q')
     expect(await readPdfText(scan)).toEqual([{ text: 'Paid 12000.00', needsOcr: true }])
+    const outlines = markedPage('Widget', '50 50 200 200 re f')
+    expect(await readPdfText(outlines)).toEqual([{ text: 'Paid 12000.00', needsOcr: true }])
   })
 
   it.each([3, 7])('keeps the body and warns about invisible or clip-only form text (%i Tr)', async (mode) => {
@@ -157,6 +159,12 @@ describe('readPdfText', () => {
     expect(normal.pages[0]).toMatchObject({ text: '中文', quality: 'unchecked', finish_reason: 'stop' })
     expect(normal.processing).toMatchObject({ unchecked_image_pages: [1], blank_pages: [2] })
     expect((await readPdfText(bytes, undefined, { inspectImages: true }))[0]).toEqual({ text: '中文', needsOcr: true })
+  })
+
+  it('counts verified form text when deciding whether a tiny logo needs OCR', async () => {
+    const bytes = markedPage('Widget', 'q 7 0 0 7 4 4 cm /Im Do Q')
+    expect(await readPdfText(bytes)).toEqual([{ text: 'Paid 12000.00', needsOcr: false, uncheckedImages: true }])
+    expect(await readPdfText(bytes, undefined, { inspectImages: true })).toEqual([{ text: 'Paid 12000.00', needsOcr: true }])
   })
 
   it('checks full-page scans under long headers but defers images behind body text until requested', async () => {

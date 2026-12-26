@@ -170,7 +170,138 @@ async function recognizeUpload(bytes: Uint8Array, _signal?: AbortSignal, _select
   return { page_count: pages.length, pages, usage: { order } }
 }
 
+function localReview(unread: (text: string) => boolean) {
+  const read = localDocument.readLocalDocument
+  return vi.spyOn(localDocument, 'readLocalDocument').mockImplementation(async (...args) => {
+    const result = await read(...args)
+    for (const page of result.pages) {
+      if (unread(page.text)) page.finish_reason = 'review'
+    }
+    result.processing = processingTotals(result.pages, 0)
+    return result
+  })
+}
+
+it('resumes a previous whole in-memory order above the batch size without expanding a narrower selection', async () => {
+  const data = Buffer.from(textPdf(Array.from({ length: 19 }, (_, i) => 'Page ' + String(i + 1))))
+  const input = {
+    data, key: 'previous', size: data.length, pageCount: 19,
+    verify: async (signal: AbortSignal) => { signal.throwIfAborted() },
+  }
+  const pending = new Map<string, PendingBatch>([['[]', { id: 'existing', indexes: [] }]])
+  const upload = vi.fn(recognizeUpload)
+  const request = {
+    input, args: { path: 'example.pdf', source: 'cloud' as const }, run: {}, cached: undefined,
+    upload, signal: new AbortController().signal, pending, checkpoint: vi.fn(),
+  }
+  const narrower = await readPdfBatches({ ...request, indexes: [0, 16] })
+  expect(narrower.pages.map(item => item.index)).toEqual([0, 16])
+  expect(upload).not.toHaveBeenCalled()
+  expect(pending.size).toBe(1)
+  const whole = await readPdfBatches({ ...request, indexes: undefined })
+  expect(whole.processing.cloud_ocr_pages).toBe(19)
+  expect(upload).toHaveBeenCalledOnce()
+  expect(upload.mock.calls[0]![0]).toBe(data)
+  expect(upload.mock.calls[0]![3]).toBe('existing')
+  expect(pending.size).toBe(0)
+})
+
 describe.runIf(runtime)('mixed PDF batch preflight', { timeout: 30_000 }, () => {
+  it.each(files)('checks an automatic whole-file upload with %s when all pages need OCR', async (kind) => {
+    const local = localReview(() => true)
+    const upload = vi.fn(recognizeUpload)
+    const reader = new DocumentReader()
+    try {
+      const result = await reader.read({}, sample(kind, 'memory', true), { path: 'example.pdf' }, upload, undefined, { runtime: runtime! })
+      const catalog = kind.startsWith('catalog')
+      const blocked = catalog ? [1, 2, 3, 4] : [1]
+      expect(result.processing).toMatchObject({
+        pdf_upload_blocked_pages: blocked, unresolved_pages: blocked, cloud_ocr_pages: 4 - blocked.length,
+      })
+      const sent = []
+      for (const [payload] of upload.mock.calls) {
+        expect(Buffer.from(payload).toString('latin1')).not.toContain('AdditionalNote')
+        sent.push(...(await readPdfText(payload)).map(page => page.text))
+      }
+      expect(sent).toEqual(catalog ? [] : ['Second', 'Third', 'Fourth'])
+      expect(local).toHaveBeenCalledOnce()
+    } finally {
+      local.mockRestore()
+      await reader.dispose()
+    }
+  })
+
+  it('resumes a whole auto order with its original bytes and does not expand a partial cache hit', async () => {
+    const data = Buffer.from(textPdf(['First', 'Second']))
+    const input = {
+      data, key: 'short', size: data.length, pageCount: 2,
+      verify: async (signal: AbortSignal) => { signal.throwIfAborted() },
+    }
+    const pending = new Map<string, PendingBatch>([['[]', { id: 'existing', indexes: [] }]])
+    const local = localReview(() => true)
+    const upload = vi.fn(recognizeUpload)
+    const checkpoint = vi.fn()
+    const request = {
+      input, args: { path: 'example.pdf' }, indexes: undefined, run: { runtime: runtime! },
+      upload, signal: new AbortController().signal, pending, checkpoint,
+    }
+    try {
+      const result = await readPdfBatches({ ...request, cached: undefined })
+      expect(upload).toHaveBeenCalledOnce()
+      expect(upload.mock.calls[0]![0]).toBe(data)
+      expect(upload.mock.calls[0]![3]).toBe('existing')
+      expect(pending.size).toBe(0)
+      expect(result.usage).toEqual({ order: 'existing' })
+      expect(result.processing.cloud_ocr_pages).toBe(2)
+      expect(checkpoint).toHaveBeenLastCalledWith(2, result.pages, [0, 1], { usage: { order: 'existing' } })
+      const retry = await readPdfBatches({ ...request, cached: new Map([[0, result.pages[0]!]]) })
+      expect(retry.processing).toMatchObject({ cloud_ocr_pages: 1, cached_pages: [1] })
+      expect((await readPdfText(upload.mock.calls[1]![0])).map(page => page.text)).toEqual(['Second'])
+    } finally { local.mockRestore() }
+  })
+
+  it('keeps the original whole-file automatic receipt on a cached export', async () => {
+    const data = Buffer.from(textPdf(['First', 'Second']))
+    const local = localReview(() => true)
+    const reader = new DocumentReader()
+    const owner = {}
+    const upload = vi.fn(recognizeUpload)
+    const read = () => reader.read(owner, data, { path: 'example.pdf' }, upload, undefined, { runtime: runtime! })
+    try {
+      const first = await read()
+      expect(first.usage).toEqual({ order: upload.mock.calls[0]![3] })
+      const cached = await read()
+      expect(cached.processing).toMatchObject({ cached_pages: [1, 2], cloud_ocr_pages: 0 })
+      expect(cached.usage).toEqual(first.usage)
+      expect(upload).toHaveBeenCalledOnce()
+    } finally {
+      local.mockRestore()
+      await reader.dispose()
+    }
+  })
+
+  it.each(['memory', 'range'] as const)('isolates the unread subset of a whole %s PDF in auto mode', async (mode) => {
+    const local = localReview(text => text === 'First' || text === 'Fourth')
+    const reader = new DocumentReader()
+    const upload = vi.fn(recognizeUpload)
+    const owner = {}
+    const input = sample('indirect resources', mode, true)
+    const parse = () => reader.read(owner, input, { path: 'example.pdf', source: 'auto' }, upload, undefined, { runtime: runtime! })
+    try {
+      const result = await parse()
+      expect(upload).toHaveBeenCalledOnce()
+      expect((await readPdfText(upload.mock.calls[0]![0])).map(page => page.text)).toEqual(['Fourth'])
+      expect(result.processing).toMatchObject({ cloud_ocr_pages: 1, unresolved_pages: [1], pdf_upload_blocked_pages: [1] })
+      expect(result.pages.map(page => page.index)).toEqual([0, 1, 2, 3])
+      expect(local).toHaveBeenCalledOnce()
+      expect((await parse()).processing.cached_pages).toEqual([2, 3, 4])
+      expect(upload).toHaveBeenCalledOnce()
+    } finally {
+      local.mockRestore()
+      await reader.dispose()
+    }
+  })
+
   it.each(['auto', 'cloud'] as const)('keeps local text from a short PDF with a catalog attachment in %s', async (source) => {
     const reader = new DocumentReader()
     const upload = vi.fn(recognizeUpload)
@@ -231,15 +362,7 @@ describe.runIf(runtime)('mixed PDF batch preflight', { timeout: 30_000 }, () => 
   })
 
   it('only retries missing offsets in auto mode without repeating local recognition', async () => {
-    const read = localDocument.readLocalDocument
-    const local = vi.spyOn(localDocument, 'readLocalDocument').mockImplementation(async (...args) => {
-      const result = await read(...args)
-      for (const page of result.pages) {
-        if (page.text !== 'Third') page.finish_reason = 'review'
-      }
-      result.processing = processingTotals(result.pages, 0)
-      return result
-    })
+    const local = localReview(text => text !== 'Third')
     const reader = new DocumentReader()
     const upload = vi.fn(recognizeUpload)
     try {

@@ -189,6 +189,9 @@ export async function readPdfText(
         }
       }
       if (!operators || !content) return { text, needsOcr: true }
+      // Form text can label a small icon, but cannot stand in for body text
+      // when checking vector outlines or an image that covers the page.
+      const readableLabel = letters > 0 || /[\p{L}\p{N}]/u.test(text)
       let border = false
       for (const [index, op] of operators.fnArray.entries()) {
         // PDF.js declares operator arguments as any; each opcode below selects its PDF tuple.
@@ -201,7 +204,7 @@ export async function readPdfText(
         if (matrix) area *= Math.abs(matrix[0] * matrix[3] - matrix[1] * matrix[2])
         if (images.has(op)) {
           hasImage = true
-          if (letters === 0 || options.inspectImages) return { text, needsOcr: true }
+          if (!readableLabel || options.inspectImages) return { text, needsOcr: true }
           // Grouped images have several independent transforms packed into a single operation.
           if (op === OPS.paintImageXObjectRepeat || op === OPS.paintImageMaskXObjectRepeat
             || op === OPS.paintInlineImageXObjectGroup || op === OPS.paintImageMaskXObjectGroup) {
@@ -284,10 +287,9 @@ export async function selectPdfPages(bytes: Uint8Array, indexes: readonly number
 async function checkAttachments(pdf: PDFDocumentProxy, library: PdfJs): Promise<void> {
   // FileAttachment annotations need not appear in the catalog's EmbeddedFiles tree.
   const files: unknown = await pdf.getAnnotationsByType(new Set([library.AnnotationType.FILEATTACHMENT]), new Set())
-  if (Array.isArray(files) && files.length) throw new PdfPageAttachmentError('Cannot export PDF pages containing file attachments.')
-  if (!Array.isArray(files) || (await pdf.getAttachments())?.size) {
-    throw new MediaArgumentError('Cannot verify that the PDF pages are free of file attachments.')
-  }
+  if (!Array.isArray(files)) throw new MediaArgumentError('Cannot verify that the PDF pages are free of file attachments.')
+  if ((await pdf.getAttachments())?.size) throw new PdfCatalogAttachmentError('Cannot export PDF pages containing file attachments.')
+  if (files.length) throw new PdfPageAttachmentError('Cannot export PDF pages containing file attachments.')
 }
 
 /**

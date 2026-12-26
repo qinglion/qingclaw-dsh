@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process'
 import { isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { PdfCatalogAttachmentError } from './local-pdf.ts'
 import { MediaArgumentError } from './media.ts'
 
 interface RangeRequest {
@@ -158,7 +159,7 @@ try:
     reader = PdfReader(Document(Source()), strict=True)
     root = reader.root_object
     if "/AF" in root or ("/Names" in root and "/EmbeddedFiles" in root["/Names"]):
-        sys.exit(23)
+        sys.exit(27 if inspect else 23)
     count = int(root["/Pages"]["/Count"])
     if not 1 <= count <= max_pages or count != len(reader.pages):
         sys.exit(25)
@@ -299,6 +300,7 @@ export async function pythonPdf(
     if (code === 23) throw new PdfUploadRefusal('Cannot export PDF pages containing file attachments.')
     if (code === 25) throw new PdfParserError(`A PDF must contain between 1 and ${maxPages} pages.`)
     if (code === 26) throw new PdfUploadRefusal('The selected PDF retains unused graphics from shared resources. No file was uploaded.')
+    if (code === 27) throw new PdfCatalogAttachmentError('Cannot export PDF pages containing file attachments.')
     if (count && indexes.length && (code === 22 || code === 24)) return { count }
     if (code !== 0 || !count) throw invalid
     return written ? { count, bytes: Buffer.concat(output) } : { count }

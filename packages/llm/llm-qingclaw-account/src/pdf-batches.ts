@@ -83,16 +83,19 @@ export async function submitPdfOrder(
   }
 }
 
+type PdfReceipt = Omit<OcrDocument, 'pages' | 'page_count' | 'processing'>
+
 interface BatchRead {
   input: PdfInput
   run: OcrRun
   args: DocumentArgs
   indexes: readonly number[] | undefined
   cached: ReadonlyMap<number, OcrPage> | undefined
+  cachedReceipt?: PdfReceipt | undefined
   pending: Map<string, PendingBatch>
   upload: CloudUpload
   signal: AbortSignal
-  checkpoint(total: number, pages: OcrPage[], settled?: readonly number[]): void
+  checkpoint(total: number, pages: OcrPage[], settled?: readonly number[], receipt?: PdfReceipt): void
 }
 
 function originalIndex(indexes: readonly number[], offset: number): number {
@@ -108,10 +111,14 @@ function overlapsPending(orders: ReadonlyMap<string, PendingBatch>, indexes: rea
   return false
 }
 
-function batchUpload(request: BatchRead, indexes: readonly number[], submittedOrder: { key?: string }, total: number): CloudUpload {
+function batchUpload(
+  request: BatchRead, indexes: readonly number[], submittedOrder: { key?: string }, total: number, whole: boolean,
+): CloudUpload {
   return async (payload, signal, selection) => {
     await request.input.verify(request.signal)
-    const submitted = selection ? selection.map(offset => originalIndex(indexes, offset)) : indexes
+    // An empty journal group denotes the original unmodified short document.
+    const group = whole ? [] : indexes
+    const submitted = selection ? selection.map(offset => originalIndex(indexes, offset)) : group
     const key = JSON.stringify(submitted)
     if (!request.pending.has(key) && overlapsPending(request.pending, submitted)) {
       throw new LlmError('Check the earlier OCR order before changing its page range.', 'INVALID_RESPONSE')
@@ -156,6 +163,10 @@ export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
     const blocked: { page: number; reason: PdfExportFailure }[] = []
     const usage: unknown[] = []
     const notices = new Set<string>()
+    const retryWhole = 'data' in input && request.pending.has('[]') && !hits.length
+    const wholeRead = ('data' in pdf || retryWhole) && !indexes && start === 0
+    // Do not attribute a previous whole-file receipt to a selection or a new order.
+    let receipt = wholeRead && !remaining.length ? request.cachedReceipt : undefined
     // Preserve the exact grouping of uncertain uploads even if the last
     // successful batch was shortened by splitting or local page recovery.
     const free = new Set(remaining)
@@ -170,24 +181,32 @@ export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
     async function* batches() {
       for (const group of groups) {
         if (!group.length) continue
-        if ('data' in pdf) {
+        // Older in-memory requests can have a selection larger than the current
+        // batch size. Only a matching order may keep that entire selection.
+        const retrySelection = group.length > BATCH_PAGES && request.pending.has(JSON.stringify(group))
+        const replay = 'data' in input && ((retryWhole && wholeRead) || retrySelection) ? input.data : undefined
+        const bytes = 'data' in pdf ? pdf.data : replay
+        if (bytes) {
           // Read the original text locally even when attachments forbid any export.
-          // Explicit offsets force every upload through selectPdfPages.
-          yield { bytes: pdf.data, indexes: Array.from({ length: pdf.count }, (_, i) => i), offsets: group }
-        } else yield* pdf.split(group)
+          // Keep the original payload and order for a whole-file retry. Every
+          // narrower upload, including a partial cache hit, must be extracted.
+          const whole = wholeRead && group.length === pdf.count && (!request.pending.size || request.pending.has('[]'))
+          yield { bytes, indexes: Array.from({ length: pdf.count }, (_, i) => i), offsets: whole ? undefined : group }
+        } else if ('split' in pdf) yield* pdf.split(group)
       }
     }
-    // Keep offsets relative to the original (at most 16-page) export. A child
+    // Keep offsets relative to the original export. A child
     // only retries its half of the proposed upload, never a locally read page.
     async function recognize(
       bytes: Uint8Array, originals: readonly number[], offsets?: readonly number[], local?: OcrDocument,
     ): Promise<void> {
       signal.throwIfAborted()
       const positions = offsets ?? originals.map((_, index) => index)
-      const attempt: PdfBatchAttempt = { count: positions.length, ...(local ? { local } : {}) }
+      const whole = wholeRead && !offsets
+      const attempt: PdfBatchAttempt = { count: positions.length, whole, ...(local ? { local } : {}) }
       let result: OcrDocument
       const order: { key?: string } = {}
-      const send = batchUpload(request, originals, order, pdf.count)
+      const send = batchUpload(request, originals, order, pdf.count, whole)
       try {
         result = await readDocument(bytes, args.path, cloud.interrupted ? 'local' : args.source, send, signal,
           { inspectImages: args.inspect_images === true, quality: args.quality ?? 'fast', run: request.run,
@@ -202,6 +221,7 @@ export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
         if (!attempt.refused) {
           if (error instanceof MediaArgumentError) throw error
           if (args.source !== 'local') cloud.interrupted = true
+          if (attempt.restriction) notices.add(attempt.restriction)
           pages.push(...positions.map(offset => unavailable(originalIndex(originals, offset))))
           notices.add('A batch could not be read. Check unresolved_pages.')
           return
@@ -236,21 +256,27 @@ export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
       if (count === null) cloud.interrupted = true
       else if (count > 0) {
         cloud.confirmed += count
+        if (whole) {
+          const { pages: _pages, page_count: _count, processing: _processing, ...metadata } = result
+          receipt = metadata
+        }
         if (order.key) {
-          settled = request.pending.get(order.key)?.indexes
+          const group = request.pending.get(order.key)?.indexes
+          settled = group?.length ? group : originals
           request.pending.delete(order.key)
         }
       }
       if (result.usage !== undefined) usage.push(result.usage)
-      if (result.note && count !== null) {
-        notices.add(attempt.restriction ?? (count === 0
+      if (attempt.restriction) notices.add(attempt.restriction)
+      else if (result.note && count !== null) {
+        notices.add(count === 0
           ? 'Some pages could not be prepared for cloud OCR and were not uploaded. Check unresolved_pages.'
-          : 'Some pages required local recovery. Check unresolved_pages.'))
+          : 'Some pages required local recovery. Check unresolved_pages.')
       }
       pages.push(...mapped)
       // A cloud retry needs the original pending group and any later batches
       // that ran locally after the interruption. Keep their text in this reply.
-      if (args.source !== 'cloud' || (count ?? 0) > 0) request.checkpoint(pdf.count, mapped, settled)
+      if (args.source !== 'cloud' || (count ?? 0) > 0) request.checkpoint(pdf.count, mapped, settled, receipt)
     }
     for await (const batch of batches()) {
       signal.throwIfAborted()
@@ -290,9 +316,11 @@ export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
     }
     if (hits.length) processing.cached_pages = hits.map(page => page.index + 1)
     if (indexes) processing.selected_pages = indexes.map(index => index + 1)
+    const usageReport = wholeRead && usage.length === 1 ? usage[0] : usage
     return {
-      pages, page_count: pages.length, source_page_count: pdf.count, processing,
-      ...(usage.length ? { usage } : {}), ...(notices.size ? { note: [...notices].join(' ') } : {}),
+      ...receipt, pages, page_count: pages.length, ...(!wholeRead ? { source_page_count: pdf.count } : {}), processing,
+      ...(usage.length ? { usage: usageReport } : {}),
+      ...(notices.size ? { note: [...notices].join(' ') } : {}),
     }
   }
   if ('data' in input && input.pageCount && input.pageCount <= BATCH_PAGES) {

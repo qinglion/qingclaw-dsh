@@ -18,6 +18,8 @@ export type CloudUpload = (
 /** One range-batch attempt. Offsets always refer to the same exported PDF. */
 export interface PdfBatchAttempt {
   readonly count: number
+  /** True only when the original short PDF is available and the whole file was requested. */
+  readonly whole?: boolean
   readonly local?: OcrDocument
   refused?: readonly number[]
   catalog?: boolean
@@ -26,6 +28,14 @@ export interface PdfBatchAttempt {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+function markRefusal(batch: PdfBatchAttempt | undefined, indexes: readonly number[] | undefined, error: unknown) {
+  if (!batch) return
+  const catalog = error instanceof PdfCatalogAttachmentError
+  if (!catalog && !(error instanceof PdfPageAttachmentError || error instanceof PdfUploadRefusal)) return
+  batch.refused = indexes ?? Array.from({ length: batch.count }, (_, index) => index)
+  batch.catalog = catalog
 }
 
 function checkCancellation(signal: AbortSignal | undefined, error: unknown): void {
@@ -119,15 +129,12 @@ export async function readDocument(
         payload = await selectPdfPages(bytes, indexes, signal)
       } catch (error) {
         checkCancellation(signal, error)
-        if (batch && (error instanceof PdfCatalogAttachmentError || error instanceof PdfPageAttachmentError)) {
-          batch.refused = indexes
-          batch.catalog = error instanceof PdfCatalogAttachmentError
-        }
+        markRefusal(batch, indexes, error)
         throw new LlmError('The requested pages could not be separated for cloud OCR. No file was uploaded.', 'INVALID_RESPONSE', { cause: error })
       }
     }
     signal?.throwIfAborted()
-    const selectedCount = indexes?.length ?? batch?.count
+    const selectedCount = indexes?.length ?? (batch?.whole ? undefined : batch?.count)
     try {
       options.run?.checkUpload?.(payload.byteLength)
     } catch (error) {
@@ -140,9 +147,7 @@ export async function readDocument(
       try {
         count = await checkPdfUpload(payload, selectedCount, options.run?.runtime, signal)
       } catch (error) {
-        if (batch && error instanceof PdfUploadRefusal) {
-          batch.refused = indexes ?? Array.from({ length: batch.count }, (_, index) => index)
-        }
+        markRefusal(batch, indexes, error)
         throw error
       }
     }
@@ -154,6 +159,9 @@ export async function readDocument(
       result = cloudOcrDocument(await upload(payload, signal, indexes), options.quality)
       if (trace && trace.cloud === 'none') trace.cloud = 'ok'
     } catch (error) {
+      if (batch && error instanceof LlmError && (error.code === 'ACCOUNT_QUOTA' || error.code === 'ACCOUNT_QUOTA_HELD')) {
+        batch.restriction = error.message
+      }
       if (trace) {
         if (error instanceof LlmError && error.code === 'HTTP_409') trace.cloud = 'order_conflict'
         else trace.cloud = error instanceof LlmError && error.code === 'TIMEOUT' ? 'timeout' : 'error'
