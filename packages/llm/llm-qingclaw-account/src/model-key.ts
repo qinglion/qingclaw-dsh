@@ -3,7 +3,8 @@ import { Buffer } from 'node:buffer'
 import type { DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { credentialPost, credentialResponseError } from './model-credential.ts'
-import { recoverRequest } from './network-recovery.ts'
+import { deadline } from '@deepseek-ai/dsh-timeout'
+import { recoverRequest, waitForRequest } from './network-recovery.ts'
 import { z } from 'zod'
 
 const KEY_PATH = '/auth-api/v0/dsh/model_key'
@@ -140,25 +141,26 @@ export class ModelKeyCache {
   }
 
   /**
-   * Verify a chat reply against the device login even if a concurrent request renewed the gateway key.
-   * @param key - The key used for the accepted request.
-   * @returns Whether the same login still owns the reply.
-   */
-  async ownsReply(key: CachedKey): Promise<boolean> {
-    const session = await this.account.getPlatformSession()
-    return !this.closed && this.issued.has(key) && session !== null && sessionKey(session) === key.sessionKey
-  }
-
-  /**
    * Check ownership without exchanging credentials for a different user.
    * @param key - the original request's key generation.
    * @param use - requests require the current key by default. A receipt already returned by
-   * the gateway can also use a key retired by a concurrent quota refusal.
+   * the gateway can also use a key retired by a concurrent quota refusal. A chat or web reply
+   * only needs the issuing login, even if a different request renewed the key.
+   * @param signal - Cancel a credential check when the caller stops waiting.
    * @returns whether the original login can still perform this operation.
    */
-  async isCurrent(key: CachedKey, use: 'request' | 'receipt' = 'request'): Promise<boolean> {
-    const session = await this.account.getPlatformSession()
+  async isCurrent(key: CachedKey, use: 'request' | 'receipt' | 'login' = 'request', signal?: AbortSignal): Promise<boolean> {
+    const active = signal ? AbortSignal.any([this.lifetime.signal, signal]) : this.lifetime.signal
+    using limit = deadline(active, this.timeoutMs(), 'QINGCLAW_LOGIN_CHECK_TIMEOUT')
+    let session: PlatformSession | null
+    try {
+      session = await waitForRequest(this.account.getPlatformSession(), limit.signal)
+    } catch {
+      signal?.throwIfAborted()
+      throw new LlmError('无法确认青狮登录状态，已停止本次请求。', 'ABORTED')
+    }
     if (this.closed || !session || sessionKey(session) !== key.sessionKey) return false
+    if (use === 'login') return this.issued.has(key)
     return this.cached === key || (use === 'receipt' && this.reconciliations.has(key))
   }
 

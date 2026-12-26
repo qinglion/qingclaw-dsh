@@ -121,7 +121,7 @@ export class QingclawWebTools implements WebSearchProvider, WebFetchProvider {
       }, signal)
       if (!response.ok) throw await tool.failure(response.status, await response.text().catch(() => ''))
       text = await response.text()
-      await tool.checkOwner(check)
+      await tool.checkOwner(check, 'login')
     } catch (error) {
       if (signal?.aborted === true || (error instanceof LlmError && error.code === 'ABORTED')) {
         throw new WebError('QingClaw web retrieval was cancelled.', 'WEB_ABORTED', { cause: error })

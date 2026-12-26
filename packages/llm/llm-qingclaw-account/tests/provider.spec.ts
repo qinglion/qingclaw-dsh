@@ -114,7 +114,8 @@ async function recordedFinish(ctx: Context, options: Partial<GenerateOptions> = 
 }
 
 async function mount(
-  request: typeof fetch, baseURL = 'https://gateway.qingclaw.test/test/v1', recovery?: 'normal' | 'always', testIdleTimeout = false, loader = false,
+  request: typeof fetch, baseURL = 'https://gateway.qingclaw.test/test/v1', recovery?: 'normal' | 'always',
+  testIdleTimeout = false, loader = false, credentialTimeout?: number,
 ) {
   const refreshUsage = vi.fn(async (_token: string): Promise<void> => {})
   const rejectToken = vi.fn(async (): Promise<void> => {})
@@ -143,6 +144,7 @@ async function mount(
   ctx.provide('deepseekAccount', account as DeepSeekAccount)
   const config = {
     baseURL,
+    ...credentialTimeout && { modelTokenTimeoutMs: credentialTimeout },
     ...recovery && {
       // Only timeout tests need a short watchdog. Other tests deliberately park streams until released.
       ...testIdleTimeout && { streamIdleTimeoutMs: 100 },
@@ -164,6 +166,7 @@ type Failure = { elapsed: number; cause: 'idle' | 'network' | 503 | 429 | 401 }
 
 async function recoveryHarness(
   sequence: (Failure | 'tool' | 'success' | Promise<Response>)[], policy: 'normal' | 'always' = 'normal', official = false,
+  credentialTimeout?: number,
 ) {
   const bodies: ChatCompletionRequest[] = []
   let elapsed = 0
@@ -203,7 +206,8 @@ async function recoveryHarness(
       })
     }
     return new Response('upstream unavailable', { status: reply.cause })
-  }, official ? 'https://api.qingclaw.com/v1' : undefined, policy, sequence.some(item => typeof item === 'object' && 'cause' in item && item.cause === 'idle'))
+  }, official ? 'https://api.qingclaw.com/v1' : undefined, policy,
+  sequence.some(item => typeof item === 'object' && 'cause' in item && item.cause === 'idle'), false, credentialTimeout)
   const loop = await mountAgentLoopTestHarness(ctx)
   const agent = await loop.create(SessionId('account-retry'), { provider: 'deepseek-account', model: 'qwen-plus' })
   const send = async (target = agent) => {
@@ -783,6 +787,52 @@ it('reads the file ten times through the Loader loop but sends only one full cop
 })
 
 describe('QingClaw gateway order attribution', () => {
+  it.each(['missing', 'unavailable', 'pending'] as const)(
+    'preserves the prompt but refuses a later login if the original grant is %s', async (mode) => {
+      const { ctx, send, chatHeaders } = await recoveryHarness(['success'], 'always', false, 200)
+      const login = vi.spyOn(ctx.deepseekAccount, 'getPlatformSession')
+      if (mode === 'missing') login.mockResolvedValueOnce(null)
+      if (mode === 'unavailable') login.mockRejectedValueOnce(new Error('Cannot read the test login'))
+      if (mode === 'pending') login.mockReturnValueOnce(new Promise<null>(() => {}))
+      const events = await send()
+      expect(chatHeaders).toHaveLength(0)
+      expect(events.filter(event => event.type === 'user/message' && event.data.source.kind === 'user')).toHaveLength(1)
+      expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { error: { code: 'ABORTED' } } } })
+      expect((await send()).at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+      expect(chatHeaders).toHaveLength(1)
+    },
+  )
+
+  it('does not delay local work or immediate cancellation at the login boundary', async () => {
+    const { ctx, loop, agent, send, requests } = await recoveryHarness([])
+    ctx.llm.registerAdapter(['local'], new MockAdapter([textResponse('local')]))
+    const other = await loop.create(SessionId('local-only'), { provider: 'local', model: 'local-chat' })
+    const pending = Promise.withResolvers<PlatformSession | null>()
+    vi.spyOn(ctx.deepseekAccount, 'getPlatformSession').mockReturnValue(pending.promise)
+    try {
+      expect((await send(other)).at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+      const activity = send()
+      agent.cancel({ kind: 'user' })
+      expect((await activity).at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'aborted' } } })
+      expect(requests).toHaveLength(0)
+    } finally { pending.resolve(null) }
+  })
+
+  it('waits for the initial login when a later credential lookup completes first', async () => {
+    const { ctx, send, chatHeaders } = await recoveryHarness(['success'])
+    const login = await ctx.deepseekAccount.getPlatformSession()
+    const original = Promise.withResolvers<PlatformSession | null>()
+    vi.spyOn(ctx.deepseekAccount, 'getPlatformSession').mockReturnValueOnce(original.promise)
+    const chat = vi.spyOn(BillingContext.prototype, 'chat')
+    const activity = send()
+    try {
+      await vi.waitFor(() => { expect(chat).toHaveBeenCalledOnce() }, { interval: 1 })
+      expect(chatHeaders).toHaveLength(0)
+    } finally { original.resolve(login) }
+    expect((await activity).at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    expect(chatHeaders).toHaveLength(1)
+  })
+
   it('checks the login boundary before the first chat upload', async () => {
     const { ctx, send, chatHeaders } = await recoveryHarness(['success'], 'normal')
     const session = await ctx.deepseekAccount.getPlatformSession()
@@ -1089,7 +1139,7 @@ describe('QingClaw order attribution', () => {
       expect(chatHeaders[1]?.get('x-qc-session-id')).toBe(agent.id)
       expect(chatHeaders[1]?.get('x-qc-turn')).toBe('1')
       expect(chatHeaders[1]?.get('idempotency-key')).not.toBe(chatHeaders[0]?.get('idempotency-key'))
-      const memory = () => billing.chat({ ...request, purpose: 'memory' }, 'account').headers
+      const memory = async () => (await billing.chat({ ...request, purpose: 'memory' }, 'account')).headers
       const [a, b, standalone] = await Promise.all([
         ctx.agents.withInitiator(agent, async () => { await Promise.resolve(); return memory() }),
         ctx.agents.withInitiator(second, async () => { await Promise.resolve(); return memory() }),
@@ -1101,11 +1151,11 @@ describe('QingClaw order attribution', () => {
       expect(b).not.toHaveProperty('X-QC-Turn')
       expect(standalone['X-QC-Task-Source']).toBe('memory')
       expect(standalone).not.toHaveProperty('X-QC-Session-ID')
-      ctx.agents.withInitiator(agent, () => {
-        const explicit = billing.chat({ ...request, sessionId: second.id, purpose: 'session-title' }, 'account')
+      await ctx.agents.withInitiator(agent, async () => {
+        const explicit = await billing.chat({ ...request, sessionId: second.id, purpose: 'session-title' }, 'account')
         expect(explicit.headers).toMatchObject({ 'X-QC-Session-ID': second.id, 'X-QC-Purpose': 'title' })
         expect(explicit.headers).not.toHaveProperty('X-QC-Turn')
-        const malformed = billing.chat({ ...request, sessionId: SessionId('private id') }, 'account')
+        const malformed = await billing.chat({ ...request, sessionId: SessionId('private id') }, 'account')
         expect(malformed.headers).not.toHaveProperty('X-QC-Session-ID')
         expect(billing.tool('media', undefined, 'image')).toMatchObject({
           'X-QC-Session-ID': agent.id, 'X-QC-Turn': '1', 'X-QC-Step': '1',
@@ -1132,11 +1182,11 @@ describe('QingClaw order attribution', () => {
     const orphan = await create('orphan', 'offline-parent', 2)
     // This BillingContext never observed the original creation events.
     const billing = new BillingContext(ctx)
-    const nested = billing.chat({ ...request, sessionId: child.agent.id }, 'account')
+    const nested = await billing.chat({ ...request, sessionId: child.agent.id }, 'account')
     expect(nested.headers).toMatchObject({ 'X-QC-Session-ID': child.agent.id, 'X-QC-Root-Session-ID': agent.id })
     expect(nested.headers).not.toHaveProperty('X-QC-Root-Turn')
     expect(billing.tool('media', detached.agent.session, 'video')['X-QC-Root-Session-ID']).toBe('offline-root')
-    const unknown = billing.chat({ ...request, sessionId: orphan.agent.id }, 'account')
+    const unknown = await billing.chat({ ...request, sessionId: orphan.agent.id }, 'account')
     expect(unknown.headers).not.toHaveProperty('X-QC-Root-Session-ID')
     expect(unknown.headers['X-QC-Task-Source']).toBe('subagent')
   })
@@ -1147,7 +1197,7 @@ describe('QingClaw order attribution', () => {
     for (const [purpose, source] of [
       ['memory', 'memory'], ['session-title', 'title'], ['compaction', 'compact'], ['private file', 'other'], [undefined, 'chat'],
     ] as const) {
-      const call = billing.chat({ ...request, ...(purpose === undefined ? {} : { purpose }) }, 'account')
+      const call = await billing.chat({ ...request, ...(purpose === undefined ? {} : { purpose }) }, 'account')
       expect(call.headers).toEqual({
         'X-QC-Purpose': source, 'X-QC-Task-Source': source, 'Idempotency-Key': call.key,
       })

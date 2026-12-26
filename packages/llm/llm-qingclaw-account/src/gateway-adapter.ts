@@ -249,7 +249,7 @@ async function * accountChunks(
   const { keys, images } = route
   const binding = await waitForRequest(keys.resolveBound(), options.signal)
   if (!binding) throw new LlmError('Sign in to QingClaw to use the account provider.', 'ACCOUNT_SIGN_IN_REQUIRED')
-  const payment = route.billing.chat(options, binding.sessionKey)
+  const payment = await route.billing.chat(options, binding.sessionKey)
   timing.mark('credentialReadyMs')
   using slot = isSubagent(route.ctx, options) ? await route.subagents.acquire(binding.sessionKey, options.signal) : undefined
   if (slot?.waited) {
@@ -350,7 +350,7 @@ async function * accountChunks(
   }, imageLimits)
   for await (const chunk of chunks) {
     if (chunk.type === 'finish' && chunk.reason.kind !== 'error' && chunk.reason.kind !== 'aborted'
-      && !await waitForRequest(keys.ownsReply(binding), options.signal)) {
+      && !await waitForRequest(keys.isCurrent(binding, 'login', options.signal), options.signal)) {
       throw new LlmError('青狮账号已切换，已停止接收旧任务的回复。', 'ABORTED')
     }
     if (chunk.type === 'finish' && chunk.reason.kind === 'error') {

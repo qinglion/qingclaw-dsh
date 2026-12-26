@@ -152,12 +152,10 @@ export function apply(ctx: Context, config: Config): void {
   const environment = launchEnvironmentOf(ctx)
   const settings = () => resolveOptions(plainOptions(config), environment)
   const { maxSubagentStreams, maxConcurrentImages, imageReadBatchSize, imageReadPreviewBytes } = settings()
-  installTurnUsageRefresh(ctx, PROVIDER)
   const billing = new BillingContext(ctx)
-  ctx.on('agent/pre-step', async ({ agent, step, modelSelection, signal }, next) => {
-    if (step === 1 && modelSelection.provider === PROVIDER) await billing.beginTurnLogin(agent.session, signal)
-    return next()
-  }, { prepend: true })
+  installTurnUsageRefresh(ctx, PROVIDER, (session, account) => {
+    billing.captureTurnLogin(session, account, settings().modelTokenTimeoutMs)
+  })
   installRetryBudget(ctx, PROVIDER, billing)
   installUsageReport(ctx, PROVIDER, billing)
   const tokens = new ModelTokenCache({

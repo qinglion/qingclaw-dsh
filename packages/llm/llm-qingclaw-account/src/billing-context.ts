@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { LlmError, type GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
+import { deadline } from '@deepseek-ai/dsh-timeout'
 import { sessionKey } from './model-key.ts'
 import { waitForRequest } from './network-recovery.ts'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
@@ -19,8 +20,9 @@ interface Root {
   owner?: TurnLogin
 }
 interface TurnLogin {
-  readonly identity: string
+  identity: string | null
   readonly epoch: number
+  pending?: { snapshot: Promise<void>; timeoutMs: number }
 }
 
 // The bundle registers this message source outside the account plugin's type graph.
@@ -225,15 +227,21 @@ export class BillingContext {
   }
 
   /**
-   * Pin the device login before the first step prepares the model request.
-   * @param session - The active agent's live session.
-   * @param signal - Cancel a pending credential read when the step stops.
+   * Share the usage check's login read without delaying the prompt or local work.
+   * @param session - Live session, possibly bound to its parent turn.
+   * @param account - Login snapshot at turn start, or null if unavailable.
+   * @param timeoutMs - Credential timeout for a chat waiting on that snapshot.
    */
-  async beginTurnLogin(session: Session, signal: AbortSignal): Promise<void> {
+  captureTurnLogin(session: Session, account: Promise<PlatformSession | null>, timeoutMs: number): void {
     if (this.turnLogins.has(session)) return
-    const epoch = this.epoch
-    const login = await waitForRequest(this.ctx.deepseekAccount.getPlatformSession(), signal)
-    if (login) this.turnLogins.set(session, { identity: turnIdentity(sessionKey(login)), epoch })
+    const owner: TurnLogin = { identity: null, epoch: this.epoch }
+    this.turnLogins.set(session, owner)
+    // A late resolution may only update its original turn, never the next one.
+    const snapshot = account.then((login) => {
+      if (login) owner.identity = turnIdentity(sessionKey(login))
+      delete owner.pending
+    })
+    owner.pending = { snapshot, timeoutMs }
   }
 
   /**
@@ -244,6 +252,9 @@ export class BillingContext {
   checkTurnLogin(session: Session | undefined, binding: string | null): void {
     const active = session ?? this.initiator()
     const owner = active && this.turnLogins.get(active)
+    if (owner?.identity === null) {
+      throw new LlmError('无法确认本轮开始时的登录账号，已停止请求。请检查登录状态。', 'ABORTED')
+    }
     if (owner && (binding === null || owner.epoch !== this.epoch || owner.identity !== turnIdentity(binding))) {
       throw new LlmError('青狮账号已切换，已停止本轮任务。', 'ABORTED')
     }
@@ -256,7 +267,11 @@ export class BillingContext {
    * @param binding - Device login used for the call.
    * @returns A per-attempt header snapshot and its paid operation.
    */
-  chat(request: GenerateOptions<string>, binding: string): { headers: Record<string, string> & { 'Idempotency-Key': string }; order: ChatOrder; key: string } {
+  async chat(request: GenerateOptions<string>, binding: string): Promise<{
+    headers: Record<string, string> & { 'Idempotency-Key': string }
+    order: ChatOrder
+    key: string
+  }> {
     const initiator = this.initiator()
     const id = request.sessionId === undefined ? initiator?.id : request.sessionId
     const session = id === undefined ? undefined : this.ctx.get('sessions')?.get(id)
@@ -264,7 +279,21 @@ export class BillingContext {
     const initiated = session && initiator === session
     // Auxiliary requests can share the causal turn, never its model order.
     const step = initiated && request.sessionId !== undefined && request.purpose === undefined ? this.steps.get(session) : undefined
-    if (session && (initiated || purpose === 'compact')) this.checkTurnLogin(session, binding)
+    if (session && (initiated || purpose === 'compact')) {
+      const owner = this.turnLogins.get(session)
+      if (owner?.pending) {
+        const { snapshot, timeoutMs } = owner.pending
+        using limit = deadline(request.signal, timeoutMs, 'QINGCLAW_TURN_LOGIN_TIMEOUT')
+        try {
+          await waitForRequest(snapshot, limit.signal)
+        } catch {
+          request.signal?.throwIfAborted()
+          throw new LlmError('无法确认本轮开始时的登录账号，已停止请求。请检查登录状态。', 'ABORTED')
+        }
+        if (this.turnLogins.get(session) !== owner) throw new LlmError('原任务已停止。', 'ABORTED')
+      }
+      this.checkTurnLogin(session, binding)
+    }
     if (step && session && !this.turnLogins.has(session)) {
       this.turnLogins.set(session, { identity: turnIdentity(binding), epoch: this.epoch })
     }

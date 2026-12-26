@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { lastAssistantStreamChunk } from '@deepseek-ai/dsh-llm'
-import type {} from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { STREAM_INTERRUPTED } from './retry-budget.ts'
 import { hasTerminalEvidence } from './response-end.ts'
@@ -9,8 +9,11 @@ import { hasTerminalEvidence } from './response-end.ts'
  * Refresh the same grant after completed turns and unusable replies that may already have settled.
  * @param ctx - context that owns the turn event subscriptions and account.
  * @param provider - route whose usage requires an account refresh.
+ * @param capture - Share this turn's existing grant snapshot with the paid operation guard.
  */
-export function installTurnUsageRefresh(ctx: Context, provider: string): void {
+export function installTurnUsageRefresh(
+  ctx: Context, provider: string, capture?: (session: Session, account: Promise<PlatformSession | null>) => void,
+): void {
   const turns = new WeakMap<object, { account: Promise<PlatformSession | null>; used: boolean; attempted: boolean; received?: boolean }>()
   let timer: ReturnType<typeof setTimeout> | undefined
   let latest: PlatformSession | undefined
@@ -33,7 +36,9 @@ export function installTurnUsageRefresh(ctx: Context, provider: string): void {
   }, 'llm-qingclaw-account: completed turn usage')
   ctx.on('session/event', (session, event) => {
     if (event.type === 'turn/start') {
-      turns.set(session, { account: ctx.deepseekAccount.getPlatformSession().catch(() => null), used: false, attempted: false })
+      const account = ctx.deepseekAccount.getPlatformSession().catch(() => null)
+      turns.set(session, { account, used: false, attempted: false })
+      capture?.(session, account)
       return
     }
     const turn = turns.get(session)

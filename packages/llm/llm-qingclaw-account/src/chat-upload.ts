@@ -64,7 +64,7 @@ async function oldGateway(response: Response): Promise<boolean> {
 
 async function checkLogin(op: ChatUpload, signal?: AbortSignal): Promise<void> {
   signal?.throwIfAborted()
-  if (!await waitForRequest(op.keys.isCurrent(op.binding), signal)) {
+  if (!await waitForRequest(op.keys.isCurrent(op.binding, 'request', signal), signal)) {
     throw new LlmError('青狮账号已切换，已停止上传。', 'ABORTED')
   }
   signal?.throwIfAborted()

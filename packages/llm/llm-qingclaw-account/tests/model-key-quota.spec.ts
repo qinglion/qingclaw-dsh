@@ -200,3 +200,33 @@ it('recovers a temporary gateway key failure without invalidating the account ba
     await cache.dispose()
   }
 })
+
+it.each(['request', 'login'] as const)('bounds a pending %s login check and preserves the grant', async (use) => {
+  const pending = Promise.withResolvers<PlatformSession | null>()
+  const getPlatformSession = vi.fn(async (): Promise<PlatformSession | null> => first)
+  const request = vi.fn(async () => key())
+  const cache = new ModelKeyCache({ account: { getPlatformSession, refreshUsage: async () => {} }, timeoutMs: () => 30_000, request })
+  try {
+    const binding = await cache.resolveBound()
+    if (!binding) throw new Error('Expected the test login')
+    vi.useFakeTimers()
+    getPlatformSession.mockReturnValueOnce(pending.promise)
+    const result = expect(cache.isCurrent(binding, use)).rejects.toMatchObject({ code: 'ABORTED' })
+    await vi.advanceTimersByTimeAsync(30_000)
+    await result
+    expect(await cache.isCurrent(binding, use)).toBe(true)
+    getPlatformSession.mockRejectedValueOnce(new Error('Unavailable'))
+    await expect(cache.isCurrent(binding, use)).rejects.toMatchObject({ code: 'ABORTED' })
+    const controller = new AbortController()
+    getPlatformSession.mockReturnValueOnce(pending.promise)
+    const cancelled = cache.isCurrent(binding, use, controller.signal)
+    controller.abort()
+    await expect(cancelled).rejects.toBe(controller.signal.reason)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(request).toHaveBeenCalledTimes(1)
+  } finally {
+    pending.resolve(null)
+    vi.useRealTimers()
+    await cache.dispose()
+  }
+})
