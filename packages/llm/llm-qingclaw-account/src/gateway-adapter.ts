@@ -20,7 +20,7 @@ import { DEFAULT_BASE_URL } from './config.ts'
 import { AccountImageTransport } from './png-transport.ts'
 import type { ModelKeyCache } from './model-key.ts'
 import { projectRepeatedReads } from './repeated-reads.ts'
-import { UPLOAD_INTERRUPTED } from './retry-budget.ts'
+import { STREAM_INTERRUPTED, UPLOAD_INTERRUPTED } from './retry-budget.ts'
 import { AccountRequestTiming } from './request-timing.ts'
 import { installSearchRecall, projectSearchHistory } from './search-history.ts'
 import { guideRecovery, installHistoryRecovery } from './history-recovery.ts'
@@ -203,6 +203,14 @@ async function * accountStream(
 ): AsyncGenerator<StreamChunk> {
   const timing = new AccountRequestTiming()
   const chunks = accountChunks(adapter, route, options, defaultMaxTokens, timing)
+  const observe = (chunk: StreamChunk) => {
+    if (chunk.type === 'finish' && chunk.reason.kind !== 'aborted' && !options.signal?.aborted && timing.interruption) {
+      // Keep emitted text and tool fragments as an attempt. A model stop alone cannot authorize tool execution.
+      const failure = { code: STREAM_INTERRUPTED, message: '回复传输中断，已停止重试。请在用量明细中核对。' }
+      return timing.observe({ type: 'finish', reason: { kind: 'error', failure } })
+    }
+    return timing.observe(chunk)
+  }
   try {
     while (true) {
       let item
@@ -213,11 +221,11 @@ async function * accountStream(
         if (!(error instanceof LlmError)) throw error
         const failure = error.failure
         const kind = options.signal?.aborted || failure.code === 'ABORTED' ? 'aborted' : 'error'
-        yield timing.observe({ type: 'finish', reason: { kind, failure } })
+        yield observe({ type: 'finish', reason: { kind, failure } })
         return
       }
       if (item.done) return
-      yield timing.observe(item.value)
+      yield observe(item.value)
     }
   } finally {
     timing.close()

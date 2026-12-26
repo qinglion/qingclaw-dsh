@@ -5,10 +5,10 @@ import { lastAssistantStreamChunk, MessageId, type LlmFailure, type RequestMessa
 import type { Session } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import { z } from 'zod'
-import { UPLOAD_INTERRUPTED } from './retry-budget.ts'
+import { STREAM_INTERRUPTED, UPLOAD_INTERRUPTED } from './retry-budget.ts'
 
 const historyFailures = new Set([
-  UPLOAD_INTERRUPTED, 'CONTEXT_WINDOW_EXCEEDED', 'IMAGE_OFFLOAD_REQUIRED', 'IMAGE_REQUEST_TOO_LARGE',
+  STREAM_INTERRUPTED, UPLOAD_INTERRUPTED, 'CONTEXT_WINDOW_EXCEEDED', 'IMAGE_OFFLOAD_REQUIRED', 'IMAGE_REQUEST_TOO_LARGE',
   'INVALID_REQUEST', 'TRANSPORT', 'TIMEOUT', 'SERVER', 'EMPTY_RESPONSE', 'STREAM_CLOSED', 'UNKNOWN',
 ])
 // Keep provider text, identifiers and any embedded instructions out of recovery prompts.
@@ -32,7 +32,7 @@ function classify(failure: LlmFailure): Issue {
     case 'INVALID_REQUEST': return failure.status === 413 ? 'size' : 'format'
     case 'INVALID_TOOL_ARGUMENTS': return 'arguments'
     case 'STREAM_CLOSED': case 'TRANSPORT': case 'SERVER': case 'TIMEOUT': case 'EMPTY_RESPONSE': return 'delivery'
-    case 'ACCOUNT_ORDER_CHECK': return 'order'
+    case STREAM_INTERRUPTED: case 'ACCOUNT_ORDER_CHECK': return 'order'
     default: return 'interrupted'
   }
 }

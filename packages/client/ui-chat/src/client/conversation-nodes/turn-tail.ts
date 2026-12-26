@@ -102,7 +102,8 @@ function tailData(context: ConversationNodeContext<TurnTailState>): TurnTailChat
   const outputPause = reason.kind === 'max-tokens' && provider === 'deepseek-account'
   const stopped = reason.kind === 'interrupted' || reason.kind === 'max-tokens'
     || (reason.kind === 'error' && (isAccountPause(reason.error.code)
-      || reason.error.code === 'ACCOUNT_ORDER_CHECK' || reason.error.code === 'ACCOUNT_UPLOAD_INTERRUPTED'))
+      || reason.error.code === 'ACCOUNT_ORDER_CHECK' || reason.error.code === 'ACCOUNT_UPLOAD_INTERRUPTED'
+      || reason.error.code === 'ACCOUNT_STREAM_INTERRUPTED'))
   return {
     turn: end.event.data.turn,
     seq: end.event.seq,

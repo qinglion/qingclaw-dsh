@@ -22,7 +22,8 @@ export const TurnProcessNodeView = memo(function TurnProcessNodeView({
   const canCollapse = turnProcess.foldable && turnProcess.hasContent && !turnProcessAlwaysOpen(node)
   const reason = turn.end?.data.reason
   let status: string | undefined
-  if (reason?.kind === 'aborted' || reason?.kind === 'interrupted') status = t('message.stopped')
+  if (reason?.kind === 'aborted' || reason?.kind === 'interrupted'
+    || (reason?.kind === 'error' && reason.error.code === 'ACCOUNT_STREAM_INTERRUPTED')) status = t('message.stopped')
   else if (reason?.kind === 'error') {
     const paused = isAccountPause(reason.error.code)
     status = t(paused ? 'message.turnProcess.paused' : 'message.turnProcess.failed')

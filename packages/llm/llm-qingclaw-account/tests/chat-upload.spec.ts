@@ -70,7 +70,11 @@ it.each(['small', 'oversize', 'legacy', 'alternate', 'encoded', 'missing key'])(
   if (variant === 'encoded') op.init.headers.set('content-encoding', 'gzip')
   if (variant === 'missing key') op.init.headers.delete('idempotency-key')
   const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
-    expect(init === op.init).toBe(true)
+    const headers = new Headers(init?.headers)
+    expect(init?.body).toBe(op.init.body)
+    expect(headers.get('content-encoding')).toBe(op.init.headers.get('content-encoding'))
+    expect(headers.get('idempotency-key')).toBe(op.init.headers.get('idempotency-key'))
+    expect(headers.has('x-qc-upload-attempt')).toBe(op.input === endpoint)
     return new Response()
   })
   await new ChatUploadTransport().send(op)
@@ -85,7 +89,11 @@ it.each(['failed', 'unrecognized', 'different version'])('uses original JSON aft
       if (scenario === 'unrecognized') return new Response(null, { status: 200, headers: advertised })
       return new Response(null, { status: 204, headers: { 'x-qc-chat-upload': 'gzip-v2' } })
     }
-    expect(init === op.init).toBe(true)
+    const headers = new Headers(init?.headers)
+    expect(init?.body).toBe(op.init.body)
+    expect(headers.get('content-encoding')).toBe(op.init.headers.get('content-encoding'))
+    expect(headers.get('idempotency-key')).toBe(op.init.headers.get('idempotency-key'))
+    expect(headers.has('x-qc-upload-attempt')).toBe(op.input === endpoint)
     return new Response()
   })
   await new ChatUploadTransport().send(op)
@@ -111,6 +119,8 @@ it.each(['probe', 'fallback', 'cancel'])('checks login and cancellation after %s
 
 it.each([
   [415, rejected, {}], [415, { ...rejected, state: 'pending' }, old.headers], [415, { ...rejected, note: 'proxy' }, old.headers],
+  [415, rejected, { 'cache-control': 'no-store, private' }], [415, rejected, { 'cache-control': 'no-store,' }],
+  [415, rejected, { ...old.headers, 'x-qc-request-id': 'existing' }],
   [415, { error: { code: 'provider_rejected' } }, old.headers], [400, rejected, old.headers],
   [408, rejected, old.headers], [413, rejected, old.headers], [429, rejected, old.headers], [502, rejected, old.headers],
 ] as const)('never downgrades an ambiguous HTTP %i', async (status, body, headers) => {
@@ -124,6 +134,30 @@ it.each([
   expect(await res.json()).toEqual(body)
   expect(send).toHaveBeenCalledTimes(2)
   expect(op.order.retryingUpload).toBe(false)
+})
+
+it('links separate uploads to distinct attempts and shares a single order through duplicate no-store directives', async () => {
+  const op = operation()
+  const posts: Headers[] = []
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+    if (init?.method === 'GET') return offer()
+    posts.push(new Headers(init?.headers))
+    if (posts.length === 1) return Response.json(rejected, { status: 415, headers: { 'cache-control': 'no-store, no-store' } })
+    return new Response()
+  })
+  const response = await new ChatUploadTransport().send(op)
+  expect(response.status).toBe(200)
+  expect(posts).toHaveLength(2)
+  const ids = posts.map(h => h.get('x-qc-upload-attempt'))
+  expect(new Set(ids).size).toBe(2)
+  for (const id of ids) expect(id).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u)
+  for (const headers of posts) expect(headers.get('idempotency-key')).toBe(op.init.headers.get('idempotency-key'))
+  expect(posts.map(headers => headers.get('content-encoding'))).toEqual(['gzip', null])
+  expect(op.order.claimUploadRetry()).toBe(false)
+  const finish = op.timing.observe({ type: 'finish', reason: { kind: 'stop' } })
+  expect(finish).toMatchObject({ requestTiming: {
+    rejectedDeliveryOperationId: ids[0], deliveryOperationId: ids[1], rejectedGzipSourceBytes: Buffer.byteLength(payload),
+  } })
 })
 
 it('shares the existing upload retry budget with a rejected compressed request', async () => {

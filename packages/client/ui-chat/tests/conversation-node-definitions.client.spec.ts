@@ -3155,7 +3155,10 @@ describe('built-in conversation node Definitions', () => {
     expect(node(snapshot(value), 'tool-call')).toBeUndefined()
   })
 
-  it.each(['ACCOUNT_QUOTA', 'ACCOUNT_QUOTA_HELD', 'ACCOUNT_UPLOAD_INTERRUPTED', 'ACCOUNT_ORDER_CHECK', 'INTERRUPTED'])(
+  it.each([
+    'ACCOUNT_QUOTA', 'ACCOUNT_QUOTA_HELD', 'ACCOUNT_UPLOAD_INTERRUPTED',
+    'ACCOUNT_ORDER_CHECK', 'ACCOUNT_STREAM_INTERRUPTED', 'INTERRUPTED',
+  ])(
     'keeps public text and unexecuted requests from the terminal attempt in %s', (code) => {
       const history = packedInputs([
         at(1, 'turn/start', { turn: 1 }),
@@ -3170,7 +3173,8 @@ describe('built-in conversation node Definitions', () => {
         ].map((chunk, i) => at(3 + i, 'assistant/live-chunk', { turn: 1, step: 1, chunk })),
         at(9, 'step/end', { turn: 1, step: 1 }),
       ])
-      const reason = code === 'INTERRUPTED' ? { kind: 'interrupted' } : { kind: 'error', error: { code, message: 'stopped' } }
+      const message = code === 'ACCOUNT_STREAM_INTERRUPTED' ? 'private response fragment' : 'stopped'
+      const reason = code === 'INTERRUPTED' ? { kind: 'interrupted' } : { kind: 'error', error: { code, message } }
       const end = at(10, 'turn/end', { turn: 1, reason })
       const tail = assembler([end], true)
       tail.prepend(history, false)

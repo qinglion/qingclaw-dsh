@@ -123,7 +123,7 @@ describe('QingClaw queue and delivery evidence', () => {
       if (!address || typeof address === 'string') throw new Error('no test port')
       const ids = await Promise.all(['complete', 'json', 'partial', 'inline', 'late'].map(async (path) => {
         const timing = new AccountRequestTiming()
-        const response = await timing.fetch('http://127.0.0.1:' + address.port + '/' + path, {})
+        const response = await timing.fetch('http://127.0.0.1:' + String(address.port) + '/' + path, {})
         await response.text()
         const fields = finish(timing)
         expect(fields).toMatchObject({ gatewayQuotaWaitMs: 60000, gatewayAdmissionWaitMs: 49 })
@@ -138,5 +138,65 @@ describe('QingClaw queue and delivery evidence', () => {
       server.closeAllConnections()
       server.close()
     }
+  })
+})
+
+describe('QingClaw chat stream monitor', () => {
+  const url = 'https://api.qingclaw.com/v1/chat/completions'
+  const headers = { 'content-type': 'text/event-stream' }
+  const done = 'data: [DONE]\n\n'
+  const interrupted = 'data: {"error":{"code":"incomplete_stream"}}\n\n'
+
+  it.each([
+    [done, undefined],
+    [done.replaceAll('\n', '\r\n'), undefined],
+    ['data: {"content":"incomplete_stream"}\n\n' + done, undefined],
+    ['data: text\n' + interrupted + done, undefined],
+    [interrupted, 'gateway'],
+    [interrupted + done, 'gateway'],
+    [interrupted.replaceAll('\n', '\r\n'), 'gateway'],
+    ['data: text\n' + done, 'eof'],
+    ['data: [DONE]\n', 'eof'],
+  ] as const)('checks the decoded terminal frame byte by byte for %s', async (body, expected) => {
+    const source = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const byte of Buffer.from(body)) controller.enqueue(Uint8Array.of(byte))
+        controller.close()
+      },
+    })
+    using fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(source, { headers }))
+    const timing = new AccountRequestTiming()
+    const response = await timing.fetch(url, { method: 'POST' })
+    expect(await response.text()).toBe(body)
+    expect(source.locked).toBe(false)
+    expect(fetchSpy).toHaveBeenCalledOnce()
+    expect(timing.interruption).toBe(expected)
+    expect(finish(timing)).not.toHaveProperty('sseEnd')
+  })
+
+  it('stops the upstream reader on local cancellation without classifying the body as a gateway failure', async () => {
+    const cancelled = vi.fn()
+    const stream = new ReadableStream<Uint8Array>({ cancel: cancelled })
+    using fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(stream, { headers }))
+    const timing = new AccountRequestTiming()
+    const response = await timing.fetch(url, { method: 'POST' })
+    const reader = response.body!.getReader()
+    const pending = reader.read()
+    await reader.cancel('leave')
+    expect((await pending).done).toBe(true)
+    expect(cancelled).toHaveBeenCalledWith('leave')
+    expect(stream.locked).toBe(false)
+    expect(timing.interruption).toBeUndefined()
+    expect(fetchSpy).toHaveBeenCalledOnce()
+  })
+
+  it('does not infer an interruption from absent transport milestones or a non-SSE body', async () => {
+    using fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({}))
+    const timing = new AccountRequestTiming()
+    const response = await timing.fetch(url, { method: 'POST' })
+    await response.json()
+    expect(fetchSpy).toHaveBeenCalledOnce()
+    expect(timing.interruption).toBeUndefined()
+    expect(finish(timing)).not.toHaveProperty('sseEnd')
   })
 })

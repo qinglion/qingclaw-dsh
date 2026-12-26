@@ -63,6 +63,7 @@ function failureMessage(message: string, code: unknown, t: ChatViewSlotProps['t'
     case 'WORKING_DIRECTORY_UNAVAILABLE': return t('message.failure.workspaceUnavailable')
     case 'ACCOUNT_SIGN_IN_REQUIRED': return t('message.failure.accountSignInRequired')
     case 'ACCOUNT_UPLOAD_INTERRUPTED': return t('message.failure.uploadInterrupted')
+    case 'ACCOUNT_STREAM_INTERRUPTED': return t('message.failure.streamInterrupted')
     case 'ACCOUNT_ORDER_CHECK': return t('message.failure.orderCheck')
     case 'ACCOUNT_QUOTA_HELD': return t('message.failure.quotaHeld')
     case 'ACCOUNT_QUOTA': return t('message.failure.accountQuota')
@@ -180,11 +181,12 @@ function TurnErrorItem({ node, t }: {
   t: ChatViewSlotProps['t']
 }) {
   const workspaceUnavailable = node.code === 'WORKING_DIRECTORY_UNAVAILABLE'
-  const showCode = !workspaceUnavailable && node.code !== undefined && node.code !== 'INTERRUPTED'
+  const stopped = node.code === 'INTERRUPTED' || node.code === 'ACCOUNT_STREAM_INTERRUPTED'
+  const showCode = !workspaceUnavailable && node.code !== undefined && !stopped
     && node.code !== 'ACCOUNT_UPLOAD_INTERRUPTED' && node.code !== 'ACCOUNT_ORDER_CHECK'
   let title = t('message.turnError')
   if (workspaceUnavailable) title = t('message.workspaceUnavailable')
-  else if (node.code === 'ACCOUNT_SIGNED_OUT' || node.code === 'INTERRUPTED') title = t('message.taskStopped')
+  else if (node.code === 'ACCOUNT_SIGNED_OUT' || stopped) title = t('message.taskStopped')
   return (
     <div className={css.turnErrorRow} role="status">
       <StateDot state={workspaceUnavailable ? 'warning' : 'error'} className={css.turnErrorDot} />

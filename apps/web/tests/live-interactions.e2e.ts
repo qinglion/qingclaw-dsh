@@ -1027,6 +1027,105 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     expect(tripwire.warnings).toEqual([])
   }, 120_000)
 
+  it.skipIf(MODE === 'record')('keeps interrupted QingClaw stream receipts on reload without dispatching a proposed tool or retry', async () => {
+    const file = '已核对的材料.md'
+    const content = '材料一和材料二均已核对。'
+    const pending = '待确认的结论.md'
+    const partial = '材料一和材料二已核对，材料三还需要签收日期。'
+    const answer = '请补充材料三的签收日期。'
+    await launch(() => [
+      toolStep('write', { file_path: file, content }),
+      // The account adapter converts the terminal chunk to an error. Neither
+      // block has received its final block-end when the connection breaks.
+      { kind: 'chunks', chunks: [
+        ...textChunks(partial).slice(0, -1), ...toolChunks('write', { file_path: pending, content: '未执行' }, 1).slice(0, -1),
+        { type: 'finish', reason: { kind: 'error', failure: { code: 'ACCOUNT_STREAM_INTERRUPTED', message: 'private response fragment' } } },
+      ] },
+      step(textChunks(answer), 'stop'),
+    ], undefined, qingclawOverlay)
+    const dir = join(scaffold!.workspaceCwd, 'workspace')
+    mockCredits(scaffold!, { quotaRemaining: 50, quotaHeld: 0, quotaTotal: 100 })
+    const ledger = vi.spyOn(scaffold!.ctx.deepseekAccount, 'getUsageLedger').mockResolvedValue({
+      asOf: '2026-12-24T11:28:31Z', sessionMicro: '1000000', turnMicro: '1000000',
+      pendingCount: 1, turnPendingCount: 1, settledCount: 1, turnSettledCount: 1,
+      totalCount: 2, turnTotalCount: 2, orders: [], turnOrders: [],
+    })
+    onTestFinished(() => { ledger.mockRestore() })
+    await scaffold!.ctx.settings.update('locale', { preference: 'zh' })
+    await scaffold!.ctx.settings.update('ui-theme', { preference: 'light' })
+    await page.reload()
+    await page.locator('[data-composer-input][contenteditable="true"]').waitFor({ timeout: 15_000 })
+    const submitted = watchContinuations(page)
+    let requests = 0
+    const dispose = scaffold!.ctx.on('llm/stream', async function* (_request, next) {
+      requests++
+      yield* next()
+    })
+    onTestFinished(() => { dispose() })
+    const { settled } = await sendPrompt(45_000, '请核对材料，先整理已确认的部分，再写结论。')
+    const session = await settled
+    const work = page.locator('[data-stopped-work]')
+    const interrupted = page.getByRole('status').filter({ hasText: '回复中断，暂时无法确认扣费' })
+    const saved = work.getByRole('button', { name: file })
+    const usage = page.getByRole('button', { name: /本轮已用 1 额度/u })
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 })
+      if (width === 390) {
+        await scaffold!.ctx.settings.update('ui-theme', { preference: 'dark', fontSize: 17 })
+        await page.reload()
+      }
+      await interrupted.waitFor({ timeout: 15_000 })
+      await saved.waitFor({ timeout: 10_000 })
+      await usage.waitFor({ timeout: 10_000 })
+      expect(await page.locator('[data-turn-process="1"]').textContent()).toBe('已停止')
+      expect(await page.getByText(partial, { exact: true }).count()).toBe(1)
+      expect(await work.getByText(partial, { exact: true }).isVisible()).toBe(true)
+      expect(await work.textContent()).toContain('未执行的工具请求 1 项')
+      expect(await work.getByRole('button', { name: pending }).count()).toBe(0)
+      expect(await page.getByRole('button', { name: /继续处理|去充值/u }).count()).toBe(0)
+      expect(await interrupted.evaluate(el => el.outerHTML)).not.toMatch(/ACCOUNT_STREAM_INTERRUPTED|private response fragment/u)
+      for (const row of [work, interrupted]) expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+      expect(requests).toBe(2)
+      await creditScreenshot(page, `stream-interrupted-${width}`)
+    }
+    await usage.click()
+    const detail = page.getByRole('dialog', { name: '第 1 轮用量' })
+    await detail.getByText('部分用量仍在结算，当前仅显示已结算用量。').waitFor({ timeout: 10_000 })
+    await creditScreenshot(page, 'stream-pending')
+    await detail.getByRole('button', { name: '关闭' }).click()
+    await page.setViewportSize({ width: 1280, height: 844 })
+    await saved.press('Enter')
+    await page.getByText(content, { exact: true }).waitFor({ timeout: 10_000 })
+    await creditScreenshot(page, 'stream-open-file')
+    expect(await readFile(join(dir, file), 'utf8')).toBe(content)
+    expect(requests).toBe(2)
+    expect(turnEndReasons(sessionEvents)).toEqual(['error'])
+    expect(sessionEvents.some(event => event.type === 'llm/retry')).toBe(false)
+    expect(submitted).toEqual([])
+    ledger.mockResolvedValue({
+      asOf: '2026-12-24T11:59:01Z', sessionMicro: '1000000', turnMicro: '1000000',
+      pendingCount: 0, turnPendingCount: 0, settledCount: 1, turnSettledCount: 1,
+      totalCount: 2, turnTotalCount: 2, orders: [], turnOrders: [],
+    })
+    await usage.click()
+    await detail.getByText('1 额度', { exact: true }).first().waitFor({ timeout: 10_000 })
+    await detail.getByText('部分用量仍在结算，当前仅显示已结算用量。').waitFor({ state: 'hidden', timeout: 10_000 })
+    await detail.getByRole('button', { name: '关闭' }).click()
+    expect(requests).toBe(2)
+    const next = await sendPrompt(30_000, '我已核对用量和文件。只告诉我还缺什么，不要重写文件。')
+    expect(await next.settled).toBe(session)
+    await page.getByText(answer, { exact: true }).waitFor({ timeout: 15_000 })
+    expect(requests).toBe(3)
+    expect(turnEndReasons(sessionEvents)).toEqual(['error', 'completed'])
+    expect(sessionEvents.filter(event => event.type === 'tool/call')).toHaveLength(1)
+    expect(existsSync(join(dir, pending))).toBe(false)
+    expect(await saved.isVisible()).toBe(true)
+    expect(await work.getByText(partial, { exact: true }).isVisible()).toBe(true)
+    await creditScreenshot(page, 'stream-continued')
+    expect(tripwire.pageErrors).toEqual([])
+    expect(tripwire.warnings).toEqual([])
+  }, 120_000)
+
   it.skipIf(MODE === 'record')('keeps a terminal request marker inside the trajectory table', async () => {
     await launch(() => ({
       patches: [{ at: 0, entry: { kind: 'throw', chunks: [], message: AUTH_PROVIDER_MESSAGE, code: 'AUTH' } }],

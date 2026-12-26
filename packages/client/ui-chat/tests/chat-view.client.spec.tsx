@@ -2845,11 +2845,13 @@ describe('ChatView', () => {
   it('distinguishes a failed upload from an uncertain charge before suggesting another message', () => {
     const h = makeHarness({ nodes: [
       user(1, '继续'), turnError(2, 'ACCOUNT_UPLOAD_INTERRUPTED'), turnError(3, 'ACCOUNT_ORDER_CHECK'),
+      turnError(4, 'ACCOUNT_STREAM_INTERRUPTED'),
     ] })
     const view = render(<h.ChatView {...h.props} />)
     expect(view.getAllByRole('status').map(status => status.textContent)).toEqual([
       '本轮运行失败请求上传中断，请检查网络，恢复后再发“继续”。',
       '本轮运行失败上次请求可能已扣费，请先核对用量明细，避免重复提交。',
+      '任务已停止回复中断，暂时无法确认扣费。请先核对用量和已有成果，再继续未完成的部分。',
     ])
   })
 

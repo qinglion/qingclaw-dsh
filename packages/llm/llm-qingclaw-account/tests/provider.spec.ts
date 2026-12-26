@@ -162,7 +162,9 @@ async function mount(
 
 type Failure = { elapsed: number; cause: 'idle' | 'network' | 503 | 429 | 401 }
 
-async function recoveryHarness(sequence: (Failure | 'tool' | 'success' | Promise<Response>)[], policy: 'normal' | 'always' = 'normal') {
+async function recoveryHarness(
+  sequence: (Failure | 'tool' | 'success' | Promise<Response>)[], policy: 'normal' | 'always' = 'normal', official = false,
+) {
   const bodies: ChatCompletionRequest[] = []
   let elapsed = 0
   let issued = 0
@@ -177,7 +179,7 @@ async function recoveryHarness(sequence: (Failure | 'tool' | 'success' | Promise
       case '/auth-api/v0/dsh/model_token': return grant(jwt(1))
       case '/auth-api/v0/dsh/models': return Response.json({ data: [{ id: 'qwen-plus' }, { id: 'other' }] })
       case '/auth-api/v0/dsh/model/usage': return new Response('ok')
-      case '/test/v1/chat/completions': break
+      case '/test/v1/chat/completions': case '/v1/chat/completions': break
       default: throw new Error('Unexpected route ' + request.url)
     }
     const body = await request.json() as ChatCompletionRequest & { model: string }
@@ -201,7 +203,7 @@ async function recoveryHarness(sequence: (Failure | 'tool' | 'success' | Promise
       })
     }
     return new Response('upstream unavailable', { status: reply.cause })
-  }, undefined, policy, sequence.some(item => typeof item === 'object' && 'cause' in item && item.cause === 'idle'))
+  }, official ? 'https://api.qingclaw.com/v1' : undefined, policy, sequence.some(item => typeof item === 'object' && 'cause' in item && item.cause === 'idle'))
   const loop = await mountAgentLoopTestHarness(ctx)
   const agent = await loop.create(SessionId('account-retry'), { provider: 'deepseek-account', model: 'qwen-plus' })
   const send = async (target = agent) => {
@@ -211,6 +213,51 @@ async function recoveryHarness(sequence: (Failure | 'tool' | 'success' | Promise
   }
   return { ctx, agent, loop, send, requests, taskClasses, chatHeaders, clock, bodies }
 }
+
+it.each(['tool-eof', 'tool-error', 'stop-eof', 'stop-error', 'read-error'] as const)(
+  'preserves partial work without dispatching tools or retrying after %s in always mode',
+  async (scenario) => {
+    const tool = scenario.startsWith('tool')
+    const deltas: Record<string, unknown>[] = [{ role: 'assistant', content: 'retained text' }]
+    if (tool) deltas.push({ tool_calls: [{ index: 0, id: 'create', type: 'function', function: { name: 'write', arguments: '{}' } }] })
+    const body = await completionStream(deltas, tool ? 'tool_calls' : 'stop').text()
+    const prefix = body.slice(0, body.indexOf('data: [DONE]'))
+    const explicit = scenario === 'stop-error' || scenario === 'tool-error'
+    const bytes = Buffer.from(prefix + (explicit ? 'data: {"error":{"code":"incomplete_stream"}}\n\n' : ''))
+    let at = 0
+    const response = new Response(new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (at < bytes.length) {
+          controller.enqueue(bytes.subarray(at, at + 29))
+          at += 29
+        } else if (scenario === 'read-error') controller.error(new TypeError('connection closed'))
+        else controller.close()
+      },
+    }, { highWaterMark: 0 }), { headers: { 'content-type': 'text/event-stream; charset=utf-8' } })
+    const { agent, send, requests } = await recoveryHarness([Promise.resolve(response), 'success'], 'always', true)
+    const execute = vi.fn(async () => 'saved')
+    agent.ctx.tools.register(defineTool({
+      name: 'write', description: 'Save the report.', parameters: {},
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] }, execute,
+    }))
+    const events = await send()
+    expect(execute.mock.calls).toHaveLength(0)
+    expect(requests).toHaveLength(1)
+    expect(events.some(event => event.type === 'llm/retry' || event.type === 'assistant/message' || event.type === 'tool/call')).toBe(false)
+    const attempts = events.filter(event => event.type === 'assistant/attempt')
+    expect(attempts).toHaveLength(1)
+    const stream = attempts[0]!.data.stream
+    expect(stream.some(item => item.type === 'text-chunks' && item.texts.join('').includes('retained text'))).toBe(true)
+    if (tool) expect(stream.some(item => item.type === 'tool-call-chunks' && item.id === 'create')).toBe(true)
+    const finish = lastAssistantStreamChunk(stream, 'finish')
+    const reason = scenario === 'read-error' ? 'transport' : 'eof'
+    expect(finish?.requestTiming?.streamInterruption).toBe(explicit ? 'gateway' : reason)
+    expect(finish).not.toHaveProperty('replayState')
+    expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: {
+      kind: 'error', error: { code: 'ACCOUNT_STREAM_INTERRUPTED' },
+    } } })
+  },
+)
 
 it.each([
   ['write', '', 'report.txt', false, 1],
@@ -260,6 +307,25 @@ function recordWrites(ctx: Context) {
   }))
   return saved
 }
+
+it('resumes after a broken gateway stream without repeating successful work or executing unconfirmed requests', async () => {
+  const unfinished = await (await writes('b.txt')).text()
+  const interrupted = new Response(unfinished.slice(0, unfinished.indexOf('data: [DONE]')), {
+    headers: { 'content-type': 'text/event-stream' },
+  })
+  const { ctx, agent, send, requests, bodies } = await recoveryHarness([
+    writes('a.txt'), Promise.resolve(interrupted), writes('a.txt', 'b.txt'), 'success',
+  ], 'normal', true)
+  const saved = recordWrites(ctx)
+  agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Write both files.' }], source: { kind: 'user' } }))
+  await agent.whenIdle()
+  expect(requests).toHaveLength(2)
+  expect(saved).toEqual(['a.txt'])
+  const events = await send()
+  expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  expect(JSON.stringify(bodies[2]?.messages)).toContain('The previous order is unconfirmed')
+  expect(saved).toEqual(['a.txt', 'b.txt'])
+})
 
 it.each(['ACCOUNT_QUOTA', 'ACCOUNT_QUOTA_HELD', 'max-tokens'] as const)(
   'blocks only previously completed writes in an approved continuation after %s', async (reason) => {
@@ -986,7 +1052,7 @@ describe('QingClaw account recovery', () => {
   })
 
   it.each([
-    [400, 'invalid_request'], [400, 'request_body_timeout'], [408, 'upstream_timeout'], [413, 'invalid_request_body'],
+    [400, 'invalid_request'], [400, 'invalid_compressed_chat'], [400, 'request_body_timeout'], [408, 'upstream_timeout'], [413, 'invalid_request_body'],
   ] as const)('does not treat %i %s as a confirmed interrupted upload', async (status, code) => {
     const { send, requests } = await recoveryHarness([Promise.resolve(Response.json({ error: { code } }, { status }))])
     expect((await send()).at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'error' } } })
@@ -1111,11 +1177,14 @@ async function savedImage(ctx: Context, provider: string, model: string, data?: 
 }
 
 describe('QingClaw account provider', () => {
-  it('keeps protocol completion distinct from a model stop through the account adapter', async () => {
+  it.each([true, false])('enforces stream completion only on the official gateway (%s)', async (official) => {
     const send = globalThis.fetch
     const body = await completionStream().text()
     let includeEnd = true
-    const server = createServer((_req, res) => {
+    const attempts: (string | undefined)[] = []
+    const server = createServer((req, res) => {
+      req.resume()
+      attempts.push(req.headers['x-qc-upload-attempt']?.toString())
       res.writeHead(200, {
         'Content-Type': 'text/event-stream', 'X-QC-Admission-Wait-Ms': '0', 'X-QC-Quota-Wait-Ms': '83',
       })
@@ -1130,9 +1199,13 @@ describe('QingClaw account provider', () => {
         if (path === '/auth-api/v0/dsh/model_key') return keyGrant(1)
         if (path === '/auth-api/v0/dsh/model_token') return grant(jwt(1))
         if (path === '/auth-api/v0/dsh/models') return new Response(null, { status: 404 })
-        if (path !== '/test/v1/chat/completions') throw new Error('unexpected path')
-        return send('http://127.0.0.1:' + String(address.port))
-      }, undefined, undefined, false, true)
+        if (path !== (official ? '/v1/chat/completions' : '/test/v1/chat/completions')) throw new Error('unexpected path')
+        // Only a synthetic JSON body and random attempt marker reach the isolated test server.
+        const marker = new Headers(init?.headers).get('x-qc-upload-attempt')
+        return send('http://127.0.0.1:' + String(address.port), {
+          method: 'POST', body: '{}', headers: marker ? { 'x-qc-upload-attempt': marker } : {},
+        })
+      }, official ? 'https://api.qingclaw.com/v1' : undefined, undefined, false, true)
       const first = await recordedFinish(ctx)
       expect(first?.reason.kind).toBe('stop')
       expect(first?.requestTiming).toMatchObject({ gatewayAdmissionWaitMs: 0, gatewayQuotaWaitMs: 83, sseEnd: 'done' })
@@ -1141,6 +1214,16 @@ describe('QingClaw account provider', () => {
       expect(next?.requestTiming?.responseBodyEndMs).toBeGreaterThanOrEqual(0)
       expect(next?.requestTiming).not.toHaveProperty('sseEnd')
       expect(next?.requestTiming?.deliveryOperationId).not.toBe(first?.requestTiming?.deliveryOperationId)
+      expect(next?.requestTiming?.bodySentMs).toBeGreaterThanOrEqual(Number(next?.requestTiming?.sendHeadersMs))
+      if (official) {
+        expect(attempts).toEqual([first?.requestTiming?.deliveryOperationId, next?.requestTiming?.deliveryOperationId])
+        expect(next?.reason).toMatchObject({ kind: 'error', failure: { code: 'ACCOUNT_STREAM_INTERRUPTED' } })
+        expect(next?.requestTiming?.streamInterruption).toBe('eof')
+      } else {
+        expect(attempts).toEqual([undefined, undefined])
+        expect(next?.reason.kind).toBe('stop')
+        expect(next?.requestTiming).not.toHaveProperty('streamInterruption')
+      }
     } finally {
       server.closeAllConnections()
       server.close()

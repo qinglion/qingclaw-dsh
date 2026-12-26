@@ -43,7 +43,10 @@ async function supported(authorization: string, signal?: AbortSignal): Promise<b
 // Match the exact pre-dispatch edge response. A provider 415 is not sufficient.
 async function oldGateway(response: Response): Promise<boolean> {
   if (response.status !== 415 || response.redirected || response.headers.has('x-qc-request-id')
-    || response.headers.get('cache-control') !== 'no-store' || response.headers.get('content-type') !== 'application/json') return false
+    || response.headers.get('content-type') !== 'application/json') return false
+  // The proxy and gateway may independently add the same no-store directive.
+  const cache = response.headers.get('cache-control')
+  if (!cache || !cache.split(',').every(token => token.trim().toLowerCase() === 'no-store')) return false
   const reader = response.clone().body?.getReader()
   if (!reader) return false
   let text = ''
