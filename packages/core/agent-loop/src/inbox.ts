@@ -193,15 +193,67 @@ export class ReactLoopInbox implements InboxContract {
   }
 
   /**
+   * Keep the synchronous claim path when no owner needs a check.
+   * @param signal - Cancellation of the current driver.
+   * @param resumeQueue - Whether this was an explicit request to resume pending input.
+   * @returns IDs to leave in the durable queues.
+   */
+  deferred(signal: AbortSignal, resumeQueue = false): Promise<ReadonlySet<MessageId>> | undefined {
+    if (!this.hasPending) return
+    const queues = this.readState().queues
+    const checks: Promise<ReadonlySet<MessageId>>[] = []
+    this.dispatch.emit('agent/inbox/claiming', { signal, resumeQueue, defer: (ids) => { checks.push(ids) } })
+    if (!checks.length) return
+    const cancelled = Promise.withResolvers<never>()
+    const cancel = () => { cancelled.reject(signal.reason) }
+    signal.addEventListener('abort', cancel, { once: true })
+    if (signal.aborted) cancel()
+    return Promise.race([Promise.all(checks), cancelled.promise]).finally(() => {
+      signal.removeEventListener('abort', cancel)
+    }).then((results) => {
+      signal.throwIfAborted()
+      if (this.readState().queues !== queues) return this.deferred(signal) ?? new Set<MessageId>()
+      return new Set(results.flatMap(result => [...result]))
+    })
+  }
+
+  /**
+   * Check for steering eligible to continue the current turn.
+   * @param held - Pending entries to leave in the inbox.
+   * @returns Whether at least one next-step message can be claimed now.
+   */
+  hasSteering(held?: ReadonlySet<MessageId>): boolean {
+    return this.nextStep.some(message => !held?.has(message.id))
+  }
+
+  /**
    * Remove and return the complete batch proposed for one step.
    * @param target - whether this boundary also consumes one queued turn.
    * @param turn - turn that will own the claimed batch.
+   * @param held - Pending entries to leave in the inbox.
    * @returns next-step input followed by the queued turn, when requested.
    */
-  claim(target: InboxTarget, turn: number): UserMessage[] {
+  claim(target: InboxTarget, turn: number, held?: ReadonlySet<MessageId>): UserMessage[] {
     this.claimDiscarded = false
-    const claimed = this.mutate('next-step', 0, this.nextStep.length, [], false)
-    if (target === 'next-turn') claimed.push(...this.mutate('next-turn', 0, 1, [], false))
+    const claimed: UserMessage[] = []
+    const steps = this.nextStep
+    // Splice contiguous eligible runs so a held message keeps its ID, source and relative order.
+    let start = 0
+    let count = 0
+    for (const step of steps) {
+      if (!held?.has(step.id)) {
+        count++
+        continue
+      }
+      if (count) claimed.push(...this.mutate('next-step', start, count, [], false))
+      count = 0
+      start++
+    }
+    if (count) claimed.push(...this.mutate('next-step', start, count, [], false))
+    if (target === 'next-turn') {
+      const index = this.nextTurn.findIndex(message => !held?.has(message.id))
+      if (index >= 0) claimed.push(...this.mutate('next-turn', index, 1, [], false))
+    }
     for (const message of claimed) this.dispatch.emit('agent/inbox/claimed', { message, turn })
     return claimed
   }

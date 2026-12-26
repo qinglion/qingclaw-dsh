@@ -7149,6 +7149,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'payload', description: '.turn - the owning turn. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
   },
   {
+    name: 'agent/inbox/claiming',
+    mode: 'emit',
+    signature: '\'agent/inbox/claiming\'( this: Scoped<Agent>, payload: { agent: Agent; signal: AbortSignal; resumeQueue: boolean; defer(ids: Promise<ReadonlySet<MessageId>>): void }, ): void',
+    summary: 'Allow a queue owner to defer individual entries before the driver claims them.',
+    description: 'Allow a queue owner to defer individual entries before the driver claims them.',
+    parameters: [{ name: 'payload', description: 'Candidate agent, cancellation signal and a registrar for the deferred IDs.' }],
+  },
+  {
     name: 'agent/inbox/discarded',
     mode: 'emit',
     signature: '\'agent/inbox/discarded\'(this: Scoped<Agent>, payload: { agent: Agent; message: UserMessage }): void',
@@ -7163,6 +7171,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'One message entered the live inbox.',
     description: 'One message entered the live inbox.',
     parameters: [{ name: 'payload', description: '.message - the inserted message. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
+  },
+  {
+    name: 'agent/input-preparing',
+    mode: 'emit',
+    signature: '\'agent/input-preparing\'( payload: { sessionId: SessionId; onDelivery(bind: (agent: Agent, id?: MessageId) => Disposable | void): void }, ): void',
+    summary: 'Capture per-command state before a prompt or queue resume waits for its agent.',
+    description: 'Capture per-command state before a prompt or queue resume waits for its agent.',
+    parameters: [{ name: 'payload', description: 'Register a synchronous callback for delivery. Only prompts have a message ID.' }],
   },
   {
     name: 'agent/paused',

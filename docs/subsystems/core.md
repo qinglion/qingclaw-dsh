@@ -143,16 +143,18 @@ interface Agent {
    * inserting a new message. Latches behind an active maintenance task or
    * aborting turn so pending work runs once the agent converges to idle;
    * no-op when the inbox is empty or the agent is disposed.
+   * @param options - Set resumeQueue only for an explicit request to resume pending input.
+   * A wake latched behind another activity never grants that permission.
    */
-  wake(): void
+  wake(options?: { resumeQueue?: boolean }): void
 
   /**
    * Route identified input to an inbox boundary and optionally wake the driver.
    * Waking input submitted after active cancellation is queued for the next
    * turn and runs when the aborted activity converges to idle; a `disposed`
-   * cancel leaves it parked. A wake submitted while already idle always opens
-   * its turn boundary, even when its message is cleared before the driver
-   * claims ([driver wake convergence](../../agent-loop/src/agent.ts)).
+   * cancel leaves it parked. Without a queue check an idle wake opens its
+   * turn synchronously. An asynchronous check can leave no eligible input,
+   * in which case the driver stays idle without opening a turn.
    * @param message - identified content and the source that supplied it.
    * @param target - the preferred next-turn or next-step inbox boundary.
    * @param wakeup - whether delivery may wake the driver.
@@ -1024,6 +1026,25 @@ Types: [Scoped](scope.md) · [UserMessage](session.md)
 
 Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
 
+<a id="agentinboxclaiming--emit"></a>
+
+#### `agent/inbox/claiming` — emit
+
+Allow a queue owner to defer individual entries before the driver claims them.
+
+```ts cordis-catalog
+/**
+ * Allow a queue owner to defer individual entries before the driver claims them.
+ * @param payload - Candidate agent, cancellation signal and a registrar for the deferred IDs.
+ * @mode emit
+ */
+'agent/inbox/claiming'( this: Scoped<Agent>, payload: { agent: Agent; signal: AbortSignal; resumeQueue: boolean; defer(ids: Promise<ReadonlySet<MessageId>>): void }, ): void
+```
+
+Types: [MessageId](llm-streaming.md) · [Scoped](scope.md)
+
+Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
+
 <a id="agentinboxdiscarded--emit"></a>
 
 #### `agent/inbox/discarded` — emit
@@ -1063,6 +1084,25 @@ One message entered the live inbox.
 ```
 
 Types: [Scoped](scope.md) · [UserMessage](session.md)
+
+Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
+
+<a id="agentinput-preparing--emit"></a>
+
+#### `agent/input-preparing` — emit
+
+Capture per-command state before a prompt or queue resume waits for its agent.
+
+```ts cordis-catalog
+/**
+ * Capture per-command state before a prompt or queue resume waits for its agent.
+ * @param payload - Register a synchronous callback for delivery. Only prompts have a message ID.
+ * @mode emit
+ */
+'agent/input-preparing'( payload: { sessionId: SessionId; onDelivery(bind: (agent: Agent, id?: MessageId) => Disposable | void): void }, ): void
+```
+
+Types: [MessageId](llm-streaming.md)
 
 Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
 

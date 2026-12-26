@@ -1,0 +1,183 @@
+/** Keep pending human input with its originating login without changing the Session format. */
+import { createHash } from 'node:crypto'
+import type { Context } from '@deepseek-ai/cordis'
+import { LlmError, type MessageId } from '@deepseek-ai/dsh-llm'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { deadline } from '@deepseek-ai/dsh-timeout'
+import type { BillingContext } from './billing-context.ts'
+import { sessionKey } from './model-key.ts'
+import { waitForRequest } from './network-recovery.ts'
+
+interface Entry {
+  restored: boolean
+  readonly outside?: boolean | undefined
+  parked: boolean
+  identity: string | null
+  pending?: Promise<void>
+}
+
+function personal(kind: string): boolean {
+  return kind === 'user' || kind === 'retry'
+}
+
+/**
+ * Check the queue before claim and again before committing any pending input.
+ * @param ctx - Lifetime of the account plugin.
+ * @param provider - Account provider whose pending messages need login checks.
+ * @param billing - Original turn login shared with chat and paid operations.
+ * @param timeoutMs - Current credential lookup budget.
+ */
+export function installQueuedLogin(ctx: Context, provider: string, billing: BillingContext, timeoutMs: () => number): void {
+  const waiting = new WeakMap<Session, Map<MessageId, Entry>>()
+  let generation = 0
+  ctx.on('deepseek-account/signed-out', () => { generation++ })
+
+  async function current(signal?: AbortSignal, turn?: Session): Promise<string | null> {
+    const epoch = generation
+    using limit = deadline(signal, timeoutMs(), 'QINGCLAW_INBOX_LOGIN_TIMEOUT')
+    try {
+      const account = await waitForRequest(ctx.deepseekAccount.getPlatformSession(), limit.signal)
+      if (!account || generation !== epoch) return null
+      const binding = sessionKey(account)
+      if (turn) await billing.confirmTurnLogin(turn, binding, limit.signal)
+      return generation === epoch ? String(epoch) + ':' + createHash('sha256').update(binding).digest('hex') : null
+    } catch {
+      // The driver observes cancellation separately. A failed read cannot establish ownership.
+      return null
+    }
+  }
+
+  function capture(restored: boolean, signal?: AbortSignal): Entry {
+    const entry: Entry = { restored, parked: false, identity: null }
+    entry.pending = current(signal).then((identity) => {
+      entry.identity = identity
+      delete entry.pending
+    })
+    return entry
+  }
+
+  const resumes = new WeakMap<Session, Entry>()
+  ctx.on('agent/input-preparing', ({ sessionId, onDelivery }) => {
+    const live = ctx.get('agents')?.get(sessionId)
+    if (live?.session.header.origin === 'subagent') return
+    const owner = capture(false)
+    onDelivery((agent, id) => {
+      if (agent.session.header.origin === 'subagent' || agent.model.current()?.provider !== provider) return
+      const session = agent.session
+      if (id === undefined) {
+        const prior = resumes.get(session)
+        owner.restored = true
+        resumes.set(session, owner)
+        return {
+          [Symbol.dispose]() {
+            if (prior) resumes.set(session, prior)
+            else resumes.delete(session)
+          },
+        }
+      }
+      const entries = waiting.get(session) ?? new Map<MessageId, Entry>()
+      entries.set(id, owner)
+      waiting.set(session, entries)
+    })
+  })
+
+  ctx.on('agent/created', ({ agent, source }) => {
+    if (agent.session.header.origin === 'subagent' || (source !== 'resume' && !agent.session.header.isSeeded)) return
+    // A fork can inherit pending input. A restored session may select its route later.
+    const entries = waiting.get(agent.session) ?? new Map<MessageId, Entry>()
+    const outside = agent.model.current()?.provider !== provider
+    for (const message of [...agent.inbox.nextStep, ...agent.inbox.nextTurn]) {
+      if (personal(message.source.kind) && !entries.has(message.id)) {
+        entries.set(message.id, { restored: true, outside, parked: true, identity: null })
+      }
+    }
+    if (entries.size) waiting.set(agent.session, entries)
+  })
+  ctx.on('agent/inbox/inserted', ({ agent, message }) => {
+    const existing = waiting.get(agent.session)
+    // An ordinary idle prompt still starts synchronously unless earlier entries need a check.
+    if (agent.status !== 'running' && !existing?.size) return
+    if (!personal(message.source.kind) || agent.session.header.origin === 'subagent' || agent.model.current()?.provider !== provider) return
+    const entries = existing ?? new Map<MessageId, Entry>()
+    if (!entries.has(message.id)) entries.set(message.id, capture(false))
+    waiting.set(agent.session, entries)
+  })
+  ctx.on('agent/inbox/discarded', ({ agent, message }) => {
+    // Steering removes an ID before reinserting it. Keep ownership through the whole activity.
+    if (agent.status === 'running') return
+    const entries = waiting.get(agent.session)
+    if (!entries?.has(message.id)) return
+    if (![...agent.inbox.nextTurn, ...agent.inbox.nextStep].some(item => item.id === message.id)) entries.delete(message.id)
+  })
+  ctx.on('session/event', (session, event) => {
+    if (event.type === 'user/message') waiting.get(session)?.delete(event.data.id)
+  })
+  ctx.on('agent/status', ({ agent, status }) => {
+    if (status !== 'idle') return
+    const entries = waiting.get(agent.session)
+    if (!entries?.size) return
+    const pending = new Set([...agent.inbox.nextTurn, ...agent.inbox.nextStep].map(message => message.id))
+    for (const [id, entry] of entries) {
+      if (!pending.has(id)) entries.delete(id)
+      else if (entry.restored) entries.set(id, { restored: true, outside: entry.outside, parked: true, identity: null })
+      else entry.parked = true
+    }
+  })
+
+  async function blocked(
+    entries: Map<MessageId, Entry>, candidates: readonly { id: MessageId }[], signal: AbortSignal, turn?: Session,
+  ): Promise<ReadonlySet<MessageId>> {
+    const captured = new Map<MessageId, Entry>()
+    for (const { id } of candidates) {
+      const entry = entries.get(id)
+      if (entry) captured.set(id, entry)
+    }
+    const held = new Set<MessageId>()
+    if (!captured.size) return held
+    // A login read still pending after the previous driver stopped cannot hold up a fresh question.
+    const checks = [...captured.values()].flatMap(entry => entry.pending && !entry.parked ? [entry.pending] : [])
+    if (checks.length) await waitForRequest(Promise.all(checks), signal)
+    const active = await current(signal, turn)
+    for (const [id, entry] of captured) {
+      if (entries.get(id) === entry && (!active || active !== entry.identity)) held.add(id)
+    }
+    return held
+  }
+
+  function protectedQueue(session: Session, selected: string | undefined) {
+    const entries = waiting.get(session)
+    if (selected !== provider && entries && [...entries.values()].every(entry => entry.outside)) return
+    return entries
+  }
+
+  ctx.on('agent/inbox/claiming', ({ agent, signal, defer, resumeQueue }) => {
+    const entries = protectedQueue(agent.session, agent.model.current()?.provider)
+    if (!entries?.size) return
+    if (resumeQueue) {
+      // Only a manual resume may adopt an unowned queue restored from disk.
+      let restored = resumes.get(agent.session)
+      for (const [id, entry] of entries) {
+        if (entry.restored) entries.set(id, restored ??= capture(true, signal))
+        else entry.parked = false
+      }
+    }
+    const { nextTurn, nextStep } = agent.inbox
+    const candidates = [...nextTurn, ...nextStep]
+    defer(blocked(entries, candidates, signal).then((held) => {
+      // A newer command must get its own check even if every original entry was blocked.
+      if (resumeQueue && held.size && nextTurn === agent.inbox.nextTurn && nextStep === agent.inbox.nextStep
+        && candidates.every(item => held.has(item.id))) {
+        throw new LlmError('无法确认原登录账号，队列中的消息尚未发送。请核对账号或移除待发消息。', 'ABORTED')
+      }
+      return held
+    }))
+  })
+  ctx.on('agent/pre-step', async ({ agent, messages, modelSelection, signal }, next) => {
+    const entries = protectedQueue(agent.session, modelSelection.provider)
+    if (entries?.size && messages.some(message => entries.has(message.id))) {
+      const held = await blocked(entries, messages, signal, agent.session)
+      if (held.size) throw new LlmError('无法确认待发消息的原登录账号，消息已保留在队列中。', 'ABORTED')
+    }
+    return next()
+  }, { prepend: true })
+}

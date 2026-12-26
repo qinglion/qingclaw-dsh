@@ -49,6 +49,7 @@ import { installOcrDiagnostics } from './ocr-diagnostics.ts'
 import { documentInput } from './pdf-batches.ts'
 import { DocumentReader, type DocumentArgs } from './document-reader.ts'
 import { formatOcrPreview, prepareOcrOutput } from './ocr-output.ts'
+import { installQueuedLogin } from './queued-login.ts'
 import { installTurnUsageRefresh } from './turn-usage.ts'
 import { installRetryBudget } from './retry-budget.ts'
 import { installUsageReport } from './usage-report.ts'
@@ -156,6 +157,7 @@ export function apply(ctx: Context, config: Config): void {
   installTurnUsageRefresh(ctx, PROVIDER, (session, account) => {
     billing.captureTurnLogin(session, account, settings().modelTokenTimeoutMs)
   })
+  installQueuedLogin(ctx, PROVIDER, billing, () => settings().modelTokenTimeoutMs)
   installRetryBudget(ctx, PROVIDER, billing)
   installUsageReport(ctx, PROVIDER, billing)
   const tokens = new ModelTokenCache({

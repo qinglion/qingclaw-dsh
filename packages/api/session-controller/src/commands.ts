@@ -344,6 +344,28 @@ export class SessionCommandController {
   }
 
   /**
+   * Capture command-local state before any asynchronous admission work.
+   * @param sessionId - Session selected by the user.
+   * @returns A wrapper that binds the captured state only during synchronous delivery.
+   */
+  private prepareInput(sessionId: SessionId) {
+    const bindings: ((agent: Agent, id?: MessageId) => Disposable | void)[] = []
+    this.ctx.emit('agent/input-preparing', { sessionId, onDelivery: (bind) => { bindings.push(bind) } })
+    return (agent: Agent, deliver: () => void, id?: MessageId) => {
+      const owners: Disposable[] = []
+      try {
+        for (const bind of bindings) {
+          const owner = bind(agent, id)
+          if (owner) owners.push(owner)
+        }
+        deliver()
+      } finally {
+        for (const owner of owners.reverse()) owner[Symbol.dispose]()
+      }
+    }
+  }
+
+  /**
    * Admit one prompt after Agent and attachment validation; the Remote method
    * has already validated the content and built the durable message source.
    * @param request - Session identity, prompt content, and delivery mode.
@@ -351,6 +373,7 @@ export class SessionCommandController {
    * @returns acknowledgement that the Agent accepted the prompt.
    */
   async prompt(request: SessionPromptRequest, source: MessageSource): Promise<SessionPromptValue> {
+    const delivery = this.prepareInput(request.sessionId)
     const agent = await this.resolveAgent(request.sessionId)
     if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
     if (request.content.length === 0) {
@@ -361,7 +384,8 @@ export class SessionCommandController {
             || inbox.nextTurn.length > 0 || inbox.nextStep.some(message => message.source.kind === 'user')) {
             throw new RemoteError('session/agent-busy', 'generation continuation is unavailable', { reason: 'NO_CONTINUABLE_FAILURE_OR_PENDING_INPUT' })
           }
-          agent.followup(createUserMessage({ content: [], source }))
+          const message = createUserMessage({ content: [], source })
+          delivery(agent, () => { agent.followup(message) }, message.id)
           return Promise.resolve({ accepted: true as const })
         })
       } catch (error: unknown) {
@@ -403,8 +427,10 @@ export class SessionCommandController {
           )
         }
         using binding = this.ctx.fileUploads.bindPrompt(agent, admission.receiptIds, request.requestId)
-        if (request.mode === 'steer') agent.steer(message)
-        else agent.followup(message)
+        delivery(agent, () => {
+          if (request.mode === 'steer') agent.steer(message)
+          else agent.followup(message)
+        }, message.id)
         binding.commit()
       } catch (error) {
         if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
@@ -551,6 +577,7 @@ export class SessionCommandController {
    * @returns acknowledgement that queue resumption was admitted.
    */
   async resumeQueue(request: SessionResumeQueueRequest): Promise<SessionResumeQueueValue> {
+    const delivery = this.prepareInput(request.sessionId)
     let agent = this.ctx.agents.get(request.sessionId)
     if (agent === undefined) {
       const found = await this.agents.resolveAgent(request.sessionId)
@@ -558,7 +585,7 @@ export class SessionCommandController {
       agent = found.agent
     }
     this.assertQueueMutable(agent, request.sessionId)
-    agent.wake()
+    delivery(agent, () => { agent.wake({ resumeQueue: true }) })
     return { accepted: true }
   }
 

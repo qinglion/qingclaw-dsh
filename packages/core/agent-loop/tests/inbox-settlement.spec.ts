@@ -36,6 +36,92 @@ async function harness(adapter = new MockAdapter([textResponse('done')])) {
 }
 
 describe('inbox settlement over the loop', () => {
+  it('claims the first batch synchronously and drains later turns in order without a queue guard', async () => {
+    const { agent } = await harness(new MockAdapter([textResponse('first'), textResponse('second')]))
+    const note = message('note')
+    const first = message('first')
+    const second = message('second')
+    agent.inject(note)
+    agent.inbox.append('next-turn', first)
+    agent.followup(second)
+    expect(agent.inbox.nextStep).toEqual([])
+    expect(agent.inbox.nextTurn).toEqual([second])
+    await agent.whenIdle()
+    const events = await agent.session.readEvents()
+    expect(events.flatMap(event => event.type === 'user/message' ? [event.data.id] : [])).toEqual([note.id, first.id, second.id])
+    expect(events.filter(event => event.type === 'turn/start')).toHaveLength(2)
+  })
+
+  it('returns to idle when a deferred queue check ignores cancellation', async () => {
+    const { ctx, agent } = await harness()
+    const paused = Promise.withResolvers<ReadonlySet<never>>()
+    const stop = ctx.on('agent/inbox/claiming', ({ defer }) => { defer(paused.promise) })
+    const pending = message('pending')
+    agent.followup(pending)
+    try {
+      agent.cancel({ kind: 'user' }, { keepInbox: true })
+      await vi.waitFor(() => { expect(agent.status).toBe('idle') })
+      expect(agent.inbox.nextTurn).toEqual([pending])
+      expect((await agent.session.readEvents()).some(event => event.type === 'turn/start')).toBe(false)
+    } finally {
+      stop()
+      paused.resolve(new Set<never>())
+      await agent.whenIdle()
+    }
+    agent.wake()
+    await agent.whenIdle()
+    expect(agent.inbox.nextTurn).toEqual([])
+  })
+
+  it('does not open a turn if the user removes all input during a queue check', async () => {
+    const { ctx, agent } = await harness()
+    const paused = Promise.withResolvers<ReadonlySet<never>>()
+    ctx.on('agent/inbox/claiming', ({ defer }) => { defer(paused.promise) })
+    agent.followup(message('remove me'))
+    agent.inbox.clear()
+    paused.resolve(new Set<never>())
+    await agent.whenIdle()
+    expect((await agent.session.readEvents()).some(event => event.type === 'turn/start')).toBe(false)
+  })
+
+  it('keeps the stop hook usable when older steering cannot be claimed', async () => {
+    const { ctx, agent } = await harness(new MockAdapter([textResponse('first'), textResponse('second')]))
+    const parked = message('parked')
+    const first = message('first')
+    const follow = message('follow')
+    let stops = 0
+    ctx.on('agent/inbox/claiming', ({ defer }) => { defer(Promise.resolve(new Set([parked.id]))) })
+    ctx.on('agent/turn-stopping', () => {
+      if (++stops === 1) agent.steer(follow)
+    })
+    agent.inject(parked)
+    agent.followup(first)
+    await agent.whenIdle()
+    const events = await agent.session.readEvents()
+    expect(stops).toBe(2)
+    expect(events.flatMap(event => event.type === 'user/message' ? [event.data.id] : [])).toEqual([first.id, follow.id])
+    expect(events.filter(event => event.type === 'turn/start')).toHaveLength(1)
+    expect(agent.inbox.nextStep).toEqual([parked])
+  })
+
+  it('rechecks a changed inbox and preserves the order of eligible steering around held IDs', async () => {
+    const { ctx, agent } = await harness()
+    const pause = Promise.withResolvers<undefined>()
+    const [one, held, two, last, late] = [message('one'), message('held'), message('two'), message('last'), message('late')] as const
+    ctx.on('agent/inbox/claiming', ({ defer }) => {
+      const current = new Set(agent.inbox.nextStep.filter(item => item.id === late.id || item.id === held.id).map(item => item.id))
+      defer(pause.promise.then(() => current))
+    })
+    for (const item of [one, held, two, last]) agent.inject(item)
+    agent.wake()
+    agent.steer(late)
+    pause.resolve(undefined)
+    await agent.whenIdle()
+    const events = await agent.session.readEvents()
+    expect(events.flatMap(event => event.type === 'user/message' ? [event.data.id] : [])).toEqual([one.id, two.id, last.id])
+    expect(agent.inbox.nextStep).toEqual([held, late])
+  })
+
   it('keeps a claim recoverable when Stop interrupts pre-step', async () => {
     const { ctx, agent } = await harness()
     const claimed = Promise.withResolvers<undefined>()

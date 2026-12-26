@@ -8,6 +8,8 @@ import { gunzipSync } from 'node:zlib'
 import sharp from 'sharp'
 import { Context } from '@deepseek-ai/cordis'
 import { checkpointRowsOf, mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { ApiSessionAgentController } from '../../../api/session-controller/src/agent.ts'
+import { SessionCommandController } from '../../../api/session-controller/src/commands.ts'
 import type { SessionRequestId } from '../../../api/session-controller/src/types.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
@@ -981,6 +983,210 @@ describe('QingClaw gateway order attribution', () => {
     expect(fresh.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
     expect(chatHeaders.map(headers => headers.get('x-qc-turn'))).toEqual(['1', '2'])
   })
+
+  it.each(['resolution', 'attachment', 'maintenance', 'same'] as const)(
+    'checks the login at prompt submission before waiting for %s', async (mode) => {
+      const { ctx, agent, bodies, send } = await recoveryHarness([])
+      const account = await ctx.deepseekAccount.getPlatformSession()
+      if (!account) throw new Error('Expected the test login')
+      const login = vi.spyOn(ctx.deepseekAccount, 'getPlatformSession').mockResolvedValue(account)
+      const other = { ...account, token: 'next-login' }
+      const agents = new ApiSessionAgentController(ctx)
+      vi.spyOn(agents, 'resolveAgent').mockImplementation(async () => {
+        if (mode === 'resolution') login.mockResolvedValue(other)
+        return { agent }
+      })
+      const controller = new SessionCommandController(ctx, agents, '/workspace')
+      ctx.provide('attachments', {
+        admitPromptContent: async () => {
+          if (mode === 'attachment') login.mockResolvedValue(other)
+          return [{ type: 'text', text: 'Original prompt' }]
+        },
+      } as never)
+      ctx.provide('fileUploads', { bindPrompt: () => ({ commit() {}, [Symbol.dispose]() {} }) } as never)
+      const requestId = brandString<SessionRequestId>('before-wait')
+      const submit = () => controller.prompt({
+        sessionId: agent.id, mode: 'queue', requestId, content: [{ type: 'text', text: 'Original prompt' }],
+      }, { kind: 'user', rpcId: requestId })
+      if (mode === 'maintenance') {
+        await agent.runMaintenance(async () => {
+          await submit()
+          login.mockResolvedValue(other)
+        })
+      } else await submit()
+      await agent.whenIdle()
+      if (mode === 'same') {
+        expect(bodies).toHaveLength(1)
+        expect(JSON.stringify(bodies[0]?.messages)).toContain('Original prompt')
+        expect(agent.inbox.nextTurn).toEqual([])
+        return
+      }
+      expect(bodies).toHaveLength(0)
+      expect(agent.inbox.nextTurn).toHaveLength(1)
+      await send()
+      expect(bodies).toHaveLength(1)
+      expect(JSON.stringify(bodies[0]?.messages)).not.toContain('Original prompt')
+      expect(agent.inbox.nextTurn).toHaveLength(1)
+    },
+  )
+
+  it('rechecks new work if the user switches accounts while resuming a queue', async () => {
+    const { ctx, agent, bodies, send } = await recoveryHarness([])
+    const account = await ctx.deepseekAccount.getPlatformSession()
+    if (!account) throw new Error('Expected the test login')
+    const login = vi.spyOn(ctx.deepseekAccount, 'getPlatformSession').mockResolvedValue(account)
+    const barrier = Promise.withResolvers<PlatformSession>()
+    const prior = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'First login' }] })
+    agent.inbox.append('next-turn', prior)
+    const root = await mkdtemp(join(tmpdir(), 'qc-queue-'))
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    await ctx.plugin(JsonlSessionPersistence, { root })
+    const id = SessionId('paused')
+    const data = await ctx.sessionData.create(id, {}, { seed: await agent.session.readEvents() })
+    try { await data.flush() } finally { await data.close() }
+    const { agent: restored } = await ctx.agents.resume({ resumeSessionId: id, agentOptions: agent.options })
+    login.mockReturnValueOnce(barrier.promise)
+    restored.wake({ resumeQueue: true })
+    login.mockResolvedValue({ ...account, token: 'next-login' })
+    const next = send(restored)
+    barrier.resolve(account)
+    await next
+    expect(bodies).toHaveLength(1)
+    expect(JSON.stringify(bodies[0]?.messages)).not.toContain('First login')
+    expect(restored.inbox.nextTurn).toEqual([prior])
+  })
+
+  it.each(['same', 'switch', 'steer', 'cancel', 'sign-out', 'claimed'] as const)(
+    'keeps queued input with the login that submitted it (%s)', async (mode) => {
+      const pending = Promise.withResolvers<Response>()
+      const { ctx, agent, send, bodies, chatHeaders } = await recoveryHarness([pending.promise], 'normal', true)
+      const session = await ctx.deepseekAccount.getPlatformSession()
+      if (!session) throw new Error('Expected the test login')
+      const login = vi.spyOn(ctx.deepseekAccount, 'getPlatformSession').mockResolvedValue(session)
+      const other = { ...session, token: 'next-login' }
+      const queued = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Queued by A' }] })
+      const first = send()
+      try {
+        await vi.waitFor(() => { expect(bodies).toHaveLength(1) }, { interval: 1 })
+        agent.followup(queued)
+        if (mode === 'claimed') {
+          const stop = ctx.on('agent/inbox/claimed', ({ message }) => {
+            if (message.id !== queued.id) return
+            stop()
+            login.mockResolvedValue(other)
+          })
+        }
+        if (mode === 'sign-out') ctx.emit('deepseek-account/signed-out')
+        if (mode === 'cancel') agent.cancel({ kind: 'user' }, { keepInbox: true })
+        if (mode === 'switch' || mode === 'steer' || mode === 'cancel') login.mockResolvedValue(other)
+        if (mode === 'steer') {
+          // The queue controller moves the same occurrence between the two queues.
+          agent.inbox.remove(queued.id)
+          agent.steer(queued)
+        }
+      } finally { pending.resolve(completionStream()) }
+      await first
+      if (mode === 'same') {
+        expect(bodies).toHaveLength(2)
+        expect(JSON.stringify(bodies[1]?.messages)).toContain('Queued by A')
+        expect(agent.inbox.nextTurn).toEqual([])
+        return
+      }
+      agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'New question' }] }))
+      await agent.whenIdle()
+      expect(bodies).toHaveLength(2)
+      expect(JSON.stringify(bodies[1]?.messages)).toContain('New question')
+      expect(JSON.stringify(bodies[1]?.messages)).not.toContain('Queued by A')
+      expect([...agent.inbox.nextTurn, ...agent.inbox.nextStep]).toEqual([queued])
+      const refused: unknown[] = []
+      const stop = ctx.on('agent/error', ({ error }) => { refused.push(error) })
+      try {
+        agent.wake({ resumeQueue: true })
+        await agent.whenIdle()
+        expect(bodies).toHaveLength(2)
+        expect(refused).toEqual([expect.objectContaining({ message: expect.stringContaining('队列') })])
+        expect([...agent.inbox.nextTurn, ...agent.inbox.nextStep]).toEqual([queued])
+      } finally { stop() }
+      if (mode !== 'sign-out') {
+        expect(chatHeaders[1]?.get('authorization')).not.toBe(chatHeaders[0]?.get('authorization'))
+        login.mockResolvedValue(session)
+        agent.wake()
+        await agent.whenIdle()
+        expect(bodies).toHaveLength(3)
+        expect(JSON.stringify(bodies[2]?.messages)).toContain('Queued by A')
+      }
+    },
+  )
+
+  it.each([
+    ['next-turn', 'resume'], ['next-step', 'resume'], ['next-turn', 'fork'],
+    ['next-turn', 'switch'], ['next-turn', 'local'], ['next-turn', 'manual'], ['next-turn', 'manual-switch'],
+  ] as const)(
+    'checks pending user input at the active queue route (%s, %s)', async (target, route) => {
+      const { ctx, agent, send, bodies } = await recoveryHarness([])
+      const root = await mkdtemp(join(tmpdir(), 'qc-queue-'))
+      onTestFinished(() => rm(root, { recursive: true, force: true }))
+      await ctx.plugin(JsonlSessionPersistence, { root })
+      const id = SessionId('paused')
+      const queued = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Before restart' }] })
+      agent.inbox.append(target, queued)
+      const data = await ctx.sessionData.create(id, {}, { seed: await agent.session.readEvents() })
+      try { await data.flush() } finally { await data.close() }
+      const local = new MockAdapter([textResponse('local')])
+      ctx.llm.registerAdapter(['local'], local)
+      const agentOptions = route === 'switch' || route === 'local' ? { provider: 'local', model: 'local-chat' } : agent.options
+      if (route === 'manual' || route === 'manual-switch') {
+        const account = await ctx.deepseekAccount.getPlatformSession()
+        if (!account) throw new Error('Expected the test login')
+        const login = vi.spyOn(ctx.deepseekAccount, 'getPlatformSession').mockResolvedValue(account)
+        const agents = new ApiSessionAgentController(ctx)
+        vi.spyOn(agents, 'resolveAgent').mockImplementation(async () => {
+          if (route === 'manual-switch') login.mockResolvedValue({ ...account, token: 'next-login' })
+          return ctx.agents.resume({ resumeSessionId: id, agentOptions })
+        })
+        const controller = new SessionCommandController(ctx, agents, '/workspace')
+        await controller.resumeQueue({ sessionId: id })
+        const active = ctx.agents.get(id)
+        if (!active) throw new Error('Expected the resumed agent')
+        await active.whenIdle()
+        if (route === 'manual-switch') {
+          expect(bodies).toHaveLength(0)
+          expect(active.inbox.nextTurn).toEqual([queued])
+          await controller.resumeQueue({ sessionId: id })
+          await active.whenIdle()
+        }
+        expect(bodies).toHaveLength(1)
+        expect(JSON.stringify(bodies[0]?.messages)).toContain('Before restart')
+        expect(active.inbox.nextTurn).toEqual([])
+        return
+      }
+      let { agent: restored } = await ctx.agents.resume({ resumeSessionId: id, agentOptions })
+      if (route === 'fork') {
+        const at = (await restored.session.readEvents()).at(-1)?.seq
+        if (at === undefined) throw new Error('Expected the queued input')
+        const child = await restored.session.readonlyView().fork(SessionId('child'), { at })
+        restored = (await ctx.agents.createFromData(child, { agentOptions })).agent
+      }
+      if (route === 'switch') restored.model.select({ provider: 'deepseek-account', model: 'qwen-plus' })
+      restored.wake()
+      await restored.whenIdle()
+      expect(bodies).toHaveLength(0)
+      if (route === 'local') {
+        expect(local.requests).toHaveLength(1)
+        expect(restored.inbox.nextTurn).toEqual([])
+        return
+      }
+      await send(restored)
+      expect(bodies).toHaveLength(1)
+      expect(JSON.stringify(bodies[0]?.messages)).not.toContain('Before restart')
+      expect([...restored.inbox.nextTurn, ...restored.inbox.nextStep]).toEqual([queued])
+      restored.wake({ resumeQueue: true })
+      await restored.whenIdle()
+      expect(bodies).toHaveLength(2)
+      expect(JSON.stringify(bodies[1]?.messages)).toContain('Before restart')
+      expect([...restored.inbox.nextTurn, ...restored.inbox.nextStep]).toEqual([])
+    },
+  )
 
   it('checks the original login for a queued automatic continuation after the output limit', async () => {
     const { ctx, agent, send, chatHeaders } = await recoveryHarness([

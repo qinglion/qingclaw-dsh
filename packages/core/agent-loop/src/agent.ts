@@ -18,7 +18,7 @@ import type {
   RequestFinishAction,
 } from '@deepseek-ai/dsh-agent'
 import { AgentModel, agentEvents, assembleContextFor } from '@deepseek-ai/dsh-agent'
-import type { GenerateOptions, LlmCallConfig, Message, PreparedLlmCall } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, LlmCallConfig, Message, MessageId, PreparedLlmCall } from '@deepseek-ai/dsh-llm'
 import {
   LlmError,
   createAssistantMessage,
@@ -184,9 +184,9 @@ export class ReactLoopAgent implements Agent {
     this.send(input, 'next-step', false)
   }
 
-  wake(): void {
+  wake(options?: { resumeQueue?: boolean }): void {
     if (!this.inbox.hasPending || this.lifetimeSignal.aborted) return
-    this.wakeDriver(this.phase.kind !== 'idle' && this.phase.abort.signal.aborted)
+    this.wakeDriver(this.phase.kind !== 'idle' && this.phase.abort.signal.aborted, options?.resumeQueue)
   }
 
   cancel(cause: AgentCancelCause, options: CancelOptions = {}): void {
@@ -226,13 +226,13 @@ export class ReactLoopAgent implements Agent {
 
   /**
    * Start one driver, or latch its wake behind maintenance or an aborted
-   * activity. A wake sent while idle always opens its turn boundary, even
-   * when its message was cleared; only a latched replay is suppressed when
-   * the queue no longer holds the wake.
+   * activity. Without a queue check an idle wake opens a turn immediately.
+   * A deferred check or a latched replay may find no input left to claim.
    * @param wakeAfterAbort - the {@link send} classification, captured before
    *   the inbox insertion so a reentrant cancel cannot reclassify it.
+   * @param resumeQueue - Explicit manual resumption for this immediate driver only.
    */
-  private wakeDriver(wakeAfterAbort = false): void {
+  private wakeDriver(wakeAfterAbort = false, resumeQueue = false): void {
     if (this.lifetimeSignal.aborted) return
     if (this.phase.kind !== 'idle') {
       // Maintenance and aborted drivers cannot deliver the wake: latch it for
@@ -253,7 +253,7 @@ export class ReactLoopAgent implements Agent {
       step: 0,
       wakeRequested: false,
     })
-    this.loopCtx.agents.withInitiator(this, () => this.kick()).then(driver.resolve, driver.reject)
+    this.loopCtx.agents.withInitiator(this, () => this.kick(resumeQueue)).then(driver.resolve, driver.reject)
   }
 
   async whenIdle(): Promise<void> {
@@ -271,9 +271,9 @@ export class ReactLoopAgent implements Agent {
     throw error
   }
 
-  private async kick(): Promise<void> {
+  private async kick(resumeQueue: boolean): Promise<void> {
     try {
-      while (await this.turn()) {}
+      while (await this.turn(resumeQueue)) resumeQueue = false
     } catch (_error) {
       // Reported failures and cancellation are contained at the driver boundary.
     } finally {
@@ -286,11 +286,15 @@ export class ReactLoopAgent implements Agent {
     }
   }
 
-  private async preStep(target: InboxTarget, position: { turn: number; step: number }): Promise<PreparedStep> {
+  private async preStep(
+    target: InboxTarget,
+    position: { turn: number; step: number },
+    held?: ReadonlySet<MessageId>,
+  ): Promise<PreparedStep> {
     /* v8 ignore next -- private callers establish the running phase before proposing a step */
     if (this.phase.kind !== 'running') throw new Error(`agent "${this.id}": pre-step outside running phase`)
     const signal = this.phase.abort.signal
-    const claimed = this.inbox.claim(target, position.turn)
+    const claimed = this.inbox.claim(target, position.turn, held)
     const selection = this.model.current()
     if (selection === undefined) {
       throw new Error(`agent "${this.id}" has no provider/model: set AgentOptions.provider and AgentOptions.model or record a model selection`)
@@ -314,14 +318,28 @@ export class ReactLoopAgent implements Agent {
     return { ...decision, assembly, selection, toolStep }
   }
 
-  /** Open one turn before claiming its first proposed step. */
-  private async turn(): Promise<boolean> {
+  /**
+   * Open one turn before claiming its first proposed step.
+   * @param resumeQueue - Whether a manual queue resumption started this driver.
+   */
+  private async turn(resumeQueue: boolean): Promise<boolean> {
     if (this.phase.kind !== 'running') {
       this.throwError(new Error(`agent "${this.id}": turn without driver reservation`))
     }
     const phase = this.phase
     const { signal } = phase.abort
     signal.throwIfAborted()
+    let held: ReadonlySet<MessageId> | undefined
+    try {
+      const check = this.inbox.deferred(signal, resumeQueue)
+      held = check && await check
+      signal.throwIfAborted()
+    } catch (error) {
+      if (signal.aborted) throw error
+      this.throwError(error)
+    }
+    if (held && !this.inbox.hasPending) return false
+    if (held?.size && !this.inbox.hasSteering(held) && this.inbox.nextTurn.every(message => held?.has(message.id))) return false
     const turn = phase.turn + 1
     try {
       this.session.append('turn/start', { turn })
@@ -335,7 +353,7 @@ export class ReactLoopAgent implements Agent {
       while (true) {
         signal.throwIfAborted()
         const step = phase.step + 1
-        const decision = await this.preStep(target, { turn, step })
+        const decision = await this.preStep(target, { turn, step }, held)
         if (decision.kind === 'reject') {
           turnEnds = { kind: 'blocked' }
           return false
@@ -378,12 +396,22 @@ export class ReactLoopAgent implements Agent {
           this.session.append('step/end', { turn, step })
         }
         signal.throwIfAborted()
-        if (turnEnds && this.inbox.nextStep.length === 0) {
+        target = 'next-step'
+        const pending = this.inbox.nextStep.length > 0 && this.inbox.deferred(signal)
+        held = pending ? await pending : undefined
+        signal.throwIfAborted()
+        if (turnEnds && !this.inbox.hasSteering(held)) {
+          // A deferred entry is still pending, but it cannot suppress the stop hook or
+          // share the next step with steering that the hook appends for this turn.
+          const before = this.inbox.nextStep
           await this.dispatch.serial('agent/turn-stopping', { turn, signal })
           signal.throwIfAborted()
+          if (before === this.inbox.nextStep) break
+          const changed = this.inbox.nextStep.length > 0 && this.inbox.deferred(signal)
+          held = changed ? await changed : undefined
+          signal.throwIfAborted()
+          if (!this.inbox.hasSteering(held)) break
         }
-        if (turnEnds && this.inbox.nextStep.length === 0) break
-        target = 'next-step'
       }
     } catch (error: unknown) {
       // A cause is present exactly while the signal is aborted.

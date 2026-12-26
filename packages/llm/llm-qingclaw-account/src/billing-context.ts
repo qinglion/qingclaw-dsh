@@ -261,6 +261,28 @@ export class BillingContext {
   }
 
   /**
+   * Match a queued message or chat to the login observed when this turn began.
+   * @param session - Live session that owns this turn.
+   * @param binding - Device login observed at the current boundary.
+   * @param signal - Caller cancellation while the initial login read is pending.
+   */
+  async confirmTurnLogin(session: Session, binding: string, signal?: AbortSignal): Promise<void> {
+    const owner = this.turnLogins.get(session)
+    if (owner?.pending) {
+      const { snapshot, timeoutMs } = owner.pending
+      using limit = deadline(signal, timeoutMs, 'QINGCLAW_TURN_LOGIN_TIMEOUT')
+      try {
+        await waitForRequest(snapshot, limit.signal)
+      } catch {
+        signal?.throwIfAborted()
+        throw new LlmError('无法确认本轮开始时的登录账号，已停止请求。请检查登录状态。', 'ABORTED')
+      }
+      if (this.turnLogins.get(session) !== owner) throw new LlmError('原任务已停止。', 'ABORTED')
+    }
+    this.checkTurnLogin(session, binding)
+  }
+
+  /**
    * Bind a model request to the active step and reuse its key across retries.
    *
    * @param request - Model call with its own Session ID and optional auxiliary purpose.
@@ -280,19 +302,7 @@ export class BillingContext {
     // Auxiliary requests can share the causal turn, never its model order.
     const step = initiated && request.sessionId !== undefined && request.purpose === undefined ? this.steps.get(session) : undefined
     if (session && (initiated || purpose === 'compact')) {
-      const owner = this.turnLogins.get(session)
-      if (owner?.pending) {
-        const { snapshot, timeoutMs } = owner.pending
-        using limit = deadline(request.signal, timeoutMs, 'QINGCLAW_TURN_LOGIN_TIMEOUT')
-        try {
-          await waitForRequest(snapshot, limit.signal)
-        } catch {
-          request.signal?.throwIfAborted()
-          throw new LlmError('无法确认本轮开始时的登录账号，已停止请求。请检查登录状态。', 'ABORTED')
-        }
-        if (this.turnLogins.get(session) !== owner) throw new LlmError('原任务已停止。', 'ABORTED')
-      }
-      this.checkTurnLogin(session, binding)
+      await this.confirmTurnLogin(session, binding, request.signal)
     }
     if (step && session && !this.turnLogins.has(session)) {
       this.turnLogins.set(session, { identity: turnIdentity(binding), epoch: this.epoch })

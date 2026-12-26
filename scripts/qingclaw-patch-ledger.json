@@ -163,6 +163,42 @@
       "exit": "逐项提 PR 或搬进青狮插件"
     },
     {
+      "glob": "packages/core/agent-loop/src/*",
+      "kind": "feature",
+      "intent": "领取消息前可按 ID 暂缓部分输入，保留其余输入的顺序和中止语义",
+      "exit": "上游提供可取消的逐条领取检查后删除"
+    },
+    {
+      "glob": "packages/core/agent-loop/tests/inbox-settlement.spec.ts",
+      "kind": "test-adaptation",
+      "intent": "覆盖队列变更、取消等待、插话和本轮结束回调",
+      "exit": "上游提供同等领取回归测试后删除"
+    },
+    {
+      "glob": "packages/core/agent/src/runtime-types.ts",
+      "kind": "feature",
+      "intent": "区分主动恢复队列和自动唤醒，向插件提供领取前检查事件",
+      "exit": "上游提供等效事件后删除"
+    },
+    {
+      "glob": "packages/api/session-controller/src/commands.ts",
+      "kind": "feature",
+      "intent": "用户主动恢复待发队列时传递本次授权",
+      "exit": "上游支持显式恢复语义后删除"
+    },
+    {
+      "glob": "packages/extensions/cordis-host-runner/src/api-catalog.ts",
+      "kind": "feature",
+      "intent": "同步领取前检查事件的插件接口目录",
+      "exit": "上游提供等效事件后重新生成"
+    },
+    {
+      "glob": "docs/subsystems/core*.md",
+      "kind": "feature",
+      "intent": "同步领取前检查事件的双语接口说明",
+      "exit": "上游提供等效事件后重新生成"
+    },
+    {
       "glob": "packages/llm/**",
       "kind": "upstream-worthy",
       "intent": "模型目录计价倍数、模态与用量口径",
