@@ -1,5 +1,5 @@
 /** Non-content hints for attributing settled gateway orders to live account operations. */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { LlmError, type GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
@@ -16,6 +16,15 @@ interface Root {
   id: SessionId
   turn?: number
 }
+interface TurnLogin {
+  readonly identity: string
+  readonly epoch: number
+}
+
+function turnIdentity(binding: string): string {
+  return createHash('sha256').update(binding).digest('hex')
+}
+
 interface BillingStep {
   turn: number
   step: number
@@ -108,20 +117,42 @@ export class ChatOrder {
 /** Scope order keys and child-task attribution to one plugin lifetime. */
 export class BillingContext {
   private readonly steps = new WeakMap<Session, BillingStep>()
+  private readonly turnLogins = new WeakMap<Session, TurnLogin>()
+  private readonly queued = new WeakMap<Session, { id: string; owner: TurnLogin }>()
+  private epoch = 0
   private readonly turns = new WeakMap<Session, number>()
   private readonly roots = new WeakMap<Session, Root>()
 
   /** @param ctx - Account plugin lifetime and optional Session/Agent services. */
   constructor(private readonly ctx: Context) {
+    ctx.on('deepseek-account/signed-out', () => { this.epoch++ })
     ctx.on('session/event', (session, event) => {
       if (event.type === 'turn/start') {
+        this.turnLogins.delete(session)
         this.turns.set(session, event.data.turn)
+      } else if (event.type === 'user/message') {
+        const pending = this.queued.get(session)
+        if (pending && event.data.source.kind === 'qingclaw-output-continuation' && pending.id === event.data.id) {
+          this.turnLogins.set(session, pending.owner)
+          this.queued.delete(session)
+        }
       } else if (event.type === 'step/start') {
         this.steps.set(session, { turn: event.data.turn, step: event.data.step })
       } else if (event.type === 'step/end' || event.type === 'turn/end') {
         this.steps.delete(session)
         // A resident child may later be woken by a different turn.
         if (event.type === 'turn/end') {
+          // A length-limited response may already have queued a single text-only continuation.
+          this.queued.delete(session)
+          const owner = this.turnLogins.get(session)
+          if (owner && event.data.reason.kind === 'max-tokens') {
+            const agent = this.ctx.get('agents')?.get(session.id)
+            const message = agent?.session === session && agent.inbox.nextTurn.find(
+              item => item.source.kind === 'qingclaw-output-continuation',
+            )
+            if (message) this.queued.set(session, { id: message.id, owner })
+          }
+          this.turnLogins.delete(session)
           this.turns.delete(session)
           const root = this.roots.get(session)
           if (root) this.roots.set(session, { id: root.id })
@@ -184,6 +215,18 @@ export class BillingContext {
   }
 
   /**
+   * Reject a continuation under another login. A tool cannot establish ownership.
+   * @param session - Live session object of the calling agent.
+   * @param binding - Current login of the paid operation, or null after sign-out.
+   */
+  checkTurnLogin(session: Session | undefined, binding: string | null): void {
+    const owner = session && this.turnLogins.get(session)
+    if (owner && (binding === null || owner.epoch !== this.epoch || owner.identity !== turnIdentity(binding))) {
+      throw new LlmError('青狮账号已切换，已停止本轮任务。', 'ABORTED')
+    }
+  }
+
+  /**
    * Bind a model request to the active step and reuse its key across retries.
    *
    * @param request - Model call with its own Session ID and optional auxiliary purpose.
@@ -198,6 +241,10 @@ export class BillingContext {
     const initiated = session && initiator === session
     // Auxiliary requests can share the causal turn, never its model order.
     const step = initiated && request.sessionId !== undefined && request.purpose === undefined ? this.steps.get(session) : undefined
+    if (step && session) {
+      if (this.turnLogins.has(session)) this.checkTurnLogin(session, binding)
+      else this.turnLogins.set(session, { identity: turnIdentity(binding), epoch: this.epoch })
+    }
     const order = step ? (step.order ??= new ChatOrder(binding)) : new ChatOrder(binding)
     const headers = this.headers(purpose, id, session, step, initiated ? this.turns.get(session) : undefined)
     const key = order.id(binding)

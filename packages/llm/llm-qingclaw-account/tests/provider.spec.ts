@@ -737,6 +737,55 @@ it('reads the file ten times through the Loader loop but sends only one full cop
 })
 
 describe('QingClaw gateway order attribution', () => {
+  it.each(['replace', 'sign-out'] as const)('ends the active turn on a login change inside a tool (%s)', async (mode) => {
+    const { ctx, send, chatHeaders } = await recoveryHarness(['tool', 'success'], 'always', true)
+    const session = await ctx.deepseekAccount.getPlatformSession()
+    if (!session) throw new Error('Expected the test login')
+    const login = vi.spyOn(ctx.deepseekAccount, 'getPlatformSession').mockResolvedValue(session)
+    ctx.tools.register(defineTool({
+      name: 'echo', description: 'Return a short test result.', parameters: {},
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      execute: async () => {
+        if (mode === 'replace') login.mockResolvedValue({ ...session, token: 'other-login' })
+        else ctx.emit('deepseek-account/signed-out')
+        return 'existing work'
+      },
+    }))
+    const events = await send()
+    expect(chatHeaders).toHaveLength(1)
+    expect(events.some(event => event.type === 'llm/retry')).toBe(false)
+    expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'error', error: { code: 'ABORTED' } } } })
+    const fresh = await send()
+    expect(fresh.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    expect(chatHeaders.map(headers => headers.get('x-qc-turn'))).toEqual(['1', '2'])
+  })
+
+  it('checks the original login for a queued automatic continuation after the output limit', async () => {
+    const { ctx, agent, send, chatHeaders } = await recoveryHarness([
+      Promise.resolve(completionStream(undefined, 'length')), 'success',
+    ], 'always', true)
+    const session = await ctx.deepseekAccount.getPlatformSession()
+    if (!session) throw new Error('Expected the test login')
+    const login = vi.spyOn(ctx.deepseekAccount, 'getPlatformSession').mockResolvedValue(session)
+    let queued = false
+    ctx.on('agent/turn-stopping', async () => {
+      if (queued) return
+      queued = true
+      agent.followup(createUserMessage({
+        source: { kind: 'qingclaw-output-continuation', form: 'instructions' },
+        content: [{ type: 'text', text: 'Complete just the missing text.' }],
+      }))
+      login.mockResolvedValue({ ...session, token: 'other-login' })
+    })
+    const events = await send()
+    expect(events.filter(event => event.type === 'turn/end').map(event => event.data.reason.kind)).toEqual(['max-tokens', 'error'])
+    expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { error: { code: 'ABORTED' } } } })
+    expect(chatHeaders).toHaveLength(1)
+    const fresh = await send()
+    expect(fresh.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    expect(chatHeaders.map(headers => headers.get('x-qc-turn'))).toEqual(['1', '3'])
+  })
+
   it('keeps a key for ambiguous retries and separates subsequent model steps and turns', async () => {
     const { ctx, send, chatHeaders } = await recoveryHarness([
       { cause: 'network', elapsed: 1 }, 'tool', { cause: 503, elapsed: 2 }, 'success', 'success',

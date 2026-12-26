@@ -340,6 +340,7 @@ export function apply(ctx: Context, config: Config): void {
         | { order: string | undefined; timeoutMs: number },
     ): Promise<Record<string, unknown>> => {
       signal?.throwIfAborted()
+      if (binding) billing.checkTurnLogin(exec?.agent?.session, binding.original)
       const segment = upload && 'credential' in upload ? upload : undefined
       const batch = upload && 'order' in upload ? upload : undefined
       const end = Date.now() + (batch?.timeoutMs ?? 180_000)
@@ -546,6 +547,7 @@ export function apply(ctx: Context, config: Config): void {
               throw new MediaArgumentError('allow_partial must be a boolean and requires a PDF with output_path.')
             }
             const binding = args.source === 'local' ? undefined : await waitForRequest(bindRead(), exec?.signal)
+            if (binding) billing.checkTurnLogin(exec?.agent?.session, binding.original)
             const purpose = args.purpose === 'rich_layout_recognition' ? 'rich_layout_recognition' : 'text_recognition'
             const { files, options } = await sessionFiles(exec)
             const input = await files.resolve(args.path, options)
@@ -624,6 +626,7 @@ export function apply(ctx: Context, config: Config): void {
             signal?.throwIfAborted()
             const route = await fileSpeech(ctx, args.source)
             const binding = route.recognize ? undefined : await waitForRequest(bindRead(), signal)
+            if (binding) billing.checkTurnLogin(exec?.agent?.session, binding.original)
             const { files, options } = await sessionFiles(exec)
             const target = await files.resolve(args.path, options)
             const declared = exec?.agent && toolCapabilities.get(exec.agent)?.asr
