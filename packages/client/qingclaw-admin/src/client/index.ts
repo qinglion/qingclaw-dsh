@@ -27,43 +27,20 @@ export function apply(ctx: Context): void {
       inject: () => ({ openPairing: () => pairing.open() }),
     }, MobilePairingAction))
   }
-  ctx.effect(() => {
-    let currentId: string | undefined
-    let dispose: (() => void) | undefined
-    let generation = 0
-    let closed = false
-    const clear = (): void => { currentId = undefined; dispose?.(); dispose = undefined }
-    const refresh = async (): Promise<void> => {
-      const sequence = ++generation
-      if (ctx.accountUi.getSnapshot().view?.status !== 'credential-stored') { clear(); return }
-      const result = await Promise.resolve().then(() => ctx.remote.account.getProfile(
-        ctx.accountUi.clientMetadata(ctx.locale.getSnapshot().active),
-      )).catch(() => undefined)
-      if (closed || sequence !== generation) return
-      const profile = result?.ok && result.value?.status === 'ready' ? result.value.value : undefined
-      if (!profile?.id || profile.role !== 'admin') { clear(); return }
-      if (profile.id === currentId) return
-      clear()
-      const userId = profile.id
-      currentId = userId
-      const attached = ctx.plugin({
-        name: 'qingclaw-admin-account',
-        apply(scope: Context) {
-          const active = (): boolean => !closed && currentId === userId
-          scope.slots.inject('main', () => scope.slots.inject('sidebar.panellist', function* () {
-            yield scope.slots.register({ name: 'main', key: PANEL, locale: NS, inject: () => ({ role: 'admin' as const, userId }) }, AdminSection)
-            yield scope.slots.register({
-              name: 'sidebar.panellist', id: PANEL, order: -18, label: () => t('admin'), locale: NS,
-            }, ({ size }) => createElement(IconSettingsOutlineRegular, { size }))
-          }))
-          scope.effect(() => () => { if (!active()) return }, 'qingclaw-admin: scope lifetime')
-        },
-      })
-      dispose = () => { void attached.dispose() }
-    }
-    const changed = ctx.on('account-ui/change', (_view, reset) => { if (reset) clear(); void refresh() })
-    const refreshed = ctx.on('account-ui/refresh', refresh)
-    void refresh()
-    return () => { closed = true; ++generation; changed(); refreshed(); clear() }
-  }, 'qingclaw-admin: signed-in surfaces')
+  const { whenRole } = ctx.accountUi
+  if (!whenRole) return
+  ctx.effect(() => whenRole(['admin'], (userId) => {
+    const attached = ctx.plugin({
+      name: 'qingclaw-admin-account',
+      apply(scope: Context) {
+        scope.slots.inject('main', () => scope.slots.inject('sidebar.panellist', function* () {
+          yield scope.slots.register({ name: 'main', key: PANEL, locale: NS, inject: () => ({ role: 'admin' as const, userId }) }, AdminSection)
+          yield scope.slots.register({
+            name: 'sidebar.panellist', id: PANEL, order: -18, label: () => t('admin'), locale: NS,
+          }, ({ size }) => createElement(IconSettingsOutlineRegular, { size }))
+        }))
+      },
+    })
+    return () => { void attached.dispose() }
+  }), 'qingclaw-admin: signed-in surfaces')
 }

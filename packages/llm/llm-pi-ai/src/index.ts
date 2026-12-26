@@ -75,8 +75,6 @@
  *
  * @module @deepseek-ai/dsh-llm-pi-ai
  */
-import type {} from '@deepseek-ai/dsh-settings'
-
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -96,6 +94,7 @@ import { discoverModels } from './discovery.ts'
 import type { StoredModelDiscoveryProfile } from './discovery.ts'
 import { registerPiAiFlows } from './login.ts'
 import { providerDefaultsOf } from './provider-data.ts'
+import { configureProviderSettings } from './provider-settings.ts'
 import { PiAiProviderRegistry, routesInEffect } from './registry.ts'
 import type { PiAiRowRoutes } from './registry.ts'
 import type { PiAiRequestHeaderContext } from './types.ts'
@@ -228,7 +227,7 @@ function directoryEntries(
 
 /** Register one generic pi-ai adapter for the routes of its dict and of the provider rows. */
 export function apply(ctx: Context, config: Config): void {
-  ctx.inject(['settings'], (child) => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
+  configureProviderSettings(ctx)
   const settingsNs = ctx.fiber.entry?.options.id ?? NS
   let lastRaw: ReturnType<Config['providers']['get']> | undefined
   let memoized: ReadonlyMap<string, ResolvedPiAiProviderProfile> | undefined

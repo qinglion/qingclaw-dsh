@@ -5,7 +5,8 @@ import { ACCOUNT_QUOTA_EXCEEDED_CODE, APP_IDENTITY, LlmError, QUOTA_EXCEEDED_COD
 import type { DeepSeekAuthorization } from '@deepseek-ai/dsh-deepseek-auth'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import {
-  catalogModelInfo, createModelListingCache, refuseListedModel, registerDeepSeekProvider, resolveAdapterOptions, resolveListedCatalog,
+  catalogModelInfo, createModelListingCache, registerListedProvider, refuseListedModel,
+  registerDeepSeekProvider, resolveAdapterOptions, resolveListedCatalog,
 } from '@deepseek-ai/dsh-llm-deepseek'
 import type { DeepSeekRequestAuth, ListedCatalog, ListingView, ModelListing, ResolvedDeepSeekOptions } from '@deepseek-ai/dsh-llm-deepseek'
 import { cancelAccountTasks, installAccountTaskCancellation } from './account-tasks.ts'
@@ -96,18 +97,7 @@ export function apply(ctx: Context, config: Config): void {
     return { ...resolved.protocol, models: result.resolution, catalog: result }
   }
   const entry = { provider: PROVIDER, displayName: 'DeepSeek Account', settingsNs: ctx.fiber.entry?.options.id ?? name, settingsPath: [] }
-  const directory = ctx.llm.registerConfigurableProviders([entry])
-  let reportedError: string | undefined
-  /** Publish override diagnostics on the provider directory. */
-  const discovered = (view: ListingView): AccountConnection => {
-    const connection = connectionOf(view)
-    const error = connection.catalog.overrideErrors.length === 0 ? undefined : connection.catalog.overrideErrors.join('; ')
-    if (error !== reportedError) {
-      reportedError = error
-      directory.replace([error === undefined ? entry : { ...entry, error }])
-    }
-    return connection
-  }
+  const reportOverrides = registerListedProvider(ctx, entry)
   registerDeepSeekProvider<AccountConnection>(ctx, PROVIDER, {
     providerName: 'DeepSeek Account',
     options: () => connectionOf(catalog.current()),
@@ -118,7 +108,8 @@ export function apply(ctx: Context, config: Config): void {
     discoverModels: async (provider) => {
       const view = await catalog.view(settings().catalog)
       if (!view.authenticated) return []
-      const { offered, badges } = discovered(view).catalog
+      const { offered, badges, overrideErrors } = connectionOf(view).catalog
+      reportOverrides(overrideErrors)
       return offered.map(model => catalogModelInfo(provider, model, badges.get(model.id)))
     },
     refreshModels: async () => { await catalog.reload() },
