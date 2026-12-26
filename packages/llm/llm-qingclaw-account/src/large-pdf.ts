@@ -87,10 +87,11 @@ async function openSource(
   let stopped = false
   const isStopped = (): boolean => stopped
   const limit = new MediaArgumentError('The PDF requires too much data for a single extraction.')
-  const padding = new Error('Repeated PDF look-ahead through whitespace.')
+  const padding = new Error('Repeated PDF look-ahead through whitespace or comments.')
   let exporting = false
-  let whitespaceEnd = -1
-  let whitespaceReads = 0
+  let paddingEnd = -1
+  let paddingReads = 0
+  let inComment = false
   const transport = new library.PDFDataRangeTransport(size, null, true)
   transport.requestDataRange = (begin, end) => {
     pending = pending.then(async () => {
@@ -116,12 +117,23 @@ async function openSource(
       // When looking for the next token, PDF.js can restart the same scan
       // from its beginning for every missing chunk. Count consecutive small
       // look-ahead requests, not blank bytes within a large stream read.
-      if (exporting && runtime && buffer.length <= 32 * 1024
-        && buffer.every(byte => byte === 32 || byte === 9 || byte === 10 || byte === 12 || byte === 13)) {
-        whitespaceReads = begin === whitespaceEnd ? whitespaceReads + 1 : 1
-        whitespaceEnd = end
-        if (whitespaceReads >= 8) throw padding
-      } else whitespaceReads = 0
+      if (exporting && buffer.length <= 32 * 1024) {
+        if (begin !== paddingEnd) {
+          paddingReads = 0
+          inComment = false
+        }
+        paddingEnd = end
+        // A percent comment ends at CR or LF and can span range boundaries.
+        // Count only whole chunks of padding. Any token restarts the counter.
+        let onlyPadding = true
+        for (const byte of buffer) {
+          if (byte === 10 || byte === 13) inComment = false
+          else if (byte === 37) inComment = true
+          else if (!inComment && byte !== 32 && byte !== 9 && byte !== 12 && byte !== 0) onlyPadding = false
+        }
+        paddingReads = onlyPadding ? paddingReads + 1 : 0
+        if (paddingReads >= 8) throw padding
+      } else paddingEnd = -1
       transport.onDataRange(begin, buffer)
     }).catch((error: unknown) => {
       stopped = true
@@ -197,7 +209,7 @@ async function openSource(
           if (result !== 'padding' && (result !== 'export_failed' || data || indexes.length !== 1)) return result
           if (!runtime) return 'export_failed'
           // A distant page box (e.g. TrimBox) has no PDF.js loading API.
-          // Retry that isolated page, or the same batch after a whitespace
+          // Retry that isolated page, or the same batch after a padding
           // stall, using only the remainder of this source's read budget.
           signal.throwIfAborted()
           const retry = await pythonPdf({
@@ -217,7 +229,7 @@ async function openSource(
           throw error
         } finally {
           exporting = false
-          whitespaceReads = 0
+          paddingEnd = -1
         }
       },
     }
