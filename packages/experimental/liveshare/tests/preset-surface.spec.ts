@@ -113,7 +113,10 @@ async function presetFixture(preset: PresetName, tier: Tier): Promise<PresetFixt
   ctx.provide('attachments', {} as never)
   if (preset !== 'minimal') {
     ctx.provide('agents', { list: () => [], get: () => undefined } as never)
-    ctx.provide('web', { searchReady: async () => true, fetchReady: async () => true } as never)
+    ctx.provide('web', {
+      searchCapabilities: async () => ({ ready: true, extendedSearch: false }),
+      fetchReady: async () => true,
+    } as never)
   }
   const sessionId = brandString<SessionId>('shared')
   ctx.provide('sandboxPolicy', { resolve: () => ({ mode: 'workspace-write', workspaceRoot: root, sessionId }) } as never)
