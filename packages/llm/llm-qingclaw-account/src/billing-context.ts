@@ -21,6 +21,9 @@ interface TurnLogin {
   readonly epoch: number
 }
 
+// The bundle registers this message source outside the account plugin's type graph.
+const automaticContinuation: string = 'qingclaw-output-continuation'
+
 function turnIdentity(binding: string): string {
   return createHash('sha256').update(binding).digest('hex')
 }
@@ -132,7 +135,7 @@ export class BillingContext {
         this.turns.set(session, event.data.turn)
       } else if (event.type === 'user/message') {
         const pending = this.queued.get(session)
-        if (pending && event.data.source.kind === 'qingclaw-output-continuation' && pending.id === event.data.id) {
+        if (pending && event.data.source.kind === automaticContinuation && pending.id === event.data.id) {
           this.turnLogins.set(session, pending.owner)
           this.queued.delete(session)
         }
@@ -148,7 +151,7 @@ export class BillingContext {
           if (owner && event.data.reason.kind === 'max-tokens') {
             const agent = this.ctx.get('agents')?.get(session.id)
             const message = agent?.session === session && agent.inbox.nextTurn.find(
-              item => item.source.kind === 'qingclaw-output-continuation',
+              item => item.source.kind === automaticContinuation,
             )
             if (message) this.queued.set(session, { id: message.id, owner })
           }
