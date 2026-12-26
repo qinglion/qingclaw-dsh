@@ -1682,7 +1682,7 @@ describe('web e2e: plugin manager', () => {
         trace.push(name, await dialog.ariaSnapshot(), 'Before click: enable requests = 0')
         await enable.click()
         await expect.poll(() => enableSpy.mock.calls.length).toBe(1)
-        expect(enableSpy).toHaveBeenCalledWith(name, true)
+        expect(enableSpy).toHaveBeenCalledWith(name, true, undefined)
         await dialog.waitFor({ state: 'hidden' })
         trace.push('After click: enable request = selected package, true; dialog closed')
       }

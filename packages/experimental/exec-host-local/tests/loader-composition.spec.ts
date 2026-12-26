@@ -109,16 +109,26 @@ describe('local execution host through Loader', () => {
     const pending = hold(owner.execHosts.handle('local-test'), { node: process.execPath, file }, { signal: new AbortController().signal })
     const rejected = expect(pending).rejects.toThrow()
     let pid = 0
-    await vi.waitFor(async () => { pid = Number(await readFile(file, 'utf8')); expect(pid).toBeGreaterThan(0) })
+    const ended = () => { expect(() => process.kill(pid, 0)).toThrow() }
     try {
-      await owner.fiber.dispose()
-      await rejected
-      await vi.waitFor(() => { expect(() => process.kill(pid, 0)).toThrow() })
-    } finally {
-      try { process.kill(pid, 'SIGKILL') } catch (error) {
-        // ESRCH: normal disposal already ended the child.
-        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+      try {
+        // Cold startup includes the TypeScript daemon, its worker and the command.
+        await vi.waitFor(async () => {
+          pid = Number(await readFile(file, 'utf8'))
+          expect(pid).toBeGreaterThan(0)
+        }, { timeout: 10_000 })
+      } finally {
+        await Promise.all([owner.fiber.dispose(), rejected])
       }
+      await vi.waitFor(ended)
+    } catch (failure) {
+      if (pid > 0) {
+        try { process.kill(pid, 'SIGKILL') } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+        }
+        await vi.waitFor(ended)
+      }
+      throw failure
     }
   })
 

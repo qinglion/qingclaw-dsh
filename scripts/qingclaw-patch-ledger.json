@@ -237,6 +237,12 @@
       "exit": "上游原生测试覆盖相同视图生命周期后删除"
     },
     {
+      "glob": "packages/experimental/exec-host-local/tests/loader-composition.spec.ts",
+      "kind": "test-adaptation",
+      "intent": "本地执行器冷启动时先等待进程就绪，失败路径仍验证退出并收回异步断言",
+      "exit": "上游测试覆盖冷启动与失败清理后删除"
+    },
+    {
       "glob": "packages/experimental/**",
       "kind": "feature",
       "intent": "实验性统计包的用量口径",
