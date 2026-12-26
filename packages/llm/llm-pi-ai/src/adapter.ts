@@ -63,6 +63,8 @@ const ANTHROPIC_TOOL_UPDATE_PLACEHOLDER: ToolSchema = {
   parameters: { type: 'object', properties: {} },
 }
 
+type PiAiTransport = Pick<SimpleStreamOptions, 'apiKey' | 'fetch' | 'onPayload' | 'onProviderStreamEvent'>
+
 interface OpenAiUsage {
   prompt_tokens_details?: { cached_tokens?: number }
   prompt_cache_hit_tokens?: number
@@ -429,12 +431,12 @@ export class PiAiAdapter extends LlmAdapter {
   /**
    * Stream through the configured adapter, optionally binding a gateway's per-request transport.
    * @param options - messages and generation settings for this call.
-   * @param transport - request-scoped SDK credential, HTTP transport, and payload hook.
+   * @param transport - request-scoped SDK credential, HTTP transport, payload hook and read-only event observer.
    * @param imageByteLimits - optional tighter raw byte limits by attachment for this call only.
    * @returns the provider-neutral stream for this configuration generation.
    */
   stream(
-    options: GenerateOptions, transport?: Pick<SimpleStreamOptions, 'apiKey' | 'fetch' | 'onPayload'>,
+    options: GenerateOptions, transport?: PiAiTransport,
     imageByteLimits?: ReadonlyMap<string, number>,
   ): AsyncIterable<StreamChunk> {
     return this.streamWithSnapshot(options, this.current(), transport, imageByteLimits)
@@ -443,7 +445,7 @@ export class PiAiAdapter extends LlmAdapter {
   private async * streamWithSnapshot(
     options: GenerateOptions,
     snapshot: PiAiSnapshot,
-    transport?: Pick<SimpleStreamOptions, 'apiKey' | 'fetch' | 'onPayload'>,
+    transport?: PiAiTransport,
     imageByteLimits?: ReadonlyMap<string, number>,
   ): AsyncIterable<StreamChunk> {
     if (options.stop !== undefined) {
@@ -519,6 +521,7 @@ export class PiAiAdapter extends LlmAdapter {
         ...(model.api === 'openai-completions' && {
           onProviderStreamEvent: (event: unknown) => {
             cache.missReported = reportsOpenAiCacheMiss(event) ?? cache.missReported
+            return transport?.onProviderStreamEvent?.(event, model)
           },
         }),
         ...options.temperature === undefined ? {} : { temperature: options.temperature },

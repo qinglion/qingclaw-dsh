@@ -29,6 +29,8 @@ export class AccountRequestTiming {
   private terminal = new ResponseEnd()
   private uncompressedSse = false
   private officialChat = false
+  private choiceState?: 'open' | 'finished' | 'empty-tail' | 'late-tool'
+  private unnamedTool = false
   private unsubscribe?: () => void
 
   /**
@@ -98,6 +100,8 @@ export class AccountRequestTiming {
     if (typeof init.body === 'string') this.fields.requestBytes = Buffer.byteLength(init.body)
     this.mark('fetchStartMs')
     this.terminal = new ResponseEnd()
+    delete this.choiceState
+    this.unnamedTool = false
     this.uncompressedSse = false
     delete this.fields.responseBodyEndMs
     delete this.fields.gatewayAdmissionWaitMs
@@ -143,7 +147,10 @@ export class AccountRequestTiming {
       const value = response.headers.get(header)
       if (value && /^\d{1,9}$/.test(value)) this.fields[key] = Number(value)
     }
-    if (this.officialChat && sse && response.body) return new Response(this.terminal.monitor(response.body), response)
+    if (this.officialChat && sse && response.body) {
+      this.choiceState = 'open'
+      return new Response(this.terminal.monitor(response.body), response)
+    }
     return response
   }
 
@@ -196,6 +203,36 @@ export class AccountRequestTiming {
     }
   }
 
+  /**
+   * Observe the same first choice pi-ai consumes. A terminal event may carry the final delta.
+   * @param event - parsed provider event, before pi-ai assembles tool arguments.
+   */
+  observeChoice(event: unknown): void {
+    if (!this.choiceState || this.choiceState === 'late-tool' || !isObject(event) || !Array.isArray(event.choices)) return
+    const choice: unknown = event.choices[0]
+    if (!isObject(choice)) return
+    if (this.choiceState === 'open') {
+      if (choice.finish_reason) this.choiceState = 'finished'
+      return
+    }
+    const calls = isObject(choice.delta) ? choice.delta.tool_calls : undefined
+    if (!Array.isArray(calls) || !calls.length) return
+    // An empty argument delta can be a harmless placeholder or create a new unnamed block.
+    // Let pi-ai resolve IDs and sparse indexes, then check the actual blocks at finish.
+    const empty = calls.every((call: unknown) =>
+      isObject(call) && !call.id && !call.custom && !call.extra_content
+      && isObject(call.function) && !call.function.name && call.function.arguments === '')
+    this.choiceState = empty ? 'empty-tail' : 'late-tool'
+  }
+
+  /** An event after the provider's finish added a tool delta or created an unnamed block. */
+  get lateTool(): boolean {
+    return this.choiceState === 'late-tool' || (this.choiceState === 'empty-tail' && this.unnamedTool)
+  }
+
+  /** Only a fully observed terminal frame on the official route confirms a decoded receipt. */
+  get confirmedDone(): boolean { return this.officialChat && this.terminal.complete }
+
   /** The gateway stream failed or the SDK exhausted it without a complete terminal event. */
   get interruption(): string | undefined { return this.officialChat ? this.terminal.interruption : undefined }
 
@@ -216,12 +253,13 @@ export class AccountRequestTiming {
       this.fields.firstBlockType = chunk.blockType
     }
     if (chunk.type === 'text-delta' && chunk.text) this.mark('firstTextMs')
+    if (chunk.type === 'block-end' && chunk.block.type === 'tool-call' && !chunk.block.name) this.unnamedTool = true
     if (chunk.type !== 'finish') return chunk
     this.close()
     this.mark('totalMs')
     if (this.interruption) this.fields.streamInterruption = this.interruption
     // The decoded reader can see DONE even when raw HTTP diagnostics are unavailable.
-    if (this.officialChat && this.terminal.complete && chunk.reason.kind !== 'aborted') this.fields.decodedSseEnd = 'done'
+    if (this.confirmedDone && chunk.reason.kind !== 'aborted') this.fields.decodedSseEnd = 'done'
     if (this.uncompressedSse && this.terminal.complete && this.fields.responseBodyEndMs !== undefined) {
       this.fields.sseEnd = 'done'
     }

@@ -209,6 +209,14 @@ async function * accountStream(
       const failure = { code: STREAM_INTERRUPTED, message: '回复传输中断，已停止重试。请在用量明细中核对。' }
       return timing.observe({ type: 'finish', reason: { kind: 'error', failure } })
     }
+    if (chunk.type === 'finish' && (chunk.reason.kind === 'stop' || chunk.reason.kind === 'tool-calls')
+      && !options.signal?.aborted && timing.lateTool) {
+      // Preserve live chunks and usage as an attempt, without committing any calls from the invalid batch.
+      // The SDK may stop on a CR before we see the LF. Never invent a receipt or retry that unconfirmed order.
+      const code = timing.confirmedDone ? 'PI_AI_ERROR' : STREAM_INTERRUPTED
+      const failure = { code, message: '模型在回复结束后又发送了工具片段，本次工具调用未执行。' }
+      return timing.observe({ type: 'finish', reason: { kind: 'error', failure } })
+    }
     return timing.observe(chunk)
   }
   try {
@@ -263,6 +271,7 @@ async function * accountChunks(
     ...(request.maxTokens === undefined && defaultMaxTokens !== undefined ? { maxTokens: defaultMaxTokens } : {}),
   }, {
     apiKey: binding.key,
+    onProviderStreamEvent: event => timing.observeChoice(event),
     onPayload: async (body: unknown) => {
       let cache = images?.get(binding)
       if (images && !cache) {

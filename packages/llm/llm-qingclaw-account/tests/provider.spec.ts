@@ -238,7 +238,77 @@ it.each([
     requestTiming: { decodedSseEnd: 'done' }, reason: { kind: 'error', failure: { code } },
   })
   expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'error', error: { code } } } })
-  await vi.waitFor(() => expect(refreshUsage.mock.calls).toEqual([['long-lived-device-session']]))
+  await vi.waitFor(() => { expect(refreshUsage.mock.calls).toEqual([['long-lived-device-session']]) })
+})
+
+it.each([
+  ['after-stop', 'normal', 0],
+  ['after-usage', 'always', 0],
+  ['late-arguments', 'always', 0],
+  ['split-terminal', 'always', 0],
+  ['same-frame', 'normal', 1],
+  ['legacy-stop', 'normal', 1],
+  ['parallel', 'normal', 2],
+  ['empty-existing', 'normal', 2],
+  ['empty-unseen', 'always', 0],
+  ['empty-alias', 'always', 0],
+  ['empty-sparse', 'always', 1],
+  ['custom-route', 'normal', 1],
+] as const)('checks the order of account tool deltas (%s)', async (scenario, policy, expected) => {
+  const call = (index: number, args = '{}') => ({
+    index, id: 'tool-' + String(index), type: 'function', function: { name: 'write', arguments: args },
+  })
+  const [text, stop, usage, done] = (await completionStream([{ content: 'retained' }]).text()).split('\n\n')
+  const event = (calls: unknown[], reason: string | null = null) => 'data: ' + JSON.stringify({
+    choices: [{ index: 0, delta: { tool_calls: calls }, finish_reason: reason }],
+  })
+  const finish = event([], 'tool_calls')
+  const cases = {
+    'after-stop': [stop, event([call(0)])],
+    'split-terminal': [stop, event([call(0)])],
+    'after-usage': [event([call(0)]), finish, usage, event([call(1)])],
+    'late-arguments': [event([call(0, '{')]), finish, event([{ index: 0, function: { arguments: '}' } }])],
+    'same-frame': [event([call(0)], 'tool_calls')],
+    'legacy-stop': [event([call(0)]), stop],
+    parallel: [event([call(0), call(1)]), finish, stop],
+    'empty-existing': [event([call(0), call(1)]), finish, event([{ index: 1, function: { arguments: '' } }])],
+    'empty-unseen': [event([call(0)]), finish, event([{ index: 1, function: { arguments: '' } }])],
+    'empty-alias': [event([call(0), { ...call(0, ''), index: 1 }]), finish, event([{ index: 1, function: { arguments: '' } }])],
+    'empty-sparse': [event([call(2)]), finish, event([{ index: 2, function: { arguments: '' } }])],
+    'custom-route': [stop, event([call(0)])],
+  }
+  const wire = [text, ...cases[scenario], usage, done, ''].join('\n\n')
+  const reply = new Response(scenario !== 'split-terminal' ? wire : new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(Buffer.from(wire.replaceAll('\n', '\r\n').slice(0, -1)))
+      controller.enqueue(Buffer.from('\n'))
+      controller.close()
+    },
+  }), { headers: { 'content-type': 'text/event-stream' } })
+  const { agent, send, requests, refreshUsage } = await recoveryHarness([Promise.resolve(reply), 'success'], policy, scenario !== 'custom-route')
+  const execute = vi.fn(async () => 'saved')
+  agent.ctx.tools.register(defineTool({
+    name: 'write', description: 'Save the report.', parameters: {},
+    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] }, execute,
+  }))
+  const events = await send()
+  expect(execute).toHaveBeenCalledTimes(expected)
+  if (expected > 0) return
+  expect(requests).toHaveLength(1)
+  expect(events.some(event => event.type === 'llm/retry' || event.type === 'assistant/message' || event.type === 'tool/call')).toBe(false)
+  const attempts = events.filter(event => event.type === 'assistant/attempt')
+  expect(attempts).toHaveLength(1)
+  const stream = attempts[0]!.data.stream
+  expect(stream.some(item => item.type === 'text-chunks' && item.texts.join('').includes('retained'))).toBe(true)
+  expect(lastAssistantStreamChunk(stream, 'usage')?.usage.cacheReadTokens).toBe(1)
+  const finishChunk = lastAssistantStreamChunk(stream, 'finish')
+  if (scenario === 'split-terminal' && !finishChunk?.requestTiming?.decodedSseEnd) {
+    expect(finishChunk?.reason).toMatchObject({ kind: 'error', failure: { code: 'ACCOUNT_STREAM_INTERRUPTED' } })
+  } else {
+    expect(finishChunk).toMatchObject({ reason: { kind: 'error', failure: { code: 'PI_AI_ERROR' } }, requestTiming: { decodedSseEnd: 'done' } })
+  }
+  expect(finishChunk).not.toHaveProperty('replayState')
+  await vi.waitFor(() => { expect(refreshUsage.mock.calls).toEqual([['long-lived-device-session']]) })
 })
 
 it('preserves ordinary retry for a custom endpoint with an empty reply', async () => {
@@ -288,7 +358,7 @@ it.each(['tool-eof', 'tool-error', 'stop-eof', 'stop-error', 'read-error'] as co
     expect(finish?.requestTiming?.streamInterruption).toBe(explicit ? 'gateway' : reason)
     expect(finish?.requestTiming).not.toHaveProperty('decodedSseEnd')
     expect(finish).not.toHaveProperty('replayState')
-    await vi.waitFor(() => expect(refreshUsage.mock.calls).toEqual([['long-lived-device-session']]))
+    await vi.waitFor(() => { expect(refreshUsage.mock.calls).toEqual([['long-lived-device-session']]) })
     expect(requests).toHaveLength(1)
     expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: {
       kind: 'error', error: { code: 'ACCOUNT_STREAM_INTERRUPTED' },
