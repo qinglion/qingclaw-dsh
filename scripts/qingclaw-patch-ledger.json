@@ -369,6 +369,18 @@
       "exit": "上游文档与发行版清单独立生成后删除"
     },
     {
+      "glob": "snapshots/session/dsh-doc-load/session.v4.jsonl",
+      "kind": "test-adaptation",
+      "intent": "核对青狮插件安装与本地工作区说明在文档读取结果和行索引中的内容。",
+      "exit": "上游提供相同的插件安装与工作区说明后删除。"
+    },
+    {
+      "glob": "snapshots/session/pi-ai-image-limits/session.v4.jsonl",
+      "kind": "test-adaptation",
+      "intent": "在四条图像路由的结果中保留预算不足时缩减图片和恢复原图的检查。",
+      "exit": "上游图像预算回放覆盖缩减和恢复行为后删除。"
+    },
+    {
       "glob": "snapshots/session/headless.snapshot.ts",
       "kind": "test-adaptation",
       "intent": "包含青狮发行版清单复核的无密钥会话回放",
