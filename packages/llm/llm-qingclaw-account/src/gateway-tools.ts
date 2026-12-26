@@ -25,16 +25,21 @@ interface GatewayTool {
  * @param baseURL - the configured inference URL, including any protocol suffix.
  * @param operation - the gateway's standalone tool.
  * @param signal - cancels this caller without interrupting a shared exchange.
+ * @param expectedSession - login captured before reading an upload, or null when signed out.
  * @returns a bound request, or undefined while signed out.
  */
 export async function gatewayTool(
   keys: ToolKeys, tokens: ToolTokens, baseURL: string, operation: 'ocr' | 'asr' | 'search' | 'fetch', signal?: AbortSignal,
+  expectedSession?: string | null,
 ): Promise<GatewayTool | undefined> {
   signal?.throwIfAborted()
   const key = await waitForRequest(keys.resolveBound(), signal)
   if (!key) return undefined
+  if (expectedSession !== undefined && key.sessionKey !== expectedSession) {
+    throw new LlmError('QingClaw account changed before upload.', 'ABORTED')
+  }
   // Old gateways reject desktop tool credentials. Decide before sending any paid payload.
-  const relay = key.directTools ? undefined : await waitForRequest(tokens.resolveWithOrigin(), signal)
+  const relay = key.directTools ? undefined : await waitForRequest(tokens.resolveWithOrigin(key.sessionKey), signal)
   if (!key.directTools && (!relay || !await waitForRequest(keys.isCurrent(key), signal))) {
     throw new LlmError('QingClaw account changed before upload.', 'ABORTED')
   }
@@ -43,7 +48,7 @@ export async function gatewayTool(
   return {
     async post(request, body, headers, attemptSignal, retry = false) {
       if (retry) {
-        const current = relay && await waitForRequest(tokens.resolveWithOrigin(), attemptSignal)
+        const current = relay && await waitForRequest(tokens.resolveWithOrigin(key.sessionKey), attemptSignal)
         if ((relay && (current?.identity !== relay.identity || current.origin !== relay.origin))
           || !await waitForRequest(keys.isCurrent(key), attemptSignal)) {
           throw new LlmError('QingClaw account changed during upload.', 'ABORTED')

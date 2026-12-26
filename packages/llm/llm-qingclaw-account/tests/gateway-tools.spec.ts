@@ -36,6 +36,16 @@ describe('desktop tool routing', () => {
     await keys.dispose()
   })
 
+  it.each([true, false])('checks the initiating login before choosing a tool route with direct access %s', async (direct) => {
+    const { keys, tokens } = setup(direct)
+    try {
+      for (const original of [null, 'https://site.test\nprevious']) {
+        await expect(gatewayTool(keys, tokens, gateway, 'asr', undefined, original)).rejects.toMatchObject({ code: 'ABORTED' })
+      }
+      expect(tokens.resolveWithOrigin).not.toHaveBeenCalled()
+    } finally { await keys.dispose() }
+  })
+
   it('never replays a rejected direct request on the website', async () => {
     const { keys, tokens, seen, request } = setup(true)
     const tool = await gatewayTool(keys, tokens, gateway, 'search')

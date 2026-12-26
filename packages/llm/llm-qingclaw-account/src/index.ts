@@ -169,20 +169,23 @@ export function apply(ctx: Context, config: Config): void {
   const resolvePolicy = installOcrPolicy(ctx, config.ocrCloudTimeoutMs)
   const runtime = environment.getFrom('DSH_PRIMARY_RUNTIME', ['process'])?.value
   ctx.effect(() => () => Promise.all([tokens.dispose(), keys.dispose(), documents.dispose()]), 'llm-qingclaw-account: credential caches')
-  let documentEpoch = 0
-  ctx.on('deepseek-account/signed-out', () => { documentEpoch++; tokens.clear(); keys.clear(); documents.clear() })
+  let readEpoch = 0
+  ctx.on('deepseek-account/signed-out', () => { readEpoch++; tokens.clear(); keys.clear(); documents.clear() })
   const bindRead = async () => {
     // Capture the grant before opening the file. The account can change
     // without an explicit sign-out while a read or a response is pending.
-    const epoch = documentEpoch
+    const epoch = readEpoch
     const session = await ctx.deepseekAccount.getPlatformSession()
     const original = session ? sessionKey(session) : null
     return {
       login: session ? { origin: session.origin, token: session.token } : null,
       identity: original === null ? null : createHash('sha256').update(original).digest('hex'),
-      async current(): Promise<boolean> {
-        const active = await ctx.deepseekAccount.getPlatformSession()
-        return epoch === documentEpoch && (active ? sessionKey(active) : null) === original
+      original,
+      async check(signal?: AbortSignal): Promise<void> {
+        const active = await waitForRequest(ctx.deepseekAccount.getPlatformSession(), signal)
+        if (epoch !== readEpoch || (active ? sessionKey(active) : null) !== original) {
+          throw new LlmError('QingClaw account changed during file recognition.', 'ABORTED')
+        }
       },
     }
   }
@@ -330,20 +333,19 @@ export function apply(ctx: Context, config: Config): void {
     const toolRequest = async (
       path: 'ocr' | 'asr',
       form: FormData,
-      exec?: FileToolExecution,
-      signal?: AbortSignal,
+      exec: FileToolExecution | undefined,
+      signal: AbortSignal | undefined,
+      binding: Awaited<ReturnType<typeof bindRead>> | undefined,
       upload?: { index: number; credential: NonNullable<Awaited<ReturnType<typeof gatewayTool>>> }
-        | { order: string | undefined; timeoutMs: number; isCurrent: (() => Promise<boolean>) | undefined },
+        | { order: string | undefined; timeoutMs: number },
     ): Promise<Record<string, unknown>> => {
       signal?.throwIfAborted()
       const segment = upload && 'credential' in upload ? upload : undefined
       const batch = upload && 'order' in upload ? upload : undefined
-      const isCurrent = batch?.isCurrent
       const end = Date.now() + (batch?.timeoutMs ?? 180_000)
-      if (isCurrent && !await waitForRequest(isCurrent(), signal)) {
-        throw new LlmError('QingClaw account changed before document upload.', 'ABORTED')
-      }
-      const credential = segment?.credential ?? await gatewayTool(keys, tokens, settings().protocol.baseURL, path, signal)
+      await binding?.check(signal)
+      const credential = segment?.credential
+        ?? await gatewayTool(keys, tokens, settings().protocol.baseURL, path, signal, binding?.original)
       if (credential === undefined) throw new LlmError('Sign in to QingClaw to use this tool.', 'ACCOUNT_SIGN_IN_REQUIRED')
       // Never mint a new order ID after an ambiguous upload.
       const attribution = billing.tool('tool', exec?.agent?.session, path)
@@ -358,9 +360,7 @@ export function apply(ctx: Context, config: Config): void {
       const headers = { ...attribution, 'x-qingclaw-request-id': batch?.order ?? requestId }
       const { response, text } = await recoverRequest('upload', end - Date.now(), signal, async (attemptSignal, attempt) => {
         try {
-          if (isCurrent && !await waitForRequest(isCurrent(), attemptSignal)) {
-            throw new LlmError('QingClaw account changed before document upload.', 'ABORTED')
-          }
+          await binding?.check(attemptSignal)
           const result = await credential.post(fetch, form, headers, attemptSignal, segment !== undefined || attempt > 0)
           // Do not turn a known rejection into a resend when its error body is truncated.
           const text = result.ok ? await result.text() : await result.text().catch(() => '')
@@ -565,12 +565,7 @@ export function apply(ctx: Context, config: Config): void {
               const owner = exec?.agent?.session ?? exec?.agent
               const resume = pdf && exec?.agent?.session
                 ? await resumeScope(ctx, exec.agent.session.id, binding?.login) : undefined
-              const check = async (): Promise<void> => {
-                if (binding && !await waitForRequest(binding.current(), exec?.signal)) {
-                  throw new LlmError('QingClaw account changed during document recognition.', 'ABORTED')
-                }
-              }
-              await check()
+              await binding?.check(exec?.signal)
               const checkUpload = (size: number) => { limits.check(args.path, size, purpose) }
               const document = await documents.read(owner, bytes, args, async (payload, signal, _indexes, order) => {
                 const form = new FormData()
@@ -579,8 +574,8 @@ export function apply(ctx: Context, config: Config): void {
                 const limit = AbortSignal.timeout(policy.cloudTimeoutMs)
                 const network = signal ? AbortSignal.any([signal, limit]) : limit
                 try {
-                  return await toolRequest('ocr', form, exec, network, {
-                    order, timeoutMs: policy.cloudTimeoutMs, isCurrent: binding?.current ?? resume?.isCurrent,
+                  return await toolRequest('ocr', form, exec, network, binding, {
+                    order, timeoutMs: policy.cloudTimeoutMs,
                   })
                 } catch (error) {
                   signal?.throwIfAborted()
@@ -590,7 +585,7 @@ export function apply(ctx: Context, config: Config): void {
               }, exec?.signal, {
                 trace, policy, checkUpload, ...(runtime ? { runtime } : {}), ...(resume ? { resume } : {}),
               }, !binding || resume ? limits.identity : JSON.stringify([limits.identity, binding.identity]))
-              await check()
+              await binding?.check(exec?.signal)
               options.signal?.throwIfAborted()
               const counts = document.processing
               const partial = counts.unresolved_pages.length > 0 || counts.cloud_ocr_pages === null
@@ -628,6 +623,7 @@ export function apply(ctx: Context, config: Config): void {
             const signal = exec?.signal
             signal?.throwIfAborted()
             const route = await fileSpeech(ctx, args.source)
+            const binding = route.recognize ? undefined : await waitForRequest(bindRead(), signal)
             const { files, options } = await sessionFiles(exec)
             const target = await files.resolve(args.path, options)
             const declared = exec?.agent && toolCapabilities.get(exec.agent)?.asr
@@ -635,26 +631,30 @@ export function apply(ctx: Context, config: Config): void {
             const window = speechWindow(args, limits.maxSeconds, limits.maxBytes)
             const maxBytes = window || route.recognize ? MAX_RECORDING_BYTES : Math.min(route.maxBytes, limits.maxBytes)
             const bytes = await files.readBytes(target, signal, maxBytes)
+            await binding?.check(signal)
             if (window) {
               const local = route.recognize
               let bound: Awaited<ReturnType<typeof gatewayTool>>
-              return segmentedSpeech(bytes, window, local ? 'local' : 'cloud', async (audio, index) => {
+              const transcript = await segmentedSpeech(bytes, window, local ? 'local' : 'cloud', async (audio, index) => {
                 if (local) return local(audio, signal ?? new AbortController().signal)
                 limits.check('segment.wav', audio.byteLength)
-                bound ??= await gatewayTool(keys, tokens, settings().protocol.baseURL, 'asr', signal)
+                bound ??= await gatewayTool(keys, tokens, settings().protocol.baseURL, 'asr', signal, binding?.original)
                 if (!bound) throw new LlmError('Sign in to QingClaw to use this tool.', 'ACCOUNT_SIGN_IN_REQUIRED')
                 const part = new FormData()
                 part.append('file', new Blob([new Uint8Array(audio)]), 'segment.wav')
-                const result = await toolRequest('asr', part, exec, signal, { index, credential: bound })
+                const result = await toolRequest('asr', part, exec, signal, binding, { index, credential: bound })
                 if (typeof result.text !== 'string') throw new LlmError('转写结果缺少文本。', 'INVALID_RESPONSE')
                 return result.text
               }, signal)
+              await binding?.check(signal)
+              return transcript
             }
             if (route.recognize) return route.recognize(bytes, signal ?? new AbortController().signal)
             limits.check(args.path, bytes.byteLength)
             const form = new FormData()
             form.append('file', new Blob([new Uint8Array(bytes)]), fileNameOf(args.path))
-            const result = await toolRequest('asr', form, exec, signal)
+            const result = await toolRequest('asr', form, exec, signal, binding)
+            await binding?.check(signal)
             return typeof result.text === 'string' ? result.text : ''
           },
         }),

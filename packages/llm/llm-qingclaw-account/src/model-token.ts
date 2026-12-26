@@ -140,14 +140,18 @@ export class ModelTokenCache {
 
   /**
    * Resolve a JWT and the website that issued it from a single account session.
+   * @param expectedSession - device login already selected for the tool request.
    * @returns the short-lived credential and website origin, or undefined while signed out.
    */
-  async resolveWithOrigin(): Promise<{ origin: string; token: string; identity: symbol } | undefined> {
+  async resolveWithOrigin(expectedSession?: string): Promise<{ origin: string; token: string; identity: symbol } | undefined> {
     if (this.closed) throw new LlmError('QingClaw model-token cache is disposed.', 'ABORTED')
     const session = await this.account.getPlatformSession()
     if (session === null) {
       this.clear()
       return undefined
+    }
+    if (expectedSession !== undefined && sessionKey(session) !== expectedSession) {
+      throw new LlmError('QingClaw account changed before the website token exchange.', 'ABORTED')
     }
     const token = await this.tokenFor(session)
     const owner = this.cached

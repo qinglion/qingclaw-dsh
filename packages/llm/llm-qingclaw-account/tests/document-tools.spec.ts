@@ -998,6 +998,49 @@ it('scopes OCR and speech order IDs to the originating session, operation and to
   expect(new Set(ids).size).toBe(4)
 })
 
+describe.each([false, true])('cloud transcription with segmentation %s', (segmented) => {
+  const args = { path: 'voice.wav', ...(segmented ? { segment_seconds: 1 } : {}) }
+
+  it('does not upload a file read under another login', async () => {
+    const requests = vi.fn(async (_url: URL | RequestInfo, init?: RequestInit) => init?.body instanceof FormData
+      ? Response.json({ text: 'wrong account' })
+      : Response.json({ code: 0, data: { biz_code: 0, biz_data: { direct_tools: true, api_key: 'another' } } }))
+    vi.stubGlobal('fetch', requests)
+    const { registered, session, readBytes } = await mount()
+    readBytes.mockImplementationOnce(async () => {
+      Object.assign(session, { token: 'new-login' })
+      return recording(2)
+    })
+    await expect(tool(registered, 'transcribe_audio').execute(args)).rejects.toMatchObject({ code: 'ABORTED' })
+    expect(requests).not.toHaveBeenCalled()
+  })
+
+  it('withholds the final transcript when the login changes during the last response', async () => {
+    let sent = 0
+    vi.stubGlobal('fetch', serve(() => {
+      sent++
+      if (sent === (segmented ? 2 : 1)) Object.assign(session, { token: 'new-login' })
+      return { text: 'first account result' }
+    }))
+    const { registered, session, readBytes } = await mount()
+    readBytes.mockResolvedValue(recording(2))
+    await expect(tool(registered, 'transcribe_audio').execute(args)).rejects.toMatchObject({ code: 'ABORTED' })
+    expect(sent).toBe(segmented ? 2 : 1)
+  })
+
+  it('discards the transcript after sign-out even if the same login is restored', async () => {
+    const upload = vi.fn(() => {
+      ctx.emit('deepseek-account/signed-out')
+      return { text: 'discard' }
+    })
+    vi.stubGlobal('fetch', serve(upload))
+    const { registered, ctx, readBytes } = await mount()
+    readBytes.mockResolvedValue(recording(1))
+    await expect(tool(registered, 'transcribe_audio').execute(args)).rejects.toMatchObject({ code: 'ABORTED' })
+    expect(upload).toHaveBeenCalledOnce()
+  })
+})
+
 it('stops before resending a paid upload after an account change', async () => {
   const grant = serve(() => { throw new Error('unexpected upload') })
   const calls: string[] = []
@@ -1056,6 +1099,7 @@ it('keeps a segmented local transcription offline and resumes without rereading 
   vi.stubGlobal('fetch', request)
   const { registered, readBytes, ctx } = await mount()
   const { transcribe } = voice(ctx, 'ready')
+  const login = vi.spyOn(ctx.deepseekAccount, 'getPlatformSession')
   readBytes.mockResolvedValue(recording(9))
   const run = tool(registered, 'transcribe_audio')
   const args = { path: 'voice.wav', source: 'local', segment_seconds: 1 }
@@ -1066,6 +1110,7 @@ it('keeps a segmented local transcription offline and resumes without rereading 
   await expect(run.execute({ ...args, start_segment: 10 })).rejects.toThrow('超出')
   await expect(run.execute({ ...args, segment_seconds: 0 })).rejects.toThrow('segment_seconds')
   expect(transcribe).toHaveBeenCalledTimes(9)
+  expect(login).not.toHaveBeenCalled()
   expect(request).not.toHaveBeenCalled()
 })
 

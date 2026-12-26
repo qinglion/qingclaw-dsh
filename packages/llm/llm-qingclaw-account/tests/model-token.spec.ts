@@ -49,6 +49,16 @@ function fixture(options: {
   return { cache, rejectToken }
 }
 
+it('refuses a website token for a login other than the one the gateway selected', async () => {
+  const request = vi.fn(async () => new Response(null, { status: 401 }))
+  const { cache } = fixture({
+    session: () => ({ origin: 'https://site.test', token: 'second', userId: null, requestHeaders: {} }),
+    request,
+  })
+  await expect(cache.resolveWithOrigin('https://site.test\nfirst')).rejects.toMatchObject({ code: 'ABORTED' })
+  expect(request).not.toHaveBeenCalled()
+})
+
 it('single-flights exchange requests and sends only the device token to Platform', async () => {
   const now = 1_800_000_000_000
   const token = jwt(now / 1_000 + 900)
