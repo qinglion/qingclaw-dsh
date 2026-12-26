@@ -189,7 +189,7 @@ PDF 整份文件不设固定字节上限。超过 20 MiB 时按需分段读取�
 
 普通模式下，`ACCOUNT_UPLOAD_INTERRUPTED` 与传输错误共用 5 分钟的时间限制。重试策略须同时允许 `TIMEOUT` 和 `TRANSPORT`，或明确允许 `ACCOUNT_UPLOAD_INTERRUPTED`。其他 HTTP 400 和 408 响应仍按原有规则处理。
 
-在默认青狮聊天端点，客户端随 SDK 读取事件流检查结束标记。收到独立的 `incomplete_stream`、读取出错或流结束时缺少独立的 `[DONE]`，客户端会以 `ACCOUNT_STREAM_INTERRUPTED` 结束当前步骤。已收文字和工具片段保留在 `assistant/attempt` 中，本次回复中的工具不会执行，即使开启 `always` 也不自动重试。继续前请先核对订单。仅缺少计时字段时，交付状态仍未知。自定义端点沿用自身的结束规则。
+在默认青狮聊天端点，客户端随 SDK 读取事件流检查结束标记。收到独立的 `incomplete_stream`、读取出错或流结束时缺少独立的 `[DONE]`，客户端会以 `ACCOUNT_STREAM_INTERRUPTED` 结束当前步骤。已收文字和工具片段保留在 `assistant/attempt` 中，本次回复中的工具不会执行，即使开启 `always` 也不自动重试。流式回复中断后，客户端会刷新同一登录账号的用量。刷新不调用模型，订单是否结算仍需单独核对。继续前请先核对订单。仅缺少计时字段时，交付状态仍未知。自定义端点沿用自身的结束规则。
 
 上述策略也能在聊天密钥被拒绝（HTTP 401）时换取新密钥，或在额度被暂时占用时等待网关指定的时间。等待要求 `Retry-After` 为正且不超过配置上限。两种情况每步合计最多重试一次，沿用原登录身份和订单编号。网关可能在预占额度前回传该编号。回执冲突或结算未明时停止自动重试。
 
@@ -201,7 +201,7 @@ PDF 整份文件不设固定字节上限。超过 20 MiB 时按需分段读取�
 
 子智能体请求的排队时长为 `subagentAdmittedMs` 减去 `credentialReadyMs`，没有排队时省略前者。成功响应提供有效的输出上限时，记录请求上限 `requestedMaxTokens` 和网关实际放行的上限 `effectiveMaxTokens`。实际用量以供应商回执为准。
 
-网关分别报告并发排队时长 `gatewayAdmissionWaitMs` 和额度排队时长 `gatewayQuotaWaitMs`。0 表示未入队，记录上限为 60,000 毫秒，缺失表示未知。`responseBodyEndMs` 记录收完 HTTP 响应体的时刻。未压缩的事件流以单独的 `[DONE]` 事件结束且响应体收完时，客户端还会记录 `sseEnd=done`。每次请求生成一个随机的 `deliveryOperationId`，供客户端关联单独采集的显示记录。仅凭传输完成无法判断回复是否出现在屏幕上。
+网关分别报告并发排队时长 `gatewayAdmissionWaitMs` 和额度排队时长 `gatewayQuotaWaitMs`。0 表示未入队，记录上限为 60,000 毫秒，缺失表示未知。`responseBodyEndMs` 记录收完 HTTP 响应体的时刻。未压缩的事件流以单独的 `[DONE]` 事件结束且响应体收完时，客户端还会记录 `sseEnd=done`。默认端点的 `decodedSseEnd=done` 表示 SDK 读到了完整独立的 `[DONE]`，也适用于解压后的响应。HTTP 传输完成和界面显示分别核实。每次请求生成一个随机的 `deliveryOperationId`，供客户端关联单独采集的显示记录。仅凭传输完成无法判断回复是否出现在屏幕上。
 
 青狮账号适配器默认在发往 `https://api.qingclaw.com/v1/chat/completions` 的聊天 POST 请求中用 `X-QC-Upload-Attempt` 发送 `deliveryOperationId`。此请求头没有独立开关，其他端点不发送。诊断标识不影响订单幂等键或计费规则。每次 POST 都生成独立于订单编号的随机 UUID，用于诊断。确认建单前收到 415 后，替代请求用 `rejected` 前缀的字段保留前一次尝试的标识、大小和可观测的发送时间。允许重复的 `no-store`，所有缓存指令都必须为 `no-store`。可选字段 `streamInterruption` 区分网关中断事件（`gateway`）、响应体读取错误（`transport`）和流结束时缺少结束标记（`eof`）。
 

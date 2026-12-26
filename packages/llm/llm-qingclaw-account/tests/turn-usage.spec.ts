@@ -26,7 +26,8 @@ function fixture() {
     return {
       start: () => { emit('turn/start', { turn: 1 }) },
       answer: () => { emit('assistant/message', { turn: 1 }) },
-      end: (kind: string) => { emit('turn/end', { turn: 1, reason: { kind } }) },
+      attempt: () => { emit('assistant/attempt', { turn: 1 }) },
+      end: (kind: string, code?: string) => { emit('turn/end', { turn: 1, reason: { kind, error: { code } } }) },
     }
   }
   return { ctx, chat, refreshUsage, switchAccount: (token?: string) => {
@@ -68,6 +69,52 @@ it('omits non-account providers, empty and failed turns and old grants', async (
   current.answer()
   switchAccount('device-two')
   current.end('completed')
+  await vi.advanceTimersByTimeAsync(500)
+  expect(refreshUsage).not.toHaveBeenCalled()
+})
+
+it('coalesces interrupted account attempts with completed turns and never refreshes before turn end', async () => {
+  const { chat, refreshUsage } = fixture()
+  const interrupted = chat('deepseek-account')
+  interrupted.start()
+  interrupted.attempt()
+  await vi.advanceTimersByTimeAsync(500)
+  expect(refreshUsage).not.toHaveBeenCalled()
+  interrupted.end('error', 'ACCOUNT_STREAM_INTERRUPTED')
+  await vi.advanceTimersByTimeAsync(300)
+  expect(refreshUsage.mock.calls).toEqual([['device-one']])
+  interrupted.start()
+  interrupted.attempt()
+  interrupted.end('error', 'ACCOUNT_STREAM_INTERRUPTED')
+  const completed = chat('deepseek-account')
+  completed.start()
+  completed.answer()
+  completed.end('completed')
+  await vi.advanceTimersByTimeAsync(500)
+  expect(refreshUsage.mock.calls).toEqual([['device-one'], ['device-one']])
+})
+
+it('requires a matching attempt and account and ignores unrelated errors and aborted turns', async () => {
+  const { chat, refreshUsage, switchAccount } = fixture()
+  const local = chat('another-provider')
+  local.start()
+  local.attempt()
+  local.end('error', 'ACCOUNT_STREAM_INTERRUPTED')
+  const current = chat('deepseek-account')
+  current.start()
+  current.end('error', 'ACCOUNT_STREAM_INTERRUPTED')
+  current.start()
+  current.attempt()
+  current.end('error', 'TRANSPORT')
+  current.start()
+  current.attempt()
+  current.end('aborted')
+  await vi.advanceTimersByTimeAsync(500)
+  expect(refreshUsage).not.toHaveBeenCalled()
+  current.start()
+  current.attempt()
+  switchAccount('device-two')
+  current.end('error', 'ACCOUNT_STREAM_INTERRUPTED')
   await vi.advanceTimersByTimeAsync(500)
   expect(refreshUsage).not.toHaveBeenCalled()
 })

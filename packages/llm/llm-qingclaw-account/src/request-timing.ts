@@ -220,6 +220,8 @@ export class AccountRequestTiming {
     this.close()
     this.mark('totalMs')
     if (this.interruption) this.fields.streamInterruption = this.interruption
+    // The decoded reader can see DONE even when raw HTTP diagnostics are unavailable.
+    if (this.officialChat && this.terminal.complete && chunk.reason.kind !== 'aborted') this.fields.decodedSseEnd = 'done'
     if (this.uncompressedSse && this.terminal.complete && this.fields.responseBodyEndMs !== undefined) {
       this.fields.sseEnd = 'done'
     }

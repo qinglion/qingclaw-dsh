@@ -171,7 +171,25 @@ describe('QingClaw chat stream monitor', () => {
     expect(source.locked).toBe(false)
     expect(fetchSpy).toHaveBeenCalledOnce()
     expect(timing.interruption).toBe(expected)
-    expect(finish(timing)).not.toHaveProperty('sseEnd')
+    const fields = finish(timing)
+    expect(fields?.decodedSseEnd).toBe(expected ? undefined : 'done')
+    expect(fields).not.toHaveProperty('sseEnd')
+  })
+
+  it('keeps decoded completion separate from raw HTTP evidence for compressed responses', async () => {
+    const body = 'data: {"content":"private-reply"}\n\n' + done
+    using fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body, {
+      headers: { ...headers, 'content-encoding': 'gzip' },
+    }))
+    const timing = new AccountRequestTiming()
+    const response = await timing.fetch(url, { method: 'POST' })
+    expect(await response.text()).toBe(body)
+    const fields = finish(timing)
+    expect(fields?.decodedSseEnd).toBe('done')
+    expect(fields).not.toHaveProperty('sseEnd')
+    expect(fields).not.toHaveProperty('responseBodyEndMs')
+    expect(JSON.stringify(fields)).not.toContain('private-reply')
+    expect(fetchSpy).toHaveBeenCalledOnce()
   })
 
   it('stops the upstream reader on local cancellation without classifying the body as a gateway failure', async () => {
@@ -187,6 +205,7 @@ describe('QingClaw chat stream monitor', () => {
     expect(cancelled).toHaveBeenCalledWith('leave')
     expect(stream.locked).toBe(false)
     expect(timing.interruption).toBeUndefined()
+    expect(finish(timing)).not.toHaveProperty('decodedSseEnd')
     expect(fetchSpy).toHaveBeenCalledOnce()
   })
 
@@ -197,6 +216,7 @@ describe('QingClaw chat stream monitor', () => {
     await response.json()
     expect(fetchSpy).toHaveBeenCalledOnce()
     expect(timing.interruption).toBeUndefined()
+    expect(finish(timing)).not.toHaveProperty('decodedSseEnd')
     expect(finish(timing)).not.toHaveProperty('sseEnd')
   })
 })

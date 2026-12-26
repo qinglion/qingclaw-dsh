@@ -172,7 +172,7 @@ async function recoveryHarness(
   const taskClasses: Array<string | null> = []
   const chatHeaders: Headers[] = []
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => elapsed)
-  const { ctx } = await mount(async (input, init) => {
+  const { ctx, refreshUsage } = await mount(async (input, init) => {
     const request = new Request(input, init)
     switch (new URL(request.url).pathname) {
       case '/auth-api/v0/dsh/model_key': return keyGrant(++issued)
@@ -211,7 +211,7 @@ async function recoveryHarness(
     await target.whenIdle()
     return target.session.readEvents()
   }
-  return { ctx, agent, loop, send, requests, taskClasses, chatHeaders, clock, bodies }
+  return { ctx, agent, loop, send, requests, taskClasses, chatHeaders, clock, bodies, refreshUsage }
 }
 
 it.each(['tool-eof', 'tool-error', 'stop-eof', 'stop-error', 'read-error'] as const)(
@@ -234,7 +234,7 @@ it.each(['tool-eof', 'tool-error', 'stop-eof', 'stop-error', 'read-error'] as co
         else controller.close()
       },
     }, { highWaterMark: 0 }), { headers: { 'content-type': 'text/event-stream; charset=utf-8' } })
-    const { agent, send, requests } = await recoveryHarness([Promise.resolve(response), 'success'], 'always', true)
+    const { agent, send, requests, refreshUsage } = await recoveryHarness([Promise.resolve(response), 'success'], 'always', true)
     const execute = vi.fn(async () => 'saved')
     agent.ctx.tools.register(defineTool({
       name: 'write', description: 'Save the report.', parameters: {},
@@ -252,7 +252,10 @@ it.each(['tool-eof', 'tool-error', 'stop-eof', 'stop-error', 'read-error'] as co
     const finish = lastAssistantStreamChunk(stream, 'finish')
     const reason = scenario === 'read-error' ? 'transport' : 'eof'
     expect(finish?.requestTiming?.streamInterruption).toBe(explicit ? 'gateway' : reason)
+    expect(finish?.requestTiming).not.toHaveProperty('decodedSseEnd')
     expect(finish).not.toHaveProperty('replayState')
+    await vi.waitFor(() => expect(refreshUsage.mock.calls).toEqual([['long-lived-device-session']]))
+    expect(requests).toHaveLength(1)
     expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: {
       kind: 'error', error: { code: 'ACCOUNT_STREAM_INTERRUPTED' },
     } } })
@@ -1209,8 +1212,10 @@ describe('QingClaw account provider', () => {
       const first = await recordedFinish(ctx)
       expect(first?.reason.kind).toBe('stop')
       expect(first?.requestTiming).toMatchObject({ gatewayAdmissionWaitMs: 0, gatewayQuotaWaitMs: 83, sseEnd: 'done' })
+      expect(first?.requestTiming?.decodedSseEnd).toBe(official ? 'done' : undefined)
       includeEnd = false
       const next = await recordedFinish(ctx)
+      expect(next?.requestTiming).not.toHaveProperty('decodedSseEnd')
       expect(next?.requestTiming?.responseBodyEndMs).toBeGreaterThanOrEqual(0)
       expect(next?.requestTiming).not.toHaveProperty('sseEnd')
       expect(next?.requestTiming?.deliveryOperationId).not.toBe(first?.requestTiming?.deliveryOperationId)
