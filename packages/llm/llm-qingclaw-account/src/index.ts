@@ -38,7 +38,7 @@ import { checkMediaDestination, mediaOutputProperties, mediaReceipt, type MediaO
 import { DEFAULT_MEDIA_OUTPUT_DIRECTORY } from './media-output-path.ts'
 import { installQuotaCheck } from './quota-status.ts'
 import { documentFiles, mediaFiles } from './saved-files.ts'
-import { ModelKeyCache } from './model-key.ts'
+import { ModelKeyCache, sessionKey } from './model-key.ts'
 import { ModelTokenCache } from './model-token.ts'
 import { recoverRequest, waitForRequest } from './network-recovery.ts'
 import { installOcrPolicy } from './ocr-policy.ts'
@@ -169,7 +169,23 @@ export function apply(ctx: Context, config: Config): void {
   const resolvePolicy = installOcrPolicy(ctx, config.ocrCloudTimeoutMs)
   const runtime = environment.getFrom('DSH_PRIMARY_RUNTIME', ['process'])?.value
   ctx.effect(() => () => Promise.all([tokens.dispose(), keys.dispose(), documents.dispose()]), 'llm-qingclaw-account: credential caches')
-  ctx.on('deepseek-account/signed-out', () => { tokens.clear(); keys.clear(); documents.clear() })
+  let documentEpoch = 0
+  ctx.on('deepseek-account/signed-out', () => { documentEpoch++; tokens.clear(); keys.clear(); documents.clear() })
+  const bindRead = async () => {
+    // Capture the grant before opening the file. The account can change
+    // without an explicit sign-out while a read or a response is pending.
+    const epoch = documentEpoch
+    const session = await ctx.deepseekAccount.getPlatformSession()
+    const original = session ? sessionKey(session) : null
+    return {
+      login: session ? { origin: session.origin, token: session.token } : null,
+      identity: original === null ? null : createHash('sha256').update(original).digest('hex'),
+      async current(): Promise<boolean> {
+        const active = await ctx.deepseekAccount.getPlatformSession()
+        return epoch === documentEpoch && (active ? sessionKey(active) : null) === original
+      },
+    }
+  }
 
   const webRegistry = ctx.get('web') as {
     registerSearchProvider(provider: WebSearchProvider): () => void
@@ -325,7 +341,7 @@ export function apply(ctx: Context, config: Config): void {
       const isCurrent = batch?.isCurrent
       const end = Date.now() + (batch?.timeoutMs ?? 180_000)
       if (isCurrent && !await waitForRequest(isCurrent(), signal)) {
-        throw new LlmError('QingClaw account changed before PDF upload.', 'ABORTED')
+        throw new LlmError('QingClaw account changed before document upload.', 'ABORTED')
       }
       const credential = segment?.credential ?? await gatewayTool(keys, tokens, settings().protocol.baseURL, path, signal)
       if (credential === undefined) throw new LlmError('Sign in to QingClaw to use this tool.', 'ACCOUNT_SIGN_IN_REQUIRED')
@@ -343,7 +359,7 @@ export function apply(ctx: Context, config: Config): void {
       const { response, text } = await recoverRequest('upload', end - Date.now(), signal, async (attemptSignal, attempt) => {
         try {
           if (isCurrent && !await waitForRequest(isCurrent(), attemptSignal)) {
-            throw new LlmError('QingClaw account changed before PDF upload.', 'ABORTED')
+            throw new LlmError('QingClaw account changed before document upload.', 'ABORTED')
           }
           const result = await credential.post(fetch, form, headers, attemptSignal, segment !== undefined || attempt > 0)
           // Do not turn a known rejection into a resend when its error body is truncated.
@@ -529,6 +545,7 @@ export function apply(ctx: Context, config: Config): void {
             if (allow_partial !== undefined && (typeof allow_partial !== 'boolean' || !pdf || args.output_path === undefined)) {
               throw new MediaArgumentError('allow_partial must be a boolean and requires a PDF with output_path.')
             }
+            const binding = args.source === 'local' ? undefined : await waitForRequest(bindRead(), exec?.signal)
             const purpose = args.purpose === 'rich_layout_recognition' ? 'rich_layout_recognition' : 'text_recognition'
             const { files, options } = await sessionFiles(exec)
             const input = await files.resolve(args.path, options)
@@ -546,7 +563,14 @@ export function apply(ctx: Context, config: Config): void {
               args.quality === 'accurate' ? 'accurate' : 'fast') : undefined
             try {
               const owner = exec?.agent?.session ?? exec?.agent
-              const resume = pdf && exec?.agent?.session ? await resumeScope(ctx, exec.agent.session.id) : undefined
+              const resume = pdf && exec?.agent?.session
+                ? await resumeScope(ctx, exec.agent.session.id, binding?.login) : undefined
+              const check = async (): Promise<void> => {
+                if (binding && !await waitForRequest(binding.current(), exec?.signal)) {
+                  throw new LlmError('QingClaw account changed during document recognition.', 'ABORTED')
+                }
+              }
+              await check()
               const checkUpload = (size: number) => { limits.check(args.path, size, purpose) }
               const document = await documents.read(owner, bytes, args, async (payload, signal, _indexes, order) => {
                 const form = new FormData()
@@ -556,7 +580,7 @@ export function apply(ctx: Context, config: Config): void {
                 const network = signal ? AbortSignal.any([signal, limit]) : limit
                 try {
                   return await toolRequest('ocr', form, exec, network, {
-                    order, timeoutMs: policy.cloudTimeoutMs, isCurrent: resume?.isCurrent,
+                    order, timeoutMs: policy.cloudTimeoutMs, isCurrent: binding?.current ?? resume?.isCurrent,
                   })
                 } catch (error) {
                   signal?.throwIfAborted()
@@ -565,7 +589,8 @@ export function apply(ctx: Context, config: Config): void {
                 }
               }, exec?.signal, {
                 trace, policy, checkUpload, ...(runtime ? { runtime } : {}), ...(resume ? { resume } : {}),
-              }, limits.identity)
+              }, !binding || resume ? limits.identity : JSON.stringify([limits.identity, binding.identity]))
+              await check()
               options.signal?.throwIfAborted()
               const counts = document.processing
               const partial = counts.unresolved_pages.length > 0 || counts.cloud_ocr_pages === null

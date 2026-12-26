@@ -1365,6 +1365,43 @@ describe('PDF batch admission, continuity and diagnostics', () => {
   })
 })
 
+it.each(['before-upload', 'after-upload', 'cached'] as const)(
+  'keeps one login for a cloud image read across a silent account change (%s)', async (stage) => {
+    const uploads: string[] = []
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      const request = new Request(input, init)
+      if (new URL(request.url).pathname.endsWith('/model_key')) {
+        const key = request.headers.get('x-dsh-auth-token') === 'device-session' ? 'first' : 'second'
+        return Response.json({ code: 0, data: { biz_code: 0, biz_data: { direct_tools: true, api_key: key } } })
+      }
+      const account = request.headers.get('authorization') === 'Bearer first' ? 'first' : 'second'
+      uploads.push(account)
+      if (stage === 'after-upload') Object.assign(session, { token: 'new-session' })
+      return Response.json({ page_count: 1, pages: [{ index: 0, text: account + ' account result', finish_reason: 'stop' }] })
+    })
+    const { registered, session, readBytes, writeText } = await mount({ sourceText: 'synthetic image' })
+    const parse = tool(registered, 'parse_document')
+    const exec = { agent: { session: { id: 'one' } }, signal: new AbortController().signal }
+    const args = { path: 'image.png', source: 'cloud' }
+    if (stage === 'cached') {
+      expect(String(await parse.execute(args, exec))).toContain('first account result')
+      Object.assign(session, { token: 'new-session' })
+      expect(String(await parse.execute(args, exec))).toContain('second account result')
+      expect(uploads).toEqual(['first', 'second'])
+      return
+    }
+    if (stage === 'before-upload') {
+      readBytes.mockImplementationOnce(async () => {
+        Object.assign(session, { token: 'new-session' })
+        return Buffer.from('synthetic image')
+      })
+    }
+    await expect(parse.execute({ ...args, output_path: 'output.json' }, exec)).rejects.toMatchObject({ code: 'ABORTED' })
+    expect(writeText).not.toHaveBeenCalled()
+    expect(uploads).toEqual(stage === 'before-upload' ? [] : ['first'])
+  },
+)
+
 it('stops before the next PDF upload when a different login replaces the original grant', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'qc-ocr-host-'))
   profiles.push(dir)

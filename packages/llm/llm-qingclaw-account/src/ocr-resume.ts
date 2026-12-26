@@ -46,15 +46,18 @@ async function offlineSecret(dir: string): Promise<Buffer> {
  * Use the local credential snapshot only. No account or OCR network request is needed.
  * @param ctx - active plugin profile.
  * @param session - durable session ID. Unscoped reads do not create files.
+ * @param captured - Login at read start, null when signed out. Omit to use the current account.
  * @returns a per-session key or no disk cache on hosts without a persistent profile.
  */
-export async function resumeScope(ctx: Context, session?: string): Promise<ResumeScope | undefined> {
+export async function resumeScope(
+  ctx: Context, session?: string, captured?: { origin: string; token: string } | null,
+): Promise<ResumeScope | undefined> {
   const profile: { dir: string } | undefined = ctx.get('profileContext')
   if (!session || !profile?.dir || !isAbsolute(profile.dir)) return
   const dir = join(profile.dir, 'qingclaw-pdf-progress')
   await mkdir(dir, { recursive: true, mode: 0o700 })
   if (!(await lstat(dir)).isDirectory()) throw new HarnessError('Invalid PDF progress directory.', 'OCR_INVALID_DIRECTORY')
-  const login = await ctx.deepseekAccount.getPlatformSession()
+  const login = captured === undefined ? await ctx.deepseekAccount.getPlatformSession() : captured
   const origin = login?.origin
   const token = login?.token
   const key = token ?? await offlineSecret(dir)
