@@ -205,7 +205,7 @@ describe('Definition-owned Chat process groups', () => {
     h.commit()
     expect(source.getSnapshot()?.data).toEqual({
       turn: 1, closed: true,
-      summary: { counts: [{ kind: 'write', count: 1 }], running: undefined, runningDetail: '' },
+      summary: { counts: [{ kind: 'write', count: 1 }], running: undefined, runningDetail: '', unconfirmed: true },
     })
   })
 

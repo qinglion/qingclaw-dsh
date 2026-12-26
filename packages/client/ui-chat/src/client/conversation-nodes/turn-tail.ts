@@ -8,6 +8,8 @@ import { deriveTurnTokenUsage } from '@deepseek-ai/dsh-token-meter/client'
 import type {
   AssistantChatData, FinalAssistantChatData, TurnTailChatData,
 } from '../contract/chat-nodes.ts'
+import { isAccountPause } from '../contract/turn-process.ts'
+import { turnProgress } from './turn-progress.ts'
 import { CHAT_SYNTHETIC_SEQ_OFFSETS, chatNode } from './common.ts'
 
 declare module '../contract/chat-nodes.ts' {
@@ -96,7 +98,12 @@ function tailData(context: ConversationNodeContext<TurnTailState>): TurnTailChat
   const tokenUsage = context.start?.event.type === 'turn/start'
     ? deriveTurnTokenUsage(context.matches.map(match => match.event).filter(isSessionEvent))
     : undefined
-  const outputPause = end.event.data.reason.kind === 'max-tokens' && provider === 'deepseek-account'
+  const reason = end.event.data.reason
+  const outputPause = reason.kind === 'max-tokens' && provider === 'deepseek-account'
+  const stopped = reason.kind === 'interrupted' || reason.kind === 'max-tokens'
+    || (reason.kind === 'error' && (isAccountPause(reason.error.code)
+      || reason.error.code === 'ACCOUNT_ORDER_CHECK' || reason.error.code === 'ACCOUNT_UPLOAD_INTERRUPTED'
+      || reason.error.code === 'ACCOUNT_STREAM_INTERRUPTED'))
   return {
     turn: end.event.data.turn,
     seq: end.event.seq,
@@ -105,6 +112,7 @@ function tailData(context: ConversationNodeContext<TurnTailState>): TurnTailChat
     branchUnavailable: closing === null || latestTranscriptSeq !== closing.finalNode.seq,
     ...tokenUsage === undefined ? {} : { tokenUsage },
     ...outputPause ? { outputPause: true } : {},
+    ...stopped ? { progress: turnProgress(context.matches, closing !== null) } : {},
   }
 }
 

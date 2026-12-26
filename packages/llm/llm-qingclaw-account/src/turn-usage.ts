@@ -1,14 +1,15 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-session'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
+import { STREAM_INTERRUPTED } from './retry-budget.ts'
 
 /**
- * Refresh the signed-in account once after nearby completed turns that used its model.
+ * Refresh the same grant after completed turns and interrupted streams that may already have settled.
  * @param ctx - context that owns the turn event subscriptions and account.
  * @param provider - route whose usage requires an account refresh.
  */
 export function installTurnUsageRefresh(ctx: Context, provider: string): void {
-  const turns = new WeakMap<object, { account: Promise<PlatformSession | null>; used: boolean }>()
+  const turns = new WeakMap<object, { account: Promise<PlatformSession | null>; used: boolean; attempted: boolean }>()
   let timer: ReturnType<typeof setTimeout> | undefined
   let latest: PlatformSession | undefined
   let closed = false
@@ -30,15 +31,19 @@ export function installTurnUsageRefresh(ctx: Context, provider: string): void {
   }, 'llm-qingclaw-account: completed turn usage')
   ctx.on('session/event', (session, event) => {
     if (event.type === 'turn/start') {
-      turns.set(session, { account: ctx.deepseekAccount.getPlatformSession().catch(() => null), used: false })
+      turns.set(session, { account: ctx.deepseekAccount.getPlatformSession().catch(() => null), used: false, attempted: false })
       return
     }
     const turn = turns.get(session)
     if (!turn) return
     if (event.type === 'assistant/message' && session.requestContext()?.provider === provider) turn.used = true
+    if (event.type === 'assistant/attempt') turn.attempted = session.requestContext()?.provider === provider
     if (event.type !== 'turn/end') return
     turns.delete(session)
-    if (!turn.used || (event.data.reason.kind !== 'completed' && event.data.reason.kind !== 'max-tokens')) return
+    const { reason } = event.data
+    const completed = turn.used && (reason.kind === 'completed' || reason.kind === 'max-tokens')
+    const interrupted = turn.attempted && reason.kind === 'error' && reason.error.code === STREAM_INTERRUPTED
+    if (!completed && !interrupted) return
     void turn.account.then(async (account) => {
       if (!account) return
       const current = await ctx.deepseekAccount.getPlatformSession()

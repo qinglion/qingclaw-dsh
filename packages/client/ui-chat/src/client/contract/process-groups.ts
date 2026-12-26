@@ -14,6 +14,8 @@ export interface ProcessActivitySummary {
   readonly runningDetail: string
   /** Present only while the selected live activity has not reached tool/call. */
   readonly preparing?: true
+  /** A tool failed or its group closed without a successful receipt. */
+  readonly unconfirmed?: true
 }
 
 /** Presentation facts for one group between independent replies or input. */

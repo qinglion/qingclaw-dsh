@@ -2,9 +2,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {
   ConversationMatch, ConversationNodeContext, ConversationNodeDefinition, TurnErrorNode,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import { isAccountPause } from '../contract/turn-process.ts'
 import type { TurnEndReason } from '@deepseek-ai/dsh-session/types'
-import { turnProgress, type TurnProgress } from './turn-progress.ts'
+import type { TurnProgress } from './turn-progress.ts'
 import { chatNode } from './common.ts'
 import { displayFailure } from './event-projection.ts'
 
@@ -83,9 +82,6 @@ export const turnErrorDefinition: ConversationNodeDefinition<TurnErrorState> = {
   target: 'chat',
   match: (event) => {
     if (event.type === 'turn/start') return { id: String(event.data.turn), role: 'start' }
-    if (event.type === 'tool/call' || (event.type === 'tool/result' && event.surfaceOp === 'append')) {
-      return { id: String(event.data.turn), role: 'update' }
-    }
     if (event.type === 'turn/end' && endFailure(event.data.reason) !== undefined) {
       return { id: String(event.data.turn), role: 'update' }
     }
@@ -104,12 +100,11 @@ export const turnErrorDefinition: ConversationNodeDefinition<TurnErrorState> = {
     const state = context.state ?? fallbackState(context)
     if (state?.failure === undefined) return null
     const failure = state.failure
-    const paused = isAccountPause(failure.code)
     const location = context.start?.location ?? context.matches[0]?.location
-    const hasReply = (location?.kind === 'turn' || location?.kind === 'step')
-      && location.turn.data.get('turn-tail')?.closing != null
+    const progress = location?.kind === 'turn' || location?.kind === 'step'
+      ? location.turn.data.get('turn-tail')?.progress : undefined
     const node: TurnErrorNode & { readonly progress?: TurnProgress } = {
-      ...paused ? { progress: turnProgress(context.matches, hasReply) } : {},
+      ...progress ? { progress } : {},
       kind: 'turn-error',
       seq: failure.seq,
       time: failure.time,

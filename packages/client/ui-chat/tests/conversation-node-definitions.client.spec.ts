@@ -3151,6 +3151,103 @@ describe('built-in conversation node Definitions', () => {
     expect(node(snapshot(value), 'tool-call')).toBeUndefined()
   })
 
+  it.each([
+    'ACCOUNT_QUOTA', 'ACCOUNT_QUOTA_HELD', 'ACCOUNT_UPLOAD_INTERRUPTED',
+    'ACCOUNT_ORDER_CHECK', 'ACCOUNT_STREAM_INTERRUPTED', 'INTERRUPTED',
+  ])(
+    'keeps public text and unexecuted requests from the terminal attempt in %s', (code) => {
+      const history = packedInputs([
+        at(1, 'turn/start', { turn: 1 }),
+        at(2, 'step/start', { turn: 1, step: 1 }),
+        ...[
+          { type: 'reasoning-delta', index: 0, text: 'private scratch' },
+          { type: 'text-delta', index: 1, text: 'visible ' },
+          { type: 'text-delta', index: 1, text: 'answer' },
+          { type: 'tool-call-delta', index: 2, id: 'write', name: 'write', argumentsDelta: '{"path":' },
+          { type: 'tool-call-delta', index: 2, id: 'write', argumentsDelta: '"private.md"}' },
+          { type: 'block-start', index: 3, blockType: 'tool-call' },
+        ].map((chunk, i) => at(3 + i, 'assistant/live-chunk', { turn: 1, step: 1, chunk })),
+        at(9, 'step/end', { turn: 1, step: 1 }),
+      ])
+      const message = code === 'ACCOUNT_STREAM_INTERRUPTED' ? 'private response fragment' : 'stopped'
+      const reason = code === 'INTERRUPTED' ? { kind: 'interrupted' } : { kind: 'error', error: { code, message } }
+      const end = at(10, 'turn/end', { turn: 1, reason })
+      const tail = assembler([end], true)
+      tail.prepend(history, false)
+      tail.flush()
+      for (const value of [assembler([...history, end]), tail]) {
+        const row = node(snapshot(value), 'turn-error')
+        expect(row?.data).toMatchObject({
+          code, progress: { partialText: 'visible answer', tools: 0, notStarted: 2, fileCount: 0 },
+        })
+        expect(JSON.stringify(row?.data)).not.toMatch(/private|path/)
+      }
+    },
+  )
+
+  it('drops a previous failed draft after retry, even when the final request had no stream', () => {
+    const value = assembler(packedInputs([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      at(3, 'assistant/live-chunk', { turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: 'old draft' } }),
+      at(4, 'llm/retry', {
+        retryId: 'retry', turn: 1, step: 1, provider: 'fake', mode: 'normal', policyKey: 'fake-normal',
+        retry: 1, maxRetries: 2, delayMs: 1, failure: { code: 'TRANSPORT', message: 'interrupted' },
+      }),
+      at(5, 'step/end', { turn: 1, step: 1 }),
+      at(6, 'turn/end', { turn: 1, reason: { kind: 'error', error: { code: 'ACCOUNT_QUOTA', message: 'empty' } } }),
+    ]))
+    const row = node(snapshot(value), 'turn-error')
+    expect(row?.data).toMatchObject({ progress: { tools: 0, fileCount: 0 } })
+    expect(JSON.stringify(row?.data)).not.toContain('old draft')
+  })
+
+  it('matches parallel and recovered receipts by step and call id and ignores duplicates', () => {
+    const result = (seq: number, step: number, path: string, callId: string, code?: string) => at(seq, 'tool/result', {
+      turn: 1, step, message: toolResult(callId, 'private body', !!code), meta: { operation: 'create', path },
+      ...code ? { error: { code, message: 'private failure' } } : {},
+    }, { surfaceOp: 'append' })
+    const call = (seq: number, step: number, callId: string) =>
+      at(seq, 'tool/call', { turn: 1, step, callId, name: 'write', arguments: '{}' })
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      call(3, 1, 'same'), call(4, 1, 'other'),
+      result(5, 1, 'saved.md', 'other'), result(6, 1, 'private.md', 'other'),
+      at(7, 'step/end', { turn: 1, step: 1 }),
+      at(8, 'step/start', { turn: 1, step: 2 }),
+      call(9, 2, 'same'), result(10, 2, 'confirmed.md', 'same'),
+      call(11, 2, 'uncertain'), result(12, 2, 'private.md', 'uncertain', 'TOOL_OUTCOME_UNKNOWN'),
+      call(13, 2, 'aborted'), result(14, 2, 'private.md', 'aborted', 'ABORTED_BEFORE_DISPATCH'),
+      at(15, 'step/end', { turn: 1, step: 2 }),
+      at(16, 'turn/end', { turn: 1, reason: { kind: 'interrupted' } }),
+    ])
+    const row = node(snapshot(value), 'turn-error')
+    expect(row?.data).toMatchObject({
+      progress: { files: ['confirmed.md', 'saved.md'], fileCount: 2, tools: 2, unknown: 2, notStarted: 1 },
+    })
+    expect(JSON.stringify(row?.data)).not.toContain('private')
+  })
+
+  it('counts each skipped tool once when the output limit drops all tool blocks from the message', () => {
+    const value = assembler(packedInputs([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      ...[
+        { type: 'block-start', index: 0, blockType: 'tool-call' },
+        { type: 'tool-call-delta', index: 0, id: 'write', name: 'write', argumentsDelta: '{}' },
+        { type: 'block-start', index: 1, blockType: 'tool-call' },
+        { type: 'finish', reason: { kind: 'max-tokens' } },
+      ].map((chunk, i) => at(i + 3, 'assistant/live-chunk', { turn: 1, step: 1, chunk })),
+      at(7, 'assistant/message', { turn: 1, step: 1, message: assistantMessage('a1', 'truncated') }, { surfaceOp: 'append' }),
+      at(8, 'step/end', { turn: 1, step: 1 }),
+      at(9, 'turn/end', { turn: 1, reason: { kind: 'max-tokens' } }),
+    ]))
+    expect(node(snapshot(value), 'turn-tail')?.data).toMatchObject({ progress: { notStarted: 2 } })
+    expect(node(snapshot(value), 'tool-call')).toBeUndefined()
+    expect(node(snapshot(value), 'turn-error')).toBeUndefined()
+  })
+
   it('shows only local exported paths from known tools and preserves unresolved batch state', () => {
     const files = [
       ['image_generate', { savedFiles: ['result.png', 'https://private', '\\\\server\\private', 'private\0'], incomplete: true }],
@@ -3171,7 +3268,7 @@ describe('built-in conversation node Definitions', () => {
     ])
     const row = node(snapshot(value), 'turn-error')
     expect(row?.data).toMatchObject({
-      progress: { tools: 2, files: ['C:\\folder\\output.json', 'result.png'], fileCount: 2 },
+      progress: { tools: 2, files: ['C:\\folder\\output.json', 'result.png'], fileCount: 2, unknown: 1 },
     })
     expect(JSON.stringify(row?.data)).not.toContain('private')
   })
@@ -3206,7 +3303,8 @@ describe('built-in conversation node Definitions', () => {
     for (const value of [live, assembler([...history, end]), tail]) {
       const row = node(snapshot(value), 'turn-error')
       expect(row?.data).toMatchObject({
-        code, progress: { files: ['d.md', 'a.md', 'c.md'], fileCount: 4, tools: 6, total: 3, completed: 1, lastDone: 'Index files', next: 'Read pages' },
+        code, progress: { files: ['d.md', 'a.md', 'c.md'], fileCount: 4, olderFiles: ['b.md'],
+          tools: 6, failed: 1, total: 3, completed: 1, lastDone: 'Index files', next: 'Read pages', remaining: ['Check evidence'] },
       })
       expect(JSON.stringify(row?.data)).not.toMatch(/private|internal|failed.md/)
     }

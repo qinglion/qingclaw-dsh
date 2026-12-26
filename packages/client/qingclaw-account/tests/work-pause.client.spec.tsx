@@ -73,7 +73,7 @@ it('keeps actual exhaustion separate from a positive reserved balance', () => {
   expect(screen.queryByText(zh.pauseWaiting)).toBeNull()
 })
 
-it('requires an observed hold and a confirmed release before suggesting a manual retry', () => {
+it('keeps a read-only conflict notice even if an observed hold drops to zero', () => {
   const { card } = fixture('ACCOUNT_QUOTA_HELD')
   const view = render(card(20, 0))
   for (const snapshot of [card(20, 0), card(0, 20), card(1, 19), card(1, null), card(null, 0)]) {
@@ -82,9 +82,8 @@ it('requires an observed hold and a confirmed release before suggesting a manual
     expect(screen.queryByText(/充值|已用完|可发送/u)).toBeNull()
   }
   view.rerender(card(0.000001, 0))
-  expect(screen.getByText(zh.pauseTitle)).toBeTruthy()
-  expect(screen.getByText(zh.pauseResume)).toBeTruthy()
-  expect(screen.queryByText(zh.pauseWaiting)).toBeNull()
+  expect(screen.getByText(zh.pauseWaiting)).toBeTruthy()
+  expect(screen.queryByText(zh.pauseResume)).toBeNull()
 })
 
 it('does not transfer hold evidence to a new account grant', () => {
@@ -95,14 +94,16 @@ it('does not transfer hold evidence to a new account grant', () => {
   expect(screen.queryByText(zh.pauseResume)).toBeNull()
 })
 
-it('shows exhaustion only after a previous hold settles to zero or debt', () => {
-  const { card } = fixture('ACCOUNT_QUOTA_HELD')
+it('recognizes an exhausted account after the gateway confirms the outcome', async () => {
+  const { card, controls } = fixture('ACCOUNT_QUOTA_HELD', 12)
   const view = render(card(0, 5))
-  for (const remaining of [0, -1]) {
-    view.rerender(card(remaining, 0))
-    expect(screen.getByText(zh.quotaBannerEmpty)).toBeTruthy()
-    expect(screen.queryByText(zh.pauseWaiting)).toBeNull()
-  }
+  const fresh = card(-1, 0)
+  controls.checkQuota.mockResolvedValueOnce('empty')
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: zh.resumeCheck })) })
+  view.rerender(fresh)
+  expect(screen.getByText(zh.resumeDebt)).toBeTruthy()
+  expect(screen.queryByText(zh.resumeWaiting)).toBeNull()
+  expect(controls.resume).not.toHaveBeenCalled()
 })
 
 it('only offers choices the current balance allows, without a progress drawer for a text-only reply', () => {
@@ -230,7 +231,11 @@ it('does not request a top-up during a hold or retry automatically on release', 
     expect(screen.queryByRole('button', { name: zh.topUp })).toBeNull()
     expect(screen.queryByRole('button', { name: zh.resumeAction })).toBeNull()
   }
-  view.rerender(card(40, 0))
+  const released = card(40, 0)
+  view.rerender(released)
+  expect(screen.queryByRole('button', { name: zh.resumeAction })).toBeNull()
+  controls.checkQuota.mockResolvedValueOnce('ready')
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: zh.resumeCheck })) })
   expect(controls.resume).not.toHaveBeenCalled()
   controls.resume.mockResolvedValue('waiting')
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: zh.resumeAction })) })
@@ -319,4 +324,56 @@ it('discards a late gateway result when the user switches accounts', async () =>
   await act(async () => { pending.resolve('ready') })
   expect(screen.queryByRole('button', { name: zh.resumeAction })).toBeNull()
   expect(controls.resume).not.toHaveBeenCalled()
+})
+
+it('rechecks a zero-hold conflict after reopening without spending on a profile refresh', async () => {
+  const { card, controls } = fixture('ACCOUNT_QUOTA_HELD', 21)
+  const view = render(card(50, 0))
+  controls.checkQuota.mockResolvedValueOnce('unavailable').mockResolvedValueOnce('waiting').mockResolvedValueOnce('ready')
+  for (const hint of [zh.resumeCheckFailed, zh.resumeWaiting, zh.resumeHint]) {
+    const fresh = card(50, 0)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: zh.resumeCheck })) })
+    view.rerender(fresh)
+    expect(screen.getByText(hint)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: zh.topUp })).toBeNull()
+  }
+  expect(controls.checkQuota).toHaveBeenCalledTimes(3)
+  expect(screen.getByRole('button', { name: zh.resumeAction })).toBeTruthy()
+  expect(controls.resume).not.toHaveBeenCalled()
+})
+
+it.each(['probe', 'submission'])('retains a %s conflict across failures and unrelated balance refreshes', async (source) => {
+  const { card, controls } = fixture('ACCOUNT_QUOTA', 45)
+  const view = render(card(source === 'probe' ? 0 : 50, 0))
+  if (source === 'probe') {
+    const fresh = card(50, 0)
+    controls.checkQuota.mockResolvedValueOnce('waiting')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: zh.resumeAfterTopUp })) })
+    view.rerender(fresh)
+  } else {
+    controls.resume.mockResolvedValueOnce('waiting')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: zh.resumeAction })) })
+  }
+  expect(screen.getByText(zh.resumeWaiting)).toBeTruthy()
+  for (const remaining of [0, 60, 80]) {
+    const fresh = card(remaining, 0)
+    controls.checkQuota.mockRejectedValueOnce(new Error('offline'))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: zh.resumeCheck })) })
+    view.rerender(fresh)
+    expect(screen.getByText(zh.resumeCheckFailed)).toBeTruthy()
+    view.rerender(card(80, 0))
+    expect(screen.queryByRole('button', { name: zh.resumeAction })).toBeNull()
+    expect(screen.queryByRole('button', { name: zh.topUp })).toBeNull()
+  }
+  if (source === 'probe') {
+    const fresh = card(80, 0)
+    controls.checkQuota.mockResolvedValueOnce('ready')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: zh.resumeCheck })) })
+    view.rerender(fresh)
+    expect(controls.resume).not.toHaveBeenCalled()
+  } else {
+    view.rerender(card(80, 0, 2))
+    expect(controls.resume).toHaveBeenCalledOnce()
+  }
+  expect(screen.getByRole('button', { name: zh.resumeAction })).toBeTruthy()
 })

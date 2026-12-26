@@ -59,7 +59,7 @@ The client checks the balance after `ACCOUNT_QUOTA` and on return from the top-u
 
 The composer offers a top-up when the balance falls to 5% or less of the last top-up baseline and credits are still available. The balance includes reservations. A zero or negative balance triggers the exhausted credit notice. The composer hides its credit banner while the current session shows recovery actions or other tasks hold all remaining credits. Third-party providers keep their own quota guidance.
 
-When you check a paused task, the client asks the gateway whether you can continue. If the gateway cannot confirm, the client checks for a fresh account balance. Checking never starts a paid task.
+When you check a paused task, the client asks the gateway whether you can continue. If another request may still be using credits, only a gateway confirmation enables **Continue**. A zero reservation can coexist with an unsettled order. When the gateway is unavailable, a fresh profile can still show that credits are exhausted. Checking never starts a paid task.
 
 The New Session chip reads `plan`, `subscriptionEndsAt`, and `subscriptionActive` from the account profile. Free shows an upgrade arrow on a blue tint. Pro shows a sparkle on a solid blue background. Team shows a purple group icon and has no action. An unknown or missing plan hides the chip.
 

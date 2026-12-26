@@ -7,6 +7,9 @@ import type { BillingContext } from './billing-context.ts'
 /** The gateway stopped reading the chat body before creating a model order. */
 export const UPLOAD_INTERRUPTED = 'ACCOUNT_UPLOAD_INTERRUPTED'
 
+/** A response began but the gateway did not confirm a complete stream. */
+export const STREAM_INTERRUPTED = 'ACCOUNT_STREAM_INTERRUPTED'
+
 const FAILED_REQUEST_LIMIT_MS = 300_000
 const transportFailures = new Set([
   'TIMEOUT', 'TRANSPORT', 'SERVER', 'RATE_LIMIT', UPLOAD_INTERRUPTED, 'ACCOUNT_TOKEN_INVALID', 'ACCOUNT_QUOTA_HELD',
@@ -48,7 +51,9 @@ export function installRetryBudget(ctx: Context, provider: string, billing: Bill
     const { failure } = reason
     const route = config.provider
     if (route !== provider) return next()
-    if (failure.code === 'ACCOUNT_QUOTA' || failure.code === 'ACCOUNT_ORDER_CHECK') return Promise.resolve(undefined)
+    if (failure.code === 'ACCOUNT_QUOTA' || failure.code === 'ACCOUNT_ORDER_CHECK' || failure.code === STREAM_INTERRUPTED) {
+      return Promise.resolve(undefined)
+    }
     if (failure.code === 'ACCOUNT_TOKEN_INVALID' || failure.code === 'ACCOUNT_QUOTA_HELD') {
       // A key exchange that failed before chat has no order. Never retry that
       // exchange on its own or invent a delay for a held wallet.

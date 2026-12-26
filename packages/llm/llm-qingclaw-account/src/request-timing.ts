@@ -3,6 +3,7 @@ import { Buffer } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
+import { DEFAULT_BASE_URL } from './config.ts'
 import { ResponseEnd } from './response-end.ts'
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -27,6 +28,7 @@ export class AccountRequestTiming {
   private readonly fields: Record<string, number | string> = { startedAt: Date.now(), deliveryOperationId: randomUUID() }
   private terminal = new ResponseEnd()
   private uncompressedSse = false
+  private officialChat = false
   private unsubscribe?: () => void
 
   /**
@@ -61,12 +63,38 @@ export class AccountRequestTiming {
   }
 
   /**
-   * Measure transport phases without wrapping, cloning or draining the SSE response.
+   * Measure transport phases and monitor the official gateway's terminal event.
    * @param input - target supplied by the account adapter.
    * @param init - fetch options with an optional serialized request body.
-   * @returns the original response for the SDK.
+   * @param decodedBytes - UTF-8 length before gzip, omitted for an ordinary upload.
+   * @returns the response consumed by the SDK.
    */
-  async fetch(input: RequestInfo | URL, init: RequestInit): Promise<Response> {
+  async fetch(input: RequestInfo | URL, init: RequestInit, decodedBytes?: number): Promise<Response> {
+    if (this.fields.gzipSourceBytes !== undefined) {
+      // A rejected compressed request has no order. Track the replacement upload separately.
+      this.close()
+      for (const field of ['deliveryOperationId', 'sendHeadersMs', 'bodySentMs', 'requestBytes', 'gzipSourceBytes']) {
+        const value = this.fields[field]
+        if (value !== undefined) this.fields['rejected' + field.charAt(0).toUpperCase() + field.slice(1)] = value
+      }
+      this.fields.deliveryOperationId = randomUUID()
+      delete this.fields.gzipSourceBytes
+      delete this.fields.fetchStartMs
+      delete this.fields.sendHeadersMs
+      delete this.fields.bodySentMs
+      delete this.fields.responseHeadersMs
+      delete this.fields.firstBodyChunkMs
+      delete this.fields.httpStatus
+      delete this.fields.requestId
+      delete this.fields.acsRequestId
+      delete this.fields.gatewayCostMs
+      delete this.fields.upstreamServiceMs
+      this.fields.uploadFallback = 'identity'
+    }
+    if (decodedBytes !== undefined && init.body instanceof Uint8Array) {
+      this.fields.gzipSourceBytes = decodedBytes
+      this.fields.requestBytes = init.body.byteLength
+    }
     if (typeof init.body === 'string') this.fields.requestBytes = Buffer.byteLength(init.body)
     this.mark('fetchStartMs')
     this.terminal = new ResponseEnd()
@@ -74,6 +102,14 @@ export class AccountRequestTiming {
     delete this.fields.responseBodyEndMs
     delete this.fields.gatewayAdmissionWaitMs
     delete this.fields.gatewayQuotaWaitMs
+    const url = input instanceof Request ? input.url : String(input)
+    const method = init.method ?? (input instanceof Request ? input.method : 'GET')
+    this.officialChat = url === DEFAULT_BASE_URL + '/chat/completions' && method.toUpperCase() === 'POST'
+    if (this.officialChat) {
+      const headers = new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined))
+      headers.set('X-QC-Upload-Attempt', String(this.fields.deliveryOperationId))
+      init = { ...init, headers }
+    }
     let response: Response
     try {
       response = await this.dispatch(input, init)
@@ -87,9 +123,9 @@ export class AccountRequestTiming {
       const raw = response.headers.get(name)
       if (raw && /^(?:0|[1-9]\d{0,4})$/u.test(raw) && Number(raw) <= 60_000) this.fields[key] = Number(raw)
     }
+    const sse = response.ok && response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() === 'text/event-stream'
     if (response.ok) {
-      this.uncompressedSse = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() === 'text/event-stream'
-        && (response.headers.get('content-encoding') ?? 'identity').toLowerCase() === 'identity'
+      this.uncompressedSse = sse && (response.headers.get('content-encoding') ?? 'identity').toLowerCase() === 'identity'
       const requested = tokenLimit(response.headers.get('x-qc-requested-max-tokens'))
       const effective = tokenLimit(response.headers.get('x-qc-effective-max-tokens'))
       if (requested !== undefined && effective !== undefined && effective <= requested) {
@@ -107,6 +143,7 @@ export class AccountRequestTiming {
       const value = response.headers.get(header)
       if (value && /^\d{1,9}$/.test(value)) this.fields[key] = Number(value)
     }
+    if (this.officialChat && sse && response.body) return new Response(this.terminal.monitor(response.body), response)
     return response
   }
 
@@ -128,7 +165,7 @@ export class AccountRequestTiming {
     const onData = (event: unknown) => {
       if (request && requestOf(event) === request) {
         this.mark('firstBodyChunkMs')
-        if (isObject(event) && event.chunk instanceof Uint8Array) this.terminal.accept(event.chunk)
+        if (!this.officialChat && isObject(event) && event.chunk instanceof Uint8Array) this.terminal.accept(event.chunk)
       }
     }
     const onEnd = (event: unknown) => {
@@ -159,6 +196,9 @@ export class AccountRequestTiming {
     }
   }
 
+  /** The gateway stream failed or the SDK exhausted it without a complete terminal event. */
+  get interruption(): string | undefined { return this.officialChat ? this.terminal.interruption : undefined }
+
   /** Release all transport observers on early return, abort and failure. */
   close(): void {
     this.unsubscribe?.()
@@ -179,6 +219,9 @@ export class AccountRequestTiming {
     if (chunk.type !== 'finish') return chunk
     this.close()
     this.mark('totalMs')
+    if (this.interruption) this.fields.streamInterruption = this.interruption
+    // The decoded reader can see DONE even when raw HTTP diagnostics are unavailable.
+    if (this.officialChat && this.terminal.complete && chunk.reason.kind !== 'aborted') this.fields.decodedSseEnd = 'done'
     if (this.uncompressedSse && this.terminal.complete && this.fields.responseBodyEndMs !== undefined) {
       this.fields.sseEnd = 'done'
     }
