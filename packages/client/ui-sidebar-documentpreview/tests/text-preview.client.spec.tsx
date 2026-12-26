@@ -553,6 +553,8 @@ describe('TextPreview — navigation and view', () => {
       act(() => { h.instance.actions.selected(TAB_ID, rendererId) })
       await settle()
       if (rendererId === 'code') {
+        // Wait for the first lazy CodeMirror import before checking the mounted editor.
+        await act(async () => { await vi.dynamicImportSettled() })
         await view.findByRole('textbox', { name: 'editor' })
         expect(view.container.querySelector('.cm-scroller')?.scrollTop).toBe(0)
       } else {

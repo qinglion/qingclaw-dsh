@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 /** Account take-over of the frame-wide quota notice, and its generic fallback. */
-import { act, cleanup, render, fireEvent, screen, waitFor } from '@testing-library/react'
-import { afterEach, expect, it, vi, type Mock } from 'vitest'
+import { act, cleanup, render, fireEvent, screen } from '@testing-library/react'
+import { afterEach, expect, it, onTestFinished, vi, type Mock } from 'vitest'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-test-runtime'
 import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { QuotaNoticeOwnerProps } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
@@ -11,11 +13,7 @@ import { AccountQuotaNotice } from '../src/client/AccountQuotaNotice.tsx'
 import { createPlatformPages, type PlatformPages } from '../src/client/platform-pages.ts'
 import { en, zh, type AccountKey } from '../src/client/locales.ts'
 
-/** Subscriptions opened by one mounted entry, released with the entry. */
-const mountedSubscriptions: Array<() => void> = []
-
 afterEach(() => {
-  for (const unsubscribe of mountedSubscriptions.splice(0)) unsubscribe()
   cleanup()
   vi.unstubAllGlobals()
   vi.useRealTimers()
@@ -49,42 +47,38 @@ function callOrder(fn: { mock: { invocationCallOrder: readonly number[] } }, nth
 /**
  * Mount the entry the way the quota chain does: claiming owner, live account
  * snapshot, the narrow page callback, and the page observable its host serves.
- * Page changes re-render through the channel's own subscription, standing in
- * for the renderer's framework hook.
  */
 function mount(options: { account?: 'unloaded' | 'signed-out' | 'credential-stored'; pages?: PlatformPages; copy?: typeof en | typeof zh } = {}) {
   const copy = options.copy ?? en
   const pages = options.pages
+  const usePlatformPage = bindSnapshotSelector(pages ?? createPlatformPages())
   const initial = options.account ?? 'credential-stored'
-  let account = snapshot(initial === 'unloaded' ? undefined : initial)
-  let live = true
-  let rerender = () => {}
-  const dismiss = vi.fn(() => { live = false; rerender() })
+  const account = createSnapshotStore(snapshot(initial === 'unloaded' ? undefined : initial))
+  const useAccount = bindSnapshotSelector(account)
+  const live = createSnapshotStore(true)
+  const useLive = bindSnapshotSelector(live)
+  const dismiss = vi.fn(() => { live.set(false) })
   const releaseHold = vi.fn()
   const keepOpen = vi.fn(() => releaseHold)
   // The chain renderer passes the owner share and the selector's match, which
   // here is that same owner, so the entry receives both.
   const owner: QuotaNoticeOwnerProps = { code: 'ACCOUNT_QUOTA', message: noticeMessage, dismiss, keepOpen }
-  const element = () => live
-    ? <AccountQuotaNotice {...({} as GlobalStandardProps)} {...owner} matched={owner}
+  function Entry() {
+    if (!useLive(value => value)) return null
+    return <AccountQuotaNotice {...({} as GlobalStandardProps)} {...owner} matched={owner}
       {...pages === undefined ? {} : { openPlatformPage: pages.open }}
-      useAccount={selector => selector(account)}
-      usePlatformPage={selector => selector(pages?.getSnapshot() ?? null)}
+      useAccount={useAccount}
+      usePlatformPage={usePlatformPage}
       t={key => copy[key as AccountKey]} />
-    : null
-  const rendered = render(element())
-  rerender = () => { rendered.rerender(element()) }
-  // Page changes re-render through the channel's subscription, the way the
-  // renderer's framework hook does; release it so no callback reaches an
-  // unmounted instance.
-  if (pages !== undefined) mountedSubscriptions.push(pages.subscribe(rerender))
+  }
+  const rendered = render(<Entry />)
   return {
     dismiss,
     keepOpen,
     releaseHold,
     rendered,
-    setStatus: (status: 'signed-out' | 'credential-stored') => { account = snapshot(status); rerender() },
-    failStream: () => { account = { ...account, failed: true }; rerender() },
+    setStatus: (status: 'signed-out' | 'credential-stored') => { account.set(snapshot(status)) },
+    failStream: () => { account.set({ ...account.getSnapshot(), failed: true }) },
   }
 }
 
@@ -191,11 +185,10 @@ it.each([en, zh])('takes the balance Modal down when the account signs out', asy
   const spies = pageSpies()
   const { dismiss, setStatus } = mount({ pages: spies.pages, copy })
   expect(screen.getByRole('dialog', { name: copy.quotaTitle })).toBeTruthy()
-  act(() => { setStatus('signed-out') })
+  await act(async () => { setStatus('signed-out') })
   expect(dismiss).toHaveBeenCalledOnce()
   expect(screen.queryByRole('dialog')).toBeNull()
-  // dismiss() re-renders the root from the entry's effect; React 19 commits that nested render after the act.
-  await waitFor(() => { expect(screen.queryByRole('alert')).toBeNull() })
+  expect(screen.queryByRole('alert')).toBeNull()
   expect(spies.open).not.toHaveBeenCalled()
 })
 
@@ -204,7 +197,7 @@ it('releases the shared page and its hold when the account signs out mid-page', 
   const { dismiss, releaseHold, setStatus } = mount({ pages: spies.pages })
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.quotaTopUp })) })
   expect(spies.pages.getSnapshot()).toEqual({ page: 'top-up' })
-  act(() => { setStatus('signed-out') })
+  await act(async () => { setStatus('signed-out') })
   expect(dismiss).toHaveBeenCalledOnce()
   expect(spies.pages.getSnapshot()).toBeNull()
   expect(releaseHold).toHaveBeenCalledOnce()
@@ -214,7 +207,10 @@ it('releases the hold when a higher-priority entry unmounts this one', async () 
   const spies = pageSpies()
   const { releaseHold, rendered } = mount({ pages: spies.pages })
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.quotaTopUp })) })
+  const report = vi.spyOn(console, 'error')
+  onTestFinished(() => { report.mockRestore() })
   rendered.unmount()
+  expect(report).not.toHaveBeenCalledWith('[client-store] subscriber failed:', expect.any(Error))
   // An unmount the notice never asked for must not strand the hold, or later
   // failures would publish nothing.
   expect(releaseHold).toHaveBeenCalledOnce()
