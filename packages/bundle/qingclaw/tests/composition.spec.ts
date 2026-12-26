@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Loader, { interpolate } from '@deepseek-ai/cordis-plugin-loader'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -356,6 +356,27 @@ describe('QingClaw distribution bundle', () => {
       expect(composeEntries([...profiles, [{ id: 'ui-chat', config: saved }]]).find(row => row.id === 'ui-chat')?.config)
         .toEqual(saved)
     }
+  })
+
+  it('keeps installed qualification workspaces inside the desktop Harness home', () => {
+    const layers = [bundle('base'), bundle('web-app'), bundle('qingclaw')]
+    const config = composeEntries(layers).find(row => row.id === 'workspace-controller')?.config as Record<string, unknown>
+    const root = join(REPOSITORY_ROOT, 'synthetic-home')
+    const read = (name: string) => {
+      const ctx = new Context()
+      ctx.provide('profileContext', { name })
+      ctx.provide('dshPath', (...segments: string[]) => join(root, ...segments))
+      onTestFinished(async () => { await ctx.fiber.dispose() })
+      return interpolate(ctx, config.documentsDirectory)
+    }
+    vi.stubEnv('QINGCLAW_DESKTOP_UPDATE_QUALIFICATION', '1')
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    expect(read('desktop')).toBe(join(root, 'state', 'update-qualification', 'documents'))
+    expect(read('web')).toBeUndefined()
+    expect(read('cli')).toBeUndefined()
+    vi.stubEnv('QINGCLAW_DESKTOP_UPDATE_QUALIFICATION', '0')
+    vi.stubEnv('QINGCLAW_DESKTOP_WINDOWS_DOCUMENTS', root)
+    expect(read('desktop')).toBe(process.platform === 'win32' ? root : undefined)
   })
 
   it('defaults OCR counters to desktop only and keeps a saved opt-out across the desktop overlay', () => {

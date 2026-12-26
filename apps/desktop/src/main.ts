@@ -32,6 +32,7 @@ import {
   type MenuItemConstructorOptions,
 } from 'electron'
 import { resolveDesktopPaths } from './paths.ts'
+import { installedUpdateQualificationPaths } from './qingclaw-data-isolation.ts'
 import { DesktopProjectManager } from './project-manager.ts'
 import { createDesktopSharedTextures } from './shared-texture/main.ts'
 import { DesktopHostFatalError, DesktopHostProcess, DesktopHostUncleanExitError } from './host-process.ts'
@@ -115,7 +116,9 @@ const rendererConsole = new RendererConsoleTail()
 
 // Platform-conventional logs directory (macOS ~/Library/Logs/<name>, otherwise under userData);
 // set before ready so the first fatal report already resolves under it.
-app.setAppLogsPath()
+const qualification = installedUpdateQualificationPaths(app, process.env)
+if (qualification) app.setAppLogsPath(join(qualification.userData, 'logs'))
+else app.setAppLogsPath()
 
 let diagnostics: ClientDiagnostics
 let diagnosticUploads: DiagnosticUploads
@@ -711,6 +714,8 @@ async function main(): Promise<void> {
       inspectPort: developmentHostInspectPort(development),
       environment: {
         ...hostEnvironment, DSH_CLIENT_VERSION: desktopClientVersion(),
+        // Only the validated Electron startup can opt this Host into a private first-use workspace.
+        QINGCLAW_DESKTOP_UPDATE_QUALIFICATION: qualification ? '1' : '0',
         QINGCLAW_NATIVE_DIAGNOSTICS: '1', QINGCLAW_AUTO_DIAGNOSTICS: autoDiagnostics ? '1' : '0',
       },
       primaryRuntime,
@@ -1906,14 +1911,14 @@ async function main(): Promise<void> {
       await enterWorkspace()
     }
   }
-  if (process.platform === 'linux' && app.isPackaged && process.env.APPIMAGE) {
+  if (!qualification && process.platform === 'linux' && app.isPackaged && process.env.APPIMAGE) {
     appImageWork = appImageWork.then(async () => {
       if (process.env.APPIMAGE) await installLinuxAppImageEntry(appImageDataHome(), process.env.APPIMAGE, process.resourcesPath)
     }).catch((error: unknown) => {
       console.warn('Could not register the Linux AppImage desktop entry. Check desktop-file-utils (update-desktop-database) and XDG data directory permissions.', error)
     })
     await appImageWork
-  } else if (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === '1') app.setAsDefaultProtocolClient('dsh')
+  }
 
   focusPrimaryWindow = (secondLaunch = false) => {
     if (quitting) return
@@ -1944,7 +1949,7 @@ async function main(): Promise<void> {
     window.focus()
   }
 
-  if (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === '1') {
+  if (!qualification && (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === '1')) {
     app.setAsDefaultProtocolClient(QINGCLAW_DESKTOP_DISTRIBUTION.protocol)
   }
   app.on('open-url', (event, url) => {
@@ -2085,7 +2090,7 @@ let restartRequested = launchedAfterUpdate
 if (process.platform === 'win32') {
   app.on('second-instance', (_event, argv) => { restartRequested ||= isInstallerRestart(argv) })
 }
-const launchIdentity = process.platform === 'linux' && app.isPackaged && process.env.APPIMAGE
+const launchIdentity = !qualification && process.platform === 'linux' && app.isPackaged && process.env.APPIMAGE
   ? { appImagePath: process.env.APPIMAGE, appVersion: app.getVersion() } : undefined
 const ownsDesktopInstance = claimDesktopSingleInstance(app, (data) => {
   if (!launchIdentity || !data || !canMoveImage()) {

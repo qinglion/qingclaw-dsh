@@ -119,6 +119,39 @@ describe('QingClaw Desktop data isolation', () => {
     })
   })
 
+  it.each(['/user-data', '/user-data/', '/user-data//', '//user-data'])(
+    'preserves the installed updater directory spelling %s across the bootstrap',
+    (suffix) => {
+      const root = join(tmpdir(), 'dsh-update-qualification', 'a'.repeat(24))
+      const userData = root.replaceAll('\\', '/') + suffix
+      const { app, assigned } = fakeApp({ packaged: true, appData: '/unused', userData })
+      const dshHome = join(root, 'dsh-home')
+      const environment = { DSH_HOME: dshHome, DSH_DESKTOP_UPDATE_JOURNAL_DIR: join(root, 'journals') }
+      expect(configureQingClawDesktopDataIsolation(app, environment)).toEqual({ userData, dshHome })
+      expect(assigned.get('sessionData')).toBe(userData)
+      expect(assigned.get('userData')).toBe(userData)
+    },
+  )
+
+  it('rejects a complete relative qualification before selecting any profile', () => {
+    const root = join('dsh-update-qualification', 'run')
+    const { app, assigned } = fakeApp({ packaged: true, appData: '/unused', userData: join(root, 'user-data') })
+    const environment = { DSH_HOME: join(root, 'dsh-home'), DSH_DESKTOP_UPDATE_JOURNAL_DIR: join(root, 'journals') }
+    expect(() => configureQingClawDesktopDataIsolation(app, environment)).toThrow('must be absolute')
+    expect(assigned.size).toBe(0)
+    expect(environment.DSH_HOME).toBe(join(root, 'dsh-home'))
+  })
+
+  it('keeps ordinary installed paths when a journal alone is supplied', () => {
+    const appData = join(tmpdir(), 'ordinary-app-data')
+    const { app } = fakeApp({ packaged: true, appData })
+    const environment = { DSH_DESKTOP_UPDATE_JOURNAL_DIR: join(tmpdir(), 'journals') }
+    const userData = join(appData, 'QingClaw')
+    expect(configureQingClawDesktopDataIsolation(app, environment)).toEqual({
+      userData, dshHome: join(userData, 'dsh-home'),
+    })
+  })
+
   it('uses a QingClaw-specific profile name', () => {
     expect(resolveDesktopPaths('/qingclaw/dsh-home')).toEqual({
       profile: join('/qingclaw/dsh-home', 'profiles', 'qingclaw-desktop'),

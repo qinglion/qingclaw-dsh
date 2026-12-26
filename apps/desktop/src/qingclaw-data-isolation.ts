@@ -1,6 +1,6 @@
 /** QingClaw-owned Electron and Harness data paths established before Desktop runtime imports. */
 
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 
 const QINGCLAW_USER_DATA_DIRECTORY = 'QingClaw'
 const QINGCLAW_TEST_USER_DATA_DIRECTORY = 'QingClaw Beta'
@@ -32,7 +32,13 @@ export interface QingClawDesktopDataPaths {
   readonly dshHome: string
 }
 
-function installedUpdateQualificationPaths(
+/**
+ * Recognize the installed-update bootstrap on the same paths used by Desktop.
+ * @param app Electron paths, before or after QingClaw initialization.
+ * @param environment Inherited boot locations.
+ * @returns Matching qualification paths, or undefined for normal launches.
+ */
+export function installedUpdateQualificationPaths(
   app: QingClawDesktopPathApp,
   environment: NodeJS.ProcessEnv,
 ): QingClawDesktopDataPaths | undefined {
@@ -46,6 +52,9 @@ function installedUpdateQualificationPaths(
     || basename(dirname(root)) !== 'dsh-update-qualification'
     || dshHome !== join(root, 'dsh-home')
     || journals !== join(root, 'journals')) return undefined
+  // Keep the installed updater's accepted separators. A relative qualification would fail
+  // when its journal opens, so reject it here before touching any profile or logs.
+  if (!isAbsolute(userData)) throw new Error('desktop update qualification: user data path must be absolute')
   return { userData, dshHome }
 }
 

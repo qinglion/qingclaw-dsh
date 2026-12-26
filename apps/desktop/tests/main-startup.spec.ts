@@ -1247,6 +1247,37 @@ describe('desktop main startup', () => {
     expect(harness.updateDownload).not.toHaveBeenCalled()
   })
 
+  it.each(['darwin', 'win32', 'linux'] as const)('scopes installed qualification on %s and skips protocol changes', async (platform) => {
+    vi.stubGlobal('process', { ...process, platform })
+    const install = vi.spyOn(await import('../src/linux-appimage-entry.ts'), 'installLinuxAppImageEntry').mockResolvedValue(undefined)
+    if (platform === 'linux') vi.stubEnv('APPIMAGE', '/tmp/test.AppImage')
+    const root = join(harness.app.getPath('userData'), 'dsh-update-qualification', 'a'.repeat(24))
+    const userData = join(root, 'user-data')
+    mkdirSync(userData, { recursive: true })
+    const original = harness.app.getPath.getMockImplementation()!
+    harness.app.getPath.mockImplementation(name => name === 'userData' ? userData : original(name))
+    vi.stubEnv('DSH_HOME', join(root, 'dsh-home'))
+    vi.stubEnv('DSH_DESKTOP_UPDATE_JOURNAL_DIR', join(root, 'journals'))
+    const host = await readyForUpdate()
+    expect(harness.app.setAppLogsPath).toHaveBeenCalledWith(join(userData, 'logs'))
+    expect(harness.app.setAsDefaultProtocolClient).not.toHaveBeenCalled()
+    expect(install).not.toHaveBeenCalled()
+    expect(host.options.environment?.QINGCLAW_DESKTOP_UPDATE_QUALIFICATION).toBe('1')
+  })
+
+  it.each(['darwin', 'win32', 'linux'] as const)('retains the QingClaw protocol on %s without trusting inherited flags', async (platform) => {
+    vi.stubGlobal('process', { ...process, platform })
+    const install = vi.spyOn(await import('../src/linux-appimage-entry.ts'), 'installLinuxAppImageEntry').mockResolvedValue(undefined)
+    if (platform === 'linux') vi.stubEnv('APPIMAGE', '/tmp/test.AppImage')
+    vi.stubEnv('QINGCLAW_DESKTOP_UPDATE_QUALIFICATION', '1')
+    vi.stubEnv('DSH_DESKTOP_UPDATE_JOURNAL_DIR', join(harness.app.getPath('userData'), 'journals'))
+    const host = await readyForUpdate()
+    expect(harness.app.setAppLogsPath).toHaveBeenCalledWith()
+    expect(harness.app.setAsDefaultProtocolClient.mock.calls).toEqual([['qingclaw']])
+    expect(install).toHaveBeenCalledTimes(platform === 'linux' ? 1 : 0)
+    expect(host.options.environment?.QINGCLAW_DESKTOP_UPDATE_QUALIFICATION).toBe('0')
+  })
+
   it('persists opt-in update evidence from the real main entry without private diagnostics', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'dsh-main-update-journal-'))
     try {
