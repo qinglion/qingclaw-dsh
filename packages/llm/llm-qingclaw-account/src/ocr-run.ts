@@ -6,6 +6,8 @@ import type { ResumeScope } from './ocr-resume.ts'
 export interface OcrRun {
   readonly policy?: OcrPolicy
   readonly runtime?: string
+  /** A waiting reader may consume the previous result without retrying its unconfirmed orders. */
+  readonly deferPendingRetry?: boolean
   readonly resume?: ResumeScope
   readonly trace?: OcrTrace
   /** Check the serialized upload against the current provider before recording a pending order. */

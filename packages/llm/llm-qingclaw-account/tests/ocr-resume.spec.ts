@@ -65,7 +65,7 @@ it('uses durable offline storage and prevents a stale writer from replacing an i
   stale.close()
   first.close()
   const restored = (await PdfProgress.open(await scope('case', ''), 'key'))!
-  expect(restored.pending.get('[3]')?.id).toBe('paid')
+  expect(restored.pending.get('[3]')).toMatchObject({ id: 'paid', blocked: true, interrupted: true })
   expect(restored.pages.get(1)).toEqual(page)
   restored.close()
   const db = new DatabaseSync(join(offline.dir, 'resume-v1.sqlite'))
@@ -232,6 +232,50 @@ it('retires an idle document as a whole after thirty days', async () => {
   expect(after.total).toBe(0)
   expect(after.pages.size).toBe(0)
   after.close()
+})
+
+it.each(['HTTP_409', 'INVALID_RESPONSE'] as const)('keeps readable pages under review after %s without holding unrelated pages', async (code) => {
+  const data = annotatedPdf({ count: 3, pages: [] })
+  const run = { resume: await scope() }
+  const upload = vi.fn(async () => ({ page_count: 1, pages: [{ index: 0, text: 'verified', finish_reason: 'stop' }] }))
+    .mockRejectedValueOnce(new LlmError('No receipt', code))
+  const read = async (pages: number[]) => {
+    const reader = new DocumentReader()
+    try { return await reader.read({}, data, { path: 'example.pdf', source: 'cloud', pages }, upload, undefined, run) }
+    finally { await reader.dispose() }
+  }
+  expect((await read([1, 3])).processing.pdf_order_check_pages).toEqual([1, 3])
+  const mixed = await read([2, 3])
+  expect(mixed.pages.map(p => p.text)).toEqual(['verified', 'Page 3'])
+  expect(mixed.processing).toMatchObject({ cloud_ocr_pages: 1, unresolved_pages: [], pdf_order_check_pages: [3] })
+  expect((await read([1, 2])).processing).toMatchObject({ cached_pages: [2], pdf_order_check_pages: [1] })
+  expect(upload).toHaveBeenCalledTimes(2)
+})
+
+it('defers a timed-out group for a queued wider read and preserves its ID for a later retry', async () => {
+  const data = annotatedPdf({ count: 2, pages: [] })
+  const run = { resume: await scope() }
+  const reader = new DocumentReader()
+  const orders: (string | undefined)[] = []
+  const upload = async (_bytes: Uint8Array, _signal?: AbortSignal, _pages?: readonly number[], id?: string) => {
+    orders.push(id)
+    if (orders.length === 1) throw new LlmError('No receipt', 'TIMEOUT')
+    return { page_count: 1, pages: [{ index: 0, text: 'verified', finish_reason: 'stop' }] }
+  }
+  const read = (pages: number[]) => reader.read({}, data, { path: 'example.pdf', source: 'cloud', pages }, upload, undefined, run)
+  try {
+    const [first, next] = await Promise.all([read([1]), read([1, 2])])
+    expect(first.processing.pdf_order_check_pages).toEqual([1])
+    expect(next.pages.map(p => p.text)).toEqual(['Page 1', 'verified'])
+    expect(next.processing.pdf_order_check_pages).toEqual([1])
+    expect(orders).toHaveLength(2)
+    expect(orders[0]).toBeTruthy()
+    expect(orders[1]).not.toBe(orders[0])
+    const retry = await read([1, 2])
+    expect(retry.processing).toMatchObject({ cloud_ocr_pages: 1, cached_pages: [2] })
+    expect(retry.processing.pdf_order_check_pages).toBeUndefined()
+    expect(orders).toEqual([orders[0], orders[1], orders[0]])
+  } finally { await reader.dispose() }
 })
 
 it('stops resending a conflicted order even in a new process scope', async () => {

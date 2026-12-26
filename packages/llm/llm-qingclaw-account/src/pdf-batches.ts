@@ -53,18 +53,19 @@ export interface PendingBatch {
   blocked?: true
   /** The process might have stopped between submission and saving its receipt. */
   interrupted?: true
+  /** A handled transport failure may retry the same group under its original ID. */
+  retryable?: true
 }
 
 /**
- * Keep interrupted or conflicting orders separate from new uploads.
+ * List selected pages whose orders still lack verified receipts, including locally readable pages.
  * @param orders - outstanding orders for this document and configuration.
- * @param requested - original zero-based pages still needed in this read.
+ * @param requested - original zero-based pages in this read.
  * @returns one-based page numbers that need order verification.
  */
-export function interruptedPages(orders: ReadonlyMap<string, PendingBatch>, requested: readonly number[]): number[] {
+export function pendingPages(orders: Iterable<PendingBatch>, requested: readonly number[]): number[] {
   const affected = new Set<number>()
-  for (const order of orders.values()) {
-    if (!order.interrupted && !(order.blocked && order.indexes.length)) continue
+  for (const order of orders) {
     if (!order.indexes.length) return requested.map(index => index + 1)
     for (const index of order.indexes) affected.add(index)
   }
@@ -95,10 +96,9 @@ export async function submitPdfOrder(
   try {
     return await submit(id)
   } catch (error) {
-    // A handled transport failure can retry the same ID. A duplicate
-    // response cannot be replayed and must remain blocked.
-    const conflict = error instanceof LlmError && error.code === 'HTTP_409'
-    orders.set(key, conflict ? { id, indexes, blocked: true } : { id, indexes })
+    // An unreadable reply may already represent a paid order.
+    if (error instanceof LlmError && error.code === 'HTTP_409') orders.set(key, { id, indexes, blocked: true })
+    else if (!(error instanceof LlmError && error.code === 'INVALID_RESPONSE')) orders.set(key, { id, indexes, retryable: true })
     checkpoint()
     throw error
   }
@@ -178,8 +178,6 @@ export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
     const hits = requested.flatMap(index => cached?.get(index) ?? [])
       .map(page => refreshAmountHint(page, request.run.policy?.amountPatterns))
     const remaining = requested.filter(index => !cached?.has(index))
-    const review = interruptedPages(request.pending, remaining)
-    const held = new Set(review)
     const pages = [...hits]
     const cloud = { confirmed: 0, interrupted: false }
     const withheld: number[] = []
@@ -193,6 +191,11 @@ export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
     // Preserve the exact grouping of uncertain uploads even if the last
     // successful batch was shortened by splitting or local page recovery.
     const free = new Set(remaining)
+    const paused = [...request.pending.values()].filter(order =>
+      order.blocked || order.interrupted || request.run.deferPendingRetry
+      || (order.indexes.length ? !order.indexes.every(index => free.has(index)) : !wholeRead || hits.length > 0))
+    const review = pendingPages(paused, remaining)
+    const held = new Set(review)
     const groups: number[][] = []
     // Keep protected pages separate, even when this selection contains only
     // part of the original order. Other pages can still be uploaded.
@@ -327,7 +330,8 @@ export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
       throw new LlmError('The assembled PDF has missing or duplicated pages.', 'INVALID_RESPONSE')
     }
     const processing = processingTotals(pages, cloud.interrupted ? null : cloud.confirmed)
-    if (review.length) processing.pdf_order_check_pages = review
+    const unconfirmed = pendingPages(request.pending.values(), requested)
+    if (unconfirmed.length) processing.pdf_order_check_pages = unconfirmed
     if (withheld.length) processing.pdf_upload_blocked_pages = withheld.sort((a, b) => a - b)
     if (cloud.interrupted) {
       processing.confirmed_cloud_ocr_pages = cloud.confirmed

@@ -31,6 +31,7 @@ export function installOcrDiagnostics(ctx: Context, enabled: () => boolean): Sta
     return (outcome: Outcome, pages: number, counts?: OcrDocument['processing']) => {
       if (sent || !enabled() || lifetime.signal.aborted || active.size >= 4) return
       sent = true
+      if (outcome === 'ok' && counts?.pdf_order_check_pages?.length) outcome = 'partial'
       const body = JSON.stringify({
         event_id: randomUUID(),
         platform: process.platform === 'darwin' || process.platform === 'win32' ? process.platform : 'other',

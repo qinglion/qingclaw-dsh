@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { extname } from 'node:path'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { BATCH_PAGES, MAX_LARGE_PDF_PAGES } from './large-pdf.ts'
-import { interruptedPages, readPdfBatches, submitPdfOrder, type PdfInput, type PendingBatch } from './pdf-batches.ts'
+import { pendingPages, readPdfBatches, submitPdfOrder, type PdfInput, type PendingBatch } from './pdf-batches.ts'
 import { readDocument } from './document-routing.ts'
 import { refreshAmountHint } from './ocr-quality.ts'
 import { PdfProgress } from './ocr-resume.ts'
@@ -327,6 +327,7 @@ export class DocumentReader {
         }
       })
       await waitForRequest(Promise.all(settled), signal)
+      run = { ...run, deferPendingRetry: true }
       signal.throwIfAborted()
     }
     const omitted = !run.resume && scope.files.get(key)?.omitted
@@ -358,10 +359,9 @@ export class DocumentReader {
         if (pending.size && !pending.has('[]')) {
           const requested = indexes && new Set(indexes)
           const start = (args.start_page ?? 1) - 1
-          const resumable = [...pending.values()].every(group => !group.blocked
-            && (!requested || group.indexes.length < requested.size)
-            && group.indexes.every(index => requested ? requested.has(index) : index >= start))
-          if (resumable || [...pending.values()].some(group => group.blocked)) {
+          const intersects = [...pending.values()].some(group => group.blocked
+            || group.indexes.some(index => requested ? requested.has(index) : index >= start))
+          if (!run.deferPendingRetry || intersects) {
             const total = count || await checkedCount(bytes, indexes ?? [start], signal)
             return this.batches(scope, key, memoryPdf(key, bytes, total), args, indexes, upload, signal, run, disk, pending)
           }
@@ -390,8 +390,8 @@ export class DocumentReader {
       .map(page => refreshAmountHint(page, run.policy?.amountPatterns)) ?? []
     const missing = requested?.filter(index => !restored?.pages.has(index))
     const selected = hits.length ? missing : range
-    const paused = pending?.get('[]')?.interrupted
-    const localOnly = paused && (!missing || interruptedPages(pending, missing).length > 0)
+    const whole = pending?.get('[]')
+    const localOnly = whole && (whole.interrupted || range !== undefined || run.deferPendingRetry)
     let fresh: OcrDocument | undefined
     let order: string | undefined
     const send: typeof upload = !pending ? upload : async (payload, current, subset) => {
@@ -429,7 +429,8 @@ export class DocumentReader {
     }
     signal.throwIfAborted()
     const processing = processingTotals(pages, fresh ? fresh.processing.cloud_ocr_pages : 0)
-    if (localOnly) processing.pdf_order_check_pages = interruptedPages(pending, pages.map(page => page.index))
+    const review = pending && pendingPages(pending.values(), pages.map(page => page.index))
+    if (review?.length) processing.pdf_order_check_pages = review
     if (hits.length) processing.cached_pages = hits.map(page => page.index + 1)
     if (indexes) processing.selected_pages = indexes.map(index => index + 1)
     // Preserve the original provider receipt only when reusing the whole document.

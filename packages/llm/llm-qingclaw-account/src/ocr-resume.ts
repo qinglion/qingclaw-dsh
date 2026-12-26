@@ -148,7 +148,11 @@ export class PdfProgress {
           const saved = JSON.parse(plain) as { total: number; orders: [string, PendingBatch][]; storedPages?: number }
           handle.total = saved.total
           expected = saved.storedPages
-          for (const [name, batch] of saved.orders) handle.pending.set(name, batch)
+          for (const [name, batch] of saved.orders) {
+            // Before retryable was recorded, a timeout and an in-flight upload had identical journals.
+            const legacy = !batch.retryable && !batch.blocked && !batch.interrupted
+            handle.pending.set(name, legacy ? { ...batch, blocked: true, interrupted: true } : batch)
+          }
         } else {
           const page = JSON.parse(plain) as OcrPage
           if (page.index !== row.slot || typeof page.finish_reason !== 'string') throw new HarnessError('Invalid PDF page.', 'OCR_PROGRESS')

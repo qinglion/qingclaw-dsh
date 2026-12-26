@@ -1316,6 +1316,30 @@ describe('PDF batch admission, continuity and diagnostics', () => {
     expect(aborted).toBe(true)
   })
 
+  it('reports a readable page with a pending order as partial without sending page numbers', async () => {
+    const upload = vi.fn(() => new Response('{'))
+    const api = serve(upload)
+    const reports: string[] = []
+    vi.stubGlobal('fetch', async (input: string | URL, init?: RequestInit) => {
+      if (!String(input).endsWith('/ocr_diagnostics')) return api(input, init)
+      reports.push(String(init?.body))
+      return new Response(null, { status: 204 })
+    })
+    const { registered } = await mount({ sourceText: textPdf(['first', 'second']), ocrDiagnostics: true })
+    const parse = tool(registered, 'parse_document')
+    const args = { path: 'case.pdf', source: 'cloud' }
+    const exec = { agent: { session: { id: 'read' } } }
+    await parse.execute(args, exec)
+    const preview = String(await parse.execute({ ...args, pages: [2] }, exec))
+    expect(JSON.parse(preview.split('\n')[0]!)).toMatchObject({ pdf_order_check_pages: [2], unresolved_pages: [] })
+    expect(upload).toHaveBeenCalledOnce()
+    await vi.waitFor(() => { expect(reports).toHaveLength(2) })
+    for (const body of reports) {
+      expect(JSON.parse(body)).toMatchObject({ outcome: 'partial' })
+      expect(body).not.toContain('pdf_order_check_pages')
+    }
+  })
+
   it('reports only enabled counters, never local-only reads, paths, raw errors or extracted text', async () => {
     const { registered } = await mount({ sourceText: textPdf(['sensitive-body']), ocrDiagnostics: true })
     const request = vi.fn(async (_url: URL, _init: RequestInit) => new Response(null, { status: 503 }))
