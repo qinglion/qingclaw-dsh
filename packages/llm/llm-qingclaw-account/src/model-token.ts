@@ -1,7 +1,8 @@
 /** Short-lived QingClaw model JWT exchange, validation, caching, and invalidation. */
 import { Buffer } from 'node:buffer'
 import type { DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
-import { attributionHeaders, LlmError } from '@deepseek-ai/dsh-llm'
+import { LlmError } from '@deepseek-ai/dsh-llm'
+import { credentialPost, credentialResponseError } from './model-credential.ts'
 import { recoverRequest } from './network-recovery.ts'
 import { z } from 'zod'
 
@@ -250,16 +251,11 @@ export class ModelTokenCache {
   }
 
   private async exchange(session: PlatformSession, key: string, signal: AbortSignal): Promise<ModelGrant> {
-    signal.throwIfAborted()
-    const headers = new Headers(attributionHeaders())
-    for (const [name, value] of Object.entries(session.requestHeaders ?? {})) headers.set(name, value)
-    headers.set('accept', 'application/json')
-    headers.set('content-type', 'application/json')
-    headers.set('x-dsh-auth-token', session.token)
+    const init = credentialPost(session, signal)
     const url = new URL(TOKEN_PATH, session.origin).href
     let response: Response
     try {
-      response = await this.request(url, { method: 'POST', headers, body: '{}', redirect: 'error', signal })
+      response = await this.request(url, init)
     } catch (error) {
       signal.throwIfAborted()
       throw new LlmError('Could not reach the QingClaw model-token service.', 'TRANSPORT', { cause: error })
@@ -288,9 +284,7 @@ export class ModelTokenCache {
     try {
       body = await readJson(response)
     } catch (error) {
-      signal.throwIfAborted()
-      if (error instanceof LlmError) throw error
-      throw new LlmError('QingClaw model-token response was interrupted.', 'TRANSPORT', { cause: error })
+      throw credentialResponseError('model-token', signal, error)
     }
     const parsed = responseEnvelope.safeParse(body)
     if (!parsed.success) throw invalidResponse('does not match the success protocol', parsed.error)
