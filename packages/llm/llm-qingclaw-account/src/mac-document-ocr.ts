@@ -2,8 +2,13 @@
 import { execFile } from 'node:child_process'
 import { statfs } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { createInterface } from 'node:readline'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 
+const RECOGNITION_FAILURE = 'Vision could not recognize the page.'
+const PROBE_STARTED = 'qingclaw-vision-probe-start'
+const PROBE_READY = 'qingclaw-vision-probe-ready'
+const PROBE_FAILURE = 'Vision failed the Chinese text and number test.'
 const BATCH_SIZE = 8
 const OUTPUT_LIMIT = 16 * 1024 * 1024
 
@@ -37,6 +42,7 @@ function isWhite(image) {
 // A batch runs sequentially in its own process. Initialize Vision only for nonblank pages.
 let request
 let preferRevision2 = false
+let standaloneImage = false
 let maxEdge
 function makeRequest() {
   const next = $.VNRecognizeTextRequest.alloc.init
@@ -52,14 +58,17 @@ function recognizePixels(image) {
   if (!request) request = makeRequest()
   const handler = $.VNImageRequestHandler.alloc.initWithCIImageOptions(image, $({}))
   if (!handler.performRequestsError($([request]), null)) {
+    // Switching models inside a failed image worker may retain an unusable
+    // Vision runtime. Let the parent restart it with a fresh self-test.
+    if (!checked || standaloneImage) throw Error(${JSON.stringify(RECOGNITION_FAILURE)})
     // Some Vision models can fail to compile even with usesCPUOnly. Retry once
     // on the older Chinese/English model and keep it for subsequent pages.
     if (Number(request.revision) <= 2 || !$.VNRecognizeTextRequest.supportedRevisions.containsIndex(2)) {
-      throw Error('Vision could not recognize the page.')
+      throw Error(${JSON.stringify(RECOGNITION_FAILURE)})
     }
     preferRevision2 = true
     request = makeRequest()
-    if (!handler.performRequestsError($([request]), null)) throw Error('Vision could not recognize the page.')
+    if (!handler.performRequestsError($([request]), null)) throw Error(${JSON.stringify(RECOGNITION_FAILURE)})
   }
   const lines = []
   let confidence = 1
@@ -106,8 +115,11 @@ function recognize(image) {
   }
   const light = scaled.isOpaque ? scaled : flatten(1)
   if (!checked) {
-    if (probeEngine() !== '中文合同7316') throw Error('Vision failed the Chinese text and number test.')
+    const canSwitch = !preferRevision2 && $.VNRecognizeTextRequest.supportedRevisions.containsIndex(2)
+    if (canSwitch) console.log(${JSON.stringify(PROBE_STARTED)})
+    if (probeEngine() !== '中文合同7316') throw Error(${JSON.stringify(PROBE_FAILURE)})
     checked = true
+    if (canSwitch) console.log(${JSON.stringify(PROBE_READY)})
   }
   const first = recognizePixels(light)
   if (first.text) return first
@@ -120,6 +132,7 @@ function run(args) {
   maxEdge = Number(args[2])
   preferRevision2 = args[3] === '2'
   if (args[0] === 'image') {
+    standaloneImage = true
     const options = $.NSMutableDictionary.alloc.init
     options.setObjectForKey($(true), $.kCIImageApplyOrientationProperty)
     const text = recognize($.CIImage.imageWithDataOptions(data, options))
@@ -144,7 +157,13 @@ function run(args) {
     return recognize($.CIImage.imageWithData(thumbnail.TIFFRepresentation))
   }
   const pages = indexes.map(index => {
-    try { return readPage(index) } catch (_) { return null }
+    try { return readPage(index) } catch (error) {
+      // Retry an engine that cannot even read the calibration image. Once
+      // calibrated, preserve every usable page around a page-level failure.
+      if (!checked && (error.message === ${JSON.stringify(PROBE_FAILURE)}
+        || error.message === ${JSON.stringify(RECOGNITION_FAILURE)})) throw error
+      return null
+    }
   })
   return JSON.stringify(pages)
 }
@@ -174,28 +193,52 @@ function runBatch(
   maxEdge: number,
   revision: '2' | 'default',
   signal?: AbortSignal,
+  timeout = 60_000 + indexes.length * 30_000,
 ): Promise<string> {
+  const canRetry = revision === 'default'
+  const started = performance.now()
   return new Promise((resolve, reject) => {
+    let probeTimer: ReturnType<typeof setTimeout> | undefined
+    let stalled = false
     const child = execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', visionScript, kind, JSON.stringify(indexes), String(maxEdge), revision], {
       encoding: 'utf8',
-      timeout: 60_000 + indexes.length * 30_000,
+      timeout,
       killSignal: 'SIGKILL',
       maxBuffer: outputLimit,
       signal,
     }, (error, stdout, stderr) => {
+      clearTimeout(probeTimer)
       if (!error) {
         resolve(stdout)
       } else if (signal?.aborted) {
         reject(signal.reason instanceof Error ? signal.reason : error)
       } else if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
         reject(new OcrOutputLimitError())
-      } else if (error.killed) {
-        reject(new Error('Local OCR timed out.'))
       } else {
+        // Never repeat decode errors, cancellations or malformed responses.
+        const remaining = Math.floor(timeout - (performance.now() - started))
+        if (canRetry && remaining > 0 && (stalled || stderr.includes(PROBE_FAILURE) || stderr.includes(RECOGNITION_FAILURE))) {
+          resolve(runBatch(bytes, indexes, kind, outputLimit, maxEdge, '2', signal, remaining))
+          return
+        }
+        if (error.killed) {
+          reject(new Error('Local OCR timed out.'))
+          return
+        }
         const detail = stderr.trim().slice(0, 512) || error.signal || error.code || 'system service unavailable'
         reject(new Error(`macOS local OCR failed: ${detail}`))
       }
     })
+    // Bound only Vision's fixed self-test, never decoding or real page work.
+    // JXA console.log goes to stderr, separately from the JSON transcript.
+    if (canRetry && child.stderr) {
+      const lines = createInterface({ input: child.stderr })
+      lines.on('line', (line) => {
+        if (line === PROBE_STARTED) {
+          probeTimer = setTimeout(() => { stalled = child.kill('SIGKILL') }, 8000)
+        } else if (line === PROBE_READY) clearTimeout(probeTimer)
+      })
+    }
     // A system decoder that exits early may close its input while a write is pending.
     child.stdin?.on('error', () => child.kill('SIGKILL'))
     child.stdin?.end(bytes)
