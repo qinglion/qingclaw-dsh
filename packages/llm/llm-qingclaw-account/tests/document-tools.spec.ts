@@ -1367,7 +1367,8 @@ describe('PDF batch admission, continuity and diagnostics', () => {
     const reports: string[] = []
     vi.stubGlobal('fetch', async (input: string | URL, init?: RequestInit) => {
       if (!String(input).endsWith('/ocr_diagnostics')) return api(input, init)
-      reports.push(String(init?.body))
+      if (typeof init?.body !== 'string') throw new Error('Expected a JSON diagnostics body')
+      reports.push(init.body)
       return new Response(null, { status: 204 })
     })
     const { registered } = await mount({ sourceText: textPdf(['first', 'second']), ocrDiagnostics: true })

@@ -37,7 +37,7 @@ vi.mock('node:child_process', () => ({
       })
       return { stderr, stdin: null, kill: () => {
         stderr.end()
-        queueMicrotask(() => callback(Object.assign(new Error('timeout'), { killed: true }), '', ''))
+        queueMicrotask(() => { callback(Object.assign(new Error('timeout'), { killed: true }), '', '') })
         return true
       } }
     }

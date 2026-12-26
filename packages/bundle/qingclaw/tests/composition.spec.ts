@@ -362,7 +362,7 @@ describe('QingClaw distribution bundle', () => {
     const layers = [bundle('base'), bundle('web-app'), bundle('qingclaw')]
     const config = composeEntries(layers).find(row => row.id === 'workspace-controller')?.config as Record<string, unknown>
     const root = join(REPOSITORY_ROOT, 'synthetic-home')
-    const read = (name: string) => {
+    const read = (name: string): unknown => {
       const ctx = new Context()
       ctx.provide('profileContext', { name })
       ctx.provide('dshPath', (...segments: string[]) => join(root, ...segments))
@@ -384,7 +384,7 @@ describe('QingClaw distribution bundle', () => {
     const desktop = loadOverlayPatches('desktop', join(REPOSITORY_ROOT, 'apps/desktop-host/cordis.patch.yml'))
     const policy = loadOverlayPatches('qingclaw', join(REPOSITORY_ROOT, 'packages/bundle/qingclaw/desktop.patch.yml'))
     const id = 'llm-qingclaw-account'
-    const read = (name: string, entries: ReturnType<typeof composeEntries>) => {
+    const read = (name: string, entries: ReturnType<typeof composeEntries>): unknown => {
       const ctx = new Context()
       ctx.provide('profileContext', { name })
       onTestFinished(async () => { await ctx.fiber.dispose() })
