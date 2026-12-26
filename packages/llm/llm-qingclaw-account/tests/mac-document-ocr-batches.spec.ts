@@ -210,4 +210,64 @@ describe.runIf(process.platform === 'darwin')('page-level Vision failures', () =
       .mockReturnValueOnce(Object.assign(new Error('excess output'), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' }))
     await expect(recognizeMacPages(new Uint8Array(), indexes, 'pdf')).rejects.toThrow('output limit')
   })
+
+  it('restarts a calibrated image worker once after Vision rejects a page on a constrained volume', async () => {
+    const initial = nativeResponse.mock.calls.length
+    const ready = new Error('qingclaw-vision-probe-ready\nVision could not recognize the page.')
+    const page = { ...line('QINGCLAW OCR 7316'), revision: 2 }
+    volume.mockResolvedValueOnce({ bsize: 4096, bavail: 250_000 })
+    nativeResponse.mockReturnValueOnce(ready).mockReturnValueOnce(JSON.stringify([page]))
+    expect(await recognizeMacPages(new Uint8Array(), [0], 'image')).toEqual([page])
+    expect(nativeResponse.mock.calls.slice(initial)).toEqual([['2'], ['2']])
+    expect(timeouts.at(-1)).toBeLessThanOrEqual(90_000)
+  })
+
+  it('does not loop when another calibrated worker rejects the same scan', async () => {
+    const initial = nativeResponse.mock.calls.length
+    const ready = new Error('qingclaw-vision-probe-ready\nVision could not recognize the page.')
+    volume.mockResolvedValueOnce({ bsize: 4096, bavail: 250_000 })
+    nativeResponse.mockReturnValue(ready)
+    try {
+      await expect(recognizeMacPages(new Uint8Array(), [0], 'image')).rejects.toThrow('could not recognize')
+      expect(nativeResponse.mock.calls.slice(initial)).toEqual([['2'], ['2']])
+    } finally { nativeResponse.mockReset() }
+  })
+
+  it.each([
+    ['pdf', 'qingclaw-vision-probe-ready\nVision could not recognize the page.'],
+    ['image', 'qingclaw-vision-probe-start\nVision could not recognize the page.'],
+    ['image', 'qingclaw-vision-probe-ready\nThe image could not be decoded.'],
+  ] as const)('leaves other failures on the lighter model alone for %s and %s', async (kind, message) => {
+    const initial = nativeResponse.mock.calls.length
+    volume.mockResolvedValueOnce({ bsize: 4096, bavail: 250_000 })
+    nativeResponse.mockReturnValueOnce(new Error(message))
+    await expect(recognizeMacPages(new Uint8Array(), [0], kind)).rejects.toThrow(message)
+    expect(nativeResponse.mock.calls.slice(initial)).toEqual([['2']])
+  })
+
+  it('uses the remaining image budget when the first two workers fail', async () => {
+    vi.useFakeTimers()
+    try {
+      const initial = nativeResponse.mock.calls.length
+      nativeResponse.mockImplementationOnce(() => {
+        vi.advanceTimersByTime(4_000)
+        return new Error('Vision failed the Chinese text and number test.')
+      }).mockImplementationOnce(() => {
+        vi.advanceTimersByTime(3_000)
+        return new Error('qingclaw-vision-probe-ready\nVision could not recognize the page.')
+      }).mockReturnValueOnce(JSON.stringify([line('recovered')]))
+      expect(await recognizeMacPages(new Uint8Array(), [0], 'image')).toEqual([line('recovered')])
+      expect(nativeResponse.mock.calls.slice(initial)).toEqual([['default'], ['2'], ['2']])
+      expect(timeouts.slice(-3)).toEqual([90_000, 86_000, 83_000])
+    } finally { vi.useRealTimers() }
+  })
+
+  it('does not repeat a calibrated image request terminated by its deadline', async () => {
+    const initial = nativeResponse.mock.calls.length
+    volume.mockResolvedValueOnce({ bsize: 4096, bavail: 250_000 })
+    const failure = new Error('qingclaw-vision-probe-ready\nVision could not recognize the page.')
+    nativeResponse.mockReturnValueOnce(Object.assign(failure, { killed: true }))
+    await expect(recognizeMacPages(new Uint8Array(), [0], 'image')).rejects.toThrow('timed out')
+    expect(nativeResponse.mock.calls.slice(initial)).toEqual([['2']])
+  })
 })

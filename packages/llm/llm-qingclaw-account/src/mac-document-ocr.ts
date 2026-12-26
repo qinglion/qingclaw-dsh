@@ -228,11 +228,13 @@ function runBatch(
         // Never repeat decode errors, cancellations or malformed responses.
         const remaining = Math.floor(timeout - (performance.now() - started))
         if (stalled && useDefault) defaultProbeStalledAt = performance.now()
-        // A busy system compiler can also hold the replacement worker. Only
-        // a stalled calibration gets one fresh revision-2 worker, never a
-        // second pass over slow pages or a failed revision-2 recognition.
-        const failedDefault = useDefault && (stderr.includes(PROBE_FAILURE) || stderr.includes(RECOGNITION_FAILURE))
-        if (remaining > 0 && (stalled || failedDefault)) {
+        // A calibrated image worker may fail in Vision even when its model
+        // passed the self-test. A fresh worker shares the original deadline.
+        const recognitionFailed = stderr.includes(RECOGNITION_FAILURE)
+        const failedDefault = useDefault && (stderr.includes(PROBE_FAILURE) || recognitionFailed)
+        const failedImage = !useDefault && allowProbeRestart && kind === 'image' && indexes.length === 1
+          && !error.killed && stderr.includes(PROBE_READY) && recognitionFailed
+        if (remaining > 0 && (stalled || failedDefault || failedImage)) {
           resolve(runBatch(bytes, indexes, kind, outputLimit, maxEdge, '2', signal, remaining, useDefault))
           return
         }
