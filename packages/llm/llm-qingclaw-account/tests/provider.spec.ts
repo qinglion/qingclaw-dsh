@@ -803,6 +803,23 @@ it('reads the file ten times through the Loader loop but sends only one full cop
 })
 
 describe('QingClaw gateway order attribution', () => {
+
+  it('ends a signed-out turn even when always retry would see a restored login', async () => {
+    const { ctx, send, chatHeaders } = await recoveryHarness(['success'], 'always')
+    const login = vi.spyOn(ctx.deepseekAccount, 'getPlatformSession').mockResolvedValue(null)
+    const stop = ctx.on('session/event', (_, event) => {
+      if (event.type === 'assistant/attempt') login.mockRestore()
+    })
+    try {
+      const events = await send()
+      expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { error: { code: 'ACCOUNT_SIGN_IN_REQUIRED' } } } })
+      expect(events.filter(event => event.type === 'assistant/attempt')).toHaveLength(1)
+      expect(chatHeaders).toHaveLength(0)
+    } finally { stop(); login.mockRestore() }
+    expect((await send()).at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    expect(chatHeaders).toHaveLength(1)
+  })
+
   it.each(['missing', 'unavailable', 'pending'] as const)(
     'preserves the prompt but refuses a later login if the original grant is %s', async (mode) => {
       const { ctx, send, chatHeaders } = await recoveryHarness(['success'], 'always', false, 200)

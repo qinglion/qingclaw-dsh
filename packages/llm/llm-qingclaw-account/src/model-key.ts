@@ -2,9 +2,8 @@
 import { Buffer } from 'node:buffer'
 import type { DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { LlmError } from '@deepseek-ai/dsh-llm'
-import { credentialPost, credentialResponseError } from './model-credential.ts'
-import { deadline } from '@deepseek-ai/dsh-timeout'
-import { recoverRequest, waitForRequest } from './network-recovery.ts'
+import { credentialPost, credentialResponseError, credentialSession } from './model-credential.ts'
+import { recoverRequest } from './network-recovery.ts'
 import { z } from 'zod'
 
 const KEY_PATH = '/auth-api/v0/dsh/model_key'
@@ -105,26 +104,29 @@ export class ModelKeyCache {
    */
   async resolveBound(): Promise<CachedKey | undefined> {
     if (this.closed) throw new LlmError('QingClaw model-key cache is disposed.', 'ABORTED')
-    const session = await this.account.getPlatformSession()
+    const lifetime = this.lifetime.signal
+    const until = Date.now() + this.timeoutMs()
+    const session = await credentialSession(this.account, lifetime, until)
+    lifetime.throwIfAborted()
     if (session === null) {
-      this.clear()
+      if (this.cached || this.inflight) this.clear()
       return undefined
     }
     const key = sessionKey(session)
     if (this.cached?.sessionKey === key) return this.cached
     if (this.inflight?.sessionKey === key) return await this.inflight.promise
 
-    const operation: Promise<CachedKey> = recoverRequest('credential', this.timeoutMs(), this.lifetime.signal,
+    const operation: Promise<CachedKey> = recoverRequest('credential', Math.max(1, until - Date.now()), lifetime,
       async (signal, attempt) => {
         if (attempt > 0) {
-          const current = await this.account.getPlatformSession()
+          const current = await credentialSession(this.account, signal)
           if (!current || sessionKey(current) !== key || this.inflight?.promise !== operation) {
             throw new LlmError('QingClaw account changed before gateway key retry.', 'ABORTED')
           }
         }
         return this.exchange(session, signal)
       }).then(async (grant): Promise<CachedKey> => {
-      const current = await this.account.getPlatformSession()
+      const current = await credentialSession(this.account, lifetime, until)
       if (this.closed || !current || sessionKey(current) !== key || this.inflight?.promise !== operation) {
         throw new LlmError('QingClaw account changed during the model-key exchange.', 'ABORTED')
       }
@@ -151,14 +153,7 @@ export class ModelKeyCache {
    */
   async isCurrent(key: CachedKey, use: 'request' | 'receipt' | 'login' = 'request', signal?: AbortSignal): Promise<boolean> {
     const active = signal ? AbortSignal.any([this.lifetime.signal, signal]) : this.lifetime.signal
-    using limit = deadline(active, this.timeoutMs(), 'QINGCLAW_LOGIN_CHECK_TIMEOUT')
-    let session: PlatformSession | null
-    try {
-      session = await waitForRequest(this.account.getPlatformSession(), limit.signal)
-    } catch {
-      signal?.throwIfAborted()
-      throw new LlmError('无法确认青狮登录状态，已停止本次请求。', 'ABORTED')
-    }
+    const session = await credentialSession(this.account, active, Date.now() + this.timeoutMs())
     if (this.closed || !session || sessionKey(session) !== key.sessionKey) return false
     if (use === 'login') return this.issued.has(key)
     return this.cached === key || (use === 'receipt' && this.reconciliations.has(key))
@@ -188,7 +183,7 @@ export class ModelKeyCache {
   }
 
   private refreshUsage(expectedSession: string): Promise<void> {
-    return this.account.getPlatformSession().then(async (session) => {
+    return credentialSession(this.account, this.lifetime.signal, Date.now() + this.timeoutMs()).then(async (session) => {
       if (!this.closed && session && sessionKey(session) === expectedSession) {
         // The profile refresh queries the gateway balance. The next model request obtains its own new key.
         await this.account.refreshUsage(session.token)
@@ -202,7 +197,6 @@ export class ModelKeyCache {
   clear(): void {
     this.issued = new WeakSet()
     this.reconciliations = new WeakMap()
-    if (this.cached === undefined && this.inflight === undefined) return
     this.lifetime.abort(new LlmError('QingClaw account signed out.', 'ABORTED'))
     this.lifetime = new AbortController()
     this.cached = undefined
@@ -239,7 +233,7 @@ export class ModelKeyCache {
         const waiting = legacyHold || (response.status === 429 && denial?.reason === 'quota_held')
         if (waiting || (response.status === 403 && quotaDenied)) {
           if (!waiting) await this.refreshUsage(sessionKey(session))
-          const active = await this.account.getPlatformSession()
+          const active = await credentialSession(this.account, signal)
           signal.throwIfAborted()
           if (!active || sessionKey(active) !== sessionKey(session)) {
             throw new LlmError('QingClaw account changed during the model-key exchange.', 'ABORTED')

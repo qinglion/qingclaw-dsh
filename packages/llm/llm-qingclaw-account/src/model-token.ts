@@ -2,8 +2,9 @@
 import { Buffer } from 'node:buffer'
 import type { DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { LlmError } from '@deepseek-ai/dsh-llm'
-import { credentialPost, credentialResponseError } from './model-credential.ts'
-import { recoverRequest } from './network-recovery.ts'
+import { credentialPost, credentialResponseError, credentialSession } from './model-credential.ts'
+import { deadline } from '@deepseek-ai/dsh-timeout'
+import { recoverRequest, waitForRequest } from './network-recovery.ts'
 import { z } from 'zod'
 
 const TOKEN_PATH = '/auth-api/v0/dsh/model_token'
@@ -145,15 +146,18 @@ export class ModelTokenCache {
    */
   async resolveWithOrigin(expectedSession?: string): Promise<{ origin: string; token: string; identity: symbol } | undefined> {
     if (this.closed) throw new LlmError('QingClaw model-token cache is disposed.', 'ABORTED')
-    const session = await this.account.getPlatformSession()
+    const lifetime = this.lifetime.signal
+    const until = Date.now() + this.timeoutMs()
+    const session = await credentialSession(this.account, lifetime, until)
+    lifetime.throwIfAborted()
     if (session === null) {
-      this.clear()
+      if (this.cached || this.inflight) this.clear()
       return undefined
     }
     if (expectedSession !== undefined && sessionKey(session) !== expectedSession) {
       throw new LlmError('QingClaw account changed before the website token exchange.', 'ABORTED')
     }
-    const token = await this.tokenFor(session)
+    const token = await this.tokenFor(session, lifetime, until)
     const owner = this.cached
     if (owner?.sessionKey !== sessionKey(session) || owner.token !== token) {
       throw new LlmError('QingClaw account changed during credential exchange.', 'ABORTED')
@@ -176,28 +180,40 @@ export class ModelTokenCache {
    * @returns Whether the current device session still owns that listing.
    */
   async ownsListing(identity: symbol): Promise<boolean> {
-    const session = await this.account.getPlatformSession()
+    const session = await credentialSession(this.account, this.lifetime.signal, Date.now() + this.timeoutMs())
     return session !== null && this.cached?.identity === identity && this.cached.sessionKey === sessionKey(session)
   }
 
-  private async tokenFor(session: PlatformSession): Promise<string> {
+  private async tokenFor(session: PlatformSession, lifetime: AbortSignal, until: number): Promise<string> {
     const key = sessionKey(session)
     if (this.cached?.sessionKey === key && this.now() < this.cached.usableUntil) return this.cached.token
     if (this.inflight?.sessionKey === key) return (await this.inflight.promise).token
 
     const generation = this.generation
-    const operation: Promise<ModelGrant> = recoverRequest('credential', this.timeoutMs(), this.lifetime.signal,
+    const operation: Promise<ModelGrant> = recoverRequest('credential', Math.max(1, until - Date.now()), lifetime,
       async (signal, attempt) => {
         if (attempt > 0) {
-          const current = await this.account.getPlatformSession()
+          const current = await credentialSession(this.account, signal)
           if (!current || sessionKey(current) !== key || this.inflight?.promise !== operation) {
             throw new LlmError('QingClaw account changed before credential retry.', 'ABORTED')
           }
         }
-        return this.exchange(session, key, signal)
-      }).then((grant) => {
+        return this.exchange(session, signal)
+      }).then(async (grant) => {
+      if (!grant) {
+        // A 401 is final. A slow login check must not turn it into another token request.
+        const current = await credentialSession(this.account, lifetime, until)
+        if (!current || sessionKey(current) !== key) {
+          throw new LlmError('QingClaw account changed during credential exchange.', 'ABORTED')
+        }
+      }
       if (this.generation !== generation || this.inflight?.promise !== operation) {
         throw new LlmError('QingClaw model-token exchange was invalidated.', 'ABORTED')
+      }
+      if (!grant) {
+        this.invalidateSession(key)
+        await this.rejectDeviceGrant(session, lifetime, until)
+        throw new LlmError('Sign in to QingClaw again to use the account provider.', 'ACCOUNT_SIGN_IN_REQUIRED', { status: 401 })
       }
       // A routine JWT refresh keeps the device identity. Signing out or switching devices does not.
       const identity = this.cached?.sessionKey === key ? this.cached.identity : Symbol()
@@ -224,7 +240,6 @@ export class ModelTokenCache {
 
   /** Clear all short-token state without changing the long-lived device session. */
   clear(): void {
-    if (this.cached === undefined && this.inflight === undefined) return
     this.lifetime.abort(new LlmError('QingClaw account signed out.', 'ABORTED'))
     this.lifetime = new AbortController()
     this.cached = undefined
@@ -248,13 +263,20 @@ export class ModelTokenCache {
     this.generation += 1
   }
 
-  private async rejectDeviceGrant(origin: string): Promise<void> {
-    const destination = this.rejectUrl?.() ?? origin
-    const credential = await this.account.resolveRequestCredential?.(destination)
-    await credential?.reject()
+  private async rejectDeviceGrant(session: PlatformSession, lifetime: AbortSignal, until: number): Promise<void> {
+    if (!this.account.resolveRequestCredential) return
+    const destination = this.rejectUrl?.() ?? session.origin
+    using limit = deadline(lifetime, Math.max(1, until - Date.now()), 'QINGCLAW_LOGIN_CHECK_TIMEOUT')
+    const credential = await waitForRequest(this.account.resolveRequestCredential(destination), limit.signal).catch(() => undefined)
+    const token = credential && (credential.credentialHeaders ?? credential.headers)['x-dsh-auth-token']
+    if (limit.signal.aborted || Date.now() >= until || credential?.revoked.aborted || (credential && token !== session.token)) {
+      throw new LlmError('QingClaw account changed before credential removal.', 'ABORTED')
+    }
+    // A matching rejection can emit signed-out and cancel our own lifetime. Keep the 401.
+    if (credential) await waitForRequest(credential.reject(), limit.signal).catch(() => undefined)
   }
 
-  private async exchange(session: PlatformSession, key: string, signal: AbortSignal): Promise<ModelGrant> {
+  private async exchange(session: PlatformSession, signal: AbortSignal): Promise<ModelGrant | undefined> {
     const init = credentialPost(session, signal)
     const url = new URL(TOKEN_PATH, session.origin).href
     let response: Response
@@ -265,23 +287,9 @@ export class ModelTokenCache {
       throw new LlmError('Could not reach the QingClaw model-token service.', 'TRANSPORT', { cause: error })
     }
     signal.throwIfAborted()
-    if (response.status === 401) {
-      await response.body?.cancel().catch(() => undefined)
-      const current = await this.account.getPlatformSession()
-      signal.throwIfAborted()
-      if (!current || sessionKey(current) !== key || this.inflight?.sessionKey !== key) {
-        throw new LlmError('QingClaw account changed during credential exchange.', 'ABORTED')
-      }
-      this.invalidateSession(key)
-      try {
-        await this.rejectDeviceGrant(session.origin)
-      } catch (_deviceSessionRemovalFailed) {
-        // The authentication failure remains authoritative; a matching later account read can retry removal.
-      }
-      throw new LlmError('Sign in to QingClaw again to use the account provider.', 'ACCOUNT_SIGN_IN_REQUIRED', { status: 401 })
-    }
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined)
+      if (response.status === 401) return undefined
       throw endpointFailure(response.status)
     }
     let body: unknown

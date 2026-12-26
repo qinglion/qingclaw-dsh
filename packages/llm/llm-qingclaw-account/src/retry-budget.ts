@@ -63,7 +63,7 @@ export function installRetryBudget(ctx: Context, provider: string, billing: Bill
     const route = config.provider
     if (route !== provider) return next()
     // Account revocation can abort a request without cancelling the agent's signal.
-    if (failure.code === 'ABORTED') return Promise.resolve(undefined)
+    if (failure.code === 'ABORTED' || failure.code === 'ACCOUNT_SIGN_IN_REQUIRED') return Promise.resolve(undefined)
     if (reason.kind === 'error' && invalidReplies.has(agent.session)) return Promise.resolve(undefined)
     if (failure.code === 'ACCOUNT_QUOTA' || failure.code === 'ACCOUNT_ORDER_CHECK' || failure.code === STREAM_INTERRUPTED) {
       return Promise.resolve(undefined)

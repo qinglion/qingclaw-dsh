@@ -36,7 +36,7 @@ function fixture(options: {
       requestHeaders: { cookie: 'deployment=beta' },
     },
     resolveRequestCredential: async () => ({
-      headers: {}, revoked: new AbortController().signal, reject: rejectToken,
+      headers: { 'x-dsh-auth-token': 'device-session' }, revoked: new AbortController().signal, reject: rejectToken,
     }),
   }
   const cache = new ModelTokenCache({
@@ -223,4 +223,34 @@ it('ends recovery on sign-out without sending the old device credential again', 
   await vi.advanceTimersByTimeAsync(10_000)
   await finished
   expect(request).toHaveBeenCalledOnce()
+})
+
+it.each(['matched', 'replaced', 'stalled'] as const)('checks the exact credential before applying a 401 (%s)', async (mode) => {
+  vi.useFakeTimers()
+  const session = { origin: 'https://account.test', token: 'device', userId: null, requestHeaders: {} }
+  const login = Promise.withResolvers<typeof session>()
+  const request = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 401 }))
+  const reject = vi.fn(async (): Promise<void> => { cache.clear() })
+  const cache = new ModelTokenCache({
+    account: {
+      getPlatformSession: vi.fn(async () => session).mockResolvedValueOnce(session)
+        .mockImplementationOnce(async () => mode === 'stalled' ? await login.promise : session),
+      resolveRequestCredential: async () => ({
+        headers: { 'x-dsh-auth-token': mode === 'replaced' ? 'other' : session.token },
+        revoked: new AbortController().signal, reject,
+      }),
+    },
+    request, timeoutMs: () => 30_000,
+  })
+  caches.push(cache)
+  const result = vi.fn()
+  const outcome = cache.resolve().then(result, result)
+  try {
+    await vi.advanceTimersByTimeAsync(30_000)
+    const code = mode === 'matched' ? 'ACCOUNT_SIGN_IN_REQUIRED' : 'ABORTED'
+    expect(result).toHaveBeenCalledWith(expect.objectContaining({ code }))
+    await outcome
+    expect(request).toHaveBeenCalledOnce()
+    expect(reject).toHaveBeenCalledTimes(mode === 'matched' ? 1 : 0)
+  } finally { login.resolve(session) }
 })

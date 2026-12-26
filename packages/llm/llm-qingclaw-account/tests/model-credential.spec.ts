@@ -13,7 +13,7 @@ describe.each(['model-key', 'model-token'])('%s transport', (kind) => {
     const account = { getPlatformSession: vi.fn(async () => session), refreshUsage: async () => {} }
     const dependencies = { account, request, timeoutMs: () => timeoutMs }
     const cache = kind === 'model-key' ? new ModelKeyCache(dependencies) : new ModelTokenCache(dependencies)
-    return { cache, request, switchAccount: () => account.getPlatformSession.mockResolvedValue({ ...session, token: 'other' }) }
+    return { cache, request, account, session, switchAccount: () => account.getPlatformSession.mockResolvedValue({ ...session, token: 'other' }) }
   }
 
   it('overrides stale headers and reports interrupted response bodies as transport failures', async () => {
@@ -72,4 +72,69 @@ describe.each(['model-key', 'model-token'])('%s transport', (kind) => {
       expect(request.mock.calls[0]![1]?.signal?.aborted).toBe(true)
     } finally { await cache.dispose() }
   })
+
+  it('bounds the initial login read and remains usable after a late answer', async () => {
+    vi.useFakeTimers()
+    const { cache, request, account, session } = fixture(new Response(null, { status: 403 }))
+    const login = Promise.withResolvers<typeof session>()
+    account.getPlatformSession.mockReturnValueOnce(login.promise)
+    const result = vi.fn()
+    const first = cache.resolve().then(result, result)
+    try {
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(result).toHaveBeenCalledWith(expect.objectContaining({ code: 'ABORTED' }))
+      login.resolve(session)
+      await first
+      expect(request).not.toHaveBeenCalled()
+      await expect(cache.resolve()).rejects.toMatchObject({ code: 'HTTP_403' })
+      expect(request).toHaveBeenCalledOnce()
+    } finally {
+      login.resolve(session)
+      await first
+      await cache.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('stops before transport when the login read fails', async () => {
+    const { cache, request, account } = fixture(new Response(null, { status: 403 }))
+    account.getPlatformSession.mockRejectedValueOnce(new Error('storage unavailable'))
+    try {
+      await expect(cache.resolve()).rejects.toMatchObject({ code: 'ABORTED' })
+      expect(request).not.toHaveBeenCalled()
+    } finally { await cache.dispose() }
+  })
+})
+
+it('bounds the shared key confirmation by the original deadline and permits another exchange', async () => {
+  vi.useFakeTimers()
+  const session = { origin: 'https://account.test', token: 'device', userId: null, requestHeaders: {} }
+  const login = Promise.withResolvers<typeof session>()
+  const getPlatformSession = vi.fn(async () => session).mockResolvedValueOnce(session).mockReturnValueOnce(login.promise)
+  const response = Promise.withResolvers<Response>()
+  const grant = (key: string) => Response.json({ code: 0, data: { biz_code: 0, biz_data: { api_key: key } } })
+  const request = vi.fn<typeof fetch>().mockReturnValueOnce(response.promise).mockResolvedValueOnce(grant('new'))
+  const cache = new ModelKeyCache({ account: { getPlatformSession, refreshUsage: async () => {} }, request, timeoutMs: () => 1_000 })
+  const result = vi.fn()
+  const first = cache.resolve().then(result, result)
+  try {
+    await vi.advanceTimersByTimeAsync(600)
+    response.resolve(grant('old'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(getPlatformSession).toHaveBeenCalledTimes(2)
+    const second = cache.resolve().then(result, result)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(result).toHaveBeenCalledTimes(2)
+    expect(result).toHaveBeenCalledWith(expect.objectContaining({ code: 'ABORTED' }))
+    expect(request).toHaveBeenCalledOnce()
+    await Promise.all([first, second])
+    await expect(cache.resolve()).resolves.toBe('new')
+    login.resolve(session)
+    await expect(cache.resolve()).resolves.toBe('new')
+    expect(request).toHaveBeenCalledTimes(2)
+  } finally {
+    login.resolve(session)
+    await cache.dispose()
+    vi.useRealTimers()
+  }
 })

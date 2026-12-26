@@ -1,6 +1,31 @@
 /** Shared transport rules for model credentials issued by the account site. */
-import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
+import type { DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { attributionHeaders, LlmError } from '@deepseek-ai/dsh-llm'
+import { deadline } from '@deepseek-ai/dsh-timeout'
+import { waitForRequest } from './network-recovery.ts'
+
+/**
+ * A failed login check must not retry a turn or release an unverified credential.
+ * @param account - device login owner.
+ * @param signal - cache lifetime or an already bounded exchange attempt.
+ * @param until - absolute exchange deadline when the caller has no attempt timer.
+ * @returns the current login, or null when signed out.
+ */
+export async function credentialSession(
+  account: Pick<DeepSeekAccount, 'getPlatformSession'>, signal: AbortSignal, until?: number,
+): Promise<PlatformSession | null> {
+  signal.throwIfAborted()
+  const remaining = until === undefined ? 0 : Math.max(1, until - Date.now())
+  using limit = deadline(signal, remaining, 'QINGCLAW_LOGIN_CHECK_TIMEOUT')
+  try {
+    const session = await waitForRequest(account.getPlatformSession(), limit.signal)
+    limit.signal.throwIfAborted()
+    if (until === undefined || Date.now() < until) return session
+  } catch {
+    signal.throwIfAborted()
+  }
+  throw new LlmError('无法确认青狮登录状态，已停止本次请求。', 'ABORTED')
+}
 
 /**
  * Build the authenticated request for either model credential endpoint.
