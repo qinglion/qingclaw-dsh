@@ -224,7 +224,7 @@ async function mountProgress(options: {
   /** Whether the account stream reports a stored credential. */
   signedIn?: () => boolean
   /** The licence the account reads back, or the failure the Remote boundary reports. */
-  entitlement?: () => { ok: true; value: ProEntitlement } | { ok: false; error: { code: string; message: string } }
+  entitlement?: () => Answer<ProEntitlement> | Promise<Answer<ProEntitlement>>
 } = {}) {
   const ctx = new Context()
   await ctx.plugin(SlotRegistry)
