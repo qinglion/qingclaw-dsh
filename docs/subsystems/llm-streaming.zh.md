@@ -214,6 +214,8 @@ type StreamChunk =
     reason: FinishReason
     /** Replay metadata for a successful response; see {@link ReplayEnvelope}. */
     replayState?: ReplayEnvelope
+    /** Per-attempt timing outside provider messages and replay state. */
+    requestTiming?: Readonly<Record<string, number | string>>
     /**
      * Opaque provider-issued request identifier of a successful response, for diagnostics.
      * An `error` or `aborted` finish carries its identifiers in `reason.failure`.
