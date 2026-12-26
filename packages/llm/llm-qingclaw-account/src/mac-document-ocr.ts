@@ -9,6 +9,10 @@ const RECOGNITION_FAILURE = 'Vision could not recognize the page.'
 const PROBE_STARTED = 'qingclaw-vision-probe-start'
 const PROBE_READY = 'qingclaw-vision-probe-ready'
 const PROBE_FAILURE = 'Vision failed the Chinese text and number test.'
+// The native compiler can keep working after its client exits. Don't queue
+// another default-model compilation for every image in a Word document.
+const COMPILER_COOLDOWN_MS = 120_000
+let defaultProbeStalledAt: number | undefined
 const BATCH_SIZE = 8
 const OUTPUT_LIMIT = 16 * 1024 * 1024
 
@@ -115,11 +119,11 @@ function recognize(image) {
   }
   const light = scaled.isOpaque ? scaled : flatten(1)
   if (!checked) {
-    const canSwitch = !preferRevision2 && $.VNRecognizeTextRequest.supportedRevisions.containsIndex(2)
-    if (canSwitch) console.log(${JSON.stringify(PROBE_STARTED)})
+    const canRestart = $.VNRecognizeTextRequest.supportedRevisions.containsIndex(2)
+    if (canRestart) console.log(${JSON.stringify(PROBE_STARTED)})
     if (probeEngine() !== '中文合同7316') throw Error(${JSON.stringify(PROBE_FAILURE)})
     checked = true
-    if (canSwitch) console.log(${JSON.stringify(PROBE_READY)})
+    if (canRestart) console.log(${JSON.stringify(PROBE_READY)})
   }
   const first = recognizePixels(light)
   if (first.text) return first
@@ -176,6 +180,11 @@ class OcrOutputLimitError extends Error {
 // On a nearly full volume Vision's default model can exhaust temporary space
 // while compiling. This is a preference only: failure to probe must not block OCR.
 async function preferredRevision(): Promise<'2' | 'default'> {
+  if (defaultProbeStalledAt !== undefined) {
+    const elapsed = performance.now() - defaultProbeStalledAt
+    if (elapsed >= 0 && elapsed < COMPILER_COOLDOWN_MS) return '2'
+    defaultProbeStalledAt = undefined
+  }
   let volume
   try {
     volume = await statfs(tmpdir())
@@ -194,8 +203,9 @@ function runBatch(
   revision: '2' | 'default',
   signal?: AbortSignal,
   timeout = 60_000 + indexes.length * 30_000,
+  allowProbeRestart = true,
 ): Promise<string> {
-  const canRetry = revision === 'default'
+  const useDefault = revision === 'default'
   const started = performance.now()
   return new Promise((resolve, reject) => {
     let probeTimer: ReturnType<typeof setTimeout> | undefined
@@ -217,8 +227,13 @@ function runBatch(
       } else {
         // Never repeat decode errors, cancellations or malformed responses.
         const remaining = Math.floor(timeout - (performance.now() - started))
-        if (canRetry && remaining > 0 && (stalled || stderr.includes(PROBE_FAILURE) || stderr.includes(RECOGNITION_FAILURE))) {
-          resolve(runBatch(bytes, indexes, kind, outputLimit, maxEdge, '2', signal, remaining))
+        if (stalled && useDefault) defaultProbeStalledAt = performance.now()
+        // A busy system compiler can also hold the replacement worker. Only
+        // a stalled calibration gets one fresh revision-2 worker, never a
+        // second pass over slow pages or a failed revision-2 recognition.
+        const failedDefault = useDefault && (stderr.includes(PROBE_FAILURE) || stderr.includes(RECOGNITION_FAILURE))
+        if (remaining > 0 && (stalled || failedDefault)) {
+          resolve(runBatch(bytes, indexes, kind, outputLimit, maxEdge, '2', signal, remaining, useDefault))
           return
         }
         if (error.killed) {
@@ -231,11 +246,11 @@ function runBatch(
     })
     // Bound only Vision's fixed self-test, never decoding or real page work.
     // JXA console.log goes to stderr, separately from the JSON transcript.
-    if (canRetry && child.stderr) {
+    if (allowProbeRestart && child.stderr) {
       const lines = createInterface({ input: child.stderr })
       lines.on('line', (line) => {
         if (line === PROBE_STARTED) {
-          probeTimer = setTimeout(() => { stalled = child.kill('SIGKILL') }, 8000)
+          probeTimer = setTimeout(() => { stalled = child.kill('SIGKILL') }, useDefault ? 8000 : 20_000)
         } else if (line === PROBE_READY) clearTimeout(probeTimer)
       })
     }
@@ -297,7 +312,7 @@ export async function recognizeMacPages(
         || !result.every((page: unknown) => page === null || isPage(page))) {
         throw new Error('macOS local OCR returned incomplete page results.')
       }
-      // Keep a successful fallback for this document only. Each later batch
+      // Keep a successful fallback for this document. Each later batch
       // starts a new process and would otherwise retry the failed compiler.
       if (result.some((page: MacOcrPage | null) => page?.revision === 2)) revision = '2'
       pages.push(...result)

@@ -82,6 +82,42 @@ describe.runIf(process.platform === 'darwin')('page-level Vision failures', () =
       expect(await pages).toEqual([line('recovered')])
       expect(timeouts.slice(-2)).toEqual([90_000, 82_000])
       expect(nativeResponse.mock.calls.slice(-2)).toEqual([['default'], ['2']])
+      nativeResponse.mockReturnValueOnce(JSON.stringify([line('next scan')]))
+      await recognizeMacPages(new Uint8Array(), [0], 'pdf')
+      expect(nativeResponse).toHaveBeenLastCalledWith('2')
+      await vi.advanceTimersByTimeAsync(120_000)
+      nativeResponse.mockReturnValueOnce(JSON.stringify([line('later scan')]))
+      await recognizeMacPages(new Uint8Array(), [0], 'image')
+      expect(nativeResponse).toHaveBeenLastCalledWith('default')
+    } finally { vi.useRealTimers() }
+  })
+
+  it('restarts a blocked lighter self-test only once within the original time limit', async () => {
+    vi.useFakeTimers()
+    try {
+      const initial = nativeResponse.mock.calls.length
+      nativeResponse.mockReturnValueOnce(new Error('Vision failed the Chinese text and number test.'))
+        .mockReturnValueOnce({ probe: 'stalled' }).mockReturnValueOnce(JSON.stringify([line('recovered')]))
+      const pages = recognizeMacPages(new Uint8Array(), [0], 'image')
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(await pages).toEqual([line('recovered')])
+      expect(timeouts.slice(-3)).toEqual([90_000, 90_000, 70_000])
+      expect(nativeResponse.mock.calls.slice(initial)).toEqual([['default'], ['2'], ['2']])
+    } finally { vi.useRealTimers() }
+  })
+
+  it('keeps the original deadline and surfaces a failed replacement on a constrained volume', async () => {
+    vi.useFakeTimers()
+    try {
+      const initial = nativeResponse.mock.calls.length
+      volume.mockResolvedValueOnce({ bsize: 4096, bavail: 250_000 })
+      nativeResponse.mockReturnValueOnce({ probe: 'stalled' })
+        .mockReturnValueOnce(new Error('Vision failed the Chinese text and number test.'))
+      const pages = expect(recognizeMacPages(new Uint8Array(), [0], 'pdf')).rejects.toThrow('Chinese text')
+      await vi.advanceTimersByTimeAsync(20_000)
+      await pages
+      expect(timeouts.slice(-2)).toEqual([90_000, 70_000])
+      expect(nativeResponse.mock.calls.slice(initial)).toEqual([['2'], ['2']])
     } finally { vi.useRealTimers() }
   })
 
