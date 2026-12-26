@@ -45,12 +45,13 @@ const stateSchema = z.object({
   issue: issues.nullable(),
   repeated: z.boolean(),
   resume: messageId,
+  limited: z.boolean(),
 })
 
 type HistoryRecovery = z.infer<typeof stateSchema>
 
 function initial(account: boolean): HistoryRecovery {
-  return { account, last: null, through: null, issue: null, repeated: false, resume: null }
+  return { account, limited: false, last: null, through: null, issue: null, repeated: false, resume: null }
 }
 
 function primary(session: Session): boolean {
@@ -116,7 +117,7 @@ export function installHistoryRecovery(ctx: Context, provider: string): (session
   ctx.inject(['sessionProjections'], async (scope) => {
     const handle = await scope.sessionProjections.register({
       key: 'qingclawHistoryRecovery',
-      stateVersion: 3,
+      stateVersion: 4,
       stateSchema,
       init: () => initial(false),
       apply(state, event): HistoryRecovery {
@@ -139,9 +140,14 @@ export function installHistoryRecovery(ctx: Context, provider: string): (session
           // The button already supplies guidance. Keep the replay guard even
           // when a length limit ended the previous turn without an error.
           if (event.surfaceOp === 'append' && kind === approvedContinuation) {
-            return { ...state, issue: null, repeated: false, resume: event.data.id }
+            return { ...state, limited: false, issue: null, repeated: false, resume: event.data.id }
           }
           const manual = kind === 'user' || kind === 'retry'
+          // A length limit has no failure hint. Only a bare continuation keeps
+          // the previous task's completed actions in scope.
+          if (state.limited && event.surfaceOp === 'append' && manual) {
+            return { ...state, limited: false, resume: bareRetry(event.data) ? event.data.id : null }
+          }
           if (state.issue && !state.resume && event.surfaceOp === 'append' && manual) {
             return { ...state, resume: event.data.id }
           }
@@ -162,6 +168,7 @@ export function installHistoryRecovery(ctx: Context, provider: string): (session
         const affected = reason.kind === 'interrupted' || (reason.kind === 'error' && historyFailures.has(reason.error.code))
         return {
           ...state,
+          limited: reason.kind === 'max-tokens',
           through: affected ? state.last : state.through,
           issue,
           repeated: issue !== null && issue === state.issue && state.resume !== null,

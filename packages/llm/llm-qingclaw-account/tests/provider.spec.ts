@@ -364,6 +364,28 @@ it('resumes after a broken gateway stream without repeating successful work or e
   expect(saved).toEqual(['a.txt', 'b.txt'])
 })
 
+it.each([
+  ['继续', false],
+  ['Continue!', false],
+  ['', false],
+  ['请重写 a.txt', true],
+] as const)('checks completed actions after an output limit when the next input is "%s"', async (text, repeat) => {
+  const { ctx, agent, requests } = await recoveryHarness([
+    writes('a.txt'), Promise.resolve(completionStream(undefined, 'length')), writes('a.txt', 'b.txt'), 'success',
+  ])
+  const saved = recordWrites(ctx)
+  agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Write two files.' }], source: { kind: 'user' } }))
+  await agent.whenIdle()
+  expect((await agent.session.readEvents()).at(-1)).toMatchObject({ data: { reason: { kind: 'max-tokens' } } })
+  expect(saved).toEqual(['a.txt'])
+  agent.followup(text
+    ? createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+    : createUserMessage({ content: [], source: { kind: 'retry', rpcId: brandString<SessionRequestId>('retry') } }))
+  await agent.whenIdle()
+  expect(saved).toEqual(repeat ? ['a.txt', 'a.txt', 'b.txt'] : ['a.txt', 'b.txt'])
+  expect(requests).toHaveLength(4)
+})
+
 it.each(['ACCOUNT_QUOTA', 'ACCOUNT_QUOTA_HELD', 'max-tokens'] as const)(
   'blocks only previously completed writes in an approved continuation after %s', async (reason) => {
     const pause = reason === 'max-tokens' ? completionStream(undefined, 'length')
