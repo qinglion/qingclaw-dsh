@@ -11,7 +11,7 @@
 - button "Copy"
 - status: Stopped
 - button "Stopped" [disabled] [expanded]
-- button "Ran commands" [expanded]
+- button "Tool activity" [expanded]
 - button "Context injection runtime-context"
 - text: Failed
 - 'button "Bash Error: tool call aborted" [expanded]'

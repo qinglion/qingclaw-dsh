@@ -64,7 +64,7 @@ describe('startup RPC budget', () => {
     expect(calls).not.toContain('web/listProviders')
 
     await page.getByRole('navigation', { name: 'Global panels' }).getByRole('button', { name: 'Plugins', exact: true }).click()
-    await page.getByRole('button', { name: 'View Web search and fetch', exact: true }).click()
+    await page.getByRole('button', { name: 'Web search and fetch', exact: true }).click()
     await page.locator('#plugin-config-web-search-provider').waitFor()
     await expect.poll(() => webSearchRequests.size).toBe(1)
     expect(calls.filter(method => method === 'web/listProviders')).toHaveLength(1)

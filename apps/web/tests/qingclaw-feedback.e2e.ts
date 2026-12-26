@@ -54,7 +54,7 @@ it('reports failures automatically and archives only an authorized session with 
   expect(archives).toHaveLength(0)
   const search = page.getByRole('button', { name: '搜索会话' })
   if (await search.getAttribute('aria-expanded') !== 'true') await search.click()
-  await page.getByPlaceholder('搜索会话名称').fill('WATERFALL')
+  await page.getByRole('textbox', { name: '搜索会话', exact: true }).fill('WATERFALL')
   await page.getByRole('tree', { name: '搜索结果' }).getByRole('treeitem').click()
   await page.getByText('FIRST_DONE', { exact: true }).waitFor({ timeout: 15_000 })
   await open.click()

@@ -70,7 +70,7 @@ function buildSeed(turns: number): string {
       type: 'assistant/message',
       data: {
         stream,
-        ...turn === 1 ? { usage: { inputTokens: 95, outputTokens: 5 } } : {},
+        ...turn === 1 ? { usage: { inputTokens: 95, outputTokens: 5, cacheReadTokens: 0 } } : {},
         turn,
         step: 1,
         message: {

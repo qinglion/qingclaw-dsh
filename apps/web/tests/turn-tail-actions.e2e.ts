@@ -404,8 +404,8 @@ describe('web e2e: assistant IconActions wait for the turn to end', () => {
     await assertFixtureInventory(
       SNAPSHOT_DIR,
       [
-        'completed.expected.md', 'focused.expected.md', 'running.expected.md', 'session.v3.jsonl',
-        'settled.expected.md', 'usage-expanded.expected.md', 'usage-only.expected.md',
+        'completed.expected.md', 'focused.expected.md', 'progress-expanded.expected.md', 'running.expected.md',
+        'session.v3.jsonl', 'settled.expected.md', 'usage-expanded.expected.md', 'usage-only.expected.md',
       ],
     )
   })

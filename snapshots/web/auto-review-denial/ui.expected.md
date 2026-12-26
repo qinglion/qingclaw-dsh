@@ -13,7 +13,7 @@
 - button "Copy"
 - status: Completed
 - button "Completed in {{duration}}" [expanded]
-- button "Called tools, ran code, ran commands" [expanded]
+- button "Tool activity" [expanded]
 - text: Failed
 - button "Tool call Rejected by Auto review"
 - button "Run command Catch an Auto-denied inner call" [expanded]
@@ -43,7 +43,7 @@
 - button "Copy"
 - status: Completed
 - button "Completed in {{duration}}" [expanded]
-- button "Called tools, ran code, ran commands" [expanded]
+- button "Tool activity" [expanded]
 - text: Failed
 - button "Tool call Rejected by Auto review" [expanded]
 - text: "OUT Tool was not executed. Reason: raw reason"
