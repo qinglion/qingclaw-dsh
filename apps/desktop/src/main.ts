@@ -171,6 +171,24 @@ let operationReportAbort: AbortController | undefined
 let operationReportsStopping = false
 let operationReportStop: Promise<void> | undefined
 
+// A hidden workspace continues to request settings and reconnect streams.
+// After quit is confirmed, let it unload while its local Host still serves it.
+async function closeWorkspaceForQuit(window: BrowserWindow | undefined): Promise<void> {
+  if (!window || window.isDestroyed()) return
+  const closed = Promise.withResolvers<void>()
+  const timer = setTimeout(closed.resolve, 750)
+  window.once('closed', closed.resolve)
+  try {
+    window.close()
+    await closed.promise
+  } catch (error) {
+    console.error('Desktop workspace close failed during quit', error)
+  } finally {
+    clearTimeout(timer)
+    window.removeListener('closed', closed.resolve)
+  }
+}
+
 /** Bound application shutdown waiting without claiming that an unresponsive Worker has exited. */
 function stopOperationReports(): Promise<void> {
   operationReportStop ??= waitForOperationReports()
@@ -1939,7 +1957,8 @@ async function main(): Promise<void> {
     if (!hasVisibleWindows) focusPrimaryWindow()
   })
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit()
+    // Closing the workspace during an approved quit must not preempt cleanup.
+    if (!quitting && process.platform !== 'darwin') app.quit()
   })
   if (process.platform !== 'win32') powerMonitor.on('shutdown', () => { sessionEnding = true })
   const finishQuit = (): void => {
@@ -1955,6 +1974,7 @@ async function main(): Promise<void> {
     updateSchedule.dispose()
     updateDialog.dispose()
     mandatoryUI?.dispose()
+    const workspaceClosed = sessionEnding ? Promise.resolve() : closeWorkspaceForQuit(mainWindow)
     void Promise.all([
       // A restart keeps the room so an already paired phone reconnects without scanning again.
       phoneAccount.close({ preserveRoom: true }),
@@ -1962,7 +1982,7 @@ async function main(): Promise<void> {
       diagnostics.drain(),
       diagnosticUploads.close(),
       Promise.resolve(mandatoryPolicy?.dispose()).then(() => policyAuth?.dispose()),
-      backend.close().then(async () => { await operationJournal?.drain(500) }, async (error: unknown) => {
+      workspaceClosed.then(() => backend.close()).then(async () => { await operationJournal?.drain(500) }, async (error: unknown) => {
         await operationJournal?.drain(500)
         throw error
       }),

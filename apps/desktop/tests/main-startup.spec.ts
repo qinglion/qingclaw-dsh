@@ -2507,6 +2507,29 @@ describe('desktop main startup', () => {
     expect(harness.updateInstall).toHaveBeenCalledWith('1.0.1', 0)
   })
 
+  it.each(['closed', 'stalled'])('keeps the Host available during a confirmed workspace unload (%s)', async (result) => {
+    const host = await readyWorkspace()
+    const window = harness.windows[0]!
+    const close = vi.spyOn(window, 'close').mockImplementationOnce(() => {})
+    const listeners = window.listenerCount('closed')
+    harness.app.quit()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(close).toHaveBeenCalledOnce()
+    expect(host.stop).not.toHaveBeenCalled()
+    if (result === 'closed') {
+      window.destroy()
+      harness.app.emit('window-all-closed')
+    } else {
+      await vi.advanceTimersByTimeAsync(750)
+      expect(window.listenerCount('closed')).toBe(listeners)
+      expect(window.isDestroyed()).toBe(false)
+    }
+    await host.stopping.promise
+    expect(harness.app.quit).toHaveBeenCalledOnce()
+    host.exited.resolve()
+    await harness.quitCompleted.promise
+  })
+
   it('waits for Platform view storage cleanup before an ordinary quit completes', async () => {
     const host = await readyForUpdate()
     const disposal = harness.deferPlatformDispose()
