@@ -4,6 +4,7 @@ import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import type { Context } from '@deepseek-ai/cordis'
+import { FileLockError, withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { OcrPage } from './ocr-output.ts'
 import type { PendingBatch } from './pdf-batches.ts'
@@ -78,6 +79,43 @@ export class PdfProgress {
   private lastHeader: Uint8Array | undefined
 
   private constructor(private readonly db: DatabaseSync, private readonly id: string, private readonly secret: Buffer) {}
+
+  /**
+   * Own the document from journal restore through the last receipt. A database
+   * transaction around save alone cannot exclude a second upload in between.
+   * @param scope - current account and durable session, if available.
+   * @param key - source version and recognition settings.
+   * @param signal - cancellation of this read.
+   * @param operation - work using the checkpoint, including any submissions.
+   * @returns the recognition result with the handle closed before releasing ownership.
+   */
+  static async use<T>(
+    scope: ResumeScope | undefined, key: string, signal: AbortSignal,
+    operation: (progress: PdfProgress | undefined) => Promise<T>,
+  ): Promise<T> {
+    signal.throwIfAborted()
+    if (!scope) return operation(undefined)
+    const name = createHmac('sha256', scope.secret).update(key).digest('hex')
+    try {
+      return await withFileLock(join(scope.dir, name), async () => {
+        const progress = await PdfProgress.open(scope, key)
+        try {
+          signal.throwIfAborted()
+          return await operation(progress)
+        } finally {
+          progress?.close()
+        }
+      }, { waitMs: 0, signal })
+    } catch (error) {
+      signal.throwIfAborted()
+      // Do not queue a fresh retry of an order whose result is still unknown.
+      if (error instanceof FileLockError) {
+        throw new HarnessError('This PDF is already being read in another process. Wait for it to finish before retrying.',
+          'OCR_CONCURRENT_READER')
+      }
+      throw error
+    }
+  }
 
   /**
    * Restore authenticated records for exactly one source version. Stop on damage

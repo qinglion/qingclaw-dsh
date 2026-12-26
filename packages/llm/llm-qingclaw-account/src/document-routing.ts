@@ -1,8 +1,11 @@
 /** Document extraction order and page-level cloud fallback for parse_document. @module */
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { readLocalDocument } from './local-document.ts'
-import { drawsPdfImage, selectPdfPages, wholePdfUploadCount, type LocalReadOptions } from './local-pdf.ts'
+import {
+  drawsPdfImage, PdfCatalogAttachmentError, PdfPageAttachmentError, selectPdfPages, wholePdfUploadCount, type LocalReadOptions,
+} from './local-pdf.ts'
 import { inspectPdfUpload } from './large-pdf.ts'
+import { PdfUploadRefusal } from './pdf-range-python.ts'
 import { MediaArgumentError } from './media.ts'
 import { cloudOcrDocument, processingTotals } from './ocr-output.ts'
 import type { OcrDocument } from './ocr-output.ts'
@@ -11,6 +14,15 @@ import type { OcrDocument } from './ocr-output.ts'
 export type CloudUpload = (
   bytes: Uint8Array, signal?: AbortSignal, indexes?: readonly number[], order?: string,
 ) => Promise<Record<string, unknown>>
+
+/** One range-batch attempt. Offsets always refer to the same exported PDF. */
+export interface PdfBatchAttempt {
+  readonly count: number
+  readonly local?: OcrDocument
+  refused?: readonly number[]
+  catalog?: boolean
+  restriction?: string
+}
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -93,10 +105,11 @@ async function checkPdfUpload(
  */
 export async function readDocument(
   bytes: Uint8Array, path: string, source: unknown, upload: CloudUpload, signal?: AbortSignal,
-  options: LocalReadOptions & { readonly batchPageCount?: number } = {},
+  options: LocalReadOptions & { readonly batch?: PdfBatchAttempt } = {},
 ): Promise<OcrDocument> {
   signal?.throwIfAborted()
-  const localRead = () => readLocalDocument(bytes, path, signal, options)
+  const { batch } = options
+  const localRead = () => batch?.local ? Promise.resolve(batch.local) : readLocalDocument(bytes, path, signal, options)
   if (source === 'local') return localRead()
   const attempt = { started: false }
   const cloudRead = async (indexes?: readonly number[]): Promise<OcrDocument> => {
@@ -106,15 +119,33 @@ export async function readDocument(
         payload = await selectPdfPages(bytes, indexes, signal)
       } catch (error) {
         checkCancellation(signal, error)
+        if (batch && (error instanceof PdfCatalogAttachmentError || error instanceof PdfPageAttachmentError)) {
+          batch.refused = indexes
+          batch.catalog = error instanceof PdfCatalogAttachmentError
+        }
         throw new LlmError('The requested pages could not be separated for cloud OCR. No file was uploaded.', 'INVALID_RESPONSE', { cause: error })
       }
     }
     signal?.throwIfAborted()
-    const selectedCount = indexes?.length ?? options.batchPageCount
-    options.run?.checkUpload?.(payload.byteLength)
-    const count = /\.pdf$/iu.test(path)
-      ? await checkPdfUpload(payload, selectedCount, options.run?.runtime, signal)
-      : undefined
+    const selectedCount = indexes?.length ?? batch?.count
+    try {
+      options.run?.checkUpload?.(payload.byteLength)
+    } catch (error) {
+      // Only a known local capability rejection can be repeated in a batch notice.
+      if (batch && error instanceof MediaArgumentError) batch.restriction = error.message
+      throw error
+    }
+    let count: number | undefined
+    if (/\.pdf$/iu.test(path)) {
+      try {
+        count = await checkPdfUpload(payload, selectedCount, options.run?.runtime, signal)
+      } catch (error) {
+        if (batch && error instanceof PdfUploadRefusal) {
+          batch.refused = indexes ?? Array.from({ length: batch.count }, (_, index) => index)
+        }
+        throw error
+      }
+    }
     signal?.throwIfAborted()
     attempt.started = true
     const trace = options.run?.trace
@@ -159,7 +190,7 @@ export async function readDocument(
         checkCancellation(signal, localError)
         throw error
       }
-      if (!hasUsablePage(local) && (attempt.started || !options.batchPageCount)) throw error
+      if (!hasUsablePage(local) && (attempt.started || !batch)) throw error
       return { ...local, processing: processingTotals(local.pages, attempt.started ? null : 0), note: `Cloud OCR failed. Using available local text. ${errorText(error)}` }
     }
     if (cloud.processing.unresolved_pages.length === 0) return cloud
@@ -194,7 +225,7 @@ export async function readDocument(
     return mergePages(local, cloud)
   } catch (error) {
     checkCancellation(signal, error)
-    if (!hasUsablePage(local) && (attempt.started || !options.batchPageCount)) throw error
+    if (!hasUsablePage(local) && (attempt.started || !batch)) throw error
     return { ...local, processing: processingTotals(local.pages, attempt.started ? null : 0), note: `Cloud OCR could not complete the unread pages. ${errorText(error)}` }
   }
 }

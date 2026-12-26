@@ -39,6 +39,7 @@
   "dependencies": {
     "@deepseek-ai/cosmokit": "workspace:~",
     "@deepseek-ai/dsh-anonymous-user-id": "workspace:*",
+    "@deepseek-ai/dsh-atomic-write": "workspace:*",
     "@deepseek-ai/dsh-llm-pi-ai": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
     "@qinglion/dsh-qingclaw-document-previews": "workspace:~",

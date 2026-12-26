@@ -97,7 +97,7 @@ def inspect_upload(reader, selected):
             if selected and "/XObject" in obj:
                 resources = obj["/XObject"]
                 if not isinstance(resources, DictionaryObject):
-                    sys.exit(26)
+                    sys.exit(24)
                 dictionaries[id(resources)] = resources
             pending.extend(obj.values())
     if not dictionaries:
@@ -228,6 +228,9 @@ except Exception:
 /** A parser rejection can leave a page unresolved without masking a source I/O failure. */
 export class PdfParserError extends MediaArgumentError {}
 
+/** A definite file reference or unused graphic in a serialized upload, before submission. */
+export class PdfUploadRefusal extends PdfParserError {}
+
 function unavailable(): MediaArgumentError {
   return new PdfParserError('The desktop PDF reader needs bundled Python with pypdf for this file. Restore the desktop runtime or split the PDF into smaller files.')
 }
@@ -293,9 +296,9 @@ export async function pythonPdf(
     const code = await closed
     signal.throwIfAborted()
     if (code === 21 || !child.pid) throw unavailable()
-    if (code === 23) throw new PdfParserError('Cannot export PDF pages containing file attachments.')
+    if (code === 23) throw new PdfUploadRefusal('Cannot export PDF pages containing file attachments.')
     if (code === 25) throw new PdfParserError(`A PDF must contain between 1 and ${maxPages} pages.`)
-    if (code === 26) throw new PdfParserError('The selected PDF retains unused graphics from shared resources. No file was uploaded.')
+    if (code === 26) throw new PdfUploadRefusal('The selected PDF retains unused graphics from shared resources. No file was uploaded.')
     if (count && indexes.length && (code === 22 || code === 24)) return { count }
     if (code !== 0 || !count) throw invalid
     return written ? { count, bytes: Buffer.concat(output) } : { count }

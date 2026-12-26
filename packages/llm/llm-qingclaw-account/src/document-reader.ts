@@ -220,9 +220,7 @@ export class DocumentReader {
     scope: SessionReads, key: string, input: PdfInput, args: DocumentArgs, indexes: number[] | undefined,
     upload: Parameters<typeof readDocument>[3], signal: AbortSignal, run: OcrRun,
   ): Promise<OcrDocument> {
-    const read = this.largeJob.then(async () => {
-      signal.throwIfAborted()
-      const disk = await PdfProgress.open(run.resume, key)
+    const read = this.largeJob.then(() => PdfProgress.use(run.resume, key, signal, async (disk) => {
       const pending = disk?.pending ?? scope.pending.get(key) ?? new Map<string, PendingBatch>()
       scope.pending.set(key, pending)
       // Retain uncertain orders separately from the page cache. Do not silently evict an active order.
@@ -236,10 +234,9 @@ export class DocumentReader {
           },
         })
       } finally {
-        disk?.close()
         if (disk || !pending.size) scope.pending.delete(key)
       }
-    })
+    }))
     this.largeJob = read.then(() => undefined, () => undefined)
     return read
   }
@@ -264,13 +261,18 @@ export class DocumentReader {
     }
     if (!(bytes instanceof Uint8Array)) return this.large(scope, key, bytes, args, indexes, upload, signal, run)
     const pdf = extname(args.path).toLowerCase() === '.pdf'
-    // Count within the shared job so sign-out and disposal also stop this step.
-    if (pdf && run.resume) {
-      const count = await pdfPageCount(bytes, signal).catch(() => { signal.throwIfAborted(); return 0 })
+    if (pdf) {
+      // An explicit multi-page upload may need more than one receipt after a
+      // structural refusal. Keep it on the journaled batch path even for a
+      // short in-memory PDF. Never expand an unscoped damaged-file recovery.
+      const selected = run.runtime && args.source !== 'local' && ((indexes?.length ?? 0) > 1 || (args.start_page ?? 1) > 1)
+      const needsOrders = selected || scope.pending.has(key)
+      const count = needsOrders || run.resume
+        ? await pdfPageCount(bytes, signal).catch(() => { signal.throwIfAborted(); return 0 }) : 0
       signal.throwIfAborted()
-      if (count > BATCH_PAGES) {
+      if (count > BATCH_PAGES || needsOrders) {
         const input: PdfInput = {
-          key, size: bytes.byteLength, data: bytes,
+          key, size: bytes.byteLength, data: bytes, pageCount: count,
           verify(current) {
             current.throwIfAborted()
             return Promise.resolve()
@@ -279,13 +281,8 @@ export class DocumentReader {
         return this.large(scope, key, input, args, indexes, upload, signal, run)
       }
     }
-    const disk = pdf && run.resume ? await PdfProgress.open(run.resume, key) : undefined
-    try {
-      signal.throwIfAborted()
-      return await this.small(scope.files, key, bytes, args, indexes, upload, signal, run, disk, pdf)
-    } finally {
-      disk?.close()
-    }
+    return PdfProgress.use(pdf ? run.resume : undefined, key, signal, disk =>
+      this.small(scope.files, key, bytes, args, indexes, upload, signal, run, disk, pdf))
   }
 
   private async small(

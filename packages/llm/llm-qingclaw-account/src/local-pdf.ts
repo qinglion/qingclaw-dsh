@@ -24,6 +24,12 @@ export interface LocalReadOptions {
 
 type PdfJs = typeof import('pdfjs-dist/legacy/build/pdf.mjs')
 
+/** A catalog attachment would be copied into every selected PDF. */
+export class PdfCatalogAttachmentError extends MediaArgumentError {}
+
+/** An exported selection contains a file annotation on at least one of its pages. */
+export class PdfPageAttachmentError extends MediaArgumentError {}
+
 /** Own the PDF.js task and release it on normal completion, cancellation or parser failure. */
 async function withPdfDocument<T>(
   bytes: Uint8Array,
@@ -262,7 +268,7 @@ export async function selectPdfPages(bytes: Uint8Array, indexes: readonly number
   const selected = await withPdfDocument(bytes, signal, async (pdf) => {
     if (requested.some(index => index >= pdf.numPages)) throw new Error('Selected PDF page is outside the document.')
     // PDF.js copies the catalog's embedded files into any extracted PDF.
-    if ((await pdf.getAttachments())?.size) throw new Error('Cannot export selected pages of a PDF containing file attachments.')
+    if ((await pdf.getAttachments())?.size) throw new PdfCatalogAttachmentError('Cannot export selected pages of a PDF containing file attachments.')
     signal?.throwIfAborted()
     // PDF.js visits source pages in increasing order. pageIndices places them in the requested order.
     const pageIndices = requested.map((index, slot) => ({ index, slot })).sort((a, b) => a.index - b.index).map(row => row.slot)
@@ -278,7 +284,8 @@ export async function selectPdfPages(bytes: Uint8Array, indexes: readonly number
 async function checkAttachments(pdf: PDFDocumentProxy, library: PdfJs): Promise<void> {
   // FileAttachment annotations need not appear in the catalog's EmbeddedFiles tree.
   const files: unknown = await pdf.getAnnotationsByType(new Set([library.AnnotationType.FILEATTACHMENT]), new Set())
-  if (!Array.isArray(files) || files.length || (await pdf.getAttachments())?.size) {
+  if (Array.isArray(files) && files.length) throw new PdfPageAttachmentError('Cannot export PDF pages containing file attachments.')
+  if (!Array.isArray(files) || (await pdf.getAttachments())?.size) {
     throw new MediaArgumentError('Cannot verify that the PDF pages are free of file attachments.')
   }
 }

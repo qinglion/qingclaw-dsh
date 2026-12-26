@@ -172,6 +172,52 @@ it('does not resubmit a timed-out cloud read for a concurrent owner of the same 
   }
 })
 
+it.each([2, 17])('keeps an independent reader out of a live %i-page upload, then shares the saved pages', async (count) => {
+  const first = new DocumentReader()
+  const second = new DocumentReader()
+  const data = annotatedPdf({ count })
+  const args = { path: 'example.pdf', source: 'cloud' as const, pages: [1, 2] }
+  const current = await scope()
+  const other = await scope()
+  const entered = Promise.withResolvers<undefined>()
+  const done = Promise.withResolvers<undefined>()
+  const send = vi.fn(async () => {
+    entered.resolve(undefined)
+    await done.promise
+    return { page_count: 2, pages: [0, 1].map(index => ({ index, text: 'page ' + String(index + 1), finish_reason: 'stop' })) }
+  })
+  const firstRead = first.read({}, data, args, send, undefined, { resume: current })
+  const another = () => second.read({}, data, args, send, undefined, { resume: other })
+  try {
+    await Promise.race([entered.promise, firstRead])
+    await expect(another()).rejects.toMatchObject({ code: 'OCR_CONCURRENT_READER' })
+    expect(send).toHaveBeenCalledOnce()
+    done.resolve(undefined)
+    expect((await firstRead).processing.cloud_ocr_pages).toBe(2)
+    expect((await another()).processing).toMatchObject({ cached_pages: [1, 2], cloud_ocr_pages: 0 })
+    expect(send).toHaveBeenCalledOnce()
+  } finally {
+    done.resolve(undefined)
+    await Promise.allSettled([firstRead, first.dispose(), second.dispose()])
+  }
+}, 20_000)
+
+it('keeps checkpoint ownership scoped to the document and releases it after errors', async () => {
+  const here = await scope()
+  const different = await scope('other')
+  const signal = new AbortController().signal
+  const read = vi.fn(async (progress: PdfProgress | undefined) => progress?.total)
+  await expect(PdfProgress.use(here, 'first', signal, async () => {
+    await expect(PdfProgress.use(here, 'first', signal, read)).rejects.toMatchObject({ code: 'OCR_CONCURRENT_READER' })
+    expect(read).not.toHaveBeenCalled()
+    expect(await PdfProgress.use(different, 'first', signal, read)).toBe(0)
+    expect(await PdfProgress.use(here, 'other', signal, read)).toBe(0)
+    throw new Error('test failure')
+  })).rejects.toThrow('test failure')
+  expect(await PdfProgress.use(here, 'first', signal, read)).toBe(0)
+  expect(read).toHaveBeenCalledTimes(3)
+})
+
 it('retires an idle document as a whole after thirty days', async () => {
   const owner = await scope()
   const now = Date.now()

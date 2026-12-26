@@ -2,9 +2,11 @@
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { describe, expect, it, vi } from 'vitest'
 import { DocumentReader } from '../src/document-reader.ts'
+import * as localDocument from '../src/local-document.ts'
 import { readPdfText } from '../src/local-pdf.ts'
 import { MediaArgumentError } from '../src/media.ts'
-import type { PdfInput } from '../src/pdf-batches.ts'
+import { processingTotals } from '../src/ocr-output.ts'
+import { readPdfBatches, type PdfInput, type PendingBatch } from '../src/pdf-batches.ts'
 import { textPdf } from './annotated-pdf.ts'
 
 const runtime = process.env.DSH_PRIMARY_RUNTIME
@@ -26,7 +28,7 @@ function stream(body: string, attributes = '') {
 }
 
 // In the shared-resource cases, only the second page draws the form.
-function sample(kind: Sample, mode: Mode): Uint8Array | PdfInput {
+function sample(kind: Sample, mode: Mode, mixed = false): Uint8Array | PdfInput {
   const font = '/Font << /F1 3 0 R >>'
   const table = '<< /Shared 8 0 R >>'
   const resources = '<< ' + font + ' /XObject ' + table + ' >>'
@@ -90,6 +92,15 @@ function sample(kind: Sample, mode: Mode): Uint8Array | PdfInput {
     stream('BT /F1 12 Tf 5 30 Td (Second) Tj ET' + draw),
     ...extra,
   ]
+  if (mixed) {
+    const third = objects.length + 1
+    objects[1] = '<< /Type /Pages /Count 4 /Kids [4 0 R 5 0 R ' + String(third) + ' 0 R ' +
+      String(third + 2) + ' 0 R] /MediaBox [0 0 240 100] >>'
+    for (const text of ['Third', 'Fourth']) {
+      objects.push('<< /Type /Page /Parent 2 0 R /Contents ' + String(objects.length + 2) +
+        ' 0 R /Resources << ' + font + ' >> >>', stream('BT /F1 12 Tf 5 30 Td (' + text + ') Tj ET'))
+    }
+  }
   // Leave the large padding stream sparse, with a real xref after the 20 MiB boundary.
   let body = '%PDF-2.0\n'
   const offsets = ['0000000000 65535 f ']
@@ -147,6 +158,179 @@ async function recognize(kind: Sample, mode: Mode, page: number | undefined, pyt
     await reader.dispose()
   }
 }
+
+function mixedInput(kind: 'page AF' | 'indirect resources') {
+  const input = sample(kind, 'range', true)
+  if (input instanceof Uint8Array) throw new Error('Expected a range input.')
+  return input
+}
+
+async function recognizeUpload(bytes: Uint8Array, _signal?: AbortSignal, _selection?: readonly number[], order?: string) {
+  const pages = (await readPdfText(bytes)).map(({ text }, index) => ({ index, text: 'OCR ' + text, finish_reason: 'stop' }))
+  return { page_count: pages.length, pages, usage: { order } }
+}
+
+describe.runIf(runtime)('mixed PDF batch preflight', { timeout: 30_000 }, () => {
+  it.each(['auto', 'cloud'] as const)('keeps local text from a short PDF with a catalog attachment in %s', async (source) => {
+    const reader = new DocumentReader()
+    const upload = vi.fn(recognizeUpload)
+    try {
+      const result = await reader.read({}, sample('catalog names', 'memory', true), {
+        path: 'example.pdf', source, pages: [4, 1, 3],
+      }, upload, undefined, { runtime: runtime! })
+      expect(upload).not.toHaveBeenCalled()
+      expect(result.pages.map(page => page.text)).toEqual(['First', 'Third', 'Fourth'])
+      expect(result.processing).toMatchObject({ cloud_ocr_pages: 0, selected_pages: [1, 3, 4], unresolved_pages: [] })
+      if (source === 'cloud') expect(result.processing.pdf_upload_blocked_pages).toEqual([1, 3, 4])
+    } finally { await reader.dispose() }
+  })
+
+  it.each(['page AF', 'page attachment', 'indirect resources'] as const)('also isolates %s in an explicit small PDF selection', async (kind) => {
+    const data = sample(kind, 'memory', true)
+    const reader = new DocumentReader()
+    const upload = vi.fn(recognizeUpload)
+    try {
+      const owner = {}
+      const read = () => reader.read(owner, data, { path: 'example.pdf', source: 'cloud', pages: [4, 1, 3] },
+        upload, undefined, { runtime: runtime! })
+      const result = await read()
+      expect(upload).toHaveBeenCalledOnce()
+      const bytes = upload.mock.calls[0]![0]
+      expect((await readPdfText(bytes)).map(page => page.text)).toEqual(['Third', 'Fourth'])
+      expect(Buffer.from(bytes).toString('latin1')).not.toMatch(/SecondFormOnly|AdditionalNote|\/AF\b|\/Shared\b/u)
+      expect(result.processing).toMatchObject({ cloud_ocr_pages: 2, selected_pages: [1, 3, 4], unresolved_pages: [] })
+      expect(result.pages.map(page => page.text)).toEqual(['First', 'OCR Third', 'OCR Fourth'])
+      expect(result.processing.pdf_upload_blocked_pages).toEqual([1])
+      expect((await read()).processing.cached_pages).toEqual([3, 4])
+      expect(upload).toHaveBeenCalledOnce()
+    } finally { await reader.dispose() }
+  })
+
+  it.each(['page AF', 'indirect resources'] as const)('isolates %s and submits only the other requested pages', async (kind) => {
+    const reader = new DocumentReader()
+    const upload = vi.fn(recognizeUpload)
+    const owner = {}
+    const data = mixedInput(kind)
+    const read = () => reader.read(owner, data, { path: 'example.pdf', source: 'cloud', pages: [1, 3, 4] },
+      upload, undefined, { runtime: runtime! })
+    try {
+      const result = await read()
+      expect(upload).toHaveBeenCalledOnce()
+      const [bytes, , , order] = upload.mock.calls[0]!
+      expect(order).toBeTruthy()
+      expect((await readPdfText(bytes)).map(page => page.text)).toEqual(['Third', 'Fourth'])
+      expect(Buffer.from(bytes).toString('latin1')).not.toMatch(/SecondFormOnly|AdditionalNote|\/AF\b|\/Shared\b/u)
+      expect(result.pages.map(({ index, text }) => [index, text])).toEqual([[0, 'First'], [2, 'OCR Third'], [3, 'OCR Fourth']])
+      expect(result.processing).toMatchObject({ cloud_ocr_pages: 2, selected_pages: [1, 3, 4], unresolved_pages: [] })
+      expect(result.usage).toEqual([{ order }])
+      expect(result.processing.pdf_upload_blocked_pages).toEqual([1])
+      expect(result.note).toContain('not uploaded')
+      expect((await read()).processing.cached_pages).toEqual([3, 4])
+      expect(upload).toHaveBeenCalledOnce()
+    } finally { await reader.dispose() }
+  })
+
+  it('only retries missing offsets in auto mode without repeating local recognition', async () => {
+    const read = localDocument.readLocalDocument
+    const local = vi.spyOn(localDocument, 'readLocalDocument').mockImplementation(async (...args) => {
+      const result = await read(...args)
+      for (const page of result.pages) {
+        if (page.text !== 'Third') page.finish_reason = 'review'
+      }
+      result.processing = processingTotals(result.pages, 0)
+      return result
+    })
+    const reader = new DocumentReader()
+    const upload = vi.fn(recognizeUpload)
+    try {
+      const result = await reader.read({}, mixedInput('indirect resources'), {
+        path: 'example.pdf', source: 'auto', pages: [1, 3, 4],
+      }, upload, undefined, { runtime: runtime! })
+      expect(upload).toHaveBeenCalledOnce()
+      expect((await readPdfText(upload.mock.calls[0]![0])).map(page => page.text)).toEqual(['Fourth'])
+      expect(result.pages.map(({ index, text }) => [index, text])).toEqual([[0, 'First'], [2, 'Third'], [3, 'OCR Fourth']])
+      expect(result.processing).toMatchObject({ cloud_ocr_pages: 1, unresolved_pages: [1] })
+      expect(result.processing.pdf_upload_blocked_pages).toEqual([1])
+      expect(local).toHaveBeenCalledOnce()
+    } finally {
+      local.mockRestore()
+      await reader.dispose()
+    }
+  })
+
+  it('does not split a pending group or replace its order on a structural refusal', async () => {
+    const indexes = [0, 2, 3]
+    const pending = new Map([[JSON.stringify(indexes), { id: 'existing', indexes }]])
+    const checkUpload = vi.fn()
+    const upload = vi.fn(recognizeUpload)
+    const result = await readPdfBatches({
+      input: mixedInput('page AF'), args: { path: 'example.pdf', source: 'cloud' }, indexes, cached: undefined,
+      run: { runtime: runtime!, checkUpload }, upload, signal: new AbortController().signal, pending, checkpoint: vi.fn(),
+    })
+    expect(upload).not.toHaveBeenCalled()
+    expect(checkUpload).toHaveBeenCalledOnce()
+    expect([...pending.values()]).toEqual([{ id: 'existing', indexes }])
+    expect(result.processing.pdf_upload_blocked_pages).toEqual([1, 3, 4])
+    expect(result.note).toContain('unconfirmed')
+  })
+
+  it('retains the confirmed count and reuses the timed-out child order without replaying its sibling', async () => {
+    const reader = new DocumentReader()
+    const owner = {}
+    const input = mixedInput('page AF')
+    const upload = vi.fn(recognizeUpload).mockImplementationOnce(recognizeUpload)
+      .mockRejectedValueOnce(new LlmError('No receipt', 'TIMEOUT'))
+    const read = () => reader.read(owner, input, { path: 'example.pdf', source: 'cloud' }, upload, undefined, { runtime: runtime! })
+    try {
+      const partial = await read()
+      expect(partial.processing).toMatchObject({ cloud_ocr_pages: null, confirmed_cloud_ocr_pages: 1 })
+      expect(partial.pages.map(page => page.text)).toEqual(['First', 'OCR Second', 'Third', 'Fourth'])
+      expect(partial.note).toContain('Check order status')
+      expect(upload).toHaveBeenCalledTimes(2)
+      const resumed = await read()
+      expect(resumed.processing).toMatchObject({ cloud_ocr_pages: 2, cached_pages: [2] })
+      expect(upload).toHaveBeenCalledTimes(3)
+      const calls = upload.mock.calls
+      expect(calls[0]![3]).not.toBe(calls[1]![3])
+      expect(calls[1]![3]).toBeTruthy()
+      expect(calls[2]![3]).toBe(calls[1]![3])
+      for (const [bytes] of calls.slice(1)) {
+        expect((await readPdfText(bytes)).map(page => page.text)).toEqual(['Third', 'Fourth'])
+      }
+    } finally { await reader.dispose() }
+  })
+
+  it('stops before the next child when cancelled after the first receipt', async () => {
+    const controller = new AbortController()
+    const cancelled = new Error('stop batch')
+    const upload = vi.fn(recognizeUpload)
+    const pending = new Map<string, PendingBatch>()
+    await expect(readPdfBatches({
+      input: mixedInput('page AF'), args: { path: 'example.pdf', source: 'cloud' }, indexes: undefined, cached: undefined,
+      run: { runtime: runtime! }, upload, signal: controller.signal, pending,
+      checkpoint(_count, _pages, settled) {
+        if (settled) controller.abort(cancelled)
+      },
+    })).rejects.toBe(cancelled)
+    expect(upload).toHaveBeenCalledOnce()
+    expect((await readPdfText(upload.mock.calls[0]![0])).map(page => page.text)).toEqual(['Second'])
+    expect(pending.size).toBe(0)
+  })
+
+  it('does not bisect on a missing runtime', async () => {
+    const reader = new DocumentReader()
+    const checkUpload = vi.fn()
+    const upload = vi.fn(recognizeUpload)
+    try {
+      const result = await reader.read({}, mixedInput('page AF'), {
+        path: 'example.pdf', source: 'cloud', pages: [1, 3, 4],
+      }, upload, undefined, { runtime: 'unavailable', checkUpload })
+      expect(checkUpload).toHaveBeenCalledOnce()
+      expect(upload).not.toHaveBeenCalled()
+      expect(result.processing.cloud_ocr_pages).toBe(0)
+    } finally { await reader.dispose() }
+  })
+})
 
 describe.runIf(runtime)('desktop PDF cloud upload', () => {
   it('distinguishes a font resource named AF from associated files', async () => {
