@@ -105,9 +105,11 @@ export async function gatewayMedia(
     const same = key ? await keys.isCurrent(key, use) : credential && await readTokens?.ownsListing(credential.identity)
     if (!same) throw new LlmError('账号已切换，已停止当前媒体任务。', 'ABORTED')
   }
-  function reject() {
+  function reject(signal?: AbortSignal) {
     if (key) keys.reject(key)
-    else if (token) readTokens?.reject(token)
+    else if (credential && !signal?.aborted && readTokens?.listingIdentity('Bearer ' + credential.token) === credential.identity) {
+      readTokens.reject(credential.token)
+    }
   }
 
   async function control(data: string | undefined, signal?: AbortSignal) {
@@ -183,7 +185,7 @@ export async function gatewayMedia(
       const { status } = response
       const code = z.object({ error: z.object({ code: z.string() }) }).safeParse(result).data?.error.code
       if (status === 401) {
-        reject()
+        reject(signal)
         throw new LlmError('媒体凭证已失效，请重新登录。', 'ACCOUNT_TOKEN_INVALID', { status })
       }
       if ((status === 402 || status === 429) && code === 'ACCOUNT_QUOTA_HELD') {
@@ -228,7 +230,7 @@ export async function gatewayMedia(
     const response = await fetch(new URL('/v1/videos/' + task + '/content', origin), {
       headers: auth, signal: signal ?? null, redirect: 'manual', credentials: 'omit',
     })
-    if (response.status === 401) reject()
+    if (response.status === 401) reject(signal)
     return response
   }
 

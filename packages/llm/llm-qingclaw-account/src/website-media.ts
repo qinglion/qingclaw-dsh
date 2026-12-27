@@ -32,15 +32,21 @@ export function websiteMedia(ctx: Context, tokens: ModelTokenCache, namespace: s
   model(kind: MediaKind, signal?: AbortSignal, expectedSession?: string): Promise<WebsiteModel>
   request(login: MediaLogin, path: string, body?: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>>
 } {
-  async function list(kind: MediaKind, signal?: AbortSignal, expectedSession?: string): Promise<WebsiteModel[]> {
+  async function catalog(kind: MediaKind, signal?: AbortSignal, expectedSession?: string) {
     const credential = await waitForRequest(tokens.resolveWithOrigin(expectedSession), signal)
     if (!credential) throw new LlmError('请先登录青狮账号。', 'ACCOUNT_SIGN_IN_REQUIRED')
+    const checkOwner = async () => {
+      if (!await waitForRequest(tokens.ownsListing(credential.identity), signal)) {
+        throw new LlmError('账号已切换，请刷新媒体模型目录。', 'ABORTED')
+      }
+    }
     const url = new URL('/auth-api/v0/dsh/models', credential.origin)
     url.searchParams.set('kind', kind)
     const response = await fetch(url, { redirect: 'error', signal: signal ?? null, headers: {
       'x-dsh-auth-token': 'Bearer ' + credential.token, accept: 'application/json',
     } })
     if (response.status === 401) {
+      await checkOwner()
       tokens.reject(credential.token)
       throw new LlmError('请重新登录青狮账号。', 'ACCOUNT_SIGN_IN_REQUIRED', { status: 401 })
     }
@@ -64,7 +70,12 @@ export function websiteMedia(ctx: Context, tokens: ModelTokenCache, namespace: s
       if (!parsed.success) throw new LlmError('官网媒体目录响应格式异常。', 'INVALID_RESPONSE')
       models.push(parsed.data)
     }
-    return models
+    await checkOwner()
+    return { models, checkOwner }
+  }
+
+  async function list(kind: MediaKind, signal?: AbortSignal, expectedSession?: string): Promise<WebsiteModel[]> {
+    return (await catalog(kind, signal, expectedSession)).models
   }
 
   async function model(kind: MediaKind, signal?: AbortSignal, expectedSession?: string): Promise<WebsiteModel> {
@@ -87,14 +98,16 @@ export function websiteMedia(ctx: Context, tokens: ModelTokenCache, namespace: s
         const kind = new URL(request.url).searchParams.get('kind') as MediaKind
         if (!kinds.includes(kind)) return new Response(null, { status: 400 })
         try {
-          const models = await list(kind, request.signal)
+          const { models, checkOwner } = await catalog(kind, request.signal)
           if (request.method === 'POST') {
             if (request.headers.get('content-type') !== 'application/json') return new Response(null, { status: 415 })
             const { id } = await request.json() as { id?: unknown }
             if (typeof id !== 'string' || (id && !models.some(item => item.id === id))) {
               return Response.json({ error: '模型已下架，请刷新目录。' }, { status: 422 })
             }
+            await checkOwner()
             await child.settings.mutate(namespace, [{ op: 'set', path: [kind + 'Model'], value: id }])
+            await checkOwner()
             return Response.json({ models, selected: id })
           }
           return Response.json({ models, selected: selected(kind) }, { headers: { 'cache-control': 'no-store' } })

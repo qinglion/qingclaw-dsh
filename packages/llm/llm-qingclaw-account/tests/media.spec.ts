@@ -1044,6 +1044,54 @@ describe('workspace media delivery', () => {
   })
 })
 
+describe('media handoff after a late lookup failure on a depleted account', () => {
+  it.each([
+    { route: 'receipt', status: 401, action: 'switch' }, { route: 'receipt', status: 403, action: 'switch' },
+    { route: 'video', status: 401, action: 'switch' }, { route: 'video', status: 403, action: 'switch' },
+    { route: 'receipt', status: 401, action: 'cancel' }, { route: 'video', status: 401, action: 'cancel' },
+    { route: 'receipt', status: 401, action: 'regrant' }, { route: 'video', status: 401, action: 'regrant' },
+    { route: 'receipt', status: 401, action: 'cleared' }, { route: 'video', status: 401, action: 'cleared' },
+    { route: 'receipt', status: 401, action: 'same' }, { route: 'video', status: 401, action: 'same' },
+  ])('only evicts a matching JWT on late $route HTTP $status ($action)', async ({ route, status, action }) => {
+    const started = Promise.withResolvers<undefined>()
+    const late = Promise.withResolvers<Response>()
+    const id = 'gm_' + '1'.repeat(64)
+    const next = 'gm_' + '2'.repeat(64)
+    const { calls, exhaustBalance } = mediaRoutes((request) => {
+      if (gatewayId(request) === next) return gatewayReceipt(request, 'image', 'failed', { error: 'second-login-result' })
+      if (route === 'video' && !request.url.endsWith('/content')) {
+        return gatewayReceipt(request, 'video', 'completed', { data: [{ video_task_id: 'first-task' }] })
+      }
+      started.resolve(undefined)
+      return late.promise
+    })
+    exhaustBalance()
+    const host = await mount()
+    const get = host.registered.find(item => item.name === 'media_get')!
+    const controller = new AbortController()
+    const pending = get.execute({ id, output_path: 'private.mp4' }, { signal: controller.signal })
+    await started.promise
+    if (action === 'regrant' || action === 'cleared') host.ctx.emit('deepseek-account/signed-out')
+    if (action === 'switch' || action === 'regrant') {
+      if (action === 'switch') host.switchAccount()
+      await expect(get.execute({ id: next })).rejects.toThrow('second-login-result')
+    }
+    if (action === 'cancel') controller.abort()
+    late.resolve(new Response(null, { status }))
+    if (action === 'same') {
+      await expect(pending).rejects.toMatchObject({ code: route === 'receipt' ? 'ACCOUNT_TOKEN_INVALID' : 'MEDIA_SAVE_INCOMPLETE' })
+    } else {
+      await expect(pending).rejects.not.toThrow(/gm_|private/u)
+      if (action !== 'cancel') await expect(pending).rejects.toMatchObject({ code: 'ABORTED' })
+      else await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    }
+    await expect(get.execute({ id: next })).rejects.toThrow('second-login-result')
+    await expect(readFile(join(host.root, 'private.mp4'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(calls.filter(r => r.url === gatewayURL)).toHaveLength(0)
+    expect(calls.filter(r => r.url.endsWith('/model_token'))).toHaveLength(action === 'cancel' ? 1 : 2)
+  })
+})
+
 describe('media login isolation', () => {
   const id = 'gm_' + 'e'.repeat(64)
   const picture = { url: 'https://cdn.test/asset.png' }
@@ -1340,5 +1388,125 @@ describe('legacy video task recovery', () => {
   it('directs a failed archive download to the tool that can resume it', async () => {
     const { get } = await legacy('legacy', 'SUCCEEDED', 'legacy', true)
     await expect(get.execute({ id: 'legacy' })).rejects.toThrow('video_get')
+  })
+})
+
+async function ownerCatalog(catalog: () => Response, selected = 'image-first') {
+  const { ModelTokenCache } = await import('../src/model-token.ts')
+  const { websiteMedia } = await import('../src/website-media.ts')
+  type Route = { path: string; fetch: (request: Request) => Promise<Response> }
+  const ctx = new Context()
+  contexts.push(ctx)
+  const { calls, fetcher } = mediaRoutes(() => { throw new Error('unexpected submission') }, undefined, catalog)
+  const mutate = vi.fn(async (_namespace: string, _changes: unknown[]) => {})
+  const routes = new Map<string, Route>()
+  ctx.provide('settings', { mutate })
+  ctx.provide('connection', { fetch: { register(route: Route) {
+    routes.set(route.path, route)
+    return () => { routes.delete(route.path) }
+  } } })
+  let session: PlatformSession | null = { origin: 'https://platform.test', token: 'long-lived-device-session', userId: null }
+  const tokens = new ModelTokenCache({ account: { getPlatformSession: async () => session }, timeoutMs: () => 3_000 })
+  ctx.effect(() => () => tokens.dispose(), 'dispose catalog test cache')
+  const media = websiteMedia(ctx, tokens, 'account', () => selected)
+  const path = '/api/qingclaw-media/models'
+  await vi.waitFor(() => { expect(routes.has(path)).toBe(true) })
+  const fetchRoute = (init?: RequestInit, kind = 'image') =>
+    routes.get(path)!.fetch(new Request('http://localhost' + path + '?kind=' + kind, init))
+  const switchGrant = (logout = false) => {
+    session = logout ? null : { origin: 'https://platform.test', token: 'other-device-session', userId: null }
+  }
+  return { calls, fetcher, mutate, media, fetchRoute, switchGrant, route: routes.get(path)! }
+}
+
+function choose(id: unknown): RequestInit {
+  return { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) }
+}
+
+describe('media handoff during the owner catalog request', () => {
+  it.each(['GET', 'POST'])('discards the original login’s delayed %s catalog before returning rows or saving', async (method) => {
+    const ready = Promise.withResolvers<ReadableStreamDefaultController<Uint8Array>>()
+    const host = await ownerCatalog(() => new Response(new ReadableStream<Uint8Array>({
+      start(controller) { ready.resolve(controller) },
+    })))
+    const response = host.fetchRoute(method === 'GET' ? undefined : choose('former-private-model'))
+    const body = await ready.promise
+    host.switchGrant()
+    body.enqueue(new TextEncoder().encode(JSON.stringify({ data: [{ id: 'former-private-model', kind: 'image' }] })))
+    body.close()
+    const result = await response
+    expect.soft(result.ok).toBe(false)
+    expect.soft(await result.text()).not.toContain('former-private-model')
+    expect(host.mutate).not.toHaveBeenCalled()
+  })
+})
+
+describe('media handoff while local settings are being persisted', () => {
+  it('does not disclose the previous catalog when the grant changes during the write', async () => {
+    const host = await ownerCatalog(() => Response.json({ data: [{ id: 'former-private-model', kind: 'image' }] }))
+    host.mutate.mockImplementationOnce(async () => { host.switchGrant(true) })
+    const response = await host.fetchRoute(choose('former-private-model'))
+    expect(host.mutate).toHaveBeenCalledTimes(1)
+    expect(response.ok).toBe(false)
+    expect(await response.text()).not.toContain('former-private-model')
+  })
+})
+
+describe('media handoff after reauthentication or caller cancellation', () => {
+  it.each([
+    { status: 401, action: 'switch' },
+    { status: 403, action: 'switch' },
+    { status: 401, action: 'cancel' },
+    { status: 403, action: 'cancel' },
+    { status: 200, action: 'cancel' },
+    { status: 200, action: 'both' },
+    { status: 401, action: 'both' },
+    { status: 403, action: 'both' },
+  ])('does not publish, persist or evict the current credential on a late $status after $action', async ({ status, action }) => {
+    const host = await ownerCatalog(() => Response.json({ data: [{ id: 'listed', kind: 'image' }] }))
+    await host.media.list('image')
+    const started = Promise.withResolvers<undefined>()
+    const late = Promise.withResolvers<Response>()
+    // Emulate a transport that does not honor the abort signal and a site that reissues the same JWT.
+    host.fetcher.mockImplementationOnce(async () => {
+      started.resolve(undefined)
+      return late.promise
+    })
+    const controller = new AbortController()
+    const pending = host.fetchRoute({ ...choose('former-private-model'), signal: controller.signal })
+    await started.promise
+    if (action !== 'cancel') {
+      host.switchGrant()
+      await host.media.list('image')
+    }
+    if (action !== 'switch') controller.abort()
+    late.resolve(Response.json({ data: [{ id: 'former-private-model', kind: 'image' }] }, { status }))
+    const result = await pending
+    expect.soft(result.ok).toBe(false)
+    expect.soft(await result.text()).not.toContain('former-private-model')
+    expect.soft(host.mutate).not.toHaveBeenCalled()
+    expect(await host.media.list('image')).toEqual([{ id: 'listed', kind: 'image' }])
+    expect(host.calls.filter(r => r.url.endsWith('/model_token'))).toHaveLength(action === 'cancel' ? 1 : 2)
+  })
+})
+
+describe('media handoff while awaiting a local request body', () => {
+  it.each(['cancel', 'switch'])('does not invoke settings on %s while parsing a POST', async (action) => {
+    const host = await ownerCatalog(() => Response.json({ data: [{ id: 'former-private-model', kind: 'image' }] }))
+    const controller = new AbortController()
+    const request = new Request('http://localhost/api/qingclaw-media/models?kind=image', {
+      ...choose('former-private-model'), signal: controller.signal,
+    })
+    const parse = request.json.bind(request)
+    vi.spyOn(request, 'json').mockImplementation(async () => {
+      const body: unknown = await parse()
+      if (action === 'cancel') controller.abort()
+      else host.switchGrant()
+      return body
+    })
+    const result = await host.route.fetch(request)
+    expect.soft(result.ok).toBe(false)
+    expect.soft(await result.text()).not.toContain('former-private-model')
+    expect(host.mutate).not.toHaveBeenCalled()
   })
 })
