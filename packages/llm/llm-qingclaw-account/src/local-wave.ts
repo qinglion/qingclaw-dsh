@@ -153,7 +153,7 @@ function quietCut(audio: Buffer): number {
 export function* localRecordings(
   bytes: Uint8Array | Pcm, window?: { seconds: number; start: number },
 ): Generator<Uint8Array> {
-  const { samples, rate, channels, frames, first: base } = bytes instanceof Uint8Array ? readPcm(bytes) : bytes
+  const { samples, rate, channels, frames, first: base } = ArrayBuffer.isView(bytes) ? readPcm(bytes) : bytes
   const total = Math.ceil(frames * SAMPLE_RATE / rate)
   const sample = (index: number): number => {
     const offset = (index - base) * channels * 2

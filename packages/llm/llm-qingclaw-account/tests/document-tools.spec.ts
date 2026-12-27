@@ -89,7 +89,7 @@ async function mount({
     const displayPath = posix.resolve(options?.cwd ?? '/default', path)
     return { displayPath, targetKey: displayPath }
   })
-  const readBytes = vi.fn(async () => Buffer.from(sourceText))
+  const readBytes = vi.fn(async (): Promise<Uint8Array> => Buffer.from(sourceText))
   const stat = vi.fn(async (_target: { targetKey: string }): Promise<{ type: 'file'; size?: number; version?: string } | undefined> => undefined)
   const readByteRange = vi.fn(async (_target: object, _range: { offset: number; length: number }) => new Uint8Array(0))
   const writeText = vi.fn(async (_target: { displayPath: string }, _content: string, _intent: object) => ({
@@ -1160,6 +1160,23 @@ describe('versioned WAV input', () => {
     )
     expect(request).not.toHaveBeenCalled()
     expect(readBytes).not.toHaveBeenCalled()
+  })
+
+  it.each(['local', 'cloud'])('transcribes a WAV byte view from another realm on the %s route', async (route) => {
+    const { runInNewContext } = await import('node:vm')
+    const bytes = runInNewContext('new Uint8Array(source)', { source: recording(1) }) as Uint8Array
+    const upload = vi.fn(() => ({ text: '云端转写' }))
+    vi.stubGlobal('fetch', serve(upload))
+    const { registered, ctx, readBytes } = await mount()
+    readBytes.mockResolvedValue(bytes)
+    const { transcribe } = voice(ctx, 'ready', route === 'local' ? 'auto' : 'deepseek-asr')
+    const run = tool(registered, 'transcribe_audio')
+    const text = route === 'local' ? '本地转写' : '云端转写'
+    const result: unknown = JSON.parse(String(await run.execute({ path: 'input.wav', segment_seconds: 1 })))
+    expect(result).toMatchObject({ route, completed: [{ segment: 1, text }], next_segment: null })
+    if (route === 'local') await expect(run.execute({ path: 'input.wav' })).resolves.toBe(text)
+    expect(transcribe).toHaveBeenCalledTimes(route === 'local' ? 2 : 0)
+    expect(upload).toHaveBeenCalledTimes(route === 'cloud' ? 1 : 0)
   })
 
   it('keeps the original bounded read when no source revision is available', async () => {
