@@ -202,6 +202,11 @@ function remember(
   }
 }
 
+// Keep the queue barrier independent of each cancelled reader’s file references.
+async function finishPdfReads(previous: Promise<void>, read: Promise<OcrDocument>): Promise<void> {
+  await Promise.allSettled([previous, read])
+}
+
 async function join(job: ReadJob, signal?: AbortSignal): Promise<OcrDocument> {
   job.readers++
   let onAbort: (() => void) | undefined
@@ -342,9 +347,12 @@ export class DocumentReader {
     scope: ReadScope, key: string, input: PdfInput, args: DocumentArgs, indexes: number[] | undefined,
     upload: Parameters<typeof readDocument>[3], signal: AbortSignal, run: OcrRun,
   ): Promise<OcrDocument> {
-    const read = this.largeJob.then(() => this.withOrders(scope, key, signal, run, (disk, pending) =>
+    // A cancelled waiter can release its input and page references immediately.
+    // Keep the lane ordered and wait for receipts once the read has started.
+    const previous = this.largeJob
+    const read = waitForRequest(previous, signal).then(() => this.withOrders(scope, key, signal, run, (disk, pending) =>
       this.batches(scope, key, input, args, indexes, upload, signal, run, disk, pending)))
-    this.largeJob = read.then(() => undefined, () => undefined)
+    this.largeJob = finishPdfReads(previous, read)
     return read
   }
 

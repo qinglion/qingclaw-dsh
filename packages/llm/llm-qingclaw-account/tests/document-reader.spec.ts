@@ -381,3 +381,50 @@ it('keeps verified pages visible while two matching readers are cancelling', asy
     await reader.dispose()
   }
 })
+
+it('releases a cancelled queued PDF without letting a new model overtake a running upload', async () => {
+  const reader = new DocumentReader()
+  const owner = {}
+  const started = Promise.withResolvers<undefined>()
+  const release = Promise.withResolvers<undefined>()
+  const settleReaders = () => new Promise<void>(resolve => setImmediate(resolve))
+  const verified = new Set<string>()
+  const sent: string[] = []
+  const read = (key: string, model: string, signal?: AbortSignal) => {
+    const data = Buffer.from(textPdf([key]))
+    const input = {
+      key, data, size: data.length, pageCount: 1,
+      verify(current: AbortSignal) {
+        current.throwIfAborted()
+        verified.add(model)
+        return Promise.resolve()
+      },
+    }
+    return reader.read(owner, input, { path: 'input.pdf', source: 'cloud' }, async () => {
+      sent.push(model)
+      if (key === 'first') {
+        started.resolve(undefined)
+        await release.promise
+      }
+      return receipt
+    }, signal, {}, model)
+  }
+  try {
+    const first = read('first', 'running')
+    await started.promise
+    const controller = new AbortController()
+    const cancelled = read('second', 'old', controller.signal)
+    controller.abort()
+    await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' })
+    await settleReaders()
+    const results = Promise.allSettled([first, read('second', 'new')])
+    await settleReaders()
+    expect([...verified]).toEqual(['running'])
+    release.resolve(undefined)
+    expect((await results).map(result => result.status)).toEqual(['fulfilled', 'fulfilled'])
+    expect(sent).toEqual(['running', 'new'])
+  } finally {
+    release.resolve(undefined)
+    await reader.dispose()
+  }
+})
