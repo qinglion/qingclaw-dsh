@@ -113,6 +113,10 @@ describe('web e2e: queue row actions', () => {
     await input.fill(ACTIVE_PROMPT)
     await input.press('Enter')
     await expect.poll(() => existsSync(readyFile), { timeout: 15_000 }).toBe(true)
+    // The marker is written in the Host before the browser necessarily receives the first streamed prefix.
+    await page.locator('[data-streaming="true"]:not([inert] *)')
+      .getByText('partial', { exact: true })
+      .waitFor({ timeout: 10_000 })
 
     const admitted = page.waitForResponse('**/api/session/prompt')
     const received = Promise.withResolvers<undefined>()
