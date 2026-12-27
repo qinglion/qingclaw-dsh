@@ -11,7 +11,7 @@ export const catalog = [
       'verify.py': 'b681d9974942b356357ebbc50bfa36293792b48597834d8f7a319a1a62d3c4bb',
       'pptx.md': '1e597b9b460e335db3870b50c115ff4dca8ed5edfc2d5f9c4ba34c377d541bed',
       'inspect_slides.py': '0b9894f57a86587f0f27cc00bd5eda724616bff330164083caf6c2a7a1279fd5',
-      'pdf.md': 'a44d98f0218016854628569521170958b9c0d4104ee4e8deeac164b2ab3211f6',
+      'pdf.md': 'a8a443142a44c5c8ec54863a29769846afe23ad8662e155220eaff700bcdaa8c',
       'pdf_fields.py': '0f15aec7ff944a6bad20380ef5bf4ff32f7731f69fedccfa528f1b722bbd2bd8',
     },
   },

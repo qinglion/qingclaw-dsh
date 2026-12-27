@@ -533,7 +533,7 @@ export function apply(ctx: Context, config: Config): void {
         ...(toolRegistry.include ? [toolRegistry.include(source)] : source.getAll().map(tool => toolRegistry.register(tool))),
         toolRegistry.register({
           name: 'parse_document',
-          description: 'Extract text from PDFs (split locally above 20 MiB) or images. Cloud OCR also accepts GIF, TIFF, DOC(X) and PPT(X) on supported accounts. Non-PDF uploads follow the account limit (up to 100 MiB). Prefer read for Word and office for spreadsheets or slides. Select relevant pages first. Default auto sends unread pages to paid cloud OCR. Report unread, review and unchecked image pages. For full reads follow next_page and next_offset until complete.',
+          description: 'Extract text from PDFs (split locally above 20 MiB) or images. Cloud OCR also accepts GIF, TIFF, DOC(X) and PPT(X) on supported accounts. Non-PDF uploads follow the account limit (up to 100 MiB). Prefer read for Word and office for spreadsheets or slides. Select relevant pages first. Default auto sends unread pages to paid cloud OCR. Report unread, review and unchecked image pages. For full reads follow next_page, next_offset and next_page_version when present until complete.',
           parameters: {
             type: 'object',
             properties: {
@@ -557,6 +557,10 @@ export function apply(ctx: Context, config: Config): void {
               start_offset: {
                 type: 'integer', minimum: 0,
                 description: 'Resume at next_offset on start_page. Use one preview per tool result to avoid clipping.',
+              },
+              start_page_version: {
+                type: 'string', pattern: '^[0-9a-f]{16}$',
+                description: 'Pass next_page_version unchanged with start_page and a positive start_offset. If the text changes, reread that page from its beginning.',
               },
               source: {
                 type: 'string',
@@ -594,7 +598,12 @@ export function apply(ctx: Context, config: Config): void {
             const notice = '暂时无法确认云端 OCR 能力，本次未上传 PDF。'
             const retry = '若此前已提交相同页面，请先核对订单。需要云端识别时，请刷新能力目录再试。'
             if (unavailable && args.source === 'cloud') throw new MediaArgumentError(notice + retry)
-            if (unavailable && (args.source ?? 'auto') === 'auto') args.source = 'local'
+            if (unavailable && (args.source ?? 'auto') === 'auto') {
+              if (args.start_offset && args.start_page_version === undefined) {
+                throw new MediaArgumentError(notice + '本地识别结果可能不同，请保留起始页，去掉 start_offset 后从本页开头重读。')
+              }
+              args.source = 'local'
+            }
             const purpose = args.purpose === 'rich_layout_recognition' ? 'rich_layout_recognition' : 'text_recognition'
             const { files, options } = await sessionFiles(exec)
             const input = await files.resolve(args.path, options)
@@ -644,7 +653,9 @@ export function apply(ctx: Context, config: Config): void {
               const counts = document.processing
               const partial = counts.unresolved_pages.length > 0 || counts.cloud_ocr_pages === null
               record?.(partial ? 'partial' : 'ok', document.page_count, counts)
-              return save === undefined ? formatOcrPreview(document, args.start_offset, args.start_page) : await save(document)
+              return save === undefined
+                ? formatOcrPreview(document, args.start_offset, args.start_page, args.start_page_version)
+                : await save(document)
             } catch (error) {
               record?.(exec?.signal.aborted ? 'cancelled' : 'error', 0)
               throw error

@@ -109,7 +109,7 @@ PDF 整份文件不设固定字节上限。超过 20 MiB 时按需分段读取�
 
 同一短标签在至少 64 个连续非空行中重复，且占该页文字的比例超过一半时，本地和云端 OCR 可能将该页标记为 `repeated_text`。此时预览用 `[OCR omitted for review: repeated_text]` 替代该页的 OCR 文本，保留原始页码和已有的 PDF 文字层。识别结果仍保留原文。请按 `review_pages` 回看原页。
 
-每段预览最多 7,500 个 UTF-16 码元。若 `truncated` 为真，将 `next_page` 和 `next_offset` 分别传给 `start_page` 和 `start_offset`，保留选页范围和其他参数。每次工具调用只返回一段预览。导入时通过 `output_path` 指定新的 JSON 文件，省略续读参数。结果保留从 0 开始的原页索引，默认所有请求页均完成后才会写入。
+每段预览最多 7,500 个 UTF-16 码元。若 `truncated` 为真，将 `next_page` 和 `next_offset` 分别传给 `start_page` 和 `start_offset`，保留选页范围和其他参数。如有 `next_page_version`，将其原样传给 `start_page_version`，用于核对偏移前的文字。工具根据页码、偏移和该页已显示的文字计算摘要。模型会收到这个标记，上传给 OCR 服务的文件和表单不包含它。如果文字变了，请保留 `start_page`，省略 `start_offset` 和 `start_page_version`，从该页开头重读并替换此前的页面片段。单凭偏移无法判断文字是否变化。如果需要再次付费才能核对，请停止重试，先核对之前的订单。也可以尝试本地读取。每次工具调用只返回一段预览。导入时通过 `output_path` 指定新的 JSON 文件，省略续读参数。结果保留从 0 开始的原页索引，默认所有请求页均完成后才会写入。
 
 复核 PDF 时，可同时指定 `allow_partial: true` 和 `output_path`，保留现有文字、质量提示和未读出页面的记录。此时文件和回执都包含 `partial` 字段。只要本次请求的页中有一页仍列在 `processing.unresolved_pages`，该字段就为真。请如实报告这些缺口。选定页全部完成时，仍可能只覆盖了部分原件。另请检查 `processing.review_pages`，其中部分提示允许页面完成。
 

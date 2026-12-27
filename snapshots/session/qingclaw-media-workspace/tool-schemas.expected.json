@@ -379,7 +379,7 @@
     },
     {
       "name": "parse_document",
-      "description": "Extract text from PDFs (split locally above 20 MiB) or images. Cloud OCR also accepts GIF, TIFF, DOC(X) and PPT(X) on supported accounts. Non-PDF uploads follow the account limit (up to 100 MiB). Prefer read for Word and office for spreadsheets or slides. Select relevant pages first. Default auto sends unread pages to paid cloud OCR. Report unread, review and unchecked image pages. For full reads follow next_page and next_offset until complete.",
+      "description": "Extract text from PDFs (split locally above 20 MiB) or images. Cloud OCR also accepts GIF, TIFF, DOC(X) and PPT(X) on supported accounts. Non-PDF uploads follow the account limit (up to 100 MiB). Prefer read for Word and office for spreadsheets or slides. Select relevant pages first. Default auto sends unread pages to paid cloud OCR. Report unread, review and unchecked image pages. For full reads follow next_page, next_offset and next_page_version when present until complete.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -418,6 +418,11 @@
             "type": "integer",
             "minimum": 0,
             "description": "Resume at next_offset on start_page. Use one preview per tool result to avoid clipping."
+          },
+          "start_page_version": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{16}$",
+            "description": "Pass next_page_version unchanged with start_page and a positive start_offset. If the text changes, reread that page from its beginning."
           },
           "source": {
             "type": "string",

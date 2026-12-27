@@ -11,7 +11,7 @@ import type { OcrRun } from './ocr-run.ts'
 import { pdfPageCount } from './local-pdf.ts'
 import { MediaArgumentError } from './media.ts'
 import { waitForRequest } from './network-recovery.ts'
-import { processingTotals, type OcrDocument, type OcrPage } from './ocr-output.ts'
+import { checkCachedPreviewOffset, OcrPreviewOffsetError, processingTotals, type OcrDocument, type OcrPage } from './ocr-output.ts'
 
 /** Tool arguments. Page numbers are one-based, offsets are zero-based UTF-16 positions. */
 export interface DocumentArgs {
@@ -24,6 +24,7 @@ export interface DocumentArgs {
   inspect_images?: boolean
   start_page?: number
   start_offset?: number
+  start_page_version?: string
 }
 
 interface CachedFile {
@@ -39,6 +40,7 @@ interface ReadJob {
   orderKey: string | undefined
   key: string
   request: string
+  selection: string
   resumeDir: string | undefined
   controller: AbortController
   readers: number
@@ -81,6 +83,10 @@ function selection(args: DocumentArgs): number[] | undefined {
   if (args.start_offset !== undefined
     && (!Number.isSafeInteger(args.start_offset) || args.start_offset < 0 || args.output_path !== undefined)) {
     throw new MediaArgumentError('start_offset must be a nonnegative integer for previews without output_path.')
+  }
+  if (args.start_page_version !== undefined && (args.start_page === undefined || !args.start_offset
+    || typeof args.start_page_version !== 'string' || !/^[0-9a-f]{16}$/u.test(args.start_page_version))) {
+    throw new MediaArgumentError('Use start_page_version from next_page_version with start_page and a positive start_offset.')
   }
   if (args.quality !== undefined && !['fast', 'accurate'].includes(args.quality)) {
     throw new MediaArgumentError('quality must be fast or accurate.')
@@ -247,7 +253,12 @@ export class DocumentReader {
     if (run.resume) run = { ...run, resume: { ...run.resume, orderKey } }
     const memoryOrderKey = !run.resume && format === '.pdf' ? JSON.stringify([memoryAccount, orderKey]) : undefined
     const resumeDir = run.resume?.dir
-    const request = key + JSON.stringify([indexes, args.start_page, resumeDir])
+    // A rejected cursor must not fail another reader or create a separate cache or order.
+    // Unmarked non-PDF offsets are applied after the shared whole-document read.
+    const cursor = format === '.pdf' || args.start_page_version !== undefined
+    const offset = cursor ? args.start_offset ?? 0 : 0
+    const selectionKey = JSON.stringify([indexes, args.start_page])
+    const request = key + JSON.stringify([selectionKey, resumeDir, offset, args.start_page_version])
     // The durable session and account can survive a live owner replacement.
     // Join an identical request even if its first receipt is still uncertain.
     const existing = run.resume
@@ -278,8 +289,8 @@ export class DocumentReader {
     })
     const controller = new AbortController()
     const job: ReadJob = {
-      key, request, resumeDir, orderKey: activeOrderKey, controller, readers: 0,
-      result: this.recognize(current, key, bytes, args, indexes, upload, controller.signal, overlaps, run).finally(() => {
+      key, request, selection: selectionKey, resumeDir, orderKey: activeOrderKey, controller, readers: 0,
+      result: this.recognize(current, key, bytes, args, indexes, upload, controller.signal, overlaps, run, selectionKey).finally(() => {
         this.active.delete(job)
         if (scope.jobs.get(request) === job) scope.jobs.delete(request)
       }),
@@ -343,21 +354,31 @@ export class DocumentReader {
   private async recognize(
     scope: ReadScope, key: string, bytes: Uint8Array | PdfInput, args: DocumentArgs,
     indexes: number[] | undefined, upload: Parameters<typeof readDocument>[3], signal: AbortSignal, overlaps: ReadJob[], run: OcrRun,
+    selectionKey: string,
   ): Promise<OcrDocument> {
     if (overlaps.length) {
-      // Only an identical request shares the upload. Waiting for the checkpoint
-      // must not keep another caller's cancelled upload alive.
+      // Observe other cursors without keeping a cancelled upload alive. Use an exact
+      // selection's result even when earlier batches have already left the memory cache.
       const settled = overlaps.map(async (job) => {
         try {
-          await job.result
+          const result = await job.result
+          if (job.selection === selectionKey) return result
         } catch (error) {
+          if (error instanceof OcrPreviewOffsetError) return false
           const prior = job.controller.signal
           if (!prior.aborted || error !== prior.reason) throw error
         }
+        return true
       })
-      await waitForRequest(Promise.all(settled), signal)
-      run = { ...run, deferPendingRetry: true }
+      const waited = await waitForRequest(Promise.all(settled), signal)
       signal.throwIfAborted()
+      const shared = waited.find(value => typeof value !== 'boolean')
+      if (shared) {
+        const first = args.start_page === undefined ? indexes?.[0] ?? 0 : args.start_page - 1
+        checkCachedPreviewOffset(shared.pages.find(page => page.index === first), first, args)
+        return shared
+      }
+      if (waited.some(Boolean)) run = { ...run, deferPendingRetry: true }
     }
     const omitted = !run.resume && scope.files.get(key)?.omitted
     if (omitted) {
@@ -422,10 +443,14 @@ export class DocumentReader {
     const requested = range ?? (restored && Array.from({ length: restored.total }, (_, i) => i))
     const hits = requested?.flatMap(index => restored?.pages.get(index) ?? [])
       .map(page => refreshAmountHint(page, run.policy?.amountPatterns)) ?? []
+    const first = pdf ? requested?.[0] : start
+    const hit = hits.find(page => page.index === first)
     const missing = requested?.filter(index => !restored?.pages.has(index))
     const selected = hits.length ? missing : range
     const whole = pending?.get('[]')
-    const localOnly = whole && (whole.interrupted || range !== undefined || run.deferPendingRetry)
+    const localOnly = whole && (whole.interrupted || range !== undefined || run.deferPendingRetry
+      || (whole.blocked && args.start_page_version !== undefined))
+    if ((pdf || args.start_page_version !== undefined) && (!localOnly || hit)) checkCachedPreviewOffset(hit, first, args)
     let fresh: OcrDocument | undefined
     let order: string | undefined
     const send: typeof upload = !pending ? upload : async (payload, current, subset) => {
@@ -470,7 +495,8 @@ export class DocumentReader {
     // Preserve the original provider receipt only when reusing the whole document.
     const receipt = fresh ?? (!range ? cached?.receipt : undefined)
     let note: string | undefined
-    if (localOnly) note = 'A prior OCR upload was interrupted. Only local text was used. Check the original order before another paid read.'
+    if (localOnly && whole.blocked && !whole.interrupted) note = 'Check the previous OCR order. Only local text was used.'
+    else if (localOnly) note = 'A prior OCR upload was interrupted. Only local text was used. Check the original order before another paid read.'
     else if (pending?.size && !receipt?.note) note = 'Check the previous unconfirmed OCR order before retrying.'
     return {
       ...receipt, pages, page_count: pages.length, ...(range ? { source_page_count: total } : {}), processing,

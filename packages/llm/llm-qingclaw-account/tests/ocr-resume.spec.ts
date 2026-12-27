@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { Context } from '@deepseek-ai/cordis'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { formatOcrPreview } from '../src/ocr-output.ts'
 import { PdfProgress, resumeScope } from '../src/ocr-resume.ts'
 import { DocumentReader } from '../src/document-reader.ts'
 import * as largePdf from '../src/large-pdf.ts'
@@ -698,4 +699,131 @@ it('retains a confirmed paid page for review without billing it a second time', 
     await reader.dispose()
   }
   expect(upload).toHaveBeenCalledOnce()
+})
+
+it.each([3, 17])('checks the cached starting page before paying for the next page of a %i-page PDF', async (count) => {
+  const data = annotatedPdf({ count, pages: [] })
+  const run = { resume: await scope() }
+  const reader = new DocumentReader()
+  const first = count - 1
+  const upload = vi.fn(async () => ({
+    page_count: 1, pages: [{ index: 0, text_layer: 'L', text: '🦁ok', finish_reason: 'stop' }],
+  }))
+  const read = (pages: number[], start_offset = 0) => reader.read({}, data,
+    { path: 'example.pdf', source: 'cloud', start_page: first, start_offset, pages }, upload, undefined, run)
+  try {
+    await read([first])
+    const selected = [count, 1, first]
+    await expect(read(selected, 7)).rejects.toThrow('omit start_offset')
+    await expect(read(selected, 3)).rejects.toThrow('splits a character')
+    expect(upload).toHaveBeenCalledOnce()
+    // The preview contains "L\n🦁ok". A valid offset can exceed the raw OCR length.
+    const result = await read(selected, 5)
+    expect(result.processing).toMatchObject({ cached_pages: [first], cloud_ocr_pages: 1 })
+    expect(upload).toHaveBeenCalledTimes(2)
+  } finally { await reader.dispose() }
+})
+
+it('keeps a stale cached offset separate from a valid concurrent retry of the original order', async () => {
+  const data = annotatedPdf({ count: 17, pages: [] })
+  const run = { resume: await scope() }
+  const reader = new DocumentReader()
+  const orders: (string | undefined)[] = []
+  const upload = async (_bytes: Uint8Array, _signal?: AbortSignal, _pages?: readonly number[], id?: string) => {
+    orders.push(id)
+    if (orders.length === 2) throw new LlmError('No receipt', 'TIMEOUT')
+    return { page_count: 1, pages: [{ index: 0, text: 'verified', finish_reason: 'stop' }] }
+  }
+  const read = (pages: number[], start_offset = 0) => reader.read({}, data,
+    { path: 'example.pdf', source: 'cloud', pages, start_offset }, upload, undefined, run)
+  try {
+    await read([16])
+    expect((await read([17])).processing.pdf_order_check_pages).toEqual([17])
+    const stale = expect(read([16, 17], 99)).rejects.toThrow('omit start_offset')
+    const [, valid] = await Promise.all([stale, read([16, 17])])
+    expect(valid.processing).toMatchObject({ cached_pages: [16], cloud_ocr_pages: 1 })
+    expect(orders[1]).toBeTruthy()
+    expect(orders).toEqual([orders[0], orders[1], orders[1]])
+  } finally { await reader.dispose() }
+})
+
+it('does not apply the cached offset check to a later page when the starting page is missing', async () => {
+  const data = annotatedPdf({ count: 17, pages: [] })
+  const run = { resume: await scope() }
+  const reader = new DocumentReader()
+  const upload = vi.fn(async () => ({ page_count: 1, pages: [{ index: 0, text: 'full text', finish_reason: 'stop' }] }))
+  upload.mockResolvedValueOnce({ page_count: 1, pages: [{ index: 0, text: 'x', finish_reason: 'stop' }] })
+  const read = (start_page: number, start_offset: number) => reader.read({}, data,
+    { path: 'example.pdf', source: 'cloud', start_page, start_offset }, upload, undefined, run)
+  try {
+    await read(17, 0)
+    const result = await read(16, 5)
+    expect(result.pages.map(p => p.text)).toEqual(['full text', 'x'])
+    expect(result.processing).toMatchObject({ cached_pages: [17], cloud_ocr_pages: 1 })
+    expect(upload).toHaveBeenCalledTimes(2)
+  } finally { await reader.dispose() }
+})
+
+it.each([3, 17])('verifies same-offset versions independently after reopening a %i-page PDF', async (count) => {
+  const data = annotatedPdf({ count, pages: [] })
+  const run = { resume: await scope() }
+  const reader = new DocumentReader()
+  const text = Array.from({ length: 1_600 }, (_, i) => String(i + 10_000)).join(', ')
+  const upload = vi.fn(async () => ({ page_count: 1, pages: [{ index: 0, text, finish_reason: 'stop' }] }))
+  const first = count - 1
+  const args = { path: 'example.pdf', source: 'cloud', start_page: first } as const
+  try {
+    const document = await reader.read({}, data, { ...args, pages: [first] }, upload, undefined, run)
+    const preview = formatOcrPreview(document)
+    const cursor = JSON.parse(preview.split('\n')[0]!) as { next_offset: number; next_page_version: string }
+    expect(cursor.next_page_version).toMatch(/^[a-f0-9]{16}$/u)
+    const read = (start_page_version: string) => reader.read({}, data,
+      { ...args, pages: [first, count], start_page_version, start_offset: cursor.next_offset }, upload, undefined, run)
+    await expect(read('0000000000000000')).rejects.toThrow('text before start_offset')
+    expect(upload).toHaveBeenCalledOnce()
+    const invalid = expect(read('0000000000000000')).rejects.toThrow('text before start_offset')
+    const [valid] = await Promise.all([read(cursor.next_page_version), invalid])
+    expect(valid.processing).toMatchObject({ cached_pages: [first], cloud_ocr_pages: 1 })
+    expect(upload).toHaveBeenCalledTimes(2)
+  } finally { await reader.dispose() }
+})
+
+it.each([3, 17])('resumes a locally recovered pending page before sending another page of a %i-page PDF', async (count) => {
+  const reader = new DocumentReader()
+  const file = annotatedPdf({ count, pages: [] })
+  const run = { resume: await scope() }
+  const local = localDocument.readLocalDocument
+  let text = Array.from({ length: 1_600 }, (_, i) => String(i + 10_000)).join(', ')
+  let recovered = false
+  vi.spyOn(localDocument, 'readLocalDocument').mockImplementation(async (...args) => {
+    const result = await local(...args)
+    if (recovered) {
+      for (const page of result.pages) page.text = text
+    }
+    return result
+  })
+  const upload = vi.fn(async () => ({ page_count: 1, pages: [{ index: 0, text: 'new page', finish_reason: 'stop' }] }))
+  upload.mockRejectedValueOnce(new LlmError('No receipt', 'TIMEOUT'))
+  const read = (pages: number[], cursor = {}) =>
+    reader.read({}, file, { path: 'example.pdf', source: 'cloud', pages, ...cursor }, upload, undefined, run)
+  try {
+    expect((await read([1, 2])).processing.cloud_ocr_pages).toBeNull()
+    recovered = true
+    const initial = formatOcrPreview(await read([1]))
+    const a = JSON.parse(initial.split('\n')[0]!) as { next_offset: number; next_page_version: string }
+    expect(a.next_page_version).toMatch(/^[a-f0-9]{16}$/u)
+    const cursor = { start_page: 1, start_offset: a.next_offset, start_page_version: a.next_page_version }
+    const result = await read([1], cursor)
+    expect(result.processing).toMatchObject({ cloud_ocr_pages: 0, pdf_order_check_pages: [1] })
+    const rest = formatOcrPreview(result, cursor.start_offset, 1, cursor.start_page_version)
+    expect(initial.split('Page 1\n')[1]! + rest.split('Page 1\n')[1]!).toBe(text)
+    const original = text
+    text = text.replaceAll(', ', ',')
+    await expect(read([1, 3], cursor)).rejects.toThrow('text before start_offset')
+    expect(upload).toHaveBeenCalledOnce()
+    text = original
+    const next = await read([1, 3], cursor)
+    expect(next.processing).toMatchObject({ cloud_ocr_pages: 1, pdf_order_check_pages: [1] })
+    expect(upload).toHaveBeenCalledTimes(2)
+  } finally { await reader.dispose() }
 })

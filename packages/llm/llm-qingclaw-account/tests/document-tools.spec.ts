@@ -154,6 +154,15 @@ describe('PDF orders after media discovery', () => {
     expect(query).toHaveBeenCalledOnce()
   })
 
+  it('does not silently use a previous cloud offset during a local fallback', async () => {
+    const { parse, exec, upload } = await discover(new Response(null, { status: 404 }))
+    const args = { path: 'input.pdf', start_page: 1, start_offset: 2 }
+    await expect(parse.execute(args, exec)).rejects.toThrow('start_offset')
+    await expect(parse.execute({ ...args, start_page_version: '0000000000000000' }, exec)).rejects.toThrow('text before start_offset')
+    expect(String(await parse.execute({ ...args, source: 'local' }, exec))).toContain('cal page')
+    expect(upload).not.toHaveBeenCalled()
+  })
+
   it.each([true, false])('explains the local fallback in an export receipt with unresolved pages: %s', async (partial) => {
     const { parse, exec, upload } = await discover(new Response(null, { status: 404 }), partial)
     if (partial) mixedLocalResult()
@@ -404,6 +413,42 @@ describe('parse_document', () => {
     }))
     expect(preview).toContain('Page 2\nand the rest\n\nPage 3\nend')
     expect((await readPdfText(new Uint8Array(await sent!.arrayBuffer()))).map(p => p.text)).toEqual(['second', 'third'])
+  })
+
+  it('rejects malformed or incomplete page versions before paying for OCR', async () => {
+    const { registered } = await mount({ sourceText: textPdf(['first']) })
+    const parse = tool(registered, 'parse_document')
+    const request = vi.fn()
+    vi.stubGlobal('fetch', request)
+    const args = { path: 'doc.pdf', source: 'cloud', start_page: 1, start_offset: 2, start_page_version: '0123456789abcdef' }
+    for (const bad of [{ start_page: undefined }, { start_offset: undefined }, { start_offset: 0 }, { output_path: 'out.json' },
+      ...[null, '', 123, ['0123456789abcdef'], 'abcd', 'x'.repeat(16), '1'.repeat(17)].map(start_page_version => ({ start_page_version }))]) {
+      await expect(parse.execute({ ...args, ...bad })).rejects.toMatchObject({ code: 'MEDIA_ARGUMENT_INVALID' })
+    }
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it.each(['input.pdf', 'input.docx'])('verifies partial previews of %s before allowing more uploads', async (path) => {
+    const text = '合同金额'.repeat(2_500)
+    const cloud = vi.fn(() => ({ page_count: 2, pages: [
+      { index: 0, text: 'first', finish_reason: 'stop' }, { index: 1, text, finish_reason: 'stop' },
+    ] }))
+    vi.stubGlobal('fetch', serve(cloud))
+    const { registered } = await mount({ sourceText: textPdf(['first', 'second']) })
+    const parse = tool(registered, 'parse_document')
+    const exec = { agent: {} }
+    const args = { path, source: 'cloud' }
+    const chunk = String(await parse.execute(args, exec))
+    const cursor = JSON.parse(chunk.split('\n')[0]!) as { next_page: number; next_offset: number; next_page_version: string }
+    expect(cursor.next_page_version).toMatch(/^[a-f0-9]{16}$/u)
+    expect(cursor.next_page).toBe(2)
+    const resume = { ...args, start_page: cursor.next_page, start_offset: cursor.next_offset, start_page_version: cursor.next_page_version }
+    const other = { ...resume, start_page_version: '0000000000000000' }
+    await expect(parse.execute(other, exec)).rejects.toThrow('text before start_offset')
+    await expect(parse.execute(resume, { agent: {} })).rejects.toThrow('before a possible paid OCR request')
+    const rest = String(await parse.execute(resume, exec))
+    expect(chunk.split('Page 2\n')[1]! + rest.split('Page 2\n')[1]!).toBe(text)
+    expect(cloud).toHaveBeenCalledOnce()
   })
 
   it('refuses invalid page selections and preview options without paying for a fallback', async () => {

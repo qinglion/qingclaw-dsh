@@ -1,8 +1,10 @@
 /** Page-indexed OCR output for downstream document processing and review. @module */
+import { createHash } from 'node:crypto'
 import type { FileSystem, FsTarget } from '@deepseek-ai/dsh-fs'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import type { Session } from '@deepseek-ai/dsh-session'
+import type { DocumentArgs } from './document-reader.ts'
 import { MediaArgumentError } from './media.ts'
 import { ocrIssue } from './ocr-quality.ts'
 
@@ -129,6 +131,41 @@ function previewText(page: OcrPage): string {
     ? page.text_layer + '\n' + page.text : page.text
 }
 
+/** A caller's stale cursor failed before any batch could start. */
+export class OcrPreviewOffsetError extends MediaArgumentError {}
+
+// Bind the cursor to what the reader has seen. A change to the unread suffix is harmless.
+function pageVersion(text: string, page: number, end: number): string {
+  return createHash('sha256').update('preview/v1:' + String(page) + ':' + String(end) + ':')
+    .update(text.slice(0, end), 'utf16le').digest('hex').slice(0, 16)
+}
+
+const RESTART_PAGE = 'Keep start_page, omit start_offset and start_page_version, and replace the previous fragment of this page.'
+
+function checkPreviewOffset(text: string, page: number, start: number, version?: string) {
+  if (start > text.length || (start > 0 && /[\uDC00-\uDFFF]/u.test(text.charAt(start)))) {
+    throw new OcrPreviewOffsetError('start_offset is outside the page or splits a character. ' + RESTART_PAGE)
+  }
+  if (version !== undefined && version !== pageVersion(text, page, start)) {
+    throw new OcrPreviewOffsetError('The text before start_offset has changed. ' + RESTART_PAGE)
+  }
+}
+
+/**
+ * Check a known cursor before recognizing later pages. The first cache hit may be a later page.
+ * @param hit - first available page in the requested order.
+ * @param first - zero-based original index of the first requested page.
+ * @param args - preview cursor and OCR source selected for this request.
+ */
+export function checkCachedPreviewOffset(hit: OcrPage | undefined, first: number | undefined, args: DocumentArgs): void {
+  if (!args.start_offset) return
+  if (hit && hit.index === first) {
+    checkPreviewOffset(previewText(hit), hit.index + 1, args.start_offset, args.start_page_version)
+  } else if (args.start_page_version && args.source !== 'local') {
+    throw new OcrPreviewOffsetError('Cannot verify start_offset before a possible paid OCR request. Do not retry automatically. Check the previous order before requesting another cloud read. Try source=local if available.')
+  }
+}
+
 // A large selection can have more page numbers than the entire preview budget.
 // Keep exact counts and bounded ranges in tool replies. Saved JSON retains every page.
 function coverage(processing: OcrDocument['processing']): Record<string, unknown> {
@@ -160,15 +197,17 @@ function coverage(processing: OcrDocument['processing']): Record<string, unknown
  * @param result - indexed document with each page's extraction method.
  * @param offset - UTF-16 offset into the first selected page, as returned by a previous preview.
  * @param startPage - original one-based page to resume, including in multi-page cloud results.
+ * @param version - marker for the previously displayed prefix of the starting page.
  * @returns page text with a one-based continuation page and exact offset on overflow.
  */
-export function formatOcrPreview(result: OcrDocument, offset = 0, startPage?: number): string {
+export function formatOcrPreview(result: OcrDocument, offset = 0, startPage?: number, version?: string): string {
   const first = startPage === undefined ? 0 : result.pages.findIndex(page => page.index + 1 === startPage)
   if (first < 0) throw new MediaArgumentError('start_page is outside the recognized pages.')
   const info = {
     source_page_count: result.source_page_count ?? result.page_count,
     processed_pages: result.page_count,
     ...coverage(result.processing),
+    ...(offset && !version ? { offset_notice: 'Unverified start_offset. Reread this page from the beginning if the text changed.' } : {}),
   }
   const note = typeof result.note === 'string' ? diagnostic(result.note, 1_024) : undefined
   const header = [JSON.stringify(info), note].filter(Boolean).join('\n')
@@ -179,9 +218,7 @@ export function formatOcrPreview(result: OcrDocument, offset = 0, startPage?: nu
   for (const [slot, page] of result.pages.slice(first).entries()) {
     const start = slot === 0 ? offset : 0
     const text = previewText(page)
-    if (start > text.length || (start > 0 && /[\uDC00-\uDFFF]/u.test(text.charAt(start)))) {
-      throw new MediaArgumentError('start_offset is outside the page or splits a character. Use the previous next_offset.')
-    }
+    checkPreviewOffset(text, page.index + 1, start, slot === 0 ? version : undefined)
     if (!text) continue
     let warning = ''
     if (page.quality === 'review' && typeof page.quality_reason === 'string' && !NOISY_OCR.has(page.quality_reason)) {
@@ -198,7 +235,8 @@ export function formatOcrPreview(result: OcrDocument, offset = 0, startPage?: nu
     }
     if (end < text.length) {
       const cursor = { displayed_pages: shown, truncated: true, next_page: page.index + 1, next_offset: end }
-      return [JSON.stringify({ ...cursor, ...info }), note].filter(Boolean).join('\n') + chunks.join('')
+      const marker = end ? { next_page_version: pageVersion(text, page.index + 1, end) } : {}
+      return [JSON.stringify({ ...cursor, ...marker, ...info }), note].filter(Boolean).join('\n') + chunks.join('')
     }
   }
   return [JSON.stringify({ displayed_pages: shown, ...info }), note].filter(Boolean).join('\n') + chunks.join('')

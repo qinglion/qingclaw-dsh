@@ -199,3 +199,66 @@ it('isolates cached OCR pages by selected model and capability revision', async 
   expect(upload).toHaveBeenCalledTimes(3)
   await reader.dispose()
 })
+
+describe('page versions for partial previews', () => {
+  function page(text: string, extra: Partial<OcrPage> = {}) {
+    const pages: OcrPage[] = [{ index: 15, source: 'text_layer', text, finish_reason: 'stop', ...extra }]
+    return { pages, page_count: 1, source_page_count: 34, processing: processingTotals(pages, 0) }
+  }
+  function next(output: string) {
+    const info = JSON.parse(output.split('\n')[0]!) as { next_page: number; next_offset: number; next_page_version: string }
+    expect(info.next_page_version).toMatch(/^[a-f0-9]{16}$/u)
+    expect(info.next_offset).toBeGreaterThan(0)
+    return info
+  }
+
+  it('resumes identical text across readers but rejects a still-valid offset in edited OCR text', () => {
+    const ids = Array.from({ length: 1_600 }, (_, i) => String(i + 10_000))
+    const text = ids.join(', ')
+    const document = page(text)
+    const preview = formatOcrPreview(document)
+    const cursor = next(preview)
+    const resume = (other: typeof document) =>
+      formatOcrPreview(other, cursor.next_offset, cursor.next_page, cursor.next_page_version)
+    expect(preview.length).toBeLessThanOrEqual(7_500)
+    expect(preview.split('Page 16\n')[1]! + resume(page(text, { source: 'cloud_ocr' })).split('Page 16\n')[1]!).toBe(text)
+    expect(resume(document)).not.toContain('offset_notice')
+    expect(formatOcrPreview(document, cursor.next_offset, 16)).toContain('Unverified start_offset')
+    expect(ids.join(',').length).toBeGreaterThan(cursor.next_offset)
+    expect(() => resume(page(ids.join(',')))).toThrow('start_offset')
+    expect(() => resume(page(text, { text_layer: 'added layer' }))).toThrow('start_offset')
+    expect(resume(page(text, { quality_reason: 'annotation_text_unchecked' }))).toContain('Check the original page')
+    expect(resume(page(text.slice(0, cursor.next_offset) + 'revised tail'))).toContain('revised tail')
+    expect(() => resume(page(text, { quality: 'review', quality_reason: 'repeated_text' }))).toThrow('start_offset')
+    expect(() => formatOcrPreview(document, cursor.next_offset - 1, 16, cursor.next_page_version)).toThrow('start_offset')
+    expect(() => formatOcrPreview(page(text, { index: 16 }), cursor.next_offset, 17, cursor.next_page_version)).toThrow('start_offset')
+  })
+
+  it('keeps exact UTF-16 offsets across several chunks and rejects the wrong chunk version', () => {
+    const text = '📄单据'.repeat(5_000)
+    const document = page(text)
+    const first = formatOcrPreview(document)
+    const a = next(first)
+    const second = formatOcrPreview(document, a.next_offset, 16, a.next_page_version)
+    const b = next(second)
+    expect(a.next_page_version).not.toBe(b.next_page_version)
+    expect(() => formatOcrPreview(document, b.next_offset, 16, a.next_page_version)).toThrow('start_offset')
+    const last = formatOcrPreview(document, b.next_offset, 16, b.next_page_version)
+    const previews = [first, second, last]
+    expect(previews.every(value => value.length <= 7_500 && value.isWellFormed())).toBe(true)
+    expect(previews.map(value => value.split('Page 16\n')[1]).join('')).toBe(text)
+    expect(last).not.toContain('next_page_version')
+  })
+
+  it('omits a version when the next page has not been started', () => {
+    const first = page('a'.repeat(7_100))
+    const second = page('b'.repeat(1000), { index: 16 })
+    const pages = [...first.pages, ...second.pages]
+    const entire = { pages, page_count: 2, processing: processingTotals(pages, 0) }
+    const offset = next(formatOcrPreview(page('a'.repeat(8_000)))).next_offset
+    pages[0]!.text = 'a'.repeat(offset)
+    const preview = formatOcrPreview(entire)
+    expect(JSON.parse(preview.split('\n')[0]!)).toMatchObject({ next_page: 17, next_offset: 0 })
+    expect(preview).not.toContain('next_page_version')
+  })
+})

@@ -8,7 +8,7 @@ import type { OcrRun } from './ocr-run.ts'
 import { assertPdfSize, BATCH_PAGES, withLargePdf, type LargePdf, type PdfExportFailure } from './large-pdf.ts'
 import { refreshAmountHint } from './ocr-quality.ts'
 import { MediaArgumentError } from './media.ts'
-import { processingTotals, type OcrDocument, type OcrPage } from './ocr-output.ts'
+import { checkCachedPreviewOffset, processingTotals, type OcrDocument, type OcrPage } from './ocr-output.ts'
 
 /** A bounded in-memory snapshot or a range reader bound to one authorized source version. */
 export type PdfInput = {
@@ -211,11 +211,15 @@ export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
     const otherOrders = request.otherOrders ?? []
     const review = pendingPages([...paused, ...otherOrders], remaining)
     const held = new Set(review)
+    const first = requested[0]
+    const recoverFirst = first !== undefined && held.has(first + 1)
+    if (!recoverFirst) checkCachedPreviewOffset(hits[0], first, args)
     const groups: number[][] = []
     // Keep protected pages separate, even when this selection contains only
     // part of the original order. Other pages can still be uploaded.
+    const protectedPages = review.map(page => page - 1)
     if (held.size) {
-      groups.push(review.map(page => page - 1))
+      groups.push(protectedPages)
       for (const page of review) free.delete(page - 1)
     }
     for (const order of request.pending.values()) {
@@ -240,6 +244,11 @@ export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
           const whole = wholeRead && group.length === pdf.count && (!request.pending.size || request.pending.has('[]'))
           yield { bytes, indexes: Array.from({ length: pdf.count }, (_, i) => i), offsets: whole ? undefined : group }
         } else if ('split' in pdf) yield* pdf.split(group)
+        // Unconfirmed pages are recovered locally without entering the paid cache.
+        // Verify the starting page before allowing any later group to upload.
+        if (recoverFirst && group === protectedPages) {
+          checkCachedPreviewOffset(pages.find(page => page.index === first), first, args)
+        }
       }
     }
     // Keep offsets relative to the original export. A child
