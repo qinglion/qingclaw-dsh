@@ -344,8 +344,14 @@ describe.skipIf(!supported || !existsSync(ingressAddon) || !existsSync(hopAddon)
     }
     await frameOf(main, 'burst-31')
     expect(receivedLabels(main)).toEqual(labels.slice(0, 32))
-    const after = await host.call<Presented[]>('present', { tag, frames: [{ label: 'after-0' }, { label: 'after-1' }, { label: 'after-2' }] })
-    for (const { key } of after) expect(await host.event(settled(key))).toMatchObject({ invalidated: false })
+    const resumed = ['after-0', 'after-1', 'after-2']
+    const after = await host.call<Presented[]>('present', { tag, frames: resumed.map(label => ({ label })) })
+    for (const { key } of after) {
+      expect(await host.event(settled(key))).toMatchObject({ invalidated: false })
+      expect(host.events(delivered(key))).toEqual([{ type: 'delivered', key, error: null }])
+    }
+    await frameOf(main, resumed.at(-1)!)
+    expect(receivedLabels(main)).toEqual([...labels.slice(0, 32), ...resumed])
     expect(main.events(event => event.type === 'error')).toEqual([])
   })
 
@@ -413,6 +419,8 @@ describe.skipIf(!supported || !existsSync(ingressAddon) || !existsSync(hopAddon)
         expect(host.events(delivered(result.key))).toEqual([{ type: 'delivered', key: result.key, error: null }])
       }
     }
+    // Host and Main report over separate pipes. A settlement can reach the test before Main's last frame.
+    await frameOf(main, labels.at(-1)!)
     expect(receivedLabels(main)).toEqual(labels)
     expect(host.events(event => event.type === 'disconnected')).toEqual([])
     expect(main.events(event => event.type === 'error')).toEqual([])
@@ -611,6 +619,7 @@ describe.skipIf(!supported || !existsSync(ingressAddon) || !existsSync(hopAddon)
     // None of them reached Main, and the connection still carries the next frame.
     const key = await presentOne(host, tag, { label: 'valid' })
     expect(await host.event(settled(key))).toMatchObject({ invalidated: false })
+    await frameOf(main, 'valid')
     expect(receivedLabels(main)).toEqual(['valid'])
   })
 
