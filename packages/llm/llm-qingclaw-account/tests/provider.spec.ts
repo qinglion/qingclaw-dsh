@@ -3150,3 +3150,107 @@ it('pins media tools to the selected model until the next step and shares one au
   expect(JSON.stringify(events)).not.toContain(handle)
   expect(JSON.stringify(events)).not.toContain('data:image/png')
 })
+
+describe('model menu account changes', () => {
+  it.each(['replace', 'relogin', 'replace with distinct JWT'])('scopes a cached catalog across %s', async (action) => {
+    const shared = jwt(1)
+    let listed = 0
+    let grants = 0
+    const { ctx } = await mount(async (input, init) => {
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/auth-api/v0/dsh/model_token') {
+        grants++
+        return grant(action === 'replace with distinct JWT' ? jwt(grants) : shared)
+      }
+      if (path !== '/auth-api/v0/dsh/models') throw new Error('unexpected route')
+      expect(request.headers.has('x-qingclaw-listing-scope')).toBe(false)
+      return Response.json({ data: [{ id: ++listed === 1 ? 'prior-only' : 'active-only' }] })
+    })
+    const list = async () => (await ctx.llm.listModels('deepseek-account')).map(model => model.id)
+    expect(await list()).toEqual(['prior-only'])
+    expect(await list()).toEqual(['prior-only'])
+    expect(listed).toBe(1)
+    if (action === 'relogin') ctx.emit('deepseek-account/signed-out')
+    else {
+      const login = await ctx.deepseekAccount.getPlatformSession()
+      if (!login) throw new Error('missing test login')
+      vi.spyOn(ctx.deepseekAccount, 'getPlatformSession').mockResolvedValue({ ...login, token: 'changed-login' })
+    }
+    expect(await list()).toEqual(['active-only'])
+    expect(await list()).toEqual(['active-only'])
+    expect(listed).toBe(2)
+    expect(grants).toBe(2)
+  })
+
+  it.each([200, 401])('ignores a late website catalog HTTP %s when a new login obtains the same JWT', async (status) => {
+    const shared = jwt(1)
+    let grants = 0
+    let listed = 0
+    const opened = Promise.withResolvers<undefined>()
+    const late = Promise.withResolvers<Response>()
+    const { ctx } = await mount(async (input, init) => {
+      const path = new URL(new Request(input, init).url).pathname
+      if (path === '/auth-api/v0/dsh/model_token') {
+        grants++
+        return grant(shared)
+      }
+      if (path !== '/auth-api/v0/dsh/models') throw new Error('unexpected route')
+      if (++listed === 2) {
+        opened.resolve(undefined)
+        return late.promise
+      }
+      return Response.json({ data: [{ id: listed === 1 ? 'prior-only' : 'active-only' }] })
+    })
+    const list = async () => (await ctx.llm.listModels('deepseek-account')).map(model => model.id)
+    expect(await list()).toEqual(['prior-only'])
+    const refresh = ctx.llm.refreshModels('deepseek-account')
+    await opened.promise
+    ctx.emit('deepseek-account/signed-out')
+    const visible = await list()
+    late.resolve(Response.json({ data: [{ id: 'expired-response' }] }, { status }))
+    await refresh
+    const after = await list()
+    expect({ visible, after, listed, grants }).toEqual({ visible: ['active-only'], after: ['active-only'], listed: 3, grants: 2 })
+  })
+
+  it('discards the first response if the account changed before another menu was opened', async () => {
+    const shared = jwt(1)
+    let listed = 0
+    const late = Promise.withResolvers<Response>()
+    const { ctx } = await mount(async (input, init) => {
+      const path = new URL(new Request(input, init).url).pathname
+      if (path === '/auth-api/v0/dsh/model_token') return grant(shared)
+      if (path !== '/auth-api/v0/dsh/models') throw new Error('unexpected route')
+      return ++listed === 1 ? late.promise : Response.json({ data: [{ id: 'active-only' }] })
+    })
+    const pending = ctx.llm.listModels('deepseek-account')
+    await vi.waitFor(() => { expect(listed).toBe(1) })
+    const previous = await ctx.deepseekAccount.getPlatformSession()
+    if (!previous) throw new Error('missing test login')
+    vi.spyOn(ctx.deepseekAccount, 'getPlatformSession').mockResolvedValue({ ...previous, token: 'changed-login' })
+    late.resolve(Response.json({ data: [{ id: 'prior-only' }] }))
+    expect(await pending).toEqual([])
+    expect(await ctx.llm.listModels('deepseek-account')).toEqual([expect.objectContaining({ id: 'active-only' })])
+    expect(listed).toBe(2)
+  })
+
+  it('refreshes a legitimately refused credential even if its replacement has the same value', async () => {
+    const shared = jwt(1)
+    let grants = 0
+    let listed = 0
+    const { ctx } = await mount(async (input, init) => {
+      const path = new URL(new Request(input, init).url).pathname
+      if (path === '/auth-api/v0/dsh/model_token') {
+        grants++
+        return grant(shared)
+      }
+      if (path !== '/auth-api/v0/dsh/models') throw new Error('unexpected route')
+      if (++listed === 1) return new Response(null, { status: 401 })
+      return Response.json({ data: [{ id: 'active-only' }] })
+    })
+    await expect(ctx.llm.listModels('deepseek-account')).resolves.toEqual([])
+    await expect(ctx.llm.listModels('deepseek-account')).resolves.toEqual([expect.objectContaining({ id: 'active-only' })])
+    expect({ grants, listed }).toEqual({ grants: 2, listed: 2 })
+  })
+})

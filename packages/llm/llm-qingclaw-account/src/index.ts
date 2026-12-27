@@ -218,22 +218,35 @@ export function apply(ctx: Context, config: Config): void {
     models: (view.listing?.entries ?? []).map(entry => ({ id: entry.id })),
   }).models
   const owners = new WeakMap<ModelListing, { url: string; identity: symbol }>()
+  // The website can reissue the same JWT after a new device login. Include
+  // a local login scope in the cache key, never in the request headers.
+  const scopes = new WeakMap<symbol, string>()
+  const requests = new WeakMap<Readonly<Record<string, string>>, symbol>()
   const catalog = createModelListingCache(ctx, name, PROVIDER, {
     settings: () => settings().catalog,
     credential: async () => {
-      const token = await tokens.resolve()
-      return token === undefined ? undefined : { [MODEL_TOKEN_HEADER]: `Bearer ${token}` }
+      const grant = await tokens.resolveWithOrigin()
+      if (!grant) return undefined
+      const headers = { [MODEL_TOKEN_HEADER]: `Bearer ${grant.token}` }
+      const scope = scopes.get(grant.identity) ?? randomUUID()
+      scopes.set(grant.identity, scope)
+      requests.set(headers, grant.identity)
+      return { headers, credentialHeaders: { ...headers, 'x-qingclaw-listing-scope': scope } }
     },
     load: async (url, credential, signal) => {
+      const identity = requests.get(credential)
+      if (!identity) throw new LlmError('Model listing login is unavailable.', 'ABORTED')
       try {
         const listing = await requestQingclawListing(url, credential, signal)
-        const identity = tokens.listingIdentity(credential[MODEL_TOKEN_HEADER])
-        if (identity !== undefined) owners.set(listing, { url, identity })
+        if (!await waitForRequest(tokens.ownsListing(identity), signal)) {
+          throw new LlmError('QingClaw account changed during model listing.', 'ABORTED')
+        }
+        owners.set(listing, { url, identity })
         return listing
       } catch (error) {
-        if (error instanceof LlmError && error.failure.status === 401) {
+        if (error instanceof LlmError && error.failure.status === 401 && !signal.aborted) {
           const rejected = credential[MODEL_TOKEN_HEADER]
-          if (rejected !== undefined && rejected.startsWith('Bearer ')) tokens.reject(rejected.slice('Bearer '.length))
+          if (rejected?.startsWith('Bearer ')) tokens.reject(rejected.slice('Bearer '.length), identity)
         }
         throw error
       }
