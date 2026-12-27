@@ -174,6 +174,7 @@ it.skipIf(process.platform !== 'darwin').each([
     if (!codingTools) {
       for (const width of [1680, 1024, 390]) {
         await page.setViewportSize({ width, height: 1000 })
+        if (width === 390) await page.locator('[data-sidebar-drawer] nav[data-mobile]').waitFor({ state: 'attached' })
         const layout = await itemDetail.evaluate((element) => {
           const identity = element.querySelector('[class*="identity"]')!.getBoundingClientRect()
           const image = element.querySelector('[data-plugin-preview]')!.getBoundingClientRect()

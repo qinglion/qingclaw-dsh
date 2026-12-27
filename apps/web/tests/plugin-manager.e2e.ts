@@ -1798,6 +1798,13 @@ describe('web e2e: plugin manager', () => {
     await panel.getByRole('button', { name: '变更请求与工作树', exact: true }).click()
     const detail = panel.locator('[data-plugin-detail]')
     expect(await detail.getByRole('switch').getAttribute('aria-checked')).toBe('false')
+    const resizePreview = async (width: number) => {
+      await page.setViewportSize({ width, height: 1000 })
+      // The frame and plugin navigation enter mobile layout in separate renders.
+      const state = width < 768 ? 'attached' : 'detached'
+      await page.locator('[data-sidebar-drawer]').waitFor({ state })
+      await panel.locator('nav[data-mobile]').waitFor({ state })
+    }
     const sources: (string | null)[] = []
     let english = false
     try {
@@ -1816,18 +1823,18 @@ describe('web e2e: plugin manager', () => {
         expect(await image.evaluate((node: HTMLImageElement) => [node.naturalWidth, node.naturalHeight])).toEqual([640, 360])
         sources.push(await image.getAttribute('src'))
         for (const width of [1680, 390]) {
-          await page.setViewportSize({ width, height: 1000 })
+          await resizePreview(width)
           expect(await image.evaluate((node: HTMLImageElement) => {
             const bounds = node.getBoundingClientRect()
             return bounds.width > 0 && bounds.left >= 0 && bounds.right <= window.innerWidth
               && window.document.documentElement.scrollWidth <= window.innerWidth
           })).toBe(true)
         }
-        await page.setViewportSize({ width: 1680, height: 1000 })
+        await resizePreview(1680)
       }
       expect(sources[0]).not.toBe(sources[1])
     } finally {
-      await page.setViewportSize({ width: 1680, height: 1000 })
+      await resizePreview(1680)
       if (english) await setLanguage('zh')
     }
     await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'forge-preview.expected.md'),
