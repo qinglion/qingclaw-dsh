@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Use `dsh-atomic-write` to replace a file without exposing partial content or following a symlinked temporary path. Its writer lock serializes read-modify-write cycles across processes so concurrent writers cannot overwrite one another with stale state. Each replacement uses caller-selected permission bits on a fresh inode, which safely narrows an existing file's permissions. This library depends only on `dsh-error` for its lock failure and accepts strings and binary byte arrays; it does not provide a `cordis.yml` plugin or crash durability because it does not call `fsync`.
+Use `dsh-atomic-write` to replace a file without exposing partial content or following a symlinked temporary path. Its writer lock serializes read-modify-write cycles across processes. Callers supply the complete string or byte array and the replacement file's mode. Set `durable: true` to request extra flushes. This library depends on `dsh-error` for lock failures and has no `cordis.yml` plugin.
 
 ## Table of Contents
 
@@ -36,7 +36,11 @@ declare const text: string
 await writeFileAtomic('/home/u/.dsh/cordis.patch.yml', text, { mode: 0o600 })
 ```
 
-Parent directories are created as needed, and readers observe either the old or the new complete content. On Windows, transient replacement interference reported as `EACCES`, `EBUSY`, or `EPERM` is retried for a bounded interval; any remaining failure removes the temporary file and leaves the target untouched.
+Parent directories are created as needed. Readers see either the old or the new complete content. On Windows, replacement retries transient `EACCES`, `EBUSY`, and `EPERM` errors for a bounded interval.
+
+By default, the writer requests no explicit flush. With `durable: true`, it passes `flush: true` to Node's `writeFile` for the temporary file and waits for that call to succeed before renaming it. After the rename, it opens, syncs and closes the containing directory on POSIX. Windows skips this directory step.
+
+If the temporary write or flush fails, or the rename fails before replacement, the writer attempts to remove the temporary file and leaves the target unchanged. If opening, syncing or closing the directory fails after the rename, the call rejects with the replacement already visible. The writer does not roll back. Before repeating a read-modify-write operation, read the target again while holding the writer lock.
 
 ### Coordinating writers
 
@@ -123,7 +127,7 @@ Nothing here enters a request prefix, so provider cache reuse is unaffected.
 
 These limits define where the package is not the right tool. They are current package constraints, not a task backlog.
 
-- **Atomic, not durable** — no `fsync` of the file or its directory, so after a crash the rename may be observed unwound. The file-backed stores here re-read and republish on boot, keeping durability the caller's policy.
+- **Power loss** — Even with `durable: true`, the writer syncs no ancestor above the containing directory, including when it creates several levels. Recovery after power loss depends on the platform, filesystem and storage device.
 - **Callers supply complete content** — strings and `Uint8Array` (including `Buffer`) are accepted; streaming writes are unsupported.
 - **Some orphaned locks require operator recovery** — an empty or incomplete record, a reused PID or a crash during recovery of an abandoned claim can still block writers. Verify that no writer or claimant is active before removing any remaining lock or claim files.
 - **One host and one PID namespace** — the probe runs on the contender's host. Writers on several hosts sharing a network filesystem, or containers sharing a volume, can see a live holder as exited, take over its lock, and write at the same time as it.
@@ -134,6 +138,6 @@ These limits define where the package is not the right tool. They are current pa
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-A durability-replacement that `fsync`s the file and parent directory and preserves owner-only permissions on Windows remains open (tracked as `settings-atomic-durability` in source).
+The Windows write path can request a file flush. Directory sync and owner-only permissions on Windows remain open under `settings-atomic-durability`.
 
 </details>

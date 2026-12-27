@@ -209,11 +209,13 @@ When the Host provides `pluginRegistryAccess`, installation and removal configur
 
 For an exact catalog archive at the root of its scoped registry, the manager passes the package name together with the URL to pnpm. This preserves the saved URL and lets later installations reuse the same cached version. A batch can populate the pnpm store in advance. Each installation still checks its own source, package name, version and bundle before applying the update.
 
+Before a managed upgrade of a pinned registry package, the manager saves the installed copy and records the upgrade in `.plugin-manager/pending-upgrade.json`. If recovery stops after moving the interrupted copy aside, the plugin directory can be missing until recovery succeeds. Keep the record and backup together. Desktop retries recovery on startup. A later package operation also checks for the record before making changes.
+
 Failures preserve completed steps and report the actual remaining state. Profile dependencies without valid bundle metadata remain visible and removable, with enablement unavailable. If `dsh plugin` installs a bundle whose platform declaration excludes the Host, automatic activation returns exit code 1 and a diagnostic naming the package. Installed dependencies remain, and bundle selection stays unchanged. Use a supported Host or remove the dependency with `dsh plugin --profile <name> remove <package>`.
 
 | Failed operation | Handling |
 |---|---|
-| Install fails or is cancelled | Restore `package.json` and `pnpm-lock.yaml` and report the outcome. A managed upgrade also restores the saved package directory. Downloaded archives can stay in the store. |
+| Install fails or is cancelled | Restore `package.json` and `pnpm-lock.yaml` and report the outcome. A managed upgrade also attempts to restore the saved package directory. Downloaded archives can stay in the store. |
 | Enable: saving selection or loading fails | Keep the installed dependency and any saved selection. Report enablement failure; allow repair, disablement or removal. |
 | Resolution publication after a successful package operation fails | Keep completed disk changes and the previous runtime table. Report `application: 'failed'` with the publication diagnostic; pnpm's zero exit code does not mean publication succeeded. |
 | Remove: any step fails | Stop at the failed step. Preserve completed changes, retain remaining dependencies for retry, and report removal failure. Do not re-enable the bundle. |

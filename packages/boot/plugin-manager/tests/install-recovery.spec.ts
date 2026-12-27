@@ -7,9 +7,25 @@ import { execa } from 'execa'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { initProfile, readProfileManifest } from '@deepseek-ai/dsh-app-boot'
-import { expect, it, onTestFinished } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { checkpointUpgrade, upgradeRecordPath } from '../src/install-recovery.ts'
 import { recoverLocalProfilePlugins, runProfilePnpm } from '../src/operations.ts'
+
+const failNextRename = vi.hoisted(() => new Set<string>())
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>()
+  return {
+    ...fs,
+    rename: async (...[from, to]: Parameters<typeof fs.rename>) => {
+      if (typeof to === 'string' && failNextRename.delete(to)) {
+        expect(existsSync(to)).toBe(false)
+        throw Object.assign(new Error('Cannot publish the restored package'), { code: 'EIO' })
+      }
+      return fs.rename(from, to)
+    },
+  }
+})
 
 const name = '@scope/publishing'
 const archive = (version: string) => 'https://registry.example/@scope/publishing/-/publishing-' + version + '.tgz'
@@ -52,6 +68,30 @@ it('restores the locked package on Desktop startup after the previous Host exite
   expect(readFileSync(join(path, 'code.js'), 'utf8')).toBe('0.7.2')
   expect(existsSync(upgradeRecordPath(dir))).toBe(false)
   expect(existsSync(run)).toBe(false)
+  expect(await recoverLocalProfilePlugins(dir, anchor)).toEqual([])
+})
+
+it('retries recovery when publishing the restored package fails after moving the interrupted copy', async () => {
+  const { dir, path, anchor, files, interrupt } = fixture()
+  await interrupt()
+  const code = join(path, 'code.js')
+  writeFileSync(code, 'incomplete upgrade')
+  const marker = upgradeRecordPath(dir)
+  const record = readFileSync(marker, 'utf8')
+  failNextRename.add(path)
+  onTestFinished(() => { failNextRename.delete(path) })
+
+  await expect(recoverLocalProfilePlugins(dir, anchor)).rejects.toMatchObject({
+    code: 'PLUGIN_MANAGER_RECOVERY_FAILED', cause: { code: 'EIO' },
+  })
+  expect(readFileSync(marker, 'utf8')).toBe(record)
+  if (existsSync(path)) expect(readFileSync(code, 'utf8')).toBe('0.7.2')
+
+  expect(await recoverLocalProfilePlugins(dir, anchor)).toEqual([])
+  for (const [file, text] of files) expect(readFileSync(file, 'utf8')).toBe(text)
+  expect(readProfileManifest('test', path).version).toBe('0.7.2')
+  expect(readFileSync(code, 'utf8')).toBe('0.7.2')
+  expect(existsSync(marker)).toBe(false)
   expect(await recoverLocalProfilePlugins(dir, anchor)).toEqual([])
 })
 
