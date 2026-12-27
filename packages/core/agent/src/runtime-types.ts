@@ -398,7 +398,7 @@ declare module '@deepseek-ai/cordis' {
     ): void
 
     /**
-     * A direct submission must wait for maintenance, including maintenance started by an insertion listener.
+     * Input was inserted without requesting a wake, or must wait behind maintenance.
      * @param payload - Owning agent and the message still awaiting a wake.
      * @mode emit
      */

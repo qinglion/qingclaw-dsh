@@ -176,7 +176,8 @@ export class ReactLoopInbox implements InboxContract {
     const claims = state.claim[source]
     if (claims.length === 0) return
     const queued = new Set([...state.queues['next-turn'], ...state.queues['next-step']].map(message => message.id))
-    this.splice('next-turn', 0, 0, claims.filter(message => !queued.has(message.id)))
+    // Recovered claims keep their prior ownership. They are not new submissions.
+    this.mutate('next-turn', 0, 0, claims.filter(message => !queued.has(message.id)), true)
   }
 
   /** Whether either pending-message list contains work. */
@@ -307,6 +308,7 @@ export class ReactLoopInbox implements InboxContract {
    * @param start - splice position.
    * @param deleteCount - maximum number of messages to remove.
    * @param inserted - messages to insert at the resolved position.
+   * @param wakeup - True only when the owning driver will wake after this mutation.
    * @returns messages removed by the splice.
    */
   splice(
@@ -314,8 +316,9 @@ export class ReactLoopInbox implements InboxContract {
     start: number,
     deleteCount: number,
     inserted: UserMessage[],
+    wakeup = false,
   ): UserMessage[] {
-    return this.mutate(target, start, deleteCount, inserted, true)
+    return this.mutate(target, start, deleteCount, inserted, true, !wakeup)
   }
 
   /** Locate one pending identity across both owned lists. */
@@ -335,6 +338,7 @@ export class ReactLoopInbox implements InboxContract {
     deleteCount: number,
     inserted: UserMessage[],
     discardRemoved: boolean,
+    postponed = false,
   ): UserMessage[] {
     const { queues } = this.readState()
     const inbox = queues[target]
@@ -364,6 +368,7 @@ export class ReactLoopInbox implements InboxContract {
     }
     for (const message of event.data.inserted) {
       this.dispatch.emit('agent/inbox/inserted', { message })
+      if (postponed && this.locate(message.id)) this.dispatch.emit('agent/inbox/postponed', { message })
     }
     return removed
   }

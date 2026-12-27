@@ -16,7 +16,7 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import type { AccountRequestCredential, DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { AssistantStreamAccumulator, lastAssistantStreamChunk, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { BlockAssembler, createAssistantMessage, createToolResultMessage, createUserMessage, type GenerateOptions, type ToolCallId, LlmRuntime } from '@deepseek-ai/dsh-llm'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { buildSessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import WebRuntime from '@deepseek-ai/dsh-web'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -168,7 +168,7 @@ type Failure = { elapsed: number; cause: 'idle' | 'network' | 503 | 429 | 401 }
 
 async function recoveryHarness(
   sequence: (Failure | 'tool' | 'success' | Promise<Response>)[], policy: 'normal' | 'always' = 'normal', official = false,
-  credentialTimeout?: number,
+  credentialTimeout?: number, loader = false,
 ) {
   const bodies: ChatCompletionRequest[] = []
   let elapsed = 0
@@ -209,7 +209,7 @@ async function recoveryHarness(
     }
     return new Response('upstream unavailable', { status: reply.cause })
   }, official ? 'https://api.qingclaw.com/v1' : undefined, policy,
-  sequence.some(item => typeof item === 'object' && 'cause' in item && item.cause === 'idle'), false, credentialTimeout)
+  sequence.some(item => typeof item === 'object' && 'cause' in item && item.cause === 'idle'), loader, credentialTimeout)
   const loop = await mountAgentLoopTestHarness(ctx)
   const agent = await loop.create(SessionId('account-retry'), { provider: 'deepseek-account', model: 'qwen-plus' })
   const send = async (target = agent) => {
@@ -1117,6 +1117,147 @@ describe('QingClaw gateway order attribution', () => {
       }
     },
   )
+
+  it.each(['other', 'same', 'logout', 'disabled-edit', 'same-edit', 'other-edit', 'cancel-edit'] as const)(
+    'preserves queue ownership across account plugin replacement (%s)', async (mode) => {
+      const { ctx, agent, bodies, send } = await recoveryHarness([], 'normal', false, undefined, true)
+      const account = await ctx.deepseekAccount.getPlatformSession()
+      if (!account) throw new Error('Expected the test login')
+      const login = vi.spyOn(ctx.deepseekAccount, 'getPlatformSession').mockResolvedValue(account)
+      const queued = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Original queue' }] })
+      const controller = new SessionCommandController(ctx, new ApiSessionAgentController(ctx), '/workspace')
+      const edit = () => controller.updateQueue({
+        sessionId: agent.id, itemId: queued.id, action: { kind: 'edit', content: [{ type: 'text', text: 'Edited queue' }] },
+      })
+      await agent.runMaintenance(async () => {
+        agent.followup(queued)
+        login.mockResolvedValue({ ...account, token: 'next-login' })
+      })
+      await agent.whenIdle()
+      expect(agent.inbox.nextTurn).toEqual([queued])
+      if (mode === 'other-edit' || mode === 'cancel-edit') await edit()
+      await ctx.loader.root.update([])
+      await ctx.loader.await()
+      if (mode === 'logout') ctx.emit('deepseek-account/signed-out')
+      if (mode === 'disabled-edit') await edit()
+      await ctx.loader.root.update([{
+        id: 'llm-qingclaw-account', name: 'cordis:qingclaw', config: { baseURL: 'https://gateway.qingclaw.test/test/v1' },
+      }])
+      await ctx.loader.await()
+      if (mode !== 'other') login.mockResolvedValue(account)
+      if (mode === 'same-edit') await edit()
+      if (mode === 'cancel-edit') {
+        const stop = ctx.on('agent/inbox/claimed', ({ message }) => {
+          if (message.id !== queued.id) return
+          stop()
+          agent.cancel({ kind: 'user' }, { keepInbox: true })
+        })
+      }
+      if (mode === 'other' || mode === 'logout' || mode === 'cancel-edit') {
+        await controller.resumeQueue({ sessionId: agent.id })
+        await agent.whenIdle()
+      }
+      await send()
+      if (mode === 'same' || mode === 'same-edit') {
+        expect(bodies).toHaveLength(2)
+        expect(JSON.stringify(bodies[0]?.messages)).toContain(mode === 'same' ? 'Original queue' : 'Edited queue')
+        expect(agent.inbox.nextTurn).toEqual([])
+        return
+      }
+      expect(bodies).toHaveLength(1)
+      expect(JSON.stringify(bodies[0]?.messages)).toContain('Continue')
+      expect(JSON.stringify(bodies[0]?.messages)).not.toContain(' queue')
+      expect(agent.inbox.nextTurn.map(message => message.id)).toEqual([queued.id])
+      if (mode === 'logout') return
+      login.mockResolvedValue(account)
+      await controller.resumeQueue({ sessionId: agent.id })
+      await agent.whenIdle()
+      expect(bodies).toHaveLength(2)
+      expect(JSON.stringify(bodies[1]?.messages)).toContain(mode === 'other' ? 'Original queue' : 'Edited queue')
+      expect(agent.inbox.nextTurn).toEqual([])
+    },
+  )
+
+  it('does not apply an in-flight resume to edited restored input', async () => {
+    const { ctx, agent, bodies, send } = await recoveryHarness([])
+    const account = await ctx.deepseekAccount.getPlatformSession()
+    if (!account) throw new Error('Expected the test login')
+    const login = vi.spyOn(ctx.deepseekAccount, 'getPlatformSession').mockResolvedValue(account)
+    const queued = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Original queue' }] })
+    agent.inbox.append('next-turn', queued)
+    const root = await mkdtemp(join(tmpdir(), 'qc-queue-'))
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    await ctx.plugin(JsonlSessionPersistence, { root })
+    const sessionId = SessionId('paused')
+    const data = await ctx.sessionData.create(sessionId, {}, { seed: await agent.session.readEvents() })
+    try { await data.flush() } finally { await data.close() }
+    const { agent: restored } = await ctx.agents.resume({ resumeSessionId: sessionId, agentOptions: agent.options })
+    const controller = new SessionCommandController(ctx, new ApiSessionAgentController(ctx), '/workspace')
+    const barrier = Promise.withResolvers<PlatformSession>()
+    login.mockReturnValueOnce(barrier.promise)
+    try {
+      await controller.resumeQueue({ sessionId })
+      login.mockResolvedValue({ ...account, token: 'next-login' })
+      await controller.updateQueue({
+        sessionId, itemId: queued.id, action: { kind: 'edit', content: [{ type: 'text', text: 'Edited queue' }] },
+      })
+    } finally {
+      login.mockResolvedValue(account)
+      barrier.resolve(account)
+    }
+    await restored.whenIdle()
+    await send(restored)
+    expect(bodies).toHaveLength(1)
+    expect(JSON.stringify(bodies[0]?.messages)).not.toContain('Edited queue')
+    expect(restored.inbox.nextTurn.map(message => message.id)).toEqual([queued.id])
+    await controller.resumeQueue({ sessionId })
+    await restored.whenIdle()
+    expect(bodies).toHaveLength(2)
+    expect(JSON.stringify(bodies[1]?.messages)).toContain('Edited queue')
+  })
+
+  it.each(['append', 'inject'] as const)('checks idle input inserted without a wake (%s)', async (mode) => {
+    const { ctx, agent, bodies, send } = await recoveryHarness([])
+    const account = await ctx.deepseekAccount.getPlatformSession()
+    if (!account) throw new Error('Expected the test login')
+    const login = vi.spyOn(ctx.deepseekAccount, 'getPlatformSession').mockResolvedValue(account)
+    const queued = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Original queue' }] })
+    if (mode === 'append') agent.inbox.append('next-turn', queued)
+    else agent.inject(queued)
+    login.mockResolvedValue({ ...account, token: 'next-login' })
+    await send()
+    expect(bodies).toHaveLength(1)
+    expect(JSON.stringify(bodies[0]?.messages)).not.toContain('Original queue')
+    expect([...agent.inbox.nextTurn, ...agent.inbox.nextStep]).toEqual([queued])
+    login.mockResolvedValue(account)
+    agent.wake()
+    await agent.whenIdle()
+    expect(bodies).toHaveLength(2)
+    expect(JSON.stringify(bodies[1]?.messages)).toContain('Original queue')
+  })
+
+  it('keeps an interrupted claim parked after a restart', async () => {
+    const { ctx, agent, bodies, send } = await recoveryHarness([])
+    const queued = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Interrupted queue' }] })
+    agent.inbox.append('next-turn', queued)
+    agent.session.append('turn/start', { turn: 1 })
+    agent.session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [] })
+    const root = await mkdtemp(join(tmpdir(), 'qc-queue-'))
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    await ctx.plugin(JsonlSessionPersistence, { root })
+    const id = SessionId('paused')
+    const file = await ctx.sessionPersistence.create(buildSessionHeader(id))
+    try { await file.append(await agent.session.readEvents()) } finally { await file.close() }
+    const { agent: restored } = await ctx.agents.resume({ resumeSessionId: id, agentOptions: agent.options })
+    await send(restored)
+    expect(bodies).toHaveLength(1)
+    expect(JSON.stringify(bodies[0]?.messages)).not.toContain('Interrupted queue')
+    expect(restored.inbox.nextTurn).toEqual([queued])
+    restored.wake({ resumeQueue: true })
+    await restored.whenIdle()
+    expect(bodies).toHaveLength(2)
+    expect(JSON.stringify(bodies[1]?.messages)).toContain('Interrupted queue')
+  })
 
   it('requires explicit resumption when queued local input would move to an account', async () => {
     const { ctx, agent, send, bodies } = await recoveryHarness([])
