@@ -1038,9 +1038,10 @@ describe('media login isolation', () => {
     if (route === 'quota') exhaustBalance()
     const host = await mount()
     const file = 'private.png'
+    const lookup = route === 'video_get' ? route : 'media_get'
     const run = route === 'generate'
       ? tool(host, 'image_generate').execute({ prompt: 'private', output_path: file }, { callId: 'original' })
-      : tool(host, route === 'video_get' ? route : 'media_get').execute({ id: receipt, output_path: file })
+      : tool(host, lookup).execute({ id: receipt, output_path: file })
     await expect(run).rejects.toMatchObject({ code: 'ABORTED' })
     await expect(run).rejects.not.toThrow(/private|cdn[.]test/u)
     await expect(readFile(join(host.root, file))).rejects.toMatchObject({ code: 'ENOENT' })

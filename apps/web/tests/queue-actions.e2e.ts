@@ -75,9 +75,8 @@ describe('web e2e: queue row actions', () => {
 
   /** Wait for the exact queue mutation response before observing its unlocked actions. */
   async function settleQueueAction(action: () => Promise<void>, remainingText: string): Promise<void> {
-    const response = page.waitForResponse('**/api/session/updateQueue')
-    await action()
-    expect((await response).ok()).toBe(true)
+    const [response] = await Promise.all([page.waitForResponse('**/api/session/updateQueue'), action()])
+    expect(response.ok()).toBe(true)
     const row = page.locator('[data-queue-dock] li', { hasText: remainingText })
     await expect.poll(() => row.getByRole('button', { name: 'Edit queued message' }).isEnabled()).toBe(true)
     await expect.poll(() => row.getByRole('button', { name: 'Remove queued message' }).isEnabled()).toBe(true)
@@ -105,7 +104,8 @@ describe('web e2e: queue row actions', () => {
     const tripwire = watchConsole(page)
     await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
     await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
-    await connectFreshWorkspace(page, scaffold.workspaceCwd)
+    const { workspaceCwd } = scaffold
+    await connectFreshWorkspace(page, workspaceCwd)
     onTestFailed(() => saveFailureShot(page, 'web-e2e-queue-actions'))
 
     const input = page.locator('[data-composer-input]').first()
@@ -137,7 +137,7 @@ describe('web e2e: queue row actions', () => {
         expect(await input.textContent()).toBe(REMOVE)
         expect(await input.getAttribute('contenteditable')).toBe('false')
         expect(await page.locator('[data-queue-dock] [data-submission-echo]').count()).toBe(0)
-        const sending = await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd)
+        const sending = await captureStableAria(page, '[class*="centerCol"]', workspaceCwd)
         await compareOrRefreshGolden(SENDING_EXPECTED, sending, MODE)
       } finally {
         release.resolve(undefined)
@@ -159,7 +159,7 @@ describe('web e2e: queue row actions', () => {
     const collapsedSnapshot = await captureStableAria(
       page,
       '[class*="centerCol"]',
-      scaffold.workspaceCwd,
+      workspaceCwd,
     )
     await compareOrRefreshGolden(COLLAPSED_EXPECTED, collapsedSnapshot, MODE)
     await queueHeader.click()
@@ -218,7 +218,7 @@ describe('web e2e: queue row actions', () => {
     expect(tooltipGeometry).not.toBeNull()
     expect(Math.abs(tooltipGeometry!.tooltipCenter - tooltipGeometry!.declaredLeft)).toBeLessThan(2)
     expect(Math.abs(tooltipGeometry!.tooltipTop - tooltipGeometry!.declaredTop)).toBeLessThan(2)
-    const editingSnapshot = await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd)
+    const editingSnapshot = await captureStableAria(page, '[class*="centerCol"]', workspaceCwd)
     await compareOrRefreshGolden(EDITING_EXPECTED, editingSnapshot, MODE)
     await settleQueueAction(() => save.click(), EDITED)
     await page.getByText(EDITED, { exact: true }).waitFor()
@@ -234,7 +234,7 @@ describe('web e2e: queue row actions', () => {
     await editTooltip.waitFor()
     await expectTooltipOnTop(editTooltip)
 
-    const snapshot = await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd)
+    const snapshot = await captureStableAria(page, '[class*="centerCol"]', workspaceCwd)
     await compareOrRefreshGolden(UI_EXPECTED, snapshot, MODE)
     expect(sessionEvents.filter(event => event.type === 'user/message' && event.data.source.kind === 'user')).toHaveLength(1)
     await page.route('**/api/session/prompt', async (route) => {
@@ -259,7 +259,7 @@ describe('web e2e: queue row actions', () => {
     expect(await page.locator('[data-queue-dock] [data-submission-echo]').count()).toBe(0)
     const failed = [
       await failure.ariaSnapshot(),
-      await captureStableAria(page, '[data-composer-card]', scaffold.workspaceCwd),
+      await captureStableAria(page, '[data-composer-card]', workspaceCwd),
     ].join('\n')
     await compareOrRefreshGolden(FAILED_EXPECTED, failed, MODE)
 
@@ -283,7 +283,7 @@ describe('web e2e: queue row actions', () => {
     await expect.poll(() => input.textContent()).toBe(FAILED)
     await compareOrRefreshGolden(WRITER_HELD_EXPECTED, [
       await writerHeld.ariaSnapshot(),
-      await captureStableAria(page, '[data-composer-card]', scaffold.workspaceCwd),
+      await captureStableAria(page, '[data-composer-card]', workspaceCwd),
     ].join('\n'), MODE)
 
     await input.fill(TAIL)
@@ -313,12 +313,12 @@ describe('web e2e: queue row actions', () => {
     await expect.poll(() => page.getByRole('tooltip', { name: 'Stop generating Esc Esc', exact: true }).count()).toBe(0)
     if (method === 'button') await expect.poll(() => page.getByRole('tooltip').count()).toBe(0)
     else await page.getByRole('tooltip', { name: 'Resume queue', exact: true }).waitFor()
-    const preservedSnapshot = await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd)
+    const preservedSnapshot = await captureStableAria(page, '[class*="centerCol"]', workspaceCwd)
     await compareOrRefreshGolden(PRESERVED_EXPECTED, preservedSnapshot, MODE)
     const expanded = await captureExpandedTurnProcessAria(
       page,
       '[class*="centerCol"]',
-      scaffold.workspaceCwd,
+      workspaceCwd,
     )
     await compareOrRefreshGolden(PRESERVED_EXPANDED_EXPECTED, expanded, MODE)
 
