@@ -248,6 +248,16 @@ describe('forge panel revisit', () => {
 })
 
 describe('forge panel sign-in after a refused status read', () => {
+  // A repeated failure can share its predecessor's timestamp. The panel only publishes changed states.
+  async function refuse(opened: Bench, follower: Follower, message: string): Promise<ForgePanelState> {
+    opened.provider.failures.set(7, { code: 'unauthenticated', message })
+    opened.ctx.forge.status.refresh(seven)
+    return await follower.next((state) => {
+      const update = state.changeRequests.find(entry => entry.url === pullUrl(7))?.update ?? null
+      return update !== null && 'failure' in update && update.failure.code === 'unauthenticated' && update.failure.message === message
+    })
+  }
+
   it('probes sign-in again when a status read on the host shown as ready is refused as unauthenticated', async () => {
     const { repo } = await project()
     const opened = await open(repo)
@@ -258,17 +268,22 @@ describe('forge panel sign-in after a refused status read', () => {
     await follower.until(state => polled(state, pullUrl(7)))
     expect(opened.provider.probes).toEqual(['fake.test'])
 
-    opened.provider.failures.set(7, { code: 'unauthenticated', message: 'gh auth login' })
-    opened.provider.readinessImpl = () => Promise.resolve(SIGNED_OUT)
-    opened.ctx.forge.status.refresh(seven)
-
-    await follower.until(state => failing(state, pullUrl(7)) && state.readiness === null)
+    // A follower may skip intermediate states. Keep the probe pending until the panel shows it.
+    const held = Promise.withResolvers<ForgeReadiness>()
+    opened.provider.readinessImpl = () => held.promise
+    cleanups.push(() => {
+      held.resolve(SIGNED_OUT)
+      return Promise.resolve()
+    })
+    const probing = await refuse(opened, follower, 'gh auth login')
+    expect(probing.readiness).toBeNull()
+    held.resolve(SIGNED_OUT)
     await follower.until(state => state.readiness?.state === 'unauthenticated')
     expect(opened.provider.probes).toEqual(['fake.test', 'fake.test'])
 
     // A further refused read finds the host no longer shown as ready.
-    opened.ctx.forge.status.refresh(seven)
-    await follower.next(state => failing(state, pullUrl(7)))
+    const again = await refuse(opened, follower, 'still signed out')
+    expect(again.readiness).toEqual(SIGNED_OUT)
     expect(opened.provider.probes).toEqual(['fake.test', 'fake.test'])
   })
 
@@ -278,22 +293,21 @@ describe('forge panel sign-in after a refused status read', () => {
     shellTurn(opened.session, 1, [{ callId: 'create', command: 'gh pr create --fill', output: `${pullUrl(7)}\n` }])
     const follower = reader(opened)
     await follower.until(state => ready(state) && polled(state, pullUrl(7)))
-    const refusedOnce = async (): Promise<void> => {
-      opened.provider.failures.set(7, { code: 'unauthenticated', message: 'gh auth login' })
-      opened.ctx.forge.status.refresh(seven)
-      await follower.next(state => failing(state, pullUrl(7)))
-    }
+    expect(opened.provider.probes).toEqual(['fake.test'])
 
     // The probe keeps answering that the host is ready, as for a token that lacks access to one repository.
-    await refusedOnce()
+    await refuse(opened, follower, 'gh auth login')
     await follower.until(state => failing(state, pullUrl(7)) && state.readiness?.state === 'ready')
-    await refusedOnce()
+    expect(opened.provider.probes).toEqual(['fake.test', 'fake.test'])
+    const again = await refuse(opened, follower, 'still refused')
+    expect(again.readiness).toEqual(READY)
     expect(opened.provider.probes).toEqual(['fake.test', 'fake.test'])
 
     opened.provider.failures.delete(7)
     opened.ctx.forge.status.refresh(seven)
     await follower.next(state => !failing(state, pullUrl(7)))
-    await refusedOnce()
+    expect(opened.provider.probes).toEqual(['fake.test', 'fake.test'])
+    await refuse(opened, follower, 'sign in again')
     await vi.waitFor(() => { expect(opened.provider.probes).toEqual(['fake.test', 'fake.test', 'fake.test']) })
   })
 
