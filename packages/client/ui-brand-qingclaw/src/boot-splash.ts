@@ -6,7 +6,7 @@
  * the screen to the application when the shell boot node leaves the document.
  * @module @deepseek-ai/dsh-client-ui-brand-qingclaw/src/boot-splash
  */
-import type { IndexInjection } from '@deepseek-ai/dsh-host-webserver'
+import type { IndexInjection } from '@deepseek-ai/dsh-host-webserver/types'
 
 /** Element id of the injected splash; also its CSS scope. */
 export const BOOT_SPLASH_ID = 'qingclaw-boot'

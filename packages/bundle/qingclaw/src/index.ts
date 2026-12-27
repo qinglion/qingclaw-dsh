@@ -17,7 +17,7 @@ import { installMigrationPolicy } from './migration.ts'
 import { installScriptOutcome } from './script-outcome.ts'
 import { installReadCoverage } from './read-coverage.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'qingclaw-word-preview': { kind: 'qingclaw-word-preview'; form: 'notice'; summary: string }
     'qingclaw-lean-continuation': { kind: 'qingclaw-lean-continuation'; form: 'instructions' }

@@ -524,7 +524,7 @@ type ThingKind = keyof ThingMap          // 'a' | 'b'
 type Thing = ThingMap[keyof ThingMap]    // the discriminated union
 
 // A plugin extends it without touching the source package:
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface ThingMap {
     'c': { kind: 'c'; /* … */ }
   }
@@ -1038,7 +1038,7 @@ Allow a queue owner to defer individual entries before the driver claims them.
  * @param payload - Candidate agent, cancellation signal and a registrar for the deferred IDs.
  * @mode emit
  */
-'agent/inbox/claiming'( this: Scoped<Agent>, payload: { agent: Agent; signal: AbortSignal; resumeQueue: boolean; defer(ids: Promise<ReadonlySet<MessageId>>): void }, ): void
+'agent/inbox/claiming'( this: Scoped<Agent>, payload: { agent: Agent; signal: AbortSignal; resumeQueue: boolean; defer: (ids: Promise<ReadonlySet<MessageId>>) => void }, ): void
 ```
 
 Types: [MessageId](llm-streaming.md) · [Scoped](scope.md)
@@ -1091,11 +1091,11 @@ Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/s
 
 #### `agent/inbox/postponed` — emit
 
-A direct submission must wait for maintenance, including maintenance started by an insertion listener.
+Input was inserted without requesting a wake, or must wait behind maintenance.
 
 ```ts cordis-catalog
 /**
- * A direct submission must wait for maintenance, including maintenance started by an insertion listener.
+ * Input was inserted without requesting a wake, or must wait behind maintenance.
  * @param payload - Owning agent and the message still awaiting a wake.
  * @mode emit
  */
@@ -1118,7 +1118,7 @@ Capture per-command state before a prompt or queue resume waits for its agent.
  * @param payload - Register a synchronous callback for delivery. Only prompts have a message ID.
  * @mode emit
  */
-'agent/input-preparing'( payload: { sessionId: SessionId; onDelivery(bind: (agent: Agent, id?: MessageId) => Disposable | void): void }, ): void
+'agent/input-preparing'( payload: { sessionId: SessionId; onDelivery: (bind: (agent: Agent, id?: MessageId) => Disposable | void) => void }, ): void
 ```
 
 Types: [MessageId](llm-streaming.md)

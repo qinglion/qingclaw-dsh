@@ -260,7 +260,7 @@
   grid-area: options;
   min-width: 0;
   min-height: 0;
-  padding: 0 24px 24px;
+  padding: 0 var(--dsh-settings-options-inset, 24px) 24px;
   overflow-y: auto;
 }
 

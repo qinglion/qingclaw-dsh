@@ -788,19 +788,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
-    key: 'config',
-    summary: 'Read-only access to other packages\' synced Config; a plugin receives its own through `apply`.',
-    description: 'Read-only access to other packages\' synced Config; a plugin receives its own through `apply`.',
-    methods: [
-      {
-        signature: 'resolveConfigByPackage<C>(packageName: string): SyncedConfig<C> | undefined',
-        description: 'The synced Config object of a package\'s current plugin activation, as that activation\'s `apply` received it. Each activation receives a new object, so the result changes when the plugin is replaced. The caller states the package\'s shared Config type.',
-        parameters: [{ name: 'packageName', description: 'package name of the graph row.' }],
-        returns: 'the object, or undefined while no activation of the package is running.',
-      },
-    ],
-  },
-  {
     key: 'configEditor',
     summary: 'Persist complete raw configs and profile rows, and apply them through the normal Loader path.',
     description: 'Persist complete raw configs and profile rows, and apply them through the normal Loader path.',
@@ -7151,7 +7138,7 @@ export const EVENT_API: readonly EventApiEntry[] = [
   {
     name: 'agent/inbox/claiming',
     mode: 'emit',
-    signature: '\'agent/inbox/claiming\'( this: Scoped<Agent>, payload: { agent: Agent; signal: AbortSignal; resumeQueue: boolean; defer(ids: Promise<ReadonlySet<MessageId>>): void }, ): void',
+    signature: '\'agent/inbox/claiming\'( this: Scoped<Agent>, payload: { agent: Agent; signal: AbortSignal; resumeQueue: boolean; defer: (ids: Promise<ReadonlySet<MessageId>>) => void }, ): void',
     summary: 'Allow a queue owner to defer individual entries before the driver claims them.',
     description: 'Allow a queue owner to defer individual entries before the driver claims them.',
     parameters: [{ name: 'payload', description: 'Candidate agent, cancellation signal and a registrar for the deferred IDs.' }],
@@ -7176,14 +7163,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     name: 'agent/inbox/postponed',
     mode: 'emit',
     signature: '\'agent/inbox/postponed\'(this: Scoped<Agent>, payload: { agent: Agent; message: UserMessage }): void',
-    summary: 'A direct submission must wait for maintenance, including maintenance started by an insertion listener.',
-    description: 'A direct submission must wait for maintenance, including maintenance started by an insertion listener.',
+    summary: 'Input was inserted without requesting a wake, or must wait behind maintenance.',
+    description: 'Input was inserted without requesting a wake, or must wait behind maintenance.',
     parameters: [{ name: 'payload', description: 'Owning agent and the message still awaiting a wake.' }],
   },
   {
     name: 'agent/input-preparing',
     mode: 'emit',
-    signature: '\'agent/input-preparing\'( payload: { sessionId: SessionId; onDelivery(bind: (agent: Agent, id?: MessageId) => Disposable | void): void }, ): void',
+    signature: '\'agent/input-preparing\'( payload: { sessionId: SessionId; onDelivery: (bind: (agent: Agent, id?: MessageId) => Disposable | void) => void }, ): void',
     summary: 'Capture per-command state before a prompt or queue resume waits for its agent.',
     description: 'Capture per-command state before a prompt or queue resume waits for its agent.',
     parameters: [{ name: 'payload', description: 'Register a synchronous callback for delivery. Only prompts have a message ID.' }],
@@ -14171,14 +14158,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SurfaceSnapshot',
     declaration: 'export interface SurfaceSnapshot {\n    readonly generation: number;\n    readonly tree: readonly SerializedNode[] | null;\n}',
-  },
-  {
-    name: 'SyncedConfig',
-    declaration: 'export type SyncedConfig<C> = {\n    readonly [K in keyof C as NonNullable<C[K]> extends Volatile<unknown> ? K : never]-?: NonNullable<C[K]> extends Volatile<infer V> ? SyncedConfigRef<V | undefined> : never;\n};',
-  },
-  {
-    name: 'SyncedConfigRef',
-    declaration: 'export interface SyncedConfigRef<T> extends Volatile<T>, ObservableSnapshot<VolatileSnapshot<T>> {\n}',
   },
   {
     name: 'SyncedConfigValues',
