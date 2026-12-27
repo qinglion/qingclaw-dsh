@@ -32,6 +32,7 @@ interface ChatScrollState extends ChatReadingState {
   readonly busyTurn: number | null
   readonly navigateToTurn: ChatNavigation['navigateToTurn']
   readonly loadEarlier: ChatNavigation['loadEarlier']
+  readonly contentFits: boolean
   readonly historyInputHeld: boolean
   readonly historyProcessing: boolean
   readonly historyPending: boolean
@@ -55,6 +56,7 @@ export function useChatScroll(input: ChatScrollInput): ChatScrollState {
   } = input
   const { viewport, listRef, columnRef } = useChatViewport()
   const [historyInputHeld, setHistoryInputHeld] = useState(false)
+  const [contentFits, setContentFits] = useState(false)
   const { reading, state } = useChatReading(viewport, chatScroll, loadedTurns.at(-1)?.turn ?? null)
   // A Conversation scrollport reads these marks on itself; Chat's own list has its own rules.
   useLayoutEffect(() => {
@@ -139,6 +141,9 @@ export function useChatScroll(input: ChatScrollInput): ChatScrollState {
       intent: () => { cancelPendingFollow(); reading.interruptFollow() },
       resize: () => {
         if (!content.current.opened) return
+        // A resize can remove all scroll range without changing the reader's follow intent.
+        const { scroller } = viewport
+        setContentFits(scroller !== null && scroller.clientHeight > 0 && scroller.scrollHeight <= scroller.clientHeight)
         navigation.requestHistoryCheck()
         if (navigation.contentCommitted()) {
           navigation.reconcile()
@@ -209,7 +214,7 @@ export function useChatScroll(input: ChatScrollInput): ChatScrollState {
   }, [navigation, reading, cancelPendingFollow])
 
   return {
-    listRef, columnRef, ...state, busyTurn, motion: viewport.motion,
+    listRef, columnRef, ...state, contentFits, busyTurn, motion: viewport.motion,
     navigateToTurn: navigation.navigateToTurn,
     loadEarlier: navigation.loadEarlier,
     historyPending,

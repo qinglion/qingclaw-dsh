@@ -326,7 +326,7 @@ export function ChatView({
           <div className={css.turnSpacer} data-chat-turn-spacer aria-hidden="true" />
         </div>
       </div>
-      {!scroll.followingTail && (
+      {!scroll.followingTail && !scroll.contentFits && (
         <div className={css.toBottomSlot}>
           <button
             type="button"

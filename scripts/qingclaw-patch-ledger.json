@@ -101,8 +101,8 @@
     {
       "glob": "packages/client/ui-chat/**",
       "kind": "feature",
-      "intent": "运行中标记与轮次用量的展示增强",
-      "exit": "上游接受 running mark 插槽后删除"
+      "intent": "展示运行中标记和轮次用量，全文可见时隐藏回到底部按钮并保留阅读位置",
+      "exit": "上游提供 running mark 插槽后移除标记补丁，支持无滚动范围时隐藏按钮后移除对应判断"
     },
     {
       "glob": "packages/client/ui-model-selection/**",
