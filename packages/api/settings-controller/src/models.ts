@@ -140,6 +140,7 @@ export class ModelController extends TypertRemoteService {
     if (await hasProviderApiKey(this.ctx)) return
     if (this.ctx.agentDefaultModel.isUserSelected()) return
     const catalog = await buildModelCatalog(this.ctx)
+    if (this.ctx.agentDefaultModel.isUserSelected()) return
     const models = catalog.groups.find(group => group.id === provider)?.models ?? []
     const model = models[0]
     if (model === undefined) throw new RemoteError('models/provider-models-unavailable',

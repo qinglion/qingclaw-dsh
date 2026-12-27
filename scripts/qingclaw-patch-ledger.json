@@ -207,7 +207,7 @@
     {
       "glob": "packages/llm/**",
       "kind": "upstream-worthy",
-      "intent": "模型目录的登录隔离、计价倍数、模态与用量口径",
+      "intent": "模型目录的登录隔离、计价倍数、模态、用量口径与网站默认模型同步",
       "exit": "上游合并 PR 后删除",
       "pr": "待提交"
     },
@@ -235,7 +235,7 @@
     {
       "glob": "packages/core/**",
       "kind": "upstream-worthy",
-      "intent": "默认模型记录用户显式选择",
+      "intent": "默认模型记录用户显式选择，跳过手选提交前排队的过时后台写入",
       "exit": "上游合并 PR 后删除",
       "pr": "待提交"
     },

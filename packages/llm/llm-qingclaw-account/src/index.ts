@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { setTimeout as pause } from 'node:timers/promises'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
-import type { Context } from '@deepseek-ai/cordis'
+import { symbols, type Context } from '@deepseek-ai/cordis'
 import { APP_IDENTITY, attributionHeaders, LlmError } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-deepseek-account'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
@@ -270,6 +270,7 @@ export function apply(ctx: Context, config: Config): void {
     }
   }
   let loggedListing: ModelListing | undefined
+  let pendingDefault: { owner: object; model: string } | undefined
   const connectionOf = (view: ListingView): AccountConnection => {
     const resolved = settings()
     const result = resolveListedCatalog({
@@ -288,6 +289,7 @@ export function apply(ctx: Context, config: Config): void {
     const result = connection.catalog
     const preferred = view.listing?.entries.find(entry => entry.default)?.id
     const defaults = ctx.get('agentDefaultModel') as {
+      readonly [symbols.original]?: object
       currentSelection(): { provider: string; model: string }
       isUserSelected(): boolean
       saveSelection(selection: { provider: string; model: string }): Promise<void>
@@ -297,8 +299,18 @@ export function apply(ctx: Context, config: Config): void {
       // The website default applies until the user saves a choice of their own;
       // a remembered selection survives refreshes unless its model leaves the catalog.
       const listed = result.offered.some(model => model.id === current.model)
-      if (current.provider === PROVIDER && current.model !== preferred && (!defaults.isUserSelected() || !listed)) {
-        void defaults.saveSelection({ provider: PROVIDER, model: preferred })
+      // Compare with the last queued change. A refresh can restore the original
+      // website default before the first profile write has finished.
+      const owner = defaults[symbols.original] ?? defaults
+      const target = pendingDefault?.owner === owner ? pendingDefault.model : current.model
+      if (current.provider === PROVIDER && target !== preferred && (!defaults.isUserSelected() || !listed)) {
+        const pending = { owner, model: preferred }
+        pendingDefault = pending
+        const settled = () => { if (pendingDefault === pending) pendingDefault = undefined }
+        void defaults.saveSelection({ provider: PROVIDER, model: preferred }).then(settled, () => {
+          settled()
+          console.warn(LOG_TAG, 'Could not save the website default model.')
+        })
       }
     }
     if (view.listing !== loggedListing) {

@@ -47,6 +47,40 @@ it('remembers an explicit user choice and clears the mark on a deployment save',
   expect(ctx.agentDefaultModel.currentSelection()).toEqual({ provider: 'test', model: 'catalog' })
 })
 
+it('protects a pending manual selection from background saves based on the previous default', async () => {
+  const { configurationFixture } = await import('../../../settings/settings/tests/configuration-fixture.ts')
+  const { ctx } = await configurationFixture({ hmr: false })
+  const defaults = ctx.agentDefaultModel
+  const chosen = { provider: 'test', model: 'chosen', reasoningEffort: brandString<ReasoningEffortId>('high') }
+  await Promise.all([
+    defaults.saveSelection({ provider: 'test', model: 'previous' }),
+    defaults.saveSelection(chosen, { userSelected: true }),
+    defaults.saveSelection({ provider: 'test', model: 'stale' }),
+    defaults.saveSelection({ provider: 'test', model: 'also-stale' }),
+  ])
+  expect(defaults.currentSelection()).toEqual(chosen)
+  expect(defaults.isUserSelected()).toBe(true)
+  await defaults.saveSelection({ provider: 'test', model: 'replacement' })
+  expect(defaults.currentSelection().model).toBe('replacement')
+  expect(defaults.isUserSelected()).toBe(false)
+})
+
+it('preserves the last explicit save and lets a deployment save follow a failed choice', async () => {
+  const { configurationFixture } = await import('../../../settings/settings/tests/configuration-fixture.ts')
+  const { ctx } = await configurationFixture({ hmr: false })
+  const defaults = ctx.agentDefaultModel
+  await Promise.all(['first', 'second'].map(model => defaults.saveSelection({ provider: 'test', model }, { userSelected: true })))
+  expect(defaults.currentSelection().model).toBe('second')
+  const edit = vi.spyOn(ctx.configEditor, 'edit').mockRejectedValueOnce(new Error('save denied'))
+  onTestFinished(() => { edit.mockRestore() })
+  const failed = defaults.saveSelection({ provider: 'test', model: 'third' }, { userSelected: true })
+  const fallback = defaults.saveSelection({ provider: 'test', model: 'fallback' })
+  await expect(failed).rejects.toThrow('save denied')
+  await fallback
+  expect(defaults.currentSelection().model).toBe('fallback')
+  expect(defaults.isUserSelected()).toBe(false)
+})
+
 it('serializes overlapping saves and continues after a rejected write', async () => {
   const { configurationFixture } = await import('../../../settings/settings/tests/configuration-fixture.ts')
   const { ctx } = await configurationFixture({ hmr: false })

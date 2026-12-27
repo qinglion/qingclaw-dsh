@@ -208,6 +208,23 @@ describe('models catalog', () => {
 })
 
 describe('models initializeDefaultModel', () => {
+  it('keeps a manual selection saved while the login catalog is loading', async () => {
+    const { ctx, models } = await bootConfigured({ describe: vi.fn() })
+    try {
+      const account = 'deepseek-account'
+      const adapter = new CatalogAdapter('Account', [])
+      const chosen = { provider: 'test', model: 'explicit' }
+      vi.spyOn(adapter, 'listModels').mockImplementationOnce(async () => {
+        await ctx.agentDefaultModel.saveSelection(chosen, { userSelected: true })
+        return [{ provider: account, id: 'first-model', name: 'First' }]
+      })
+      ctx.effect(() => ctx.llm.registerAdapter([account], adapter))
+      await models.initializeDefaultModel()
+      expect(ctx.agentDefaultModel.currentSelection()).toEqual(chosen)
+      expect(ctx.agentDefaultModel.isUserSelected()).toBe(true)
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('keeps an explicit selection when the account no longer lists it', async () => {
     const { ctx, models } = await bootConfigured({ describe: vi.fn() })
     try {

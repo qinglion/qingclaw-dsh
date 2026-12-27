@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import sharp from 'sharp'
-import { Context } from '@deepseek-ai/cordis'
+import { Context, Service } from '@deepseek-ai/cordis'
 import { checkpointRowsOf, mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { ApiSessionAgentController } from '../../../api/session-controller/src/agent.ts'
 import { SessionCommandController } from '../../../api/session-controller/src/commands.ts'
@@ -2546,6 +2546,52 @@ describe('QingClaw account provider', () => {
         .resolves.toMatchObject({ context: { contextWindow: 1_000_000 }, defaultMaxTokens: 256_000 })
     }
   })
+  it('reports a rejected default save without failing the model list or exposing the editor error', async () => {
+    const { ctx } = await mount(listingFetch())
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    onTestFinished(() => { warn.mockRestore() })
+    const saveSelection = vi.fn(async () => {}).mockRejectedValueOnce(new Error('private editor path'))
+    ctx.provide('agentDefaultModel', {
+      currentSelection: () => ({ provider: 'deepseek-account', model: 'deepseek-v4.1-flash' }),
+      isUserSelected: () => false,
+      saveSelection,
+    } as never)
+    expect(await ctx.llm.listModels('deepseek-account')).toHaveLength(2)
+    expect(warn).toHaveBeenCalledWith('[llm-qingclaw-account]', 'Could not save the website default model.')
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('private editor path')
+    await ctx.llm.listModels('deepseek-account')
+    expect(saveSelection).toHaveBeenCalledTimes(2)
+  })
+
+  it('uses the latest website default if a refresh reverses a pending change', async () => {
+    const current = 'deepseek-v4.1-flash'
+    const provider = 'deepseek-account'
+    let preferred = 'new-upstream-model'
+    const { ctx } = await mount(async (input, init) => {
+      if (new URL(new Request(input, init).url).pathname !== '/auth-api/v0/dsh/models') return listingFetch()(input, init)
+      return Response.json({ data: DEFAULT_FOLLOW_LISTING.map(row => ({ ...row, default: row.id === preferred })) })
+    })
+    const pending = Promise.withResolvers<undefined>()
+    onTestFinished(() => { pending.resolve(undefined) })
+    const saveSelection = vi.fn(async (_next: { provider: string; model: string }) => { await pending.promise })
+    class Defaults extends Service {
+      constructor(context: Context) { super(context, 'agentDefaultModel') }
+      currentSelection() { return { provider, model: current } }
+      isUserSelected() { return false }
+      readonly saveSelection = saveSelection
+    }
+    await ctx.plugin(Defaults)
+    await ctx.llm.listModels(provider)
+    await ctx.llm.listModels(provider)
+    preferred = current
+    await ctx.llm.refreshModels(provider)
+    await ctx.llm.listModels(provider)
+    expect(saveSelection.mock.calls).toEqual([
+      [{ provider, model: 'new-upstream-model' }],
+      [{ provider, model: current }],
+    ])
+  })
+
   it('keeps a user-saved model while the website default differs', async () => {
     const { ctx } = await mount(listingFetch())
     const saveSelection = vi.fn(async (_selection: { provider: string; model: string }) => {})

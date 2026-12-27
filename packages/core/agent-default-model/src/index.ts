@@ -50,6 +50,7 @@ function selection(settings: { provider: string; model: string; reasoningEffort?
  */
 export class AgentDefaultModelConfig extends Service {
   private saves: Promise<void> = Promise.resolve()
+  private choiceRevision = 0
 
   static Config = z.object({
     provider: z.string().required().volatile(),
@@ -87,11 +88,12 @@ export class AgentDefaultModelConfig extends Service {
 
   /**
    * Save the complete default model selection. A deployment without a configuration
-   * editor keeps its composition entry. Saves commit in submission order; a failed
+   * editor keeps its composition entry. Saves run in submission order. A successful
+   * manual choice supersedes background saves queued before it finished. A failed
    * save rejects its caller without blocking later saves.
    * @param next - resolved selection accepted by an entry point.
    * @param options - how the caller obtained the selection; only an explicit user
-   * choice marks the saved default as remembered, and any other save clears that mark.
+   * choice marks the saved default as remembered, and a committed background save clears that mark.
    * @returns fulfillment after the optional profile write settles.
    */
   async saveSelection(next: ModelSelection, options?: { userSelected?: boolean }): Promise<void> {
@@ -99,12 +101,19 @@ export class AgentDefaultModelConfig extends Service {
     if (entry === undefined) return
     const editor = this.ctx.get('configEditor')
     if (editor === undefined) return
+    const explicit = options?.userSelected === true
+    const observedChoice = this.choiceRevision
     const config = {
       provider: next.provider, model: next.model,
       ...next.reasoningEffort === undefined ? {} : { reasoningEffort: String(next.reasoningEffort) },
-      ...options?.userSelected === true ? { userSelected: true } : {},
+      ...explicit ? { userSelected: true } : {},
     }
-    const saved = this.saves.then(() => editor.edit(entry, () => config))
+    const saved = this.saves.then(async () => {
+      // A background decision queued behind a manual choice saw the previous default.
+      if (!explicit && observedChoice !== this.choiceRevision) return
+      await editor.edit(entry, () => config)
+      if (explicit) this.choiceRevision++
+    })
     this.saves = saved.catch(() => {})
     await saved
   }
