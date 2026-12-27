@@ -12,7 +12,11 @@ import type { MediaKind } from './media.ts'
 const kinds = ['image', 'video', 'audio'] as const
 /** Read receipts issued by the website to older clients. */
 export const generationsPath = '/auth-api/v0/dsh/media/generations'
+// The settings UI falls back to the model ID when a display label is unusable.
+const label = z.string().regex(/\S/u).catch('').exactOptional()
 const listedModel = z.looseObject({
+  display_name: label,
+  provider: label,
   id: z.string().regex(/\S/u),
   default: z.boolean().exactOptional(),
   resolutions: z.array(z.string().regex(/\S/u)).exactOptional(),

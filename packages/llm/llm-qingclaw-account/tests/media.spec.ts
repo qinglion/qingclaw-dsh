@@ -1510,3 +1510,21 @@ describe('media handoff while awaiting a local request body', () => {
     expect(host.mutate).not.toHaveBeenCalled()
   })
 })
+
+describe('media catalog labels in settings', () => {
+  it.each([{ label: { name: 'unexpected' } }, { label: 123 }, { label: null }, { label: '  ' }])(
+    'keeps the selected ID and useful choices when a display field is malformed %j', async ({ label }) => {
+      const first = { id: 'image-first', kind: 'image', default: true, display_name: 'First', provider: 'Studio' }
+      const second = { id: 'image-second', kind: 'image', display_name: label, provider: label }
+      const host = await ownerCatalog(() => Response.json({ data: [first, second] }), second.id)
+      for (const init of [undefined, choose(second.id)]) {
+        const response = await host.fetchRoute(init)
+        expect(response.status).toBe(200)
+        expect(await response.json()).toEqual({
+          selected: second.id, models: [first, { ...second, display_name: '', provider: '' }],
+        })
+      }
+      expect(host.mutate).toHaveBeenCalledExactlyOnceWith('account', [{ op: 'set', path: ['imageModel'], value: second.id }])
+    },
+  )
+})
