@@ -69,6 +69,24 @@
       "exit": "通用部分逐步提 PR"
     },
     {
+      "glob": "apps/web/tests/background-job-list.e2e.ts",
+      "kind": "test-adaptation",
+      "intent": "窄屏测试等待停靠面板卸载，再打开浮层并检查外部点击关闭",
+      "exit": "上游测试覆盖相同的窗口切换时序后删除"
+    },
+    {
+      "glob": "apps/web/tests/client-ui-stats-panel.e2e.ts",
+      "kind": "test-adaptation",
+      "intent": "手机统计卡片在抽屉收起后检查横向溢出",
+      "exit": "上游测试覆盖相同的窗口切换时序后删除"
+    },
+    {
+      "glob": "apps/web/tests/markdown-wide-table.e2e.ts",
+      "kind": "test-adaptation",
+      "intent": "验证目标窗口的抽屉状态，并在同一帧量取宽表与列表项",
+      "exit": "上游测试覆盖相同的窗口切换时序后删除"
+    },
+    {
       "glob": "apps/web/**",
       "kind": "brand",
       "intent": "Web 端 PWA 清单、图标与生成器属于发行版品牌，授权交互按平台测试，分支测试的工作树放在沙箱可见的工作区内",

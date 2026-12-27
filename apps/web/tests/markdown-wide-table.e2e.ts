@@ -163,6 +163,8 @@ interface TableReading {
   /** The table's edges at its initial scroll position. */
   tableLeft: number
   tableRight: number
+  /** Enclosing list bounds sampled in the same layout as the table. */
+  listItem: { left: number; right: number } | null
   /** Visible line fragments of the second body cell's plain text. */
   textLines: number
 }
@@ -176,6 +178,7 @@ function readStop(page: Page, width: number, markers: string[] = MARKERS): Promi
       if (wrapper === undefined) throw new Error(`table wrapper ${marker} not rendered`)
       const table = wrapper.querySelector('table')
       if (table === null) throw new Error(`table ${marker} not rendered`)
+      const item = wrapper.closest('li')?.getBoundingClientRect()
       const { left, right } = wrapper.getBoundingClientRect()
       const { left: tableLeft, right: tableRight } = table.getBoundingClientRect()
       const cell = table.querySelector('tbody tr:first-child td:nth-child(2)')!
@@ -183,6 +186,7 @@ function readStop(page: Page, width: number, markers: string[] = MARKERS): Promi
       text.selectNodeContents(cell)
       return {
         marker,
+        listItem: item ? { left: item.left, right: item.right } : null,
         overflow: wrapper.scrollWidth - wrapper.clientWidth,
         clientWidth: wrapper.clientWidth,
         wrapperLeft: left,
@@ -208,21 +212,23 @@ interface TableStop {
  * Wait for collapsed columns, completed grid transitions, and the
  * ConversationRoot ResizeObserver's width publication before measuring tables.
  * @param target - the page whose frame to read.
+ * @param drawer - whether the collapsed sidebar should be a drawer at this width.
  */
-async function awaitTableLayout(target: Page): Promise<void> {
+async function awaitTableLayout(target: Page, drawer = false): Promise<void> {
   await target.evaluate(async () => { await document.fonts.ready })
-  await target.waitForFunction(() => {
+  await target.waitForFunction((expectDrawer) => {
     const element = document.querySelector('[data-sidebar-collapsed][data-rightbar-collapsed]')
     if (element === null) return false
     const tracks = getComputedStyle(element).gridTemplateColumns.split(' ').map(Number.parseFloat)
     const body = element.querySelector<HTMLElement>('div[data-phase] [data-conversation-content]')
     // Desktop retains the rail; the mobile drawer leaves the whole width to the transcript.
-    return tracks[0] === (element.hasAttribute('data-sidebar-drawer') ? 0 : 56) && tracks.at(-1) === 0
+    return element.hasAttribute('data-sidebar-drawer') === expectDrawer
+      && tracks[0] === (expectDrawer ? 0 : 56) && tracks.at(-1) === 0
       && element.getAnimations().every(animation =>
         animation.playState === 'finished' || animation.playState === 'idle')
       && body !== null
       && body.style.getPropertyValue('--dsh-conversation-column-width') === `${String(body.offsetWidth)}px`
-  }, undefined, { timeout: 10_000 })
+  }, drawer, { timeout: 10_000 })
 }
 
 /** Subpixel layout and integer scroll dimensions can differ by one CSS pixel. */
@@ -277,7 +283,7 @@ describe('web e2e: Markdown tables wrap before scrolling inside the message colu
 
   const settleAt = async (width: number): Promise<void> => {
     await page.setViewportSize({ width, height: 900 })
-    await awaitTableLayout(page)
+    await awaitTableLayout(page, width === WIDTHS.at(-1))
   }
 
   /** Sweep once; every assertion reads the same measurement. */
@@ -319,10 +325,8 @@ describe('web e2e: Markdown tables wrap before scrolling inside the message colu
     await sweep()
     await settleAt(1680)
     const { tables: [fill, listed] } = await readStop(page, 1680, [FILL_MARKER, LISTED_MARKER])
-    const item = await page.locator('li', { hasText: LISTED_MARKER }).evaluate((element) => {
-      const { left, right } = element.getBoundingClientRect()
-      return { left, right }
-    })
+    const item = listed!.listItem
+    if (item === null) throw new Error('The listed table is outside its list item')
     expect(item.left).toBeGreaterThan(fill!.tableLeft + 8)
     expect(withinProse(listed!, item)).toBe(true)
     expect(Math.abs(listed!.tableLeft - item.left)).toBeLessThanOrEqual(1)

@@ -264,6 +264,8 @@ describe('web e2e: Statistics view', () => {
   it('lays out labelled measurement cards without horizontal overflow at phone width', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-client-ui-stats-phone-cards'))
     await page.setViewportSize({ width: 390, height: 844 })
+    // The cards respond to the viewport before the frame moves the sidebar into its drawer.
+    await page.locator('[data-sidebar-drawer][data-sidebar-collapsed]').waitFor({ timeout: 10_000 })
     const table = await showStatistics()
     const region = page.locator('[role="region"][aria-label="Statistics"]')
     await expect.poll(async () => table.locator('thead').evaluate(head => getComputedStyle(head).display)).toBe('none')

@@ -219,6 +219,10 @@ describe.skipIf(MODE === 'record')('web e2e: background job list', () => {
     try {
       await page.setViewportSize({ width: 390, height: 700 })
       expect(await original.evaluate(element => element.isConnected && element === document.activeElement)).toBe(true)
+      // Let the old docked panel unmount before opening the overlay.
+      await expect.poll(() => toggle.evaluate(element =>
+        element.getAttribute('aria-expanded') === 'false' && document.querySelector('[data-session-panel]') === null,
+      )).toBe(true)
       const panel = await showSessionPanel(page)
       expect(await panel.getAttribute('data-session-panel')).toBe('overlay')
       const list = panel.locator(SECTION).getByRole('list')
