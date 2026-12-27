@@ -49,7 +49,7 @@ async function pause(ms: number, signal: AbortSignal): Promise<void> {
  * @returns the first complete result.
  */
 export async function recoverRequest<T>(
-  kind: 'credential' | 'upload', timeoutMs: number, upstream: AbortSignal | undefined,
+  kind: 'credential' | 'upload' | 'pdf', timeoutMs: number, upstream: AbortSignal | undefined,
   send: (signal: AbortSignal, attempt: number) => Promise<T>,
 ): Promise<T> {
   const credential = kind === 'credential'
@@ -79,7 +79,8 @@ export async function recoverRequest<T>(
       using limit = deadline(AbortSignal.any([signal, active.signal]), Math.min(cap, remaining), 'QINGCLAW_REQUEST')
       try {
         const value = await waitForRequest(send(limit.signal, attempt), limit.signal)
-        if (Date.now() >= end) throw timeout()
+        // A complete PDF reply can confirm or block an order. Keep it if it won the race with cancellation.
+        if (kind !== 'pdf' && Date.now() >= end) throw timeout()
         return value
       } catch (cause) {
         signal.throwIfAborted()

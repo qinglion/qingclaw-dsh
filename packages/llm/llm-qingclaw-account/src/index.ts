@@ -397,7 +397,8 @@ export function apply(ctx: Context, config: Config): void {
         requestId = randomUUID()
       }
       const headers = { ...attribution, 'x-qingclaw-request-id': batch?.order ?? requestId }
-      const { response, text } = await recoverRequest('upload', end - Date.now(), signal, async (attemptSignal, attempt) => {
+      const kind = batch?.order !== undefined ? 'pdf' : 'upload'
+      const { response, text } = await recoverRequest(kind, end - Date.now(), signal, async (attemptSignal, attempt) => {
         try {
           await binding?.check(attemptSignal)
           const result = await credential.post(fetch, form, headers, attemptSignal, segment !== undefined || attempt > 0)
@@ -641,7 +642,9 @@ export function apply(ctx: Context, config: Config): void {
                   })
                 } catch (error) {
                   signal?.throwIfAborted()
-                  if (limit.aborted) throw new LlmError('Cloud OCR timed out. Check the order before retrying.', 'TIMEOUT')
+                  if (limit.aborted || (order !== undefined && error instanceof LlmError && error.code === 'TIMEOUT')) {
+                    throw new LlmError('Cloud OCR timed out. Check the order before retrying.', 'TIMEOUT', { cause: error })
+                  }
                   throw error
                 }
               }, exec?.signal, {

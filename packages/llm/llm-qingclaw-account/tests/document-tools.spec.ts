@@ -1880,6 +1880,53 @@ describe('PDF batch admission, continuity and diagnostics', () => {
     expect(aborted).toBe(true)
   })
 
+  it.each(['ocr', 'upload'])('retains the order warning when the %s deadline expires first', async (deadline) => {
+    const limit = new AbortController()
+    const timeout = AbortSignal.timeout.bind(AbortSignal)
+    const budget = 1_003
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => ms === budget ? limit.signal : timeout(ms))
+    const grant = serve(() => { throw new Error('unexpected grant') })
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      if (!(init?.body instanceof FormData)) return grant(input, init)
+      return new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => { reject(new DOMException('Timeout', 'TimeoutError')) }, { once: true })
+        if (deadline === 'ocr') limit.abort(new DOMException('Timeout', 'TimeoutError'))
+      })
+    })
+    const { registered } = await mount({ sourceText: textPdf(['safe-local']), ocrCloudTimeoutMs: budget })
+    const preview = String(await tool(registered, 'parse_document').execute({ path: 'weak.pdf', source: 'cloud' }))
+    expect(JSON.parse(preview.split('\n')[0]!)).toMatchObject({ cloud_ocr_pages: null, pdf_order_check_pages: [1] })
+    expect(preview).toContain('safe-local')
+    expect(preview).toContain('Cloud OCR timed out. Check the order before retrying.')
+  })
+
+  it.each(['success', 'duplicate', 'pending', 'invalid'])(
+    'keeps a completed PDF response across a wall clock jump (%s)', async (result) => {
+      const upload = vi.fn(() => {
+        vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 100_000)
+        if (result === 'duplicate') return new Response('', { status: 409 })
+        if (result === 'pending') return Response.json({ error: { code: 'billing_pending' } }, { status: 502 })
+        if (result === 'invalid') return new Response('{')
+        return Response.json({ page_count: 1, pages: [{ index: 0, text: 'verified', finish_reason: 'stop' }] })
+      })
+      vi.stubGlobal('fetch', serve(upload))
+      const { registered } = await mount({ sourceText: textPdf(['safe-local']) })
+      const parse = tool(registered, 'parse_document')
+      const agent = { session: { id: 'late-pdf' } }
+      const read = async () => String(await parse.execute({ path: 'late.pdf', source: 'cloud' }, { agent }))
+      const first = await read()
+      const second = await read()
+      expect(upload).toHaveBeenCalledOnce()
+      if (result === 'success') {
+        expect(first).toContain('verified')
+        expect(JSON.parse(second.split('\n')[0]!)).toMatchObject({ cloud_ocr_pages: 0, cached_pages: [1] })
+      } else {
+        expect(first).toContain('safe-local')
+        expect(JSON.parse(second.split('\n')[0]!)).toMatchObject({ pdf_order_check_pages: [1] })
+      }
+    },
+  )
+
   it('reports a readable page with a pending order as partial without sending page numbers', async () => {
     const upload = vi.fn(() => new Response('{'))
     const api = serve(upload)
