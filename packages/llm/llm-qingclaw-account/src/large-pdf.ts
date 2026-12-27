@@ -87,7 +87,7 @@ async function openSource(
   let stopped = false
   const isStopped = (): boolean => stopped
   const limit = new MediaArgumentError('The PDF requires too much data for a single extraction.')
-  const padding = new Error('Repeated PDF look-ahead through whitespace or comments.')
+  const padding = new PdfParserError('Repeated PDF look-ahead through whitespace or comments.')
   let exporting = false
   let paddingEnd = -1
   let paddingReads = 0

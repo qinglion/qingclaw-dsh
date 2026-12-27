@@ -5,7 +5,7 @@ import { isIP } from 'node:net'
 import { posix } from 'node:path'
 import type { FileSystem, FsTarget } from '@deepseek-ai/dsh-fs'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
-import { LlmError } from '@deepseek-ai/dsh-llm'
+import { HarnessError, LlmError } from '@deepseek-ai/dsh-llm'
 import { MediaArgumentError, type MediaKind } from './media.ts'
 import { normalizedMediaOutputDirectory } from './media-output-path.ts'
 
@@ -116,7 +116,7 @@ function urlFor(source: string, base?: URL): URL {
   const host = url.hostname.replace(/^\[|\]$/gu, '').replace(/\.$/u, '')
   if (url.protocol !== 'https:' || url.username || url.password || !host.includes('.') || isIP(host)
     || /(?:^|\.)(?:localhost|local|internal|localdomain|home\.arpa)$/iu.test(host)) {
-    throw new Error('媒体服务未返回有效的 HTTPS 素材地址。')
+    throw new HarnessError('媒体服务未返回有效的 HTTPS 素材地址。', 'MEDIA_INVALID_RESPONSE')
   }
   return url
 }
@@ -129,9 +129,9 @@ async function download(
   let type = typeof item.content_type === 'string' ? item.content_type : ''
   const encoded = item.audio_base64 ?? item.b64_json
   if (typeof encoded === 'string') {
-    if (!encoded.length || encoded.length > Math.ceil(max / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(encoded)) throw new Error('素材的编码或大小无效。')
+    if (!encoded.length || encoded.length > Math.ceil(max / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(encoded)) throw new HarnessError('素材的编码或大小无效。', 'MEDIA_INVALID_RESPONSE')
     const bytes = Buffer.from(encoded, 'base64')
-    if (!bytes.length || bytes.length > max || bytes.toString('base64').replace(/=+$/u, '') !== encoded.replace(/=+$/u, '')) throw new Error('素材的编码或大小无效。')
+    if (!bytes.length || bytes.length > max || bytes.toString('base64').replace(/=+$/u, '') !== encoded.replace(/=+$/u, '')) throw new HarnessError('素材的编码或大小无效。', 'MEDIA_INVALID_RESPONSE')
     return { bytes, type: type || (kind === 'audio' ? 'audio/mpeg' : 'image/png') }
   }
   const { signal } = work
@@ -146,18 +146,18 @@ async function download(
       response = await work.videoContent(task, signal)
       type = 'video/mp4'
     } else {
-      throw new Error('媒体服务未返回素材文件。')
+      throw new HarnessError('媒体服务未返回素材文件。', 'MEDIA_INVALID_RESPONSE')
     }
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       const location = response.headers.get('location')
       await response.body?.cancel()
-      if (!location) throw new Error('素材下载重定向缺少地址。')
+      if (!location) throw new HarnessError('素材下载重定向缺少地址。', 'MEDIA_INVALID_RESPONSE')
       url = urlFor(location, url)
       continue
     }
     if (response.status !== 200 || !response.body) {
       await response.body?.cancel()
-      throw new Error('素材下载失败（HTTP ' + String(response.status) + '）。')
+      throw new HarnessError('素材下载失败（HTTP ' + String(response.status) + '）。', 'MEDIA_DOWNLOAD_FAILED')
     }
     const advertised = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
     if (advertised && advertised !== 'application/octet-stream') type = advertised
@@ -168,7 +168,7 @@ async function download(
     const length = Number(response.headers.get('content-length'))
     if (!type.startsWith(kind + '/') || !types[type] || length > max) {
       await response.body.cancel()
-      throw new Error('下载响应的文件类型或大小无效。')
+      throw new HarnessError('下载响应的文件类型或大小无效。', 'MEDIA_INVALID_RESPONSE')
     }
     const chunks: Uint8Array[] = []
     let size = 0
@@ -178,14 +178,14 @@ async function download(
         const { done, value } = await reader.read()
         if (done) break
         size += value.byteLength
-        if (size > max) throw new Error('素材超过文件大小限制。')
+        if (size > max) throw new HarnessError('素材超过文件大小限制。', 'MEDIA_SIZE_LIMIT')
         chunks.push(value)
       }
     } finally { await reader.cancel().catch(() => {}) }
-    if (!size || (length > 0 && !response.headers.has('content-encoding') && length !== size)) throw new Error('下载的素材不完整。')
+    if (!size || (length > 0 && !response.headers.has('content-encoding') && length !== size)) throw new HarnessError('下载的素材不完整。', 'MEDIA_DOWNLOAD_INCOMPLETE')
     return { bytes: Buffer.concat(chunks, size), type }
   }
-  throw new Error('素材下载重定向次数过多。')
+  throw new HarnessError('素材下载重定向次数过多。', 'MEDIA_REDIRECT_LIMIT')
 }
 
 /** Finalize known streaming WAV size markers only after receiving the complete PCM16 payload. */
@@ -240,7 +240,7 @@ async function saveItem(
     }
   }
   const { bytes, type } = await download(item, kind, work)
-  if (!type.startsWith(kind + '/') || !types[type]) throw new Error('返回的素材类型与生成任务不匹配。')
+  if (!type.startsWith(kind + '/') || !types[type]) throw new HarnessError('返回的素材类型与生成任务不匹配。', 'MEDIA_INVALID_RESPONSE')
   if (kind === 'audio' && types[type] === 'wav') finalizeSpeechWave(bytes)
   const ext = '.' + types[type]
   const basename = plan.file ? posix.basename(plan.file) : (plan.title ?? labels[kind]) + '-' + id
@@ -259,11 +259,11 @@ async function saveItem(
       if (stat?.size !== bytes.length || digest(await work.files.readBytes(target, work.signal, limit(kind))) !== sha) continue
     }
     const stat = await work.files.stat(target, work.signal)
-    if (!stat || stat.type !== 'file') throw new Error('已保存的素材无法读取。')
+    if (!stat || stat.type !== 'file') throw new HarnessError('已保存的素材无法读取。', 'MEDIA_FILE_UNAVAILABLE')
     await createIndex(work, key, { path, type, version: stat.version })
     return published(path, target, type)
   }
-  throw new Error('同名文件已存在，请指定另一个保存位置。')
+  throw new HarnessError('同名文件已存在，请指定另一个保存位置。', 'MEDIA_FILE_CONFLICT')
 }
 
 /** Deliver one website receipt, saving terminal assets and retaining the first output location across restarts.
@@ -284,9 +284,9 @@ export async function mediaReceipt(
   hint?: unknown,
 ): Promise<string> {
   const id = result.id
-  if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/u.test(id)) throw new Error('媒体服务未返回有效的素材任务编号。')
+  if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/u.test(id)) throw new HarnessError('媒体服务未返回有效的素材任务编号。', 'MEDIA_INVALID_RESPONSE')
   if (result.status === 'failed') throw new LlmError(id + '：' + (typeof result.error === 'string' ? result.error : '媒体生成失败。'), 'UNKNOWN')
-  if (!['queued', 'in_progress', 'completed'].includes(String(result.status))) throw new Error('媒体服务返回未识别的素材任务状态。')
+  if (!['queued', 'in_progress', 'completed'].includes(String(result.status))) throw new HarnessError('媒体服务返回未识别的素材任务状态。', 'MEDIA_INVALID_RESPONSE')
   const saved = []
   try {
     const planPath = indexPath(work, id)
@@ -302,9 +302,9 @@ export async function mediaReceipt(
     await createIndex(work, planPath, plan)
     const receipt = { id, model: result.model, status: result.status, billing: result.billing }
     if (result.status !== 'completed') return JSON.stringify(receipt)
-    if (!Array.isArray(result.data) || !result.data.length) throw new Error('媒体服务未返回生成文件。')
+    if (!Array.isArray(result.data) || !result.data.length) throw new HarnessError('媒体服务未返回生成文件。', 'MEDIA_INVALID_RESPONSE')
     for (const [index, item] of result.data.entries()) {
-      if (!record(item)) throw new Error('媒体服务返回了无效的素材文件。')
+      if (!record(item)) throw new HarnessError('媒体服务返回了无效的素材文件。', 'MEDIA_INVALID_RESPONSE')
       const file = await saveItem(work, id, kind, plan, item, index)
       if (kind === 'image' && typeof item.z_index === 'number') {
         saved.push({ ...file, z_index: item.z_index, name: item.name, bounding_box: item.bounding_box })
@@ -313,6 +313,9 @@ export async function mediaReceipt(
     return JSON.stringify({ ...receipt, data: saved })
   } catch (error) {
     const partial = saved.length ? ' 已保存：' + saved.map(file => file.path).join('、') + '。' : ''
-    throw new Error('媒体任务 ' + id + ' 的素材尚未全部保存。' + failed(error) + partial + ' 请使用 media_get 查询同一编号并重试保存，无需重新生成。')
+    throw new HarnessError(
+      '媒体任务 ' + id + ' 的素材尚未全部保存。' + failed(error) + partial + ' 请使用 media_get 查询同一编号并重试保存，无需重新生成。',
+      'MEDIA_SAVE_INCOMPLETE', { cause: error },
+    )
   }
 }

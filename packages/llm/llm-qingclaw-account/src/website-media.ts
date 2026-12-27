@@ -33,10 +33,19 @@ export function websiteMedia(ctx: Context, tokens: ModelTokenCache, namespace: s
     const response = await fetch(url, { redirect: 'error', signal: signal ?? null, headers: {
       'x-dsh-auth-token': 'Bearer ' + credential.token, accept: 'application/json',
     } })
-    if (response.status === 401) tokens.reject(credential.token)
-    if (!response.ok) throw new Error('读取官网媒体目录失败（HTTP ' + String(response.status) + '）')
-    const payload = await response.json() as { data?: ((WebsiteModel & { kind?: string }) | null)[] }
-    if (!Array.isArray(payload.data)) throw new Error('官网媒体目录响应格式异常。')
+    if (response.status === 401) {
+      tokens.reject(credential.token)
+      throw new LlmError('请重新登录青狮账号。', 'ACCOUNT_SIGN_IN_REQUIRED', { status: 401 })
+    }
+    if (!response.ok) throw new LlmError('读取官网媒体目录失败（HTTP ' + String(response.status) + '）', 'UNKNOWN', { status: response.status })
+    let payload: { data?: ((WebsiteModel & { kind?: string }) | null)[] } | null
+    try {
+      payload = await response.json()
+    } catch (cause) {
+      signal?.throwIfAborted()
+      throw new LlmError('官网媒体目录响应格式异常。', 'INVALID_RESPONSE', { cause })
+    }
+    if (!Array.isArray(payload?.data)) throw new LlmError('官网媒体目录响应格式异常。', 'INVALID_RESPONSE')
     return payload.data.filter((item): item is WebsiteModel => item?.kind === kind && typeof item.id === 'string' && item.id.length > 0)
   }
 
@@ -45,11 +54,11 @@ export function websiteMedia(ctx: Context, tokens: ModelTokenCache, namespace: s
     const id = selected(kind)
     if (id) {
       const current = models.find(item => item.id === id)
-      if (!current) throw new Error('所选模型 ' + id + ' 已下架，请在设置的「媒体模型」中重新选择。')
+      if (!current) throw new LlmError('所选模型 ' + id + ' 已下架，请在设置的「媒体模型」中重新选择。', 'INVALID_CONFIG')
       return current
     }
     const current = models.find(item => item.default) ?? models[0]
-    if (!current) throw new Error('官网尚未上架此类型的模型，请在后台模型目录中配置。')
+    if (!current) throw new LlmError('官网尚未上架此类型的模型，请在后台模型目录中配置。', 'INVALID_CONFIG')
     return current
   }
 

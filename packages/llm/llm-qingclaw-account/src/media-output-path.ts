@@ -1,3 +1,5 @@
+import { MediaArgumentError } from './media.ts'
+
 /** Default workspace directory for generated QingClaw media. */
 export const DEFAULT_MEDIA_OUTPUT_DIRECTORY = '生成素材'
 
@@ -12,7 +14,7 @@ export function normalizedMediaOutputDirectory(value: string): string {
   const parts = path.split('/')
   if (path.startsWith('/') || parts.some(part => part === '..' || /[<>:"|?*]/u.test(part)
     || Array.from(part).some(char => char.charCodeAt(0) < 32))) {
-    throw new Error('请输入当前工作区内的相对目录，例如「项目/素材」。')
+    throw new MediaArgumentError('请输入当前工作区内的相对目录，例如「项目/素材」。')
   }
   return parts.filter(part => part && part !== '.').join('/') || '.'
 }

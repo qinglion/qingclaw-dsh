@@ -127,6 +127,7 @@ function gatewayReceipt(request: Request, kind: 'video' | 'image' | 'audio', sta
 function mediaRoutes(
   generate: (request: Request) => Promise<Response> | Response,
   asset?: (request: Request) => Response | Promise<Response>,
+  catalog?: () => Response,
 ) {
   const exp = Math.floor(Date.now() / 3_600_000) * 3600 + 7200
   const token = 'header.' + Buffer.from(JSON.stringify({ exp })).toString('base64url') + '.sig'
@@ -187,6 +188,7 @@ function mediaRoutes(
     expect(request.headers.has('authorization')).toBe(false)
     if (url.pathname === '/auth-api/v0/dsh/models') {
       expect(request.headers.get('x-dsh-auth-token')).toBe('Bearer ' + token)
+      if (catalog) return catalog()
       const kind = url.searchParams.get('kind')
       if (!kind) throw new Error('A media model query must specify its kind')
       return Response.json({ data: [
@@ -412,6 +414,13 @@ describe('media references', () => {
 })
 
 describe('direct media generation', () => {
+  it.each(['null', '{', '{"data":false}'])('rejects a malformed model catalog %s before starting a task', async (body) => {
+    const { calls } = mediaRoutes(() => { throw new Error('Unexpected generation') }, undefined, () => new Response(body))
+    const { video } = await mount()
+    await expect(video.execute({ prompt: 'a whale' })).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+    expect(calls.filter(request => request.url === gatewayURL)).toHaveLength(0)
+  })
+
   it('submits and polls a video on the gateway, saving its receipt and billing result', async () => {
     let reads = 0
     let id = ''

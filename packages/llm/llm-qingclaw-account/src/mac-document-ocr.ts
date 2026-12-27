@@ -173,8 +173,8 @@ function run(args) {
 }
 `
 
-class OcrOutputLimitError extends Error {
-  constructor() { super('Local OCR exceeded its output limit.') }
+class OcrOutputLimitError extends HarnessError {
+  constructor() { super('Local OCR exceeded its output limit.', 'OCR_OUTPUT_LIMIT') }
 }
 
 // On a nearly full volume Vision's default model can exhaust temporary space
@@ -239,11 +239,11 @@ function runBatch(
           return
         }
         if (error.killed) {
-          reject(new Error('Local OCR timed out.'))
+          reject(new HarnessError('Local OCR timed out.', 'OCR_TIMEOUT', { cause: error }))
           return
         }
         const detail = stderr.trim().slice(0, 512) || error.signal || error.code || 'system service unavailable'
-        reject(new Error(`macOS local OCR failed: ${detail}`))
+        reject(new HarnessError(`macOS local OCR failed: ${detail}`, 'OCR_FAILED', { cause: error }))
       }
     })
     // Bound only Vision's fixed self-test, never decoding or real page work.
@@ -292,9 +292,9 @@ export async function recognizeMacPages(
   if (!Number.isSafeInteger(maxEdge) || maxEdge < 512 || maxEdge > 4096) {
     throw new HarnessError('Invalid OCR edge length.', 'OCR_INVALID_REQUEST')
   }
-  if (process.platform !== 'darwin') throw new Error('Apple Vision OCR requires macOS.')
+  if (process.platform !== 'darwin') throw new HarnessError('Apple Vision OCR requires macOS.', 'OCR_UNAVAILABLE')
   if (pageIndexes.some(index => !Number.isSafeInteger(index) || index < 0 || (kind === 'image' && index !== 0))) {
-    throw new Error('Invalid local OCR page index.')
+    throw new HarnessError('Invalid local OCR page index.', 'OCR_INVALID_REQUEST')
   }
 
   const pages: (MacOcrPage | null)[] = []
@@ -309,10 +309,15 @@ export async function recognizeMacPages(
     try {
       const stdout = await runBatch(bytes, indexes, kind, remainingOutput, maxEdge, revision, signal)
       remainingOutput -= Buffer.byteLength(stdout)
-      const result: unknown = JSON.parse(stdout)
+      let result: unknown
+      try {
+        result = JSON.parse(stdout)
+      } catch (cause) {
+        throw new HarnessError('macOS local OCR returned invalid JSON.', 'OCR_INVALID_RESPONSE', { cause })
+      }
       if (!Array.isArray(result) || result.length !== indexes.length
         || !result.every((page: unknown) => page === null || isPage(page))) {
-        throw new Error('macOS local OCR returned incomplete page results.')
+        throw new HarnessError('macOS local OCR returned incomplete page results.', 'OCR_INVALID_RESPONSE')
       }
       // Keep a successful fallback for this document. Each later batch
       // starts a new process and would otherwise retry the failed compiler.
@@ -321,13 +326,13 @@ export async function recognizeMacPages(
     } catch (error) {
       signal?.throwIfAborted()
       if (error instanceof OcrOutputLimitError) throw error
-      lastFailure = error instanceof Error ? error : new Error('macOS local OCR failed.')
+      lastFailure = error instanceof HarnessError ? error : new HarnessError('macOS local OCR failed.', 'OCR_FAILED', { cause: error })
       pages.push(...indexes.map(() => null))
     }
   }
   signal?.throwIfAborted()
   if (pages.length && pages.every(page => page === null)) {
-    throw lastFailure ?? new Error('Vision could not recognize the selected PDF pages.')
+    throw lastFailure ?? new HarnessError('Vision could not recognize the selected PDF pages.', 'OCR_FAILED')
   }
   return pages
 }

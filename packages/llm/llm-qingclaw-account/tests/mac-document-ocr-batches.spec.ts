@@ -196,7 +196,16 @@ describe.runIf(process.platform === 'darwin')('page-level Vision failures', () =
     [{ text: '', confidence: 1 }],
   ])('rejects invalid native output %j', async (page) => {
     nativeResponse.mockReturnValueOnce(JSON.stringify([page]))
-    await expect(recognizeMacPages(new Uint8Array(), [0], 'pdf')).rejects.toThrow('incomplete page results')
+    const result = recognizeMacPages(new Uint8Array(), [0], 'pdf')
+    await expect(result).rejects.toThrow('incomplete page results')
+    await expect(result).rejects.toMatchObject({ code: 'OCR_INVALID_RESPONSE' })
+  })
+
+  it('preserves the decoding failure when the native response is malformed', async () => {
+    nativeResponse.mockReturnValueOnce('{')
+    await expect(recognizeMacPages(new Uint8Array(), [0], 'pdf')).rejects.toMatchObject({
+      code: 'OCR_INVALID_RESPONSE', cause: expect.any(SyntaxError),
+    })
   })
 
   it('reports failure if every requested page failed, even if the process returned JSON', async () => {

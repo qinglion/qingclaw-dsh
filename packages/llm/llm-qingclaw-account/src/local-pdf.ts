@@ -1,4 +1,5 @@
 /** Local PDF text extraction for the QingClaw account document tool. @module */
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { OcrRun } from './ocr-run.ts'
 import { fileURLToPath } from 'node:url'
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
@@ -237,7 +238,7 @@ export async function readPdfText(
     for (let slot = 0; slot < count; slot++) {
       const pageNumber = (options.indexes?.[slot] ?? slot) + 1
       if (!Number.isSafeInteger(pageNumber) || pageNumber < 1 || pageNumber > pdf.numPages) {
-        throw new Error('Selected PDF page is outside the document.')
+        throw new HarnessError('Selected PDF page is outside the document.', 'PDF_PAGE_OUT_OF_RANGE')
       }
       signal?.throwIfAborted()
       let page: PDFPageProxy | undefined
@@ -266,10 +267,10 @@ export async function selectPdfPages(bytes: Uint8Array, indexes: readonly number
   const requested = Array.from(indexes)
   if (!requested.length || new Set(requested).size !== requested.length
     || requested.some(index => !Number.isSafeInteger(index) || index < 0)) {
-    throw new Error('Select at least one distinct, valid PDF page index.')
+    throw new HarnessError('Select at least one distinct, valid PDF page index.', 'PDF_INVALID_PAGE_SELECTION')
   }
   const selected = await withPdfDocument(bytes, signal, async (pdf) => {
-    if (requested.some(index => index >= pdf.numPages)) throw new Error('Selected PDF page is outside the document.')
+    if (requested.some(index => index >= pdf.numPages)) throw new HarnessError('Selected PDF page is outside the document.', 'PDF_PAGE_OUT_OF_RANGE')
     // PDF.js copies the catalog's embedded files into any extracted PDF.
     if ((await pdf.getAttachments())?.size) throw new PdfCatalogAttachmentError('Cannot export selected pages of a PDF containing file attachments.')
     signal?.throwIfAborted()
@@ -277,7 +278,7 @@ export async function selectPdfPages(bytes: Uint8Array, indexes: readonly number
     const pageIndices = requested.map((index, slot) => ({ index, slot })).sort((a, b) => a.index - b.index).map(row => row.slot)
     // The PDF.js worker may return null when its editor cannot serialize the selected pages.
     const result: unknown = await pdf.extractPages([{ document: null, includePages: requested, pageIndices }])
-    if (!(result instanceof Uint8Array) || result.byteLength === 0) throw new Error('The selected PDF pages could not be exported.')
+    if (!(result instanceof Uint8Array) || result.byteLength === 0) throw new HarnessError('The selected PDF pages could not be exported.', 'PDF_EXPORT_FAILED')
     return result
   })
   await verifyPdfSelection(selected, requested.length, signal)
@@ -342,7 +343,7 @@ export async function drawsPdfImage(bytes: Uint8Array, signal?: AbortSignal): Pr
  */
 export async function verifyPdfSelection(selected: Uint8Array, count: number, signal?: AbortSignal): Promise<void> {
   await withPdfDocument(selected, signal, async (pdf, library) => {
-    if (pdf.numPages !== count) throw new Error('The exported PDF has an unexpected page count.')
+    if (pdf.numPages !== count) throw new HarnessError('The exported PDF has an unexpected page count.', 'PDF_EXPORT_FAILED')
     await pdf.getPage(pdf.numPages)
     await checkAttachments(pdf, library)
   })
