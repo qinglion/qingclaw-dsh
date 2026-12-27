@@ -262,3 +262,97 @@ describe('page versions for partial previews', () => {
     expect(preview).not.toContain('next_page_version')
   })
 })
+
+async function evict(reader: DocumentReader, owner: object): Promise<void> {
+  for (let i = 0; i < 32; i++) await reader.read(owner, Uint8Array.of(i), args, async () => receipt)
+}
+
+it.each(['small', 'range'])('keeps confirmed pages for overlapping selections of a %s PDF through eviction', async (mode) => {
+  const reader = new DocumentReader()
+  const owner = {}
+  const data = Buffer.from(textPdf(['one', 'two', 'three']))
+  const input = mode === 'small' ? data : {
+    key: 'input', size: data.length, verify: async (signal: AbortSignal) => { signal.throwIfAborted() },
+    read: async (offset: number, length: number) => data.subarray(offset, offset + length),
+  }
+  const sent: string[][] = []
+  const read = (pages: number[]) => reader.read(owner, input, { path: 'input.pdf', source: 'cloud', pages }, async (payload) => {
+    const labels = (await readPdfText(payload)).map(page => page.text)
+    sent.push(labels)
+    if (sent.length === 2) await evict(reader, owner)
+    return { page_count: labels.length, pages: labels.map((text, index) => ({ index, text, finish_reason: 'stop' })) }
+  })
+  try {
+    await read([1])
+    const [left, right] = await Promise.all([read([1, 2]), read([1, 3])])
+    expect(left.processing).toMatchObject({ cached_pages: [1], cloud_ocr_pages: 1 })
+    expect(right.processing).toMatchObject({ cached_pages: [1], cloud_ocr_pages: 1 })
+    expect(right.pages.map(page => page.text)).toEqual(['one', 'three'])
+    expect(sent).toEqual([['one'], ['two'], ['three']])
+    await evict(reader, owner)
+    expect((await read([1])).processing.cloud_ocr_pages).toBe(1)
+    expect(sent).toHaveLength(4)
+  } finally { await reader.dispose() }
+})
+
+it('isolates live PDF pages by login even when the host reuses the same model revision', async () => {
+  const reader = new DocumentReader()
+  const owner = {}
+  const file = Buffer.from(textPdf(['one']))
+  const upload = vi.fn(async (login: string) => ({
+    page_count: 1, pages: [{ index: 0, text: login, finish_reason: 'stop' }],
+  }))
+  const read = (login: string) => reader.read(owner, file, { path: 'input.pdf', source: 'cloud' },
+    () => upload(login), undefined, {}, 'same-revision', login)
+  try {
+    const [left, right] = await Promise.all([read('first'), read('second')])
+    expect(left.pages[0]?.text).toBe('first')
+    expect(right.pages[0]?.text).toBe('second')
+    expect((await read('first')).pages[0]?.text).toBe('first')
+    expect(upload).toHaveBeenCalledTimes(2)
+  } finally { await reader.dispose() }
+})
+
+it('keeps verified pages visible while two matching readers are cancelling', async () => {
+  const reader = new DocumentReader()
+  const owner = {}
+  const data = Buffer.from(textPdf(['one', 'two', 'three']))
+  const input = {
+    key: 'input', size: data.length, verify: async (signal: AbortSignal) => { signal.throwIfAborted() },
+    read: async (offset: number, length: number) => data.subarray(offset, offset + length),
+  }
+  const started = Promise.withResolvers<undefined>()
+  const release = Promise.withResolvers<undefined>()
+  const sent: string[][] = []
+  const read = (pages: number[], signal?: AbortSignal) => reader.read(owner, input, {
+    path: 'input.pdf', source: 'cloud', pages,
+  }, async (payload, current) => {
+    const labels = (await readPdfText(payload)).map(page => page.text)
+    sent.push(labels)
+    if (labels.includes('two')) {
+      started.resolve(undefined)
+      await release.promise
+      current?.throwIfAborted()
+    }
+    return { page_count: labels.length, pages: labels.map((text, index) => ({ index, text, finish_reason: 'stop' })) }
+  }, signal)
+  try {
+    await read([1])
+    for (let i = 0; i < 2; i++) {
+      const controller = new AbortController()
+      const current = read([1, 2], controller.signal)
+      await started.promise
+      if (i === 0) await evict(reader, owner)
+      controller.abort()
+      await expect(current).rejects.toMatchObject({ name: 'AbortError' })
+    }
+    await new Promise(resolve => setImmediate(resolve))
+    const next = read([1, 2, 3])
+    release.resolve(undefined)
+    expect((await next).processing).toMatchObject({ cached_pages: [1], pdf_order_check_pages: [2], cloud_ocr_pages: 1 })
+    expect(sent).toEqual([['one'], ['two'], ['three']])
+  } finally {
+    release.resolve(undefined)
+    await reader.dispose()
+  }
+})

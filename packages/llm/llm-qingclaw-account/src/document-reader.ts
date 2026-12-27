@@ -36,7 +36,14 @@ interface CachedFile {
   omitted?: Uint8Array
 }
 
+// Shared only by overlapping in-memory PDF reads. The session LRU can evict
+// the file while a batch finishes or another selection is waiting for it.
+interface LivePdf {
+  file: CachedFile | undefined
+}
+
 interface ReadJob {
+  live: LivePdf | undefined
   orderKey: string | undefined
   key: string
   request: string
@@ -49,11 +56,12 @@ interface ReadJob {
 
 interface SessionReads {
   files: Map<string, CachedFile>
-  jobs: Map<string, ReadJob>
+  jobs: Set<ReadJob>
   pending: Map<string, LiveOrders>
 }
 
 interface ReadScope extends SessionReads {
+  readonly live?: LivePdf
   readonly memoryOrderKey?: string
   readonly otherOrders?: readonly Pick<PendingBatch, 'indexes'>[]
 }
@@ -147,12 +155,19 @@ function memoryPdf(key: string, data: Uint8Array, pageCount: number): PdfInput {
   }
 }
 
+function cachedFile(scope: ReadScope, key: string): CachedFile | undefined {
+  return scope.files.get(key) ?? scope.live?.file
+}
+
 function remember(
-  files: Map<string, CachedFile>, key: string, total: number, result: OcrDocument, pdf: boolean,
+  scope: ReadScope, key: string, total: number, result: OcrDocument, pdf: boolean,
   settled: readonly number[] = [],
 ): void {
   const { pages, page_count, processing, ...receipt } = result
-  const file: CachedFile = files.get(key) ?? { total, pages: new Map<number, OcrPage>(), size: 0 }
+  const { files } = scope
+  // An order-only checkpoint has no new pages to put back into the session cache.
+  if (!pages.length && !files.has(key)) return
+  const file: CachedFile = cachedFile(scope, key) ?? { total, pages: new Map<number, OcrPage>(), size: 0 }
   const paid = new Set(settled)
   for (const page of pages) {
     if ((page.finish_reason !== 'stop' && !paid.has(page.index)) || file.pages.has(page.index)) continue
@@ -176,6 +191,7 @@ function remember(
       file.size += size
     }
   }
+  if (scope.live) scope.live.file = file
   files.delete(key)
   files.set(key, file)
   let size = [...files.values()].reduce((sum, entry) => sum + entry.size, 0)
@@ -243,15 +259,16 @@ export class DocumentReader {
   ): Promise<OcrDocument> {
     signal?.throwIfAborted()
     const indexes = selection(args)
-    const scope: SessionReads = (owner && this.sessions.get(owner)) ?? { files: new Map(), jobs: new Map(), pending: new Map() }
+    const scope: SessionReads = (owner && this.sessions.get(owner)) ?? { files: new Map(), jobs: new Set(), pending: new Map() }
     if (owner) this.sessions.set(owner, scope)
     const identity = bytes instanceof Uint8Array ? createHash('sha256').update(bytes).digest('hex') : bytes.key
     const format = extname(args.path).toLowerCase()
-    const { key, orderKey } = pdfProgressKeys([identity, format, run.resume && createHash('sha256').update(run.resume.secret).digest('hex'),
+    const { key: version, orderKey } = pdfProgressKeys([identity, format, run.resume && createHash('sha256').update(run.resume.secret).digest('hex'),
       args.source ?? 'auto', args.purpose ?? 'text_recognition', args.inspect_images ?? false, args.quality ?? 'fast',
     ], capability)
     if (run.resume) run = { ...run, resume: { ...run.resume, orderKey } }
     const memoryOrderKey = !run.resume && format === '.pdf' ? JSON.stringify([memoryAccount, orderKey]) : undefined
+    const key = memoryOrderKey ? JSON.stringify([memoryAccount, version]) : version
     const resumeDir = run.resume?.dir
     // A rejected cursor must not fail another reader or create a separate cache or order.
     // Unmarked non-PDF offsets are applied after the shared whole-document read.
@@ -261,16 +278,22 @@ export class DocumentReader {
     const request = key + JSON.stringify([selectionKey, resumeDir, offset, args.start_page_version])
     // The durable session and account can survive a live owner replacement.
     // Join an identical request even if its first receipt is still uncertain.
-    const existing = run.resume
-      ? [...this.active].find(job => job.request === request && !job.controller.signal.aborted)
-      : scope.jobs.get(request)
-    if (existing && !existing.controller.signal.aborted) return join(existing, signal)
+    // A cancelled reader can still be closing a paid upload. A matching
+    // replacement must not hide that writer from later overlapping selections.
+    const previous = [...(run.resume ? this.active : scope.jobs)]
+    const existing = previous.find(job => job.request === request && !job.controller.signal.aborted)
+    if (existing) return join(existing, signal)
     // Check before largeJob can queue a second version behind a successful upload.
-    const previous = [...(run.resume ? this.active : scope.jobs.values())]
     const activeOrderKey = run.resume?.orderKey ?? memoryOrderKey
     if (activeOrderKey && previous.some(job => job.resumeDir === resumeDir && job.orderKey === activeOrderKey && job.key !== key)) {
       throw new HarnessError('This PDF is already being read. Wait for it to finish before retrying.', 'OCR_CONCURRENT_READER')
     }
+    // Distinct live session objects may share a single checkpoint. Even a cancelled
+    // writer must close its handle before another reader restores the order journal.
+    const overlaps = previous.filter((job) => {
+      if (job.key !== key || job.resumeDir !== resumeDir) return false
+      return run.resume !== undefined || format === '.pdf' || !job.controller.signal.aborted
+    })
     let current: ReadScope = scope
     if (memoryOrderKey) {
       // Only page ranges cross capabilities. Keep them stable until this read settles.
@@ -279,23 +302,18 @@ export class DocumentReader {
         if (otherKey === key || orders.orderKey !== memoryOrderKey) continue
         for (const { indexes } of orders.values()) otherOrders.push({ indexes })
       }
-      current = { ...scope, memoryOrderKey, otherOrders }
+      const live = overlaps[0]?.live ?? { file: scope.files.get(key) }
+      current = { ...scope, memoryOrderKey, otherOrders, live }
     }
-    // Distinct live session objects may share a single checkpoint. Even a cancelled
-    // writer must close its handle before another reader restores the order journal.
-    const overlaps = previous.filter((job) => {
-      if (job.key !== key || job.resumeDir !== resumeDir) return false
-      return run.resume !== undefined || format === '.pdf' || !job.controller.signal.aborted
-    })
     const controller = new AbortController()
     const job: ReadJob = {
-      key, request, selection: selectionKey, resumeDir, orderKey: activeOrderKey, controller, readers: 0,
+      live: current.live, key, request, selection: selectionKey, resumeDir, orderKey: activeOrderKey, controller, readers: 0,
       result: this.recognize(current, key, bytes, args, indexes, upload, controller.signal, overlaps, run, selectionKey).finally(() => {
         this.active.delete(job)
-        if (scope.jobs.get(request) === job) scope.jobs.delete(request)
+        scope.jobs.delete(job)
       }),
     }
-    scope.jobs.set(request, job)
+    scope.jobs.add(job)
     this.active.add(job)
     return join(job, signal)
   }
@@ -310,7 +328,7 @@ export class DocumentReader {
       scope.pending.set(key, pending)
       try {
         const result = await read(undefined, pending)
-        const omitted = scope.files.get(key)?.omitted
+        const omitted = cachedFile(scope, key)?.omitted
         if (!omitted || !result.pages.some(page => omitted[Math.min(page.index, MAX_LARGE_PDF_PAGES)])) return result
         const warning = 'Paid OCR pages exceeded the memory cache. Keep this result. Check the original order before another paid read.'
         return { ...result, note: [warning, result.note].filter(Boolean).join(' ') }
@@ -336,15 +354,16 @@ export class DocumentReader {
     disk: PdfProgress | undefined, pending: Map<string, PendingBatch>,
   ): Promise<OcrDocument> {
     const otherOrders = disk?.otherOrders ?? scope.otherOrders
+    const cached = cachedFile(scope, key)
     return readPdfBatches({
-      input, args, indexes, cached: disk?.pages ?? scope.files.get(key)?.pages, pending, upload, signal, run,
+      input, args, indexes, cached: disk?.pages ?? cached?.pages, pending, upload, signal, run,
       otherOrders,
-      cachedReceipt: scope.files.get(key)?.receipt,
+      cachedReceipt: cached?.receipt,
       checkpoint: (total, pages, settled, receipt) => {
         if (pages.length && !settled) signal.throwIfAborted()
         const eligible = reusablePages(pages, pending, otherOrders)
         if (disk) disk.save(total, pending, eligible, settled)
-        if (!disk || receipt) remember(scope.files, key, total, {
+        if (!disk || receipt) remember(scope, key, total, {
           ...receipt, pages: eligible, page_count: eligible.length, processing: processingTotals(eligible, 0),
         }, true, settled)
       },
@@ -380,7 +399,7 @@ export class DocumentReader {
       }
       if (waited.some(Boolean)) run = { ...run, deferPendingRetry: true }
     }
-    const omitted = !run.resume && scope.files.get(key)?.omitted
+    const omitted = !run.resume && cachedFile(scope, key)?.omitted
     if (omitted) {
       const start = Math.min((args.start_page ?? 1) - 1, MAX_LARGE_PDF_PAGES)
       const blocked = indexes ? indexes.some(index => omitted[Math.min(index, MAX_LARGE_PDF_PAGES)]) : omitted.includes(1, start)
@@ -420,19 +439,19 @@ export class DocumentReader {
             return this.batches(scope, key, memoryPdf(key, bytes, total), args, indexes, upload, signal, run, disk, pending)
           }
         }
-        return this.small(scope.files, key, bytes, args, indexes, upload, signal, run, disk, pending)
+        return this.small(scope, key, bytes, args, indexes, upload, signal, run, disk, pending)
       })
     }
-    return this.small(scope.files, key, bytes, args, indexes, upload, signal, run)
+    return this.small(scope, key, bytes, args, indexes, upload, signal, run)
   }
 
   private async small(
-    files: Map<string, CachedFile>, key: string, bytes: Uint8Array, args: DocumentArgs,
+    scope: ReadScope, key: string, bytes: Uint8Array, args: DocumentArgs,
     indexes: number[] | undefined, upload: Parameters<typeof readDocument>[3], signal: AbortSignal,
     run: OcrRun, disk?: PdfProgress, pending?: Map<string, PendingBatch>,
   ): Promise<OcrDocument> {
     const pdf = pending !== undefined
-    const cached = files.get(key)
+    const cached = cachedFile(scope, key)
     const diskProgress = disk?.total ? disk : undefined
     const restored = disk ? diskProgress : cached
     const start = (args.start_page ?? 1) - 1
@@ -483,7 +502,7 @@ export class DocumentReader {
       const eligible = reusablePages(fresh.pages, pending)
       if (disk) disk.save(total, disk.pending, eligible, settled)
       if (pdf || (!fresh.note && fresh.processing.cloud_ocr_pages !== null)) {
-        remember(files, key, total, { ...fresh, pages: eligible }, pdf, settled)
+        remember(scope, key, total, { ...fresh, pages: eligible }, pdf, settled)
       }
     }
     signal.throwIfAborted()
