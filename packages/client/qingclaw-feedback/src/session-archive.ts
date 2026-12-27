@@ -127,7 +127,8 @@ export function registerSessionArchive(
       }
     } catch {
       // Reuse both the exact export bytes and the ID if a response was lost.
-      return retry(share)
+      retry(share)
+      return
     }
     retry(share)
   }

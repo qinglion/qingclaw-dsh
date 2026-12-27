@@ -118,7 +118,6 @@ describe('web e2e: queue row actions', () => {
       .getByText('partial', { exact: true })
       .waitFor({ timeout: 10_000 })
 
-    const admitted = page.waitForResponse('**/api/session/prompt')
     const received = Promise.withResolvers<undefined>()
     const release = Promise.withResolvers<undefined>()
     await page.route('**/api/session/prompt', async (route) => {
@@ -126,23 +125,26 @@ describe('web e2e: queue row actions', () => {
       await release.promise
       await route.continue()
     }, { times: 1 })
-    try {
-      await input.fill(REMOVE)
-      await input.press('Enter')
-      await received.promise
-      // The composer keeps the message, read-only, until the Host accepts it; the queue shows nothing yet.
-      const sendingButton = page.getByRole('button', { name: 'Sending message', exact: true })
-      await sendingButton.waitFor()
-      expect(await sendingButton.getAttribute('aria-busy')).toBe('true')
-      expect(await input.textContent()).toBe(REMOVE)
-      expect(await input.getAttribute('contenteditable')).toBe('false')
-      expect(await page.locator('[data-queue-dock] [data-submission-echo]').count()).toBe(0)
-      const sending = await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd)
-      await compareOrRefreshGolden(SENDING_EXPECTED, sending, MODE)
-    } finally {
-      release.resolve(undefined)
+    const checkSending = async (): Promise<void> => {
+      try {
+        await input.fill(REMOVE)
+        await input.press('Enter')
+        await received.promise
+        // The composer keeps the message, read-only, until the Host accepts it; the queue shows nothing yet.
+        const sendingButton = page.getByRole('button', { name: 'Sending message', exact: true })
+        await sendingButton.waitFor()
+        expect(await sendingButton.getAttribute('aria-busy')).toBe('true')
+        expect(await input.textContent()).toBe(REMOVE)
+        expect(await input.getAttribute('contenteditable')).toBe('false')
+        expect(await page.locator('[data-queue-dock] [data-submission-echo]').count()).toBe(0)
+        const sending = await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd)
+        await compareOrRefreshGolden(SENDING_EXPECTED, sending, MODE)
+      } finally {
+        release.resolve(undefined)
+      }
     }
-    expect((await admitted).ok()).toBe(true)
+    const [admitted] = await Promise.all([page.waitForResponse('**/api/session/prompt'), checkSending()])
+    expect(admitted.ok()).toBe(true)
     await expect.poll(() => page.getByRole('button', { name: 'Remove queued message' }).isEnabled()).toBe(true)
     expect(await page.locator('[data-queue-dock] [data-submission-echo]').count()).toBe(0)
     expect(await page.locator('[data-queue-dock]').getByRole('status').count()).toBe(0)

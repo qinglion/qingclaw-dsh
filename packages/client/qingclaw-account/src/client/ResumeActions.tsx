@@ -106,19 +106,19 @@ export function ResumeActions({ sessionId, turn, waiting, account, controls, t }
   const offerTopUp = empty && !checked
   const hintOverride = uncertain ? 'resumeUnconfirmed' : undefined
   const hint = hintOverride ?? (checked ? 'resumeStillEmpty' : guidance(balance, account, low))
-  const sendLabel = low ? 'resumeUseBalance' : 'resumeAction'
-  const checkLabel = offerTopUp ? 'resumeAfterTopUp' : 'resumeCheck'
+  const sendLabel = t(low ? 'resumeUseBalance' : 'resumeAction')
+  const checkLabel = t(offerTopUp ? 'resumeAfterTopUp' : 'resumeCheck')
   return <>
     <span>{t(hint)}</span>
     <div className={css.actions} aria-busy={busy}>
       {ready && <Button variant="primary" disabled={busy} onClick={submit}>
-        {t(pending === 'sending' ? 'resumeSending' : sendLabel)}
+        {pending === 'sending' ? t('resumeSending') : sendLabel}
       </Button>}
       {(low || empty) && <Button variant={offerTopUp ? 'primary' : 'outline'} disabled={busy} onClick={controls.openTopUp}>
         {t('topUp')}
       </Button>}
       {!ready && <Button variant={offerTopUp ? 'outline' : 'primary'} disabled={busy} onClick={refresh}>
-        {t(pending === 'checking' ? 'resumeChecking' : checkLabel)}
+        {pending === 'checking' ? t('resumeChecking') : checkLabel}
       </Button>}
     </div>
   </>

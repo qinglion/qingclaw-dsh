@@ -37,8 +37,8 @@ export function WorkPause({ sessionId, matched, t, useAccount, controls }: WorkP
     }
   }
   const interactive = resumeTurn !== undefined && account.signedIn
-  const pauseTitle = waiting ? 'pauseWaiting' : 'pauseTitle'
-  const title = t(interactive ? 'resumeTitle' : pauseTitle)
+  const pauseTitle = t(waiting ? 'pauseWaiting' : 'pauseTitle')
+  const title = interactive ? t('resumeTitle') : pauseTitle
   return <section className={css.card} role="status">
     <strong className={css.title}>{title}</strong>
     {interactive

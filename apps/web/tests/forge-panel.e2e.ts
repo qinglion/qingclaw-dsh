@@ -1299,7 +1299,13 @@ it.skipIf(MODE === 'record')('folds the detail header of a phone-sized Code revi
   await expect.poll(headerHeight).toBe(folded)
   await fold.click()
   await expect.poll(async () => await title.isVisible()).toBe(true)
-  await scrollFiles(40)
+  // The first scroll after unfolding establishes the reference point. Reading scrollTop
+  // alone can race the event and coalesce the short and long scrolls into a single frame.
+  await files.evaluate(async (list) => {
+    const moved = new Promise<void>((resolve) => { list.addEventListener('scroll', () => { resolve() }, { once: true }) })
+    list.scrollTop = 40
+    await moved
+  })
   await expect.poll(async () => await files.evaluate(list => list.scrollTop)).toBe(40)
   expect(await title.isVisible()).toBe(true)
   await scrollFiles(160)
