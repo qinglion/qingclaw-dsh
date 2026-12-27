@@ -990,7 +990,7 @@ describe('QingClaw gateway order attribution', () => {
     expect(chatHeaders.map(headers => headers.get('x-qc-turn'))).toEqual(['1', '2'])
   })
 
-  it.each(['resolution', 'attachment', 'maintenance', 'same'] as const)(
+  it.each(['resolution', 'attachment', 'maintenance', 'sign-out', 'same'] as const)(
     'checks the login at prompt submission before waiting for %s', async (mode) => {
       const { ctx, agent, bodies, send } = await recoveryHarness([])
       const account = await ctx.deepseekAccount.getPlatformSession()
@@ -1003,8 +1003,14 @@ describe('QingClaw gateway order attribution', () => {
         return { agent }
       })
       const controller = new SessionCommandController(ctx, agents, '/workspace')
+      const admitting = Promise.withResolvers<undefined>()
+      const admitted = Promise.withResolvers<undefined>()
       ctx.provide('attachments', {
         admitPromptContent: async () => {
+          if (mode === 'sign-out') {
+            admitting.resolve(undefined)
+            await admitted.promise
+          }
           if (mode === 'attachment') login.mockResolvedValue(other)
           return [{ type: 'text', text: 'Original prompt' }]
         },
@@ -1019,6 +1025,15 @@ describe('QingClaw gateway order attribution', () => {
           await submit()
           login.mockResolvedValue(other)
         })
+      } else if (mode === 'sign-out') {
+        const pending = submit()
+        await admitting.promise
+        try {
+          login.mockResolvedValue(null)
+          ctx.emit('deepseek-account/signed-out')
+          login.mockResolvedValue(other)
+        } finally { admitted.resolve(undefined) }
+        await expect(pending).resolves.toEqual({ accepted: true })
       } else await submit()
       await agent.whenIdle()
       if (mode === 'same') {
@@ -1033,6 +1048,18 @@ describe('QingClaw gateway order attribution', () => {
       expect(bodies).toHaveLength(1)
       expect(JSON.stringify(bodies[0]?.messages)).not.toContain('Original prompt')
       expect(agent.inbox.nextTurn).toHaveLength(1)
+      if (mode === 'sign-out') {
+        expect(JSON.stringify(bodies[0]?.messages)).toContain('Continue')
+        const refused: unknown[] = []
+        const stop = ctx.on('agent/error', ({ error }) => { refused.push(error) })
+        try {
+          await controller.resumeQueue({ sessionId: agent.id })
+          await agent.whenIdle()
+          expect(refused).toMatchObject([{ code: 'ABORTED' }])
+          expect(bodies).toHaveLength(1)
+          expect(agent.inbox.nextTurn[0]?.content).toEqual([{ type: 'text', text: 'Original prompt' }])
+        } finally { stop() }
+      }
     },
   )
 
