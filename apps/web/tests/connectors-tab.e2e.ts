@@ -245,6 +245,7 @@ it('lists official connectors in the Installed workspace section, switches an in
 
   for (const width of [1920, 1440, 390]) {
     await page.setViewportSize({ width, height: 900 })
+    if (width === 390) await page.locator('[data-sidebar-drawer] [data-plugin-panel] nav[data-mobile]').waitFor({ state: 'attached' })
     if (!await wecomDetail.isVisible()) await connectorsSection.getByRole('button', { name: '企业微信', exact: true }).click()
     const geometry = await wecomDetail.evaluate((element) => {
       const detail = element.getBoundingClientRect()

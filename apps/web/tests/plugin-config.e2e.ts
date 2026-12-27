@@ -150,6 +150,9 @@ describe('web e2e: plugin configuration pages', () => {
     const fetchMenu = panel.locator('#plugin-config-web-fetch-provider')
     const searchSection = panel.getByRole('region', { name: '网页搜索提供方', exact: true })
     const fetchSection = panel.getByRole('region', { name: '网页获取提供方', exact: true })
+    const searchCost = searchSection.getByText('会产生费用，由「计费方式」选定的账号或 API Key 支付。', { exact: true })
+    const localFetch = fetchSection.getByText('免费，可访问内网和本机。不支持需要 JavaScript 或登录的页面，也不支持 PDF。', { exact: true })
+    const fetchCost = fetchSection.getByText('无法访问内网和本机。会产生费用，由「计费方式」选定的账号或 API Key 支付。', { exact: true })
     const count = panel.getByLabel('每次搜索结果数', { exact: true })
     const save = panel.getByRole('button', { name: '保存', exact: true })
     /** Pick one entry from a menu. */
@@ -170,6 +173,7 @@ describe('web e2e: plugin configuration pages', () => {
     expect(await fetchMenu.textContent()).toBe('本机直接获取')
     expect(await panel.getByRole('button', { name: '网页搜索提供方 自动选择', exact: true }).count()).toBe(1)
     expect(await panel.getByRole('button', { name: '网页获取提供方 本机直接获取', exact: true }).count()).toBe(1)
+    await localFetch.waitFor({ timeout: 5_000 })
     expect(await entries(searchMenu)).toEqual(['自动选择', 'DeepSeek Search API', 'DeepSeek 服务端搜索'])
     expect(await entries(fetchMenu)).toEqual(['本机直接获取', 'DeepSeek Fetch API'])
     expect(await settingsDocument()).not.toContain('searchProvider:')
@@ -195,8 +199,8 @@ describe('web e2e: plugin configuration pages', () => {
     expect(await panel.getByRole('link', { name: '网页搜索与获取指南', exact: true }).getAttribute('href'))
       .toBe('https://api-docs.deepseek.com/zh-cn/guides/search')
     // Each section shows the description its selected provider registered with the Host, in the active language.
-    expect(await searchSection.getByText('会产生费用，由「计费方式」选定的账号或 API Key 支付。', { exact: true }).count()).toBe(1)
-    expect(await fetchSection.getByText('免费，可访问内网和本机。不支持需要 JavaScript 或登录的页面，也不支持 PDF。', { exact: true }).count()).toBe(1)
+    expect(await searchCost.count()).toBe(1)
+    expect(await localFetch.count()).toBe(1)
     // The Fetch API suggestion is text, not an action.
     expect(await fetchSection.getByRole('button').count()).toBe(1)
     expect(await save.isDisabled()).toBe(true)
@@ -214,7 +218,7 @@ describe('web e2e: plugin configuration pages', () => {
 
     // The Fetch API shows only its billing menu, and the page saves the billing with the selection.
     await choose(fetchMenu, 'DeepSeek Fetch API')
-    expect(await fetchSection.getByText('无法访问内网和本机。会产生费用，由「计费方式」选定的账号或 API Key 支付。', { exact: true }).count()).toBe(1)
+    expect(await fetchCost.count()).toBe(1)
     expect(await fetchSection.getByRole('textbox').count()).toBe(0)
     expect(await fetchSection.getByRole('button').count()).toBe(2)
     const fetchBilling = panel.locator('#plugin-config-web-fetch-billing')
@@ -235,6 +239,8 @@ describe('web e2e: plugin configuration pages', () => {
     await openPage(panel, '网页搜索与获取')
     expect(await searchMenu.textContent()).toBe('DeepSeek Search API')
     expect(await fetchMenu.textContent()).toBe('DeepSeek Fetch API')
+    // After reload the selected labels precede the Host's provider list and its descriptions.
+    await Promise.all([searchCost.waitFor({ timeout: 5_000 }), fetchCost.waitFor({ timeout: 5_000 })])
     const snapshot = await captureStableAria(page, '[data-plugin-item-detail="web-search"]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'web-search.expected.md'), snapshot, MODE)
 
@@ -256,6 +262,7 @@ describe('web e2e: plugin configuration pages', () => {
     await openPage(panel, '网页搜索与获取')
     expect(await searchMenu.textContent()).toBe('DeepSeek 服务端搜索')
     expect(await messagesEndpoint.inputValue()).toBe('https://messages.test/anthropic/v1')
+    await localFetch.waitFor({ timeout: 5_000 })
     expect(await entries(searchMenu)).toEqual(['自动选择', 'DeepSeek Search API', 'DeepSeek 服务端搜索'])
     expect(await save.isDisabled()).toBe(true)
     expect(await settingsDocument()).toContain('searchProvider: deepseek-official')
@@ -280,26 +287,34 @@ describe('web e2e: plugin configuration pages', () => {
     await openPage(panel, '子智能体')
     const depth = panel.getByLabel('最大递归深度', { exact: true })
     const capacity = panel.getByLabel('子智能体并行数量上限', { exact: true })
-    for (const width of [1920, 1440, 390]) {
-      await page.setViewportSize({ width, height: 1000 })
-      const detail = panel.locator('[data-plugin-item-detail="subagent"]')
-      if (!await detail.isVisible()) await openPage(panel, '子智能体')
-      const geometry = await detail.evaluate((element) => {
-        const content = element.getBoundingClientRect()
-        const pane = element.closest('[class*="detailPane"]')!.getBoundingClientRect()
-        const form = element.querySelector('[data-plugin-config]')!.getBoundingClientRect()
-        return {
-          width: content.width, center: (content.left + content.right - pane.left - pane.right) / 2,
-          formWidth: form.width, formInset: form.left - content.left,
+    const viewport = page.viewportSize()!
+    try {
+      for (const width of [1920, 1440, 390]) {
+        await page.setViewportSize({ width, height: 1000 })
+        // The plugin page and the app sidebar switch layouts independently on resize.
+        if (width === 390) {
+          await page.locator('[data-sidebar-drawer] [data-plugin-panel] nav[data-mobile]').waitFor({ state: 'attached', timeout: 5_000 })
         }
-      })
-      expect(geometry.width).toBeLessThanOrEqual(960)
-      expect(Math.abs(geometry.center)).toBeLessThanOrEqual(0.5)
-      expect(geometry.formWidth).toBe(geometry.width)
-      expect(geometry.formInset).toBe(0)
-      expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false)
+        const detail = panel.locator('[data-plugin-item-detail="subagent"]')
+        if (!await detail.isVisible()) await openPage(panel, '子智能体')
+        const geometry = await detail.evaluate((element) => {
+          const content = element.getBoundingClientRect()
+          const pane = element.closest('[class*="detailPane"]')!.getBoundingClientRect()
+          const form = element.querySelector('[data-plugin-config]')!.getBoundingClientRect()
+          return {
+            width: content.width, center: (content.left + content.right - pane.left - pane.right) / 2,
+            formWidth: form.width, formInset: form.left - content.left,
+          }
+        })
+        expect(geometry.width).toBeLessThanOrEqual(960)
+        expect(Math.abs(geometry.center)).toBeLessThanOrEqual(0.5)
+        expect(geometry.formWidth).toBe(geometry.width)
+        expect(geometry.formInset).toBe(0)
+        expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false)
+      }
+    } finally {
+      await page.setViewportSize(viewport)
     }
-    await page.setViewportSize({ width: 1680, height: 1000 })
     expect(await depth.inputValue()).toBe('1')
     expect(await capacity.inputValue()).toBe('8')
     await depth.fill('2')
