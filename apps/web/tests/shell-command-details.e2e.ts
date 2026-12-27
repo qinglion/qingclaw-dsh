@@ -124,14 +124,19 @@ it.each([
             expect(await focusTarget.evaluate(element => document.activeElement === element)).toBe(true)
             expect(await inputSection.evaluate(element => element.scrollTop)).toBe(0)
             for (const key of ['End', 'Home'] as const) {
-              const scrolling = await inputSection.evaluateHandle((element) => {
+              // The reset after copying can still dispatch a scrollend at the starting edge.
+              // Wait for this key's destination before sending the opposite key.
+              const scrolling = await inputSection.evaluateHandle((element, direction) => {
                 const controller = new AbortController()
                 const state = { ended: false, controller }
                 element.addEventListener('scrollend', (event) => {
-                  if (event.target === element) state.ended = true
+                  if (event.target !== element) return
+                  state.ended = direction === 'Home'
+                    ? element.scrollTop === 0
+                    : element.scrollTop + element.clientHeight >= element.scrollHeight - 1
                 }, { signal: controller.signal })
                 return state
-              })
+              }, key)
               try {
                 await page.keyboard.press(key)
                 await expect.poll(() => scrolling.evaluate(state => state.ended)).toBe(true)

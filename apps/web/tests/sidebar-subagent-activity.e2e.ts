@@ -225,6 +225,9 @@ describe.each([
       await page.setViewportSize({ width: 390, height: 700 })
       expect(await toggle.evaluate(element => element === document.activeElement)).toBe(true)
       await expectToggle(page, scoped, 'Session panel Subagents 1, Background jobs 1', true)
+      // The header can still hide tabs until the drawer frees the sidebar's width.
+      await page.locator('[data-sidebar-drawer] header:has([data-session-panel-toggle])')
+        .getByRole('tab', { name: 'Trajectory', exact: true }).waitFor({ timeout: 5_000 })
       await compareOrRefreshGolden(
         join(SNAPSHOT_DIR, 'compact-running.expected.md'),
         await captureStableAria(page, 'header:has([data-session-panel-toggle])', scaffold.workspaceCwd),
