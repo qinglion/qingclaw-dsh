@@ -957,6 +957,33 @@ it('continues a 371-page read after batch 37 loses its connection without submit
   expect(batches.reduce((count, n) => count + n, 0)).toBe(371)
 }, 60_000)
 
+it.each([null, 'missing document', false, []].map(payload => ({ payload })))('rejects a non-object OCR receipt $payload before decoding pages', async ({ payload }) => {
+  const request = vi.fn(() => payload)
+  vi.stubGlobal('fetch', serve(request))
+  const { registered } = await mount({ sourceText: 'broken PDF' })
+  await expect(tool(registered, 'parse_document').execute({ source: 'cloud', path: 'book.pdf' }))
+    .rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+  expect(request).toHaveBeenCalledOnce()
+})
+
+it('preserves local text and the pending order after a null OCR receipt and restart', async () => {
+  const profileDir = await mkdtemp(join(tmpdir(), 'qc-ocr-null-'))
+  profiles.push(profileDir)
+  const request = vi.fn(() => null)
+  vi.stubGlobal('fetch', serve(request))
+  for (const callId of ['first', 'after-restart']) {
+    const { registered, ctx } = await mount({ profileDir, sourceText: textPdf(['Visible source text']) })
+    const result = await tool(registered, 'parse_document').execute({ path: 'book.pdf', source: 'cloud' }, {
+      agent: { session: { id: 'pdf-null-receipt' } }, callId,
+    })
+    expect(String(result)).toContain('Visible source text')
+    expect(JSON.parse(String(result).split('\n')[0]!)).toMatchObject({ pdf_order_check_pages: [1] })
+    expect(request).toHaveBeenCalledOnce()
+    contexts.splice(contexts.indexOf(ctx), 1)
+    await ctx.fiber.dispose()
+  }
+})
+
 it('stops when the gateway reports that a lost OCR request was already submitted', async () => {
   const ids: (string | null)[] = []
   const grant = serve(() => { throw new Error('unexpected grant request') })

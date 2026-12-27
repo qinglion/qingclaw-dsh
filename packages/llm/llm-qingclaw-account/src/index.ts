@@ -377,11 +377,16 @@ export function apply(ctx: Context, config: Config): void {
         }
       })
       if (!response.ok) throw await credential.failure(response.status, text)
+      let payload: unknown
       try {
-        return JSON.parse(text) as Record<string, unknown>
+        payload = JSON.parse(text)
       } catch (error) {
         throw new LlmError('QingClaw tool request returned invalid JSON.', 'INVALID_RESPONSE', { cause: error })
       }
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        throw new LlmError('识别结果不是有效对象。请先核对扣费状态，不要自动重新上传。', 'INVALID_RESPONSE')
+      }
+      return payload as Record<string, unknown>
     }
     /** Bind filesystem resolution to the calling agent's active directory for this operation. */
     const sessionFiles = async (exec?: FileToolExecution): Promise<{
@@ -650,7 +655,7 @@ export function apply(ctx: Context, config: Config): void {
                 const part = new FormData()
                 part.append('file', new Blob([new Uint8Array(audio)]), 'segment.wav')
                 const result = await toolRequest('asr', part, exec, signal, binding, { index, credential: bound })
-                if (typeof result?.text !== 'string') throw new LlmError('转写结果缺少文本。请先核对扣费状态，不要自动重新上传。', 'INVALID_RESPONSE')
+                if (typeof result.text !== 'string') throw new LlmError('转写结果缺少文本。请先核对扣费状态，不要自动重新上传。', 'INVALID_RESPONSE')
                 return result.text
               }, signal)
               await binding?.check(signal)
@@ -662,7 +667,7 @@ export function apply(ctx: Context, config: Config): void {
             form.append('file', new Blob([new Uint8Array(bytes)]), fileNameOf(args.path))
             const result = await toolRequest('asr', form, exec, signal, binding)
             await binding?.check(signal)
-            if (typeof result?.text !== 'string') throw new LlmError('转写结果缺少文本。请先核对扣费状态，不要自动重新上传。', 'INVALID_RESPONSE')
+            if (typeof result.text !== 'string') throw new LlmError('转写结果缺少文本。请先核对扣费状态，不要自动重新上传。', 'INVALID_RESPONSE')
             return result.text
           },
         }),
