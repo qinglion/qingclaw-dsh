@@ -212,6 +212,7 @@ export function formatOcrPreview(result: OcrDocument, offset = 0, startPage?: nu
  * @param session - session whose policy applies to this output.
  * @param allowPartial - save unresolved PDF pages with their warnings and mark both file and receipt.
  *   Otherwise any unresolved page prevents the write.
+ * @param checkLogin - recheck the original login after waiting for the final PDF metadata.
  * @returns a writer producing a compact JSON receipt after the file has been created.
  */
 export async function prepareOcrOutput(
@@ -222,6 +223,7 @@ export async function prepareOcrOutput(
   policies: SandboxPolicyService | undefined,
   session: Session | undefined,
   allowPartial: boolean,
+  checkLogin?: () => Promise<void>,
 ): Promise<(result: OcrDocument) => Promise<string>> {
   if (typeof outputPath !== 'string' || outputPath.trim().length === 0) {
     throw new MediaArgumentError('output_path must name a new JSON file.')
@@ -248,6 +250,7 @@ export async function prepareOcrOutput(
       if (current?.type !== 'file' || current.version !== source.version || current.size !== source.size) {
         throw new MediaArgumentError('The PDF changed while reading. Reopen it before continuing.')
       }
+      if (checkLogin && !options.signal?.aborted) await checkLogin()
     }
     options.signal?.throwIfAborted()
     const status = allowPartial ? { partial } : {}

@@ -179,6 +179,43 @@ describe('parse_document', () => {
     expect(writeText).not.toHaveBeenCalled()
   })
 
+  it.each(['switch', 'sign-out'] as const)('stops an OCR export on a login %s during the final PDF check', async (change) => {
+    const upload = vi.fn(() => ({ page_count: 1, pages: [{ index: 0, text: 'first account', finish_reason: 'stop' }] }))
+    vi.stubGlobal('fetch', serve(upload))
+    const { registered, stat, writeText, session, ctx } = await mount({ sourceText: textPdf(['one']) })
+    stat.mockImplementation(async (target) => {
+      if (!target.targetKey.endsWith('.pdf')) return
+      if (upload.mock.calls.length) {
+        if (change === 'switch') Object.assign(session, { token: 'new-login' })
+        else ctx.emit('deepseek-account/signed-out')
+      }
+      return { type: 'file', version: 'v1' }
+    })
+    await expect(tool(registered, 'parse_document').execute({
+      path: 'book.pdf', source: 'cloud', allow_partial: true, output_path: 'review.json',
+    })).rejects.toMatchObject({ code: 'ABORTED' })
+    expect(upload).toHaveBeenCalledOnce()
+    expect(writeText).not.toHaveBeenCalled()
+  })
+
+  it('keeps the original OCR receipt when the login changes during a successful write', async () => {
+    const upload = vi.fn(() => ({ page_count: 1, pages: [{ index: 0, text: 'first account', finish_reason: 'stop' }] }))
+    vi.stubGlobal('fetch', serve(upload))
+    const { registered, stat, writeText, ctx } = await mount({ sourceText: textPdf(['one']) })
+    stat.mockImplementation(async target => target.targetKey.endsWith('.pdf') ? { type: 'file', version: 'v1' } : undefined)
+    writeText.mockImplementationOnce(async () => {
+      ctx.emit('deepseek-account/signed-out')
+      return { operation: 'create', version: '1' }
+    })
+    const receipt = await tool(registered, 'parse_document').execute({
+      path: 'book.pdf', source: 'cloud', allow_partial: true, output_path: 'review.json',
+    })
+    expect(JSON.parse(String(receipt))).toMatchObject({ output_path: '/default/review.json', partial: false })
+    expect(String(receipt)).not.toContain('first account')
+    expect(upload).toHaveBeenCalledOnce()
+    expect(writeText).toHaveBeenCalledOnce()
+  })
+
   it('reads a noncontiguous PDF range in source order and saves original indexes with a selected-page receipt', async () => {
     const sourceText = textPdf(['one', 'two', 'three', 'four'])
     const { registered, writeText } = await mount({ sourceText })

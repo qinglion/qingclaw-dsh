@@ -594,7 +594,8 @@ export function apply(ctx: Context, config: Config): void {
             const input = await files.resolve(args.path, options)
             const save = args.output_path === undefined ? undefined
               : await prepareOcrOutput(files, input, args.output_path, options,
-                ctx.get('sandboxPolicy'), exec?.agent?.session, allow_partial === true)
+                ctx.get('sandboxPolicy'), exec?.agent?.session, allow_partial === true,
+                binding && (() => binding.check(options.signal)))
             const declared = exec?.agent && toolCapabilities.get(exec.agent)?.ocr
             const limits = recognitionOptions('ocr', args.source === 'local' ? undefined : declared)
             const maxBytes = args.source === 'local' ? 100 * 1024 * 1024 : limits.maxBytes
