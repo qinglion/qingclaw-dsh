@@ -621,11 +621,12 @@ isUserSelected(): boolean
 
 /**
  * Save the complete default model selection. A deployment without a configuration
- * editor keeps its composition entry. Saves commit in submission order; a failed
+ * editor keeps its composition entry. Saves run in submission order. A successful
+ * manual choice supersedes background saves queued before it finished. A failed
  * save rejects its caller without blocking later saves.
  * @param next - resolved selection accepted by an entry point.
  * @param options - how the caller obtained the selection; only an explicit user
- * choice marks the saved default as remembered, and any other save clears that mark.
+ * choice marks the saved default as remembered, and a committed background save clears that mark.
  * @returns fulfillment after the optional profile write settles.
  */
 async saveSelection(next: ModelSelection, options?: { userSelected?: boolean }): Promise<void>

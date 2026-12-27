@@ -195,13 +195,13 @@
     {
       "glob": "packages/extensions/cordis-host-runner/src/api-catalog.ts",
       "kind": "feature",
-      "intent": "同步领取前检查事件的插件接口目录",
+      "intent": "同步领取前检查事件与默认模型保存规则的插件接口目录",
       "exit": "上游提供等效事件后重新生成"
     },
     {
       "glob": "docs/subsystems/core*.md",
       "kind": "feature",
-      "intent": "同步领取前检查事件的双语接口说明",
+      "intent": "同步领取前检查事件与默认模型保存规则的双语接口说明",
       "exit": "上游提供等效事件后重新生成"
     },
     {
