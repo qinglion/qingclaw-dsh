@@ -100,7 +100,7 @@ export async function mountWorkbench(
 ): Promise<() => Promise<void>> {
   const disposeRemote = await ctx.remote.$mount(contribution)
   const ui = ctx.inject(
-    ['remote.qingclawWorkbench', 'remote.pluginManager', 'accountUi', 'layout', 'slots', 'locale'],
+    ['remote:qingclawWorkbench', 'remote:pluginManager', 'accountUi', 'layout', 'slots', 'locale'],
     registerWorkbenchUi,
   )
   try {

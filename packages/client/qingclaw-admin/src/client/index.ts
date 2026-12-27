@@ -13,7 +13,7 @@ import { de, en, es, fr, ja, pt, ru, zh } from './locales.ts'
 
 const NS = 'qingclaw.admin'
 const PANEL = 'qingclaw-admin' as MainPanelId
-export const inject = ['slots', 'locale', 'layout', 'remote', 'remote.account', 'accountUi']
+export const inject = ['slots', 'locale', 'layout', 'remote', 'remote:account', 'accountUi']
 
 /** Register the phone pairing control and the role-gated management panel. @param ctx - client plugin context. */
 export function apply(ctx: Context): void {

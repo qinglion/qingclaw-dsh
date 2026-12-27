@@ -36,7 +36,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 
 const NS = 'qingclaw.account'
 /** Services required by the account surfaces and their dictionary. */
-export const inject = ['slots', 'locale', 'accountUi', 'remote', 'remote.account', 'qingclawPlatform', 'remoteAccess']
+export const inject = ['slots', 'locale', 'accountUi', 'remote', 'remote:account', 'qingclawPlatform', 'remoteAccess']
 
 /**
  * Register the QingClaw account page and its credit surfaces.

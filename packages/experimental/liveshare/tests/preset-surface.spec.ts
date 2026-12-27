@@ -31,7 +31,7 @@ import { PtcToolRegistry } from '@deepseek-ai/dsh-tool-registry-ptc'
 import { createSourceAccess } from '../src/host/source-access.ts'
 import { executeOneTool } from './tool-call.ts'
 
-type PresetName = 'standard' | 'minimal' | 'ptc' | 'chat' | 'cordis'
+type PresetName = 'standard' | 'minimal' | 'ptc' | 'chat' | 'creation'
 type Tier = 'view' | 'write'
 
 const testToolSignal = new AbortController().signal
@@ -145,7 +145,7 @@ async function presetFixture(preset: PresetName, tier: Tier): Promise<PresetFixt
       execute: async () => 'shell',
     } as never)
   }
-  if (preset === 'cordis') {
+  if (preset === 'creation') {
     // Creation mode also exposes host-inspection tools; they are outside the shared surface.
     presetScope.ctx.tools.register({
       name: 'cordis_inspect', description: 'host tool stand-in', parameters: {},
@@ -218,7 +218,7 @@ const resultText = (result: { readonly content: readonly { readonly type: string
   result.content.filter(block => block.type === 'text').map(block => block.text).join('')
 
 describe('shipped Web preset surfaces', () => {
-  it.each(['standard', 'cordis'] as const)(
+  it.each(['standard', 'creation'] as const)(
     '%s drives both tiers, confines reads and writes, and refuses unrelated tools',
     async (preset) => {
       const view = await presetFixture(preset, 'view')
@@ -232,7 +232,7 @@ describe('shipped Web preset surfaces', () => {
       expect(denied(view, 'web_search', { queries: ['x'] })).toBe(false)
       expect(denied(view, 'bash', { command: 'ls' })).toBe(true)
       expect(denied(view, 'write', { file_path: join(view.root, 'inside.txt'), content: 'view\n' })).toBe(true)
-      if (preset === 'cordis') expect(denied(view, 'cordis_inspect')).toBe(true)
+      if (preset === 'creation') expect(denied(view, 'cordis_inspect')).toBe(true)
       const inside = await call(view, 'read', { file_path: join(view.root, 'inside.txt') })
       expect(inside.isError).toBe(false)
       expect(resultText(inside)).toContain('inside')

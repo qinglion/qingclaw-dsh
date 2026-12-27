@@ -18,7 +18,7 @@ import { PUBLISH_ID, PUBLISH_KIND, publishDefinition } from './publish-tab.ts'
 import { de, en, es, fr, ja, NS, pt, ru, zh } from './locales.ts'
 
 const PANEL = 'qingclaw-creator' as MainPanelId
-export const inject = ['locale', 'slots', 'layout', 'remote.account', 'remote', 'accountUi', 'workspaces', 'uiWorkspace', 'sidebarRightTabs', 'sessions']
+export const inject = ['locale', 'slots', 'layout', 'remote:account', 'remote', 'accountUi', 'workspaces', 'uiWorkspace', 'sidebarRightTabs', 'sessions']
 
 /** Mount the creator center only for the currently authenticated creator or administrator. */
 export function apply(ctx: Context): void {

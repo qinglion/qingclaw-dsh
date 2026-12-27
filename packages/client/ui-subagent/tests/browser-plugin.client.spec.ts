@@ -116,7 +116,7 @@ async function fullBench(sessions: SessionSummary[]) {
   const interruptByUser = vi.fn().mockResolvedValue({ ok: true })
   const subagents = { interruptByUser }
   ctx.provide('remote', { $on: () => () => {}, subagents } as never)
-  ctx.provide('remote.subagents', subagents as never)
+  ctx.provide('remote:subagents', subagents as never)
   const kill = vi.fn().mockResolvedValue({ ok: false })
   const unwatch = vi.fn()
   ctx.provide('jobs', { state: createSnapshotStore({ rows: {} }), watchRows: () => unwatch, kill } as never)

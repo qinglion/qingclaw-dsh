@@ -118,7 +118,7 @@ export function apply(ctx: ClientContext): void {
       },
     }), 'ui-subagent: activity')
   })
-  ctx.inject(['jobs', 'remote', 'remote.subagents', 'uiConversation'], (scope) => {
+  ctx.inject(['jobs', 'remote', 'remote:subagents', 'uiConversation'], (scope) => {
     const { jobs } = scope
     const { subagents } = scope.remote
     const empty: readonly JobView[] = []
