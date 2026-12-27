@@ -73,6 +73,7 @@ it('opens the new server form from the Connectors section `+` button, adds a rem
   await urlInput.fill(fixture.url)
   for (const width of [1920, 1440, 390]) {
     await page.setViewportSize({ width, height: 900 })
+    if (width === 390) await page.locator('[data-sidebar-drawer] [data-plugin-panel] nav[data-mobile]').waitFor({ state: 'attached' })
     if (!await serverPage.isVisible()) await connectorsSection.getByRole('button', { name: 'fixture', exact: true }).click()
     const geometry = await serverPage.evaluate((element) => {
       const form = element.getBoundingClientRect()
