@@ -1416,7 +1416,8 @@ async function ownerCatalog(catalog: () => Response, selected = 'image-first') {
   const switchGrant = (logout = false) => {
     session = logout ? null : { origin: 'https://platform.test', token: 'other-device-session', userId: null }
   }
-  return { calls, fetcher, mutate, media, fetchRoute, switchGrant, route: routes.get(path)! }
+  const exchanges = () => calls.filter(r => r.url.endsWith('/model_token')).map(r => r.headers.get('x-dsh-auth-token'))
+  return { fetcher, mutate, media, fetchRoute, switchGrant, exchanges, route: routes.get(path)! }
 }
 
 function choose(id: unknown): RequestInit {
@@ -1453,6 +1454,18 @@ describe('media handoff while local settings are being persisted', () => {
 })
 
 describe('media handoff after reauthentication or caller cancellation', () => {
+  it('refreshes a refused catalog token on the next read and reuses the replacement', async () => {
+    const data = [{ id: 'listed', kind: 'image' }]
+    const catalog = vi.fn(() => Response.json({ data })).mockReturnValueOnce(new Response(null, { status: 401 }))
+    const host = await ownerCatalog(catalog)
+    await expect(host.media.list('image')).rejects.toMatchObject({ code: 'ACCOUNT_SIGN_IN_REQUIRED', failure: { status: 401 } })
+    expect(host.exchanges()).toEqual(['long-lived-device-session'])
+    expect(await host.media.list('image')).toEqual(data)
+    expect(host.exchanges()).toHaveLength(2)
+    expect(await host.media.list('image')).toEqual(data)
+    expect(host.exchanges()).toEqual(['long-lived-device-session', 'long-lived-device-session'])
+  })
+
   it.each([
     { status: 401, action: 'switch' },
     { status: 403, action: 'switch' },
@@ -1486,7 +1499,9 @@ describe('media handoff after reauthentication or caller cancellation', () => {
     expect.soft(await result.text()).not.toContain('former-private-model')
     expect.soft(host.mutate).not.toHaveBeenCalled()
     expect(await host.media.list('image')).toEqual([{ id: 'listed', kind: 'image' }])
-    expect(host.calls.filter(r => r.url.endsWith('/model_token'))).toHaveLength(action === 'cancel' ? 1 : 2)
+    expect(host.exchanges()).toEqual(action === 'cancel'
+      ? ['long-lived-device-session']
+      : ['long-lived-device-session', 'other-device-session'])
   })
 })
 

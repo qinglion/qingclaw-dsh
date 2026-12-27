@@ -433,6 +433,139 @@ it('discards the signed-out catalog and keeps the current controls during an ord
   expect(send).toHaveBeenCalledTimes(3)
 })
 
+it.each(['http', 'transport'])('keeps the previous media choice and lets the user retry a failed %s save', async (failure) => {
+  const first = Promise.withResolvers<Response>()
+  const retry = Promise.withResolvers<Response>()
+  const writes: RequestInit['body'][] = []
+  const models = [{ id: 'old' }, { id: 'new' }]
+  const send = vi.fn(async (url: URL, init: RequestInit) => {
+    if (url.searchParams.get('kind') !== 'image') return Response.json({ selected: 'other', models: [{ id: 'other' }] })
+    if (init.method !== 'POST') return Response.json({ selected: 'old', models })
+    writes.push(init.body)
+    return writes.length === 1 ? first.promise : retry.promise
+  })
+  vi.stubGlobal('__DSH_TRANSPORT__', { fetch: send })
+  render(<MediaSettingsSection {...props(signedIn)} />)
+  const field = screen.getByLabelText<HTMLSelectElement>('image')
+  await within(field).findByRole('option', { name: 'new' })
+  fireEvent.change(field, { target: { value: 'new' } })
+  expect(field.disabled).toBe(true)
+  expect(screen.getByLabelText<HTMLSelectElement>('video').disabled).toBe(false)
+  if (failure === 'http') first.resolve(Response.json({ error: 'Choice rejected' }, { status: 422 }))
+  else first.reject('Transport offline')
+  expect((await screen.findByRole('alert')).textContent).toBe(failure === 'http' ? 'Choice rejected' : 'Transport offline')
+  expect(field.value).toBe('old')
+  expect(field.disabled).toBe(false)
+  fireEvent.change(field, { target: { value: 'new' } })
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(field.disabled).toBe(true)
+  expect(writes).toEqual([JSON.stringify({ id: 'new' }), JSON.stringify({ id: 'new' })])
+  await act(async () => {
+    retry.resolve(Response.json({ selected: 'new', models }))
+    await retry.promise
+  })
+  expect(field.value).toBe('new')
+  expect(field.disabled).toBe(false)
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByLabelText<HTMLSelectElement>('video').value).toBe('other')
+})
+
+it.each(['replacement', 'refresh'])('ignores a late media save failure while a new save is pending after %s', async (action) => {
+  const late = Promise.withResolvers<Response>()
+  const current = Promise.withResolvers<Response>()
+  const writes: RequestInit[] = []
+  let choice = 'original'
+  const send = vi.fn(async (url: URL, init: RequestInit) => {
+    if (url.searchParams.get('kind') !== 'image') return Response.json({ selected: '', models: [] })
+    if (init.method !== 'POST') return Response.json({ selected: choice, models: [{ id: choice }, { id: 'alternate' }] })
+    writes.push(init)
+    return writes.length === 1 ? late.promise : current.promise
+  })
+  vi.stubGlobal('__DSH_TRANSPORT__', { fetch: send })
+  const view = render(<MediaSettingsSection {...props(signedIn)} />)
+  const image = () => screen.getByLabelText<HTMLSelectElement>('image')
+  await screen.findByRole('option', { name: 'original' })
+  fireEvent.change(image(), { target: { value: 'alternate' } })
+  expect(writes[0]?.signal?.aborted).toBe(false)
+  choice = 'latest'
+  if (action === 'replacement') view.rerender(<MediaSettingsSection {...props({ ...signedIn, generation: 2 })} />)
+  else fireEvent.click(screen.getByRole('button', { name: 'refresh' }))
+  await screen.findByRole('option', { name: 'latest' })
+  expect(writes[0]?.signal?.aborted).toBe(true)
+  expect(image().disabled).toBe(false)
+  fireEvent.change(image(), { target: { value: 'alternate' } })
+  expect(writes).toHaveLength(2)
+  await act(async () => {
+    late.resolve(Response.json({ error: 'Stale failure' }, { status: 409 }))
+    await late.promise
+  })
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(image().value).toBe('latest')
+  expect(image().disabled).toBe(true)
+  expect(writes[1]?.signal?.aborted).toBe(false)
+  await act(async () => {
+    current.resolve(Response.json({ selected: 'alternate', models: [{ id: 'alternate' }] }))
+    await current.promise
+  })
+  expect(image().value).toBe('alternate')
+  expect(image().disabled).toBe(false)
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('clears a catalog transport error on refresh and ignores a late failure from the old lookup', async () => {
+  const late = Promise.withResolvers<Response>()
+  const failed = Promise.withResolvers<Response>()
+  let refreshed = false
+  const send = vi.fn(async (url: URL) => {
+    const kind = url.searchParams.get('kind')
+    if (!refreshed && kind === 'image') return failed.promise
+    if (!refreshed && kind === 'video') return late.promise
+    return Response.json({ selected: kind, models: [{ id: kind }] })
+  })
+  vi.stubGlobal('__DSH_TRANSPORT__', { fetch: send })
+  render(<MediaSettingsSection {...props(signedIn)} />)
+  failed.reject('Catalog offline')
+  expect((await screen.findByRole('alert')).textContent).toBe('Catalog offline')
+  expect(screen.getByLabelText<HTMLSelectElement>('image').disabled).toBe(true)
+  refreshed = true
+  fireEvent.click(screen.getByRole('button', { name: 'refresh' }))
+  await screen.findByRole('option', { name: 'video' })
+  await act(async () => {
+    late.resolve(Response.json({ error: 'Obsolete catalog error' }, { status: 503 }))
+    await late.promise
+  })
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByLabelText<HTMLSelectElement>('image').value).toBe('image')
+  expect(screen.getByLabelText<HTMLSelectElement>('video').value).toBe('video')
+})
+
+it('can clear a removed choice in an otherwise empty catalog using browser fetch', async () => {
+  const send = vi.fn(async (url: URL, init: RequestInit) => {
+    const kind = url.searchParams.get('kind')
+    if (kind === 'video') return Response.json({ selected: '', models: [{ id: 'v', display_name: 'Video', provider: 'Studio' }] })
+    const selected = kind === 'image' && init.method === 'GET' ? 'removed' : ''
+    return Response.json({ selected, models: [] })
+  })
+  vi.stubGlobal('__DSH_TRANSPORT__', undefined)
+  vi.stubGlobal('fetch', send)
+  render(<MediaSettingsSection {...props(signedIn)} />)
+  const image = screen.getByLabelText<HTMLSelectElement>('image')
+  const removed = await within(image).findByRole('option', { name: 'removed · mediaRemoved' })
+  expect(removed.hasAttribute('disabled')).toBe(true)
+  expect(image.value).toBe('removed')
+  expect(image.disabled).toBe(false)
+  expect(within(image).getByRole('option', { name: 'mediaEmpty' })).toBeTruthy()
+  expect(screen.getByLabelText<HTMLSelectElement>('audio').disabled).toBe(true)
+  expect(screen.getByRole('option', { name: 'mediaDefault · Video' })).toBeTruthy()
+  expect(screen.getByRole('option', { name: 'Video · Studio' })).toBeTruthy()
+  fireEvent.change(image, { target: { value: '' } })
+  await waitFor(() => { expect(image.value).toBe('') })
+  expect(image.disabled).toBe(true)
+  expect(screen.queryByText('removed · mediaRemoved')).toBeNull()
+  expect(send.mock.calls.filter(([, init]) => init.method === 'POST')
+    .map(([url, init]) => [url.searchParams.get('kind'), init.body])).toEqual([['image', JSON.stringify({ id: '' })]])
+})
+
 it.each(['replacement', 'refresh', 'unmount', 'logout'])('retires a pending media choice on %s', async (action) => {
   let name = 'original'
   let writes = 0
