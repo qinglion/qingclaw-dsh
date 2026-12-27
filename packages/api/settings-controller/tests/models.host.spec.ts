@@ -88,6 +88,24 @@ async function bootConfigured(credentials: object) {
 }
 
 describe('models catalog', () => {
+  it.each([false, true])('reports the default committed during model discovery (manual: %s)', async (manual) => {
+    const { ctx, models } = await bootConfigured({ describe: vi.fn() })
+    try {
+      const account = 'deepseek-account'
+      const adapter = new CatalogAdapter('Account', [])
+      const chosen = { provider: account, model: 'selected', reasoningEffort: brandString<ReasoningEffortId>('high') }
+      vi.spyOn(adapter, 'listModels').mockImplementationOnce(async () => {
+        await ctx.agentDefaultModel.saveSelection(chosen, { userSelected: manual })
+        return [{ provider: account, id: chosen.model, name: 'Selected' }]
+      })
+      ctx.effect(() => ctx.llm.registerAdapter([account], adapter))
+      const catalog = await models.catalog()
+      expect(catalog.failures).toEqual([])
+      expect(catalog.default).toEqual(chosen)
+      expect(ctx.agentDefaultModel.isUserSelected()).toBe(manual)
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('lists active auxiliary tasks only while the optional service is available', async () => {
     const { ctx, models } = await boot()
     try {

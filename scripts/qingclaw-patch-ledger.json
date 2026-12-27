@@ -214,7 +214,7 @@
     {
       "glob": "packages/api/**",
       "kind": "upstream-worthy",
-      "intent": "模型目录 rate 字段、默认模型尊重用户选择、工作区父目录名",
+      "intent": "模型目录 rate 字段、默认模型尊重用户选择并返回发现期间已保存的选择、工作区父目录名",
       "exit": "上游合并 PR 后删除",
       "pr": "待提交"
     },

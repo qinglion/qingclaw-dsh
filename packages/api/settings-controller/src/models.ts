@@ -20,7 +20,6 @@ import type {
  * @returns the catalog with non-empty provider groups, isolated failures and any active auxiliary tasks.
  */
 async function buildModelCatalog(ctx: Context, refresh = false): Promise<ModelCatalog> {
-  const defaultSelection = ctx.agentDefaultModel.currentSelection()
   const providers = ctx.llm.listProviders()
   const catalog = await Promise.all(providers.map(async (provider) => {
     try {
@@ -80,7 +79,8 @@ async function buildModelCatalog(ctx: Context, refresh = false): Promise<ModelCa
         ? [item.group.id, item.group.models]
         : [item.failure.id, null]))),
     },
-    default: { ...defaultSelection },
+    // Discovery can commit a website default or overlap a manual choice.
+    default: { ...ctx.agentDefaultModel.currentSelection() },
     routableProviders: groups.map(group => group.id),
     groups,
     failures: catalog.flatMap(item => item.kind === 'failure' ? [item.failure] : []),
