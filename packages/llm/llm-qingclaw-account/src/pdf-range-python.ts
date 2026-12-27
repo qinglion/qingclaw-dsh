@@ -2,7 +2,6 @@
 import { spawn } from 'node:child_process'
 import { isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { FsError } from '@deepseek-ai/dsh-fs'
 import { PdfCatalogAttachmentError } from './local-pdf.ts'
 import { MediaArgumentError } from './media.ts'
 
@@ -368,7 +367,10 @@ export async function pythonPdf(
         } catch (error) {
           // A queued reader recognizes cancellation by the original signal reason.
           // Preserve unrelated source failures even if the caller cancelled too.
-          if (error instanceof FsError && error.code === 'FS_ABORTED') signal.throwIfAborted()
+          if (signal.aborted) {
+            const fs = await import('@deepseek-ai/dsh-fs').catch(() => undefined)
+            if (fs && error instanceof fs.FsError && error.code === 'FS_ABORTED') signal.throwIfAborted()
+          }
           throw error
         }
         signal.throwIfAborted()

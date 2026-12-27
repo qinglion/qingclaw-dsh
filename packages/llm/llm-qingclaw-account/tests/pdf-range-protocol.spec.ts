@@ -114,6 +114,7 @@ describe('desktop PDF range protocol', () => {
     ['cancelled source read', new FsError('read aborted', 'FS_ABORTED'), true, true],
     ['independent read failure', new FsError('read aborted', 'FS_ABORTED'), false, false],
     ['permission denial', new FsError('read denied', 'FS_PERMISSION_DENIED'), true, false],
+    ['unrelated error with the same code', Object.assign(new Error('read failed'), { code: 'FS_ABORTED' }), true, false],
     ['other failure', new Error('source unavailable'), true, false],
   ] as const)('reports the correct cause for a %s', async (_title, error, cancel, useReason) => {
     const { controller, options } = request()
@@ -126,6 +127,24 @@ describe('desktop PDF range protocol', () => {
     await expect(pythonPdf(options, [0])).rejects.toBe(useReason ? reason : error)
     expect(child.stdin.readableLength).toBe(0)
     expect(finished).toHaveBeenCalledOnce()
+  })
+
+  it('preserves the source failure when cancellation races with a missing file service', async () => {
+    const { controller, options } = request()
+    const { child, finished } = worker(['r 0 3', 'n 1'])
+    const error = new Error('source unavailable')
+    options.read.mockImplementationOnce(async () => {
+      controller.abort()
+      throw error
+    })
+    const unavailable = vi.fn(() => { throw new Error('Optional file service unavailable') })
+    vi.doMock('@deepseek-ai/dsh-fs', unavailable)
+    try {
+      await expect(pythonPdf(options, [0])).rejects.toBe(error)
+      expect(unavailable).toHaveBeenCalledOnce()
+      expect(child.stdin.readableLength).toBe(0)
+      expect(finished).toHaveBeenCalledOnce()
+    } finally { vi.doUnmock('@deepseek-ai/dsh-fs') }
   })
 
   it('stops the worker before sending source bytes when the reader cancels', async () => {
