@@ -171,6 +171,17 @@ async function floatByDrag(page: Page, tab: Locator): Promise<void> {
   await dragTo(page, tab, { x: box.x - 240, y: box.y + box.height / 2 })
 }
 
+// The frame moves the handle after a throttled viewport update. Dragging its old
+// position can select conversation text and suppress the next file click.
+async function waitForAlignedGrip(handle: Locator, panel: Locator): Promise<void> {
+  await expect.poll(async () => {
+    const grip = await handle.boundingBox()
+    const edge = await panel.boundingBox()
+    if (grip === null || edge === null) return Number.NaN
+    return Math.abs(grip.x + grip.width / 2 - edge.x)
+  }).toBeLessThanOrEqual(1)
+}
+
 /**
  * Drag the frame's rightbar handle until the panel is `target` px wide (the
  * frame clamps to its own range). The handle sits on the panel's left edge, so
@@ -180,6 +191,7 @@ async function setPanelWidth(page: Page, target: number): Promise<void> {
   const panel = page.locator('[data-sidebar-right-panel]')
   const handle = page.locator('[data-side="rightbar"]').first()
   for (let attempt = 0; attempt < 3; attempt += 1) {
+    await waitForAlignedGrip(handle, panel)
     const box = await panel.boundingBox()
     if (box === null) throw new Error('panel is not rendered')
     const delta = target - box.width
@@ -909,16 +921,7 @@ describe('web e2e: shipped right Sidebar', () => {
         await ensureExpanded(page, column)
         await width(column)
         const grip = frame.locator('[data-side="rightbar"]')
-        // The frame reads the new viewport through a throttled ResizeObserver,
-        // a couple of frames after the resize; until then the grip sits at the
-        // old frame's coordinates. Press only a grip aligned with the panel's
-        // left edge (the handle is 8px wide, centred on the seam).
-        await expect.poll(async () => {
-          const gripBox = await grip.boundingBox()
-          const panelBox = await panel.boundingBox()
-          if (gripBox === null || panelBox === null) return Number.NaN
-          return Math.abs(gripBox.x + 4 - panelBox.x)
-        }).toBeLessThanOrEqual(1)
+        await waitForAlignedGrip(grip, panel)
         // Narrow with overshoot: drag the grip far right past the clamp floor.
         const from = await centre(grip)
         await page.mouse.move(from.x, from.y)
@@ -949,6 +952,7 @@ describe('web e2e: shipped right Sidebar', () => {
         await page.setViewportSize(viewport)
         await ensureExpanded(page, column)
         await setPanelWidth(page, Math.round(viewport.width * 0.45))
+        expect(await page.evaluate(() => getSelection()?.isCollapsed)).toBe(true)
       }
     }, 60_000)
 
@@ -976,7 +980,7 @@ describe('web e2e: shipped right Sidebar', () => {
 
     it('opens content once, splits, and floats it outside the column', async () => {
       onTestFailed(() => saveFailureShot(page, 'web-e2e-sidebar-right-content'))
-      const column = page.locator('[data-rightbar-col]')
+      const column = await resetSidebar(page)
       const panes = column.locator('[data-dockkit-pane]')
       const floats = page.locator('[data-sidebar-right-session]:not([hidden]) [data-dockkit-float]')
 

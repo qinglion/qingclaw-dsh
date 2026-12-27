@@ -267,6 +267,12 @@ describe('web e2e: agent teamwork panel', () => {
         await page.keyboard.press('Escape')
         const summary = menu.getByRole('menuitem', { name: 'Agent teamwork Off', exact: true })
         await summary.waitFor()
+        // The narrow composer repositions the trigger after the sidebar enters drawer mode.
+        // Capture the root only once it fits the new viewport, before opening its detail pane.
+        await expect.poll(() => menu.evaluate((element) => {
+          const bounds = element.getBoundingClientRect()
+          return bounds.left >= 12 && bounds.right <= innerWidth - 12
+        })).toBe(true)
         const rootBounds = await menu.evaluate((element) => {
           const { width, left, right } = element.getBoundingClientRect()
           return { width, left, right }
