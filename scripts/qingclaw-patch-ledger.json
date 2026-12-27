@@ -22,8 +22,8 @@
     },
     {
       "glob": "apps/desktop/renderer/welcome.css",
-      "kind": "upstream-worthy",
-      "intent": "让长语言版本的欢迎说明在固定窗口内换行，并保持登录按钮居中",
+      "kind": "brand",
+      "intent": "让青狮发行版的品牌标题和欢迎说明在固定窗口内换行，保持登录按钮居中",
       "exit": "上游欢迎页支持长文案自动换行且各语言的登录控件保持可见后删除"
     },
     {
