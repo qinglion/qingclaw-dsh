@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { Welcome } from '../src/client/WelcomePage.tsx'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { resolveDesktopLocale } from '../src/locale.ts'
 import type { AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
 import type { WelcomeSaveResult, WelcomeNotice } from '../src/welcome-api.ts'
@@ -57,6 +57,20 @@ describe('desktop welcome presentation', () => {
 
     expect(view.button('#api-key').hidden).toBe(true)
     expect(view.document.querySelector('#sign-in')).not.toBeNull()
+  })
+
+  it('lets long localized descriptions wrap in the fixed-size welcome window', () => {
+    const { api } = mount('ru-RU', undefined, false)
+    const style = document.createElement('style')
+    style.textContent = readFileSync(join(import.meta.dirname, '../renderer/welcome.css'), 'utf8')
+    document.head.append(style)
+    onTestFinished(() => { style.remove() })
+
+    const description = screen.getByText(api.messages.welcomeDescription)
+    const tagline = getComputedStyle(description.parentElement!)
+    expect(tagline.whiteSpace).not.toBe('nowrap')
+    expect(tagline.textWrap).toBe('balance')
+    expect(getComputedStyle(description).whiteSpace).not.toBe('nowrap')
   })
 
   it.each(['zh-CN', 'en'])('renders the %s entry and API-key step', async (language) => {
