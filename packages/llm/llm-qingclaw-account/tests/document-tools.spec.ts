@@ -1127,6 +1127,74 @@ describe('versioned WAV input', () => {
 
   const args = { path: 'input.wav', segment_seconds: 1, start_segment: 9 }
 
+  it.each(['container', 'trailing', 'width', 'rate', 'alignment', 'absent', 'past-end'])(
+    'rejects %s before uploading a versioned WAV', async (mode) => {
+      const fetch = vi.fn()
+      vi.stubGlobal('fetch', fetch)
+      const { registered, stat, readBytes, readByteRange } = await mount()
+      let bytes = recording(1)
+      if (mode === 'container') bytes.write('XXXX', 8)
+      if (mode === 'trailing') {
+        bytes = Buffer.concat([bytes, Buffer.of(1)])
+        bytes.writeUInt32LE(bytes.length - 8, 4)
+      }
+      if (mode === 'width') bytes.writeUInt16LE(24, 34)
+      if (mode === 'rate') bytes.writeUInt32LE(60_000, 24)
+      if (mode === 'alignment') bytes.writeUInt32LE(bytes.length - 55, 50)
+      if (mode === 'absent') bytes.write('JUNK', 46)
+      stat.mockResolvedValue({ type: 'file', version: 'v1', size: bytes.length })
+      readByteRange.mockImplementation(async (_, { offset, length }) => bytes.subarray(offset, offset + length))
+      const args = { path: 'input.wav', segment_seconds: 1, start_segment: mode === 'past-end' ? 2 : 1 }
+      await expect(tool(registered, 'transcribe_audio').execute(args)).rejects.toMatchObject({ code: 'MEDIA_ARGUMENT_INVALID' })
+      expect(readBytes).not.toHaveBeenCalled()
+      expect(fetch).not.toHaveBeenCalled()
+    },
+  )
+
+  it('uses the bounded WAV read on a host without range access', async () => {
+    const { registered, ctx, readBytes } = await mount()
+    voice(ctx, 'ready')
+    readBytes.mockResolvedValue(recording())
+    expect(Reflect.deleteProperty(ctx.get('fs')!, 'readByteRange')).toBe(true)
+    const run = tool(registered, 'transcribe_audio')
+    const result: unknown = JSON.parse(String(await run.execute({ path: 'input.wav', segment_seconds: 1, source: 'local' })))
+    expect(result).toMatchObject({ completed: [{ segment: 1, text: '本地转写' }], next_segment: null })
+    expect(readBytes).toHaveBeenCalledExactlyOnceWith(expect.anything(), undefined, 64 * 1024 * 1024)
+  })
+
+  it.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])('invalid start segment %s never reads the WAV or submits a request', async (start_segment) => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const { registered, readBytes, readByteRange } = await mount()
+    await expect(tool(registered, 'transcribe_audio').execute({ path: 'input.wav', segment_seconds: 1, start_segment }))
+      .rejects.toMatchObject({ code: 'MEDIA_ARGUMENT_INVALID' })
+    expect(readBytes).not.toHaveBeenCalled()
+    expect(readByteRange).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it.each(['withdrawn', 'error'])('keeps the first local window when the provider is %s', async (mode) => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const { ctx, registered, readBytes } = await mount()
+    const { transcribe, resolve } = voice(ctx, 'ready')
+    if (mode === 'withdrawn') {
+      const original = resolve.getMockImplementation()!
+      resolve.mockImplementationOnce(original).mockImplementationOnce((request) => {
+        const current = original(request)
+        return { ...current, provider: { info: { ...current.provider.info, location: 'cloud' } } }
+      })
+    } else transcribe.mockResolvedValueOnce({ text: ' 本地转写 ' }).mockRejectedValueOnce(new Error('local provider failure'))
+    readBytes.mockResolvedValue(recording(2))
+    const result = await tool(registered, 'transcribe_audio').execute({ path: 'input.wav', segment_seconds: 1, source: 'local' })
+    const partial: unknown = JSON.parse(String(result))
+    expect(partial).toMatchObject({
+      completed: [{ segment: 1, text: '本地转写' }], failed_segment: 2, reason: 'RECOGNITION_FAILED', route: 'local',
+    })
+    expect(String(result)).not.toContain('local provider failure')
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it('resumes at the original frame and keeps the final interpolation sample', async () => {
     const { ctx, bytes, run, readByteRange, readBytes } = await source()
     const { transcribe } = voice(ctx, 'ready')
