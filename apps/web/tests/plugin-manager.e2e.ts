@@ -182,6 +182,7 @@ describe('web e2e: plugin manager', () => {
       expect((await geometry()).width).toBe(scrolling.width)
       const searchHeight = await search.evaluate(element => element.parentElement?.getBoundingClientRect().height)
       await probe.setViewportSize({ width: 390, height: 480 })
+      await probe.locator('[data-sidebar-drawer] nav[data-mobile]').waitFor()
       const body = probe.locator('[data-plugin-body]')
       const mobileSearchTop = await searchTop()
       await expect.poll(dividerVisible).toBe(false)
@@ -1402,6 +1403,7 @@ describe('web e2e: plugin manager', () => {
     }
     onTestFinished(async () => {
       if (viewport !== null) await page.setViewportSize(viewport)
+      await page.locator('[data-sidebar-drawer]').waitFor({ state: 'detached' })
       if (!sidebarCollapsed) {
         const openSidebar = page.getByRole('button', { name: '打开侧边栏', exact: true })
         if (await openSidebar.count() > 0) await openSidebar.click()
