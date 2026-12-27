@@ -67,6 +67,28 @@ describe('TurnNavigator', () => {
     expect(scroller.scrollTop).toBe(4_846)
   })
 
+  it.each(['rail', 'outside'])('checks focus before removing hidden marks (focus on %s)', async (owner) => {
+    const observer = installTurnNavigatorObserver()
+    const handoff = vi.fn()
+    const view = render(<>
+      <button>Elsewhere</button>
+      <TurnNavigator items={items} activeTurn={1} busyTurn={null} onNavigate={vi.fn()} onHiddenBlur={handoff} t={t} />
+    </>)
+    const first = await view.findByRole('button', { name: '跳转到第 1 轮' })
+    const outside = view.getByRole('button', { name: 'Elsewhere' })
+    handoff.mockImplementation(() => {
+      expect(first.isConnected).toBe(true)
+      outside.focus({ preventScroll: true })
+    })
+    act(() => { first.focus() })
+    if (owner === 'outside') act(() => { outside.focus() })
+    view.getByRole('navigation').style.display = 'none'
+    act(() => { observer.resize(0) })
+
+    expect(handoff).toHaveBeenCalledTimes(owner === 'rail' ? 1 : 0)
+    expect(document.activeElement).toBe(outside)
+  })
+
   it('keeps keyboard focus mounted while scrolling to another virtual range', async () => {
     installTurnNavigatorObserver()
     const ref = createRef<TurnNavigatorHandle>()

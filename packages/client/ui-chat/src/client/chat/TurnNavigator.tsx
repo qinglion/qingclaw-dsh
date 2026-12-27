@@ -144,6 +144,11 @@ function TurnNavigatorRail(
           width: Math.round(box?.inlineSize ?? entry.contentRect.width),
           height: Math.round(box?.blockSize ?? entry.contentRect.height),
         }
+        // A zero-size notification can unmount the focused mark before React delivers its blur.
+        if (rect.height === 0 && element.contains(element.ownerDocument.activeElement)) {
+          const rail = element.parentElement
+          if (rail && getComputedStyle(rail).display === 'none') onHiddenBlur?.()
+        }
         const initial = initialization.current
         if (!initial.placed && rect.height > 0) {
           const max = Math.max(0, instance.getTotalSize() - rect.height)
