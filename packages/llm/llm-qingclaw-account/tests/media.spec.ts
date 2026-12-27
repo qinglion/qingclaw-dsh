@@ -1000,6 +1000,34 @@ describe('workspace media delivery', () => {
     await expect(readFile(join(root, '生成素材', '图片', 'rose-' + id + '.png'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
+  it.each(['html', 'base64', 'identity', 'zero', 'short PNG'])('retries %s content under the original receipt without caching it', async (mode) => {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+    const page = Buffer.from('\ufeff \r\n<!DoCTYpe html><html><title>Error</title></html>')
+    let attempts = 0
+    const { calls } = mediaRoutes((req) => {
+      attempts++
+      const asset = mode === 'base64' && attempts === 1 ? { b64_json: page.toString('base64') } : { url: 'https://cdn.test/asset.png' }
+      return gatewayReceipt(req, 'image', 'completed', { data: [asset] })
+    }, () => {
+      const headers = { 'content-type': 'image/png' }
+      if (attempts > 1) return new Response(png, { headers })
+      if (mode === 'identity') return new Response(png, { headers: { ...headers, 'content-encoding': 'Identity', 'content-length': '900' } })
+      if (mode === 'zero') return new Response(png, { headers: { ...headers, 'content-length': '0' } })
+      if (mode === 'short PNG') return new Response(png.subarray(0, -4), { headers })
+      return new Response(page, { headers })
+    })
+    const { registered, root } = await mount()
+    const get = registered.find(x => x.name === 'media_get')!
+    const args = { id: 'gm_' + 'e'.repeat(64), output_path: 'asset.png' }
+    await expect(get.execute(args)).rejects.toMatchObject({ code: 'MEDIA_SAVE_INCOMPLETE' })
+    await expect(readFile(join(root, 'asset.png'))).rejects.toMatchObject({ code: 'ENOENT' })
+    const file = savedReceipt(await get.execute(args)).data[0]!
+    expect(await readFile(file.path)).toEqual(png)
+    expect(savedReceipt(await get.execute(args)).data[0]).toEqual(file)
+    expect(calls.filter(r => r.url === gatewayURL)).toHaveLength(0)
+    expect(calls.filter(r => r.url.startsWith('https://cdn.test/'))).toHaveLength(mode === 'base64' ? 1 : 2)
+  })
+
   it('rejects read-only, parent traversal, internal runtime directories and escaping symlinks before any billable POST', async () => {
     const send = vi.fn(() => payload({}))
     mediaRoutes(send)
@@ -1247,5 +1275,70 @@ describe('media login isolation', () => {
     await expect(run).rejects.not.toThrow(/private|gm_|device-session/u)
     await expect(readFile(join(host.root, 'private.png'))).rejects.toMatchObject({ code: 'ENOENT' })
     expect(submitted(calls).map(gatewayId)).toEqual([imageId('once', 0)])
+  })
+})
+
+describe('legacy video task recovery', () => {
+  async function legacy(id: string, task_status: string, task_id = id, offline = false, extra?: Record<string, unknown> | string) {
+    const { fetcher } = mediaRoutes(() => { throw new Error('unexpected API') })
+    const normal = fetcher.getMockImplementation()!
+    const evidence = { polls: 0, downloads: 0, refunds: [] as string[] }
+    fetcher.mockImplementation(async (input, init) => {
+      const req = new Request(input, init)
+      const path = new URL(req.url).pathname
+      if (path === '/video/api/v1/tasks/' + id) {
+        evidence.polls++
+        if (typeof extra === 'string') return new Response(extra)
+        return Response.json({
+          request_id: 'unused-request-id', output: { task_id, task_status, video_url: 'https://cdn.test/offline.mp4' }, ...extra,
+        })
+      }
+      if (path === '/auth-api/v0/dsh/media/refund') {
+        const body = await req.json() as { provider_task_id: string }
+        evidence.refunds.push(body.provider_task_id)
+        return payload({ status: 'refunded' })
+      }
+      if (path === '/offline.mp4') {
+        evidence.downloads++
+        if (offline) return new Response(null, { status: 503 })
+      }
+      return normal(input, init)
+    })
+    const host = await mount()
+    const get = host.registered.find(item => item.name === 'video_get')!
+    return { get, evidence }
+  }
+
+  it.each(['.', '..', 'a/b', 'a'.repeat(201)])('rejects invalid legacy IDs before polling (case %#)', async (id) => {
+    const { get, evidence } = await legacy(id, 'SUCCEEDED')
+    await expect(get.execute({ id })).rejects.toThrow('编号')
+    expect(evidence).toEqual({ polls: 0, downloads: 0, refunds: [] })
+  })
+  it.each(['legacy', 'legacy.42', 'a'.repeat(200)])('saves a matching archived task (case %#)', async (id) => {
+    const { get, evidence } = await legacy(id, 'SUCCEEDED')
+    const result = savedReceipt(await get.execute({ id }))
+    expect(result.id).toBe(id)
+    expect(await readFile(result.data[0]!.path, 'utf8')).toBe('movie')
+    expect(evidence).toEqual({ polls: 1, downloads: 1, refunds: [] })
+  })
+  it.each(['FAILED', 'CANCELED'])('requests a single refund for %s', async (status) => {
+    const { get, evidence } = await legacy('legacy', status)
+    await expect(get.execute({ id: 'legacy' })).resolves.toContain(status)
+    expect(evidence).toEqual({ polls: 1, downloads: 0, refunds: ['legacy'] })
+  })
+  it.each(['SUCCEEDED', 'FAILED', 'RUNNING'])('rejects another task before acting on %s', async (status) => {
+    const { get, evidence } = await legacy('legacy', status, 'other')
+    await expect(get.execute({ id: 'legacy' })).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+    expect(evidence).toEqual({ polls: 1, downloads: 0, refunds: [] })
+  })
+  it.each([{ extra: 'invalid' }, { extra: { status: 'failed' } }, { extra: { task_id: 'other' } }])(
+    'rejects invalid and conflicting status data (case %#)', async ({ extra }) => {
+      const { get, evidence } = await legacy('legacy', 'SUCCEEDED', 'legacy', false, extra)
+      await expect(get.execute({ id: 'legacy' })).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+      expect(evidence).toEqual({ polls: 1, downloads: 0, refunds: [] })
+    })
+  it('directs a failed archive download to the tool that can resume it', async () => {
+    const { get } = await legacy('legacy', 'SUCCEEDED', 'legacy', true)
+    await expect(get.execute({ id: 'legacy' })).rejects.toThrow('video_get')
   })
 })

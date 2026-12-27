@@ -237,3 +237,30 @@ export async function gatewayMedia(
     if (key) check?.(key.sessionKey)
   } }
 }
+
+const oldVideo = z.object({
+  task_id: z.string().optional(), status: z.string().optional(),
+  output: z.object({ task_id: z.string().optional(), task_status: z.string().optional(), video_url: z.string().optional() }).optional(),
+})
+
+/**
+ * Older video reads can omit the task ID. Reject a conflicting task before delivery or refund.
+ * @param text - Gateway response for the existing task.
+ * @param id - Task requested by the signed-in user.
+ * @returns The status and an optional video URL.
+ */
+export function legacyVideoStatus(text: string, id: string) {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    throw new LlmError('旧版视频任务查询响应无效，请用 video_get 查询原编号。', 'INVALID_RESPONSE')
+  }
+  const task = oldVideo.safeParse(value).data
+  const status = (task?.output?.task_status ?? task?.status)?.toLowerCase()
+  if (!task || !status || [task.task_id, task.output?.task_id].some(key => key !== undefined && key !== id)
+    || (task.status !== undefined && status !== task.status.toLowerCase())) {
+    throw new LlmError('旧版视频回执与原任务不符，请用 video_get 查询原编号。', 'INVALID_RESPONSE')
+  }
+  return { status, url: task.output?.video_url }
+}

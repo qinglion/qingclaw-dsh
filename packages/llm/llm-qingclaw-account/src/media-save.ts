@@ -174,8 +174,10 @@ async function download(
       const ext = posix.extname(url.pathname).slice(1).toLowerCase()
       type = Object.keys(types).find(key => key.startsWith(kind + '/') && types[key] === ext) ?? ''
     }
-    const length = Number(response.headers.get('content-length'))
-    if (!type.startsWith(kind + '/') || !types[type] || length > max) {
+    const declared = response.headers.get('content-length')
+    const length = declared === null ? undefined : Number(declared)
+    if (!type.startsWith(kind + '/') || !types[type]
+      || (length !== undefined && (!Number.isSafeInteger(length) || length <= 0 || length > max))) {
       await response.body.cancel()
       throw new HarnessError('下载响应的文件类型或大小无效。', 'MEDIA_INVALID_RESPONSE')
     }
@@ -191,10 +193,26 @@ async function download(
         chunks.push(value)
       }
     } finally { await reader.cancel().catch(() => {}) }
-    if (!size || (length > 0 && !response.headers.has('content-encoding') && length !== size)) throw new HarnessError('下载的素材不完整。', 'MEDIA_DOWNLOAD_INCOMPLETE')
+    const encoding = response.headers.get('content-encoding')?.toLowerCase()
+    if (!size || (length !== undefined && (!encoding || encoding === 'identity') && length !== size)) {
+      throw new HarnessError('下载的素材不完整。', 'MEDIA_DOWNLOAD_INCOMPLETE')
+    }
     return { bytes: Buffer.concat(chunks, size), type }
   }
   throw new HarnessError('素材下载重定向次数过多。', 'MEDIA_REDIRECT_LIMIT')
+}
+
+const pngEnd = Buffer.from('0000000049454e44ae426082', 'hex')
+
+function checkPayload(bytes: Uint8Array, type: string): void {
+  const file = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  if (type !== 'audio/pcm' && /^<(?:!doctype\s+html|html|head|body|title)(?:\s|>)/iu.test(file.toString('utf8', 0, 512).trimStart())) {
+    throw new HarnessError('媒体服务返回了网页。', 'MEDIA_INVALID_RESPONSE')
+  }
+  // HTTP can report success on a short body if the sender also understated Content-Length.
+  if (type === 'image/png' && file.length >= 8 && file.readBigUInt64BE() === 0x89504e470d0a1a0an && file.lastIndexOf(pngEnd) < 8) {
+    throw new HarnessError('下载的素材不完整。', 'MEDIA_DOWNLOAD_INCOMPLETE')
+  }
 }
 
 /** Finalize known streaming WAV size markers only after receiving the complete PCM16 payload. */
@@ -253,9 +271,13 @@ async function saveItem(
   }
   const { bytes, type } = await download(item, kind, work)
   if (!type.startsWith(kind + '/') || !types[type]) throw new HarnessError('返回的素材类型与生成任务不匹配。', 'MEDIA_INVALID_RESPONSE')
+  checkPayload(bytes, type)
   if (kind === 'audio' && types[type] === 'wav') finalizeSpeechWave(bytes)
   const ext = '.' + types[type]
-  const basename = plan.file ? posix.basename(plan.file) : (plan.title ?? labels[kind]) + '-' + id
+  const title = plan.title ?? labels[kind]
+  let basename = plan.file ? posix.basename(plan.file) : title + '-' + id
+  // Leave bytes for the local provider's temporary directory, extension and collision suffix.
+  if (!plan.file && Buffer.byteLength(basename) > 170) basename = title + '-' + digest(id)
   const inputExt = plan.file ? posix.extname(basename) : ''
   const stem = inputExt ? basename.slice(0, -inputExt.length) : basename
   const name = stem + (index === 0 ? '' : '-' + String(index + 1))
@@ -285,6 +307,16 @@ async function saveItem(
   throw new HarnessError('同名文件已存在，请指定另一个保存位置。', 'MEDIA_FILE_CONFLICT')
 }
 
+/**
+ * @param id - Receipt or historical provider task ID.
+ * @returns Whether this is a single path component suitable for polling and saving.
+ */
+export function validMediaId(id: unknown): id is string {
+  if (typeof id !== 'string' || id === '.' || id === '..') return false
+  if (id.startsWith('gm_') || id.startsWith('mc_')) return /^[a-zA-Z0-9_-]{1,200}$/u.test(id)
+  return /^[a-zA-Z0-9_.-]{1,200}$/u.test(id)
+}
+
 /** Deliver one website receipt, saving terminal assets and retaining the first output location across restarts.
  * @param work - Calling session's live filesystem and permissions.
  * @param result - Existing generation receipt from the authenticated website.
@@ -303,7 +335,7 @@ export async function mediaReceipt(
   hint?: unknown,
 ): Promise<string> {
   const id = result.id
-  if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/u.test(id)) throw new HarnessError('媒体服务未返回有效的素材任务编号。', 'MEDIA_INVALID_RESPONSE')
+  if (!validMediaId(id)) throw new HarnessError('媒体服务未返回有效的素材任务编号。', 'MEDIA_INVALID_RESPONSE')
   if (result.status === 'failed') throw new LlmError(id + '：' + (typeof result.error === 'string' ? result.error : '媒体生成失败。'), 'UNKNOWN')
   if (!['queued', 'in_progress', 'completed'].includes(String(result.status))) throw new HarnessError('媒体服务返回未识别的素材任务状态。', 'MEDIA_INVALID_RESPONSE')
   const saved = []
@@ -332,8 +364,9 @@ export async function mediaReceipt(
     return JSON.stringify({ ...receipt, data: saved })
   } catch (error) {
     const partial = saved.length ? ' 已保存：' + saved.map(file => file.path).join('、') + '。' : ''
+    const tool = id.startsWith('gm_') || id.startsWith('mc_') ? 'media_get' : 'video_get'
     throw new HarnessError(
-      '媒体任务 ' + id + ' 的素材尚未全部保存。' + failed(error) + partial + ' 请使用 media_get 查询同一编号并重试保存，无需重新生成。',
+      '媒体任务 ' + id + ' 的素材尚未全部保存。' + failed(error) + partial + ' 请使用 ' + tool + ' 查询同一编号并重试保存，无需重新生成。',
       'MEDIA_SAVE_INCOMPLETE', { cause: error },
     )
   }

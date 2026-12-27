@@ -34,9 +34,9 @@ import { gatewayTool } from './gateway-tools.ts'
 import { AccountRequestQueue } from './account-request-queue.ts'
 import { imageResults } from './image-batch.ts'
 import { withMediaLogin, type MediaLogin } from './media-login.ts'
-import { gatewayMedia } from './gateway-media.ts'
+import { gatewayMedia, legacyVideoStatus } from './gateway-media.ts'
 import { generationsPath, websiteMedia } from './website-media.ts'
-import { checkMediaDestination, mediaOutputProperties, mediaReceipt, type MediaOutput, type MediaWorkspace } from './media-save.ts'
+import { validMediaId, checkMediaDestination, mediaOutputProperties, mediaReceipt, type MediaOutput, type MediaWorkspace } from './media-save.ts'
 import { DEFAULT_MEDIA_OUTPUT_DIRECTORY } from './media-output-path.ts'
 import { installQuotaCheck } from './quota-status.ts'
 import { documentFiles, mediaFiles } from './saved-files.ts'
@@ -333,14 +333,6 @@ export function apply(ctx: Context, config: Config): void {
         await website.request(login, '/auth-api/v0/dsh/media/refund', { provider_task_id: taskId, reason: 'provider_failed' })
       } catch (error) {
         console.warn(LOG_TAG, `media refund failed: ${String(error)}`)
-      }
-    }
-    const videoStatusOf = (text: string): string | undefined => {
-      try {
-        const parsed = JSON.parse(text) as { status?: string; output?: { task_status?: string } }
-        return (parsed.status ?? parsed.output?.task_status)?.toLowerCase()
-      } catch {
-        return undefined
       }
     }
     /** Upload with the same account gateway key used for inference. */
@@ -698,6 +690,7 @@ export function apply(ctx: Context, config: Config): void {
           output: { ...textOutput, presentationMeta: mediaFiles },
           timeoutMs: 180_000,
           execute: async (args: MediaOutput & { id: string }, exec?: FileToolExecution) => runMedia(exec, async (login) => {
+            if (!validMediaId(args.id)) throw new MediaArgumentError('请提供完整的青狮媒体任务编号。')
             const work = await mediaWorkspace(login, exec)
             if (args.id.startsWith('mc_') || args.id.startsWith('gm_')) {
               const gateway = args.id.startsWith('gm_') ? await gatewayMedia(keys, settings().protocol.baseURL, tokens, login.binding) : undefined
@@ -724,12 +717,14 @@ export function apply(ctx: Context, config: Config): void {
               headers: { authorization: `Bearer ${apiKey}` }, signal: exec?.signal ?? null, redirect: 'error',
             })
             const text = await response.text()
-            if (!response.ok) throw new LlmError(`QingClaw video status failed: ${response.status} ${text.slice(0, 300)}`, 'UNKNOWN')
-            const status = videoStatusOf(text)
+            if (!response.ok) {
+              throw new LlmError('旧版视频任务查询失败，请用 video_get 查询原编号。', 'UNKNOWN', { status: response.status })
+            }
+            const { status, url } = legacyVideoStatus(text, args.id)
             if (status === 'failed' || status === 'canceled') await refundVideoTask(login, args.id)
             if (status === 'succeeded' || status === 'completed') {
-              const { output } = JSON.parse(text) as { output: { video_url?: string } }
-              return mediaReceipt(work, { id: args.id, status: 'completed', data: [{ url: output.video_url }] }, 'video', args, DEFAULT_MEDIA_OUTPUT_DIRECTORY)
+              const result = { id: args.id, status: 'completed', data: [{ url }] }
+              return mediaReceipt(work, result, 'video', args, DEFAULT_MEDIA_OUTPUT_DIRECTORY)
             }
             return text
           }),
