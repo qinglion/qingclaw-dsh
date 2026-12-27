@@ -259,6 +259,19 @@
       "pr": "待提交"
     },
     {
+      "glob": "packages/session/session-persistence-jsonl/src/storage.ts",
+      "kind": "upstream-worthy",
+      "intent": "会话写盘与关闭并发时等待同一次写入及锁释放，保留真实失败原因",
+      "exit": "上游解决并发关闭时的写入屏障及租约错误传播后删除",
+      "pr": "待提交"
+    },
+    {
+      "glob": "packages/session/session-persistence-jsonl/tests/flush-notification.spec.ts",
+      "kind": "test-adaptation",
+      "intent": "覆盖会话关闭与写盘并发、重开顺序、写入拒绝及租约释放失败",
+      "exit": "上游原生用例覆盖相同的写盘和关闭边界后删除"
+    },
+    {
       "glob": "packages/util/**",
       "kind": "upstream-worthy",
       "intent": "原子写入与官方 bundle 注册的发行版补充",

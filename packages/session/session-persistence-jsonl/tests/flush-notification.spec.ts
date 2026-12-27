@@ -2,7 +2,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { SESSION_FORMAT_VERSION, type SessionId } from '@deepseek-ai/dsh-session'
@@ -10,6 +10,9 @@ import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-ag
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { meta, oneTurnLog } from '../../session-persistence/tests/contract.ts'
+import { SessionHandleClosedError } from '@deepseek-ai/dsh-session-persistence'
+import type { JsonlHandleStorage } from '../src/storage.ts'
+import { SessionWriteLease } from '../src/lease.ts'
 import { generationLogPath } from '../src/format.ts'
 
 const roots: string[] = []
@@ -80,4 +83,73 @@ it('reports the final write of buffered live events when the provider is dispose
   expect(batches).toEqual([])
   await provider.dispose()
   expect(batches).toEqual([[session.id]])
+})
+
+it('waits for the final JSONL write when the session owner unloads during a flush', async () => {
+  const { ctx, root } = await mount()
+  const id = brandString<SessionId>('flush-during-disposal')
+  const owner = await ctx.plugin(Object.assign(async (inner: Context) => {
+    await createLiveSession(inner, { id })
+  }, { inject: ['sessions'] }))
+  const session = ctx.sessions.get(id)!
+  const writer = await ctx.sessionPersistence.create(session.header)
+  session.append('turn/start', { turn: 1 })
+  session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  const [flush, unload] = await Promise.allSettled([ctx.sessions.flush(session), owner.dispose()])
+  expect(unload.status).toBe('fulfilled')
+  await writer.close()
+  const reopened = new Context()
+  contexts.push(reopened)
+  await reopened.plugin(JsonlSessionPersistence, { root, compression: 'none' })
+  const reader = await reopened.sessionPersistence.open(id, 'read')
+  try {
+    expect((await reader.read()).events.map(event => [event.type, event.seq])).toEqual([['turn/start', 0], ['turn/end', 1]])
+  } finally {
+    await reader.close()
+  }
+  expect(flush).toEqual({ status: 'fulfilled', value: true })
+  await expect(writer.flush()).rejects.toBeInstanceOf(SessionHandleClosedError)
+})
+
+it('preserves a write failure when the writer closes during a live flush', async () => {
+  const { ctx } = await mount()
+  const session = await createLiveSession(ctx, { id: brandString<SessionId>('flush-drain-error') })
+  const writer = await ctx.sessionPersistence.create(session.header)
+  const failure = new Error('injected final batch refusal')
+  vi.spyOn(ctx.sessionPersistence as unknown as JsonlHandleStorage, 'persistBatch').mockRejectedValueOnce(failure)
+  session.append('turn/start', { turn: 1 })
+  const [flush, close] = await Promise.allSettled([ctx.sessions.flush(session), writer.close()])
+  expect(flush).toEqual({ status: 'rejected', reason: failure })
+  expect(close).toEqual({ status: 'rejected', reason: failure })
+  expect(await ctx.sessionPersistence.stat(session.id)).toBeUndefined()
+})
+
+it('reports a lease release failure through the concurrent session flush', async () => {
+  const { ctx } = await mount()
+  const session = await createLiveSession(ctx, { id: brandString<SessionId>('flush-release-error') })
+  const writer = await ctx.sessionPersistence.create(session.header)
+  session.append('turn/start', { turn: 1 })
+  const failure = new Error('injected lease release failure')
+  const release = SessionWriteLease.prototype.release
+  const spy = vi.spyOn(SessionWriteLease.prototype, 'release').mockImplementationOnce(async function (this: SessionWriteLease) {
+    await release.call(this)
+    throw failure
+  })
+  try {
+    const [flush, close] = await Promise.allSettled([ctx.sessions.flush(session), writer.close()])
+    expect(close).toEqual({ status: 'rejected', reason: failure })
+    expect(flush).toEqual({ status: 'rejected', reason: failure })
+  } finally {
+    spy.mockRestore()
+  }
+})
+
+it('propagates a storage refusal even if its type matches an unrelated handle close', async () => {
+  const { ctx } = await mount()
+  const session = await createLiveSession(ctx, { id: brandString<SessionId>('flush-header-error') })
+  const writer = await ctx.sessionPersistence.create(session.header)
+  const failure = new SessionHandleClosedError(session.id, 'append')
+  vi.spyOn(ctx.sessionPersistence as unknown as JsonlHandleStorage, 'persistHeader').mockRejectedValueOnce(failure)
+  await expect(ctx.sessions.flush(session)).rejects.toBe(failure)
+  await writer.close()
 })

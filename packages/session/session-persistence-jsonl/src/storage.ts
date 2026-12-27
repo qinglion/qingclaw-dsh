@@ -206,14 +206,26 @@ export class JsonlSessionHandle implements SessionHandle {
    * @param options - optional cancellation observed before the barrier starts.
    */
   flush(options?: SessionHandleFlushOptions): Promise<void> {
-    return this.run('flush', async () => {
-      options?.signal?.throwIfAborted()
-      if (this.access !== 'write') throw new SessionReadOnlyError(this.id, 'flush')
-      if (this.state.materialized) return // appends are durable on resolution
-      await this.ensureLease()
-      await this.storage.persistHeader(this.header, this.state.inheritedEventCount)
-      this.state.materialized = true
-    })
+    return this.run('flush', () => this.flushHeader(options))
+  }
+
+  private async flushHeader(options?: SessionHandleFlushOptions): Promise<void> {
+    options?.signal?.throwIfAborted()
+    if (this.access !== 'write') throw new SessionReadOnlyError(this.id, 'flush')
+    if (this.state.materialized) return // appends are durable on resolution
+    await this.ensureLease()
+    await this.storage.persistHeader(this.header, this.state.inheritedEventCount)
+    this.state.materialized = true
+  }
+
+  /** Drain live events and join any concurrent close, including its lease release. */
+  async flushLive(): Promise<void> {
+    while (this.closing === undefined && (this.buffered.length > 0 || this.draining !== undefined)) {
+      await this.drainLive()
+    }
+    // Reserve the header write before close can start. Close waits for this chain.
+    if (this.closing === undefined) await this.enqueueChain(() => this.flushHeader())
+    return this.closeCompletion
   }
 
   /**
@@ -499,22 +511,7 @@ export class JsonlBackendTracker {
    * @returns settlement of the writer's drain; rejects when the drain or flush fails.
    */
   async settleWriter(id: SessionId): Promise<void> {
-    const writer = this.writers.get(id)
-    if (writer === null || writer === undefined) return
-    const closing = writer.closeCompletion
-    if (closing !== undefined) return closing
-    await writer.drainLive()
-    try {
-      await writer.flush()
-    } catch (error: unknown) {
-      // A close that started during drainLive() or while flush() waited on the
-      // chain refuses flush(), while close itself finishes the durable drain.
-      if (error instanceof SessionHandleClosedError) {
-        await writer.closeCompletion
-        return
-      }
-      throw error
-    }
+    await this.writers.get(id)?.flushLive()
   }
 
   /**
@@ -570,12 +567,8 @@ export class JsonlBackendTracker {
     for (const writer of [...this.writers.values()]) {
       if (writer === null) continue // a claim mid-construction routes nothing yet
       try {
-        await writer.drainLive()
-        await writer.flush()
+        await writer.flushLive()
       } catch (error: unknown) {
-        // A handle closed during the sweep counts as flushed: close itself
-        // drained the routed buffer durably before refusing this flush.
-        if (error instanceof SessionHandleClosedError) continue
         errors.push(error)
       }
     }
@@ -620,14 +613,7 @@ export class JsonlBackendTracker {
           ctx.logger.warn(`session-persistence: background write for session "${session.id}" failed (buffered events retained): ${String(error)}`)
         })
       })
-      yield ctx.on('session/flush', (session: Session) => {
-        const writer = writers.get(session.id)
-        if (writer === null || writer === undefined) return undefined
-        return (async () => {
-          await writer.drainLive()
-          await writer.flush()
-        })()
-      })
+      yield ctx.on('session/flush', (session: Session) => writers.get(session.id)?.flushLive())
       yield ctx.on('session/disposed', (session: Session) => {
         const writer = writers.get(session.id)
         if (writer === null || writer === undefined) return
