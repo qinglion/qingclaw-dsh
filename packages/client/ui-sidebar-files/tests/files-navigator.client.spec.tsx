@@ -369,6 +369,31 @@ describe('FileNavigator beside a preview', () => {
     expect(h.row.observers.size).toBe(0)
   })
 
+  it.each(['active', 'blurred', 'moved'])('recognizes a visible preview between fullscreen reports when focus is %s', async (state) => {
+    const h = mountNavigator(A)
+    await revealSrc(h)
+    const row = h.view.container.querySelector('[data-test-row]')
+    if (row === null) throw new Error('Missing preview row')
+    const frame = document.createElement('iframe')
+    row.prepend(frame)
+    const outside = document.createElement('button')
+    document.body.append(outside)
+    onTestFinished(() => { outside.remove() })
+    act(() => { h.viewport.report(true) })
+    await endTask()
+    // The wide stylesheet applies before the media query delivers its change.
+    h.viewport.matches = false
+    act(() => { frame.focus() })
+    expect(document.activeElement).toBe(frame)
+    frame.style.visibility = 'hidden'
+    if (state !== 'active') act(() => { frame.blur() })
+    if (state === 'moved') act(() => { outside.focus() })
+    act(() => { h.viewport.report(true) })
+    await endTask()
+    if (state === 'moved') expect(document.activeElement).toBe(outside)
+    else expect(row.querySelector('[data-files-navigator] [aria-current="true"]')).toBe(document.activeElement)
+  })
+
   it.each(['row', 'viewport'] as const)('hands covered content that the fill blurred before the %s reported it to the open tree, and nothing the reader moved since', async (source) => {
     const h = mountNavigator(A)
     await revealSrc(h)

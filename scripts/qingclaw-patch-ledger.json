@@ -130,6 +130,13 @@
       "pr": "待提交"
     },
     {
+      "glob": "packages/client/ui-sidebar-files/**",
+      "kind": "upstream-worthy",
+      "intent": "窗口快速收窄后将被遮盖预览中的键盘焦点交回文件树",
+      "exit": "上游修复预览焦点交接后删除",
+      "pr": "待提交"
+    },
+    {
       "glob": "packages/client/ui-sidebar-documentpreview/**",
       "kind": "upstream-worthy",
       "intent": "文档框选取证槽位与坐标换算",

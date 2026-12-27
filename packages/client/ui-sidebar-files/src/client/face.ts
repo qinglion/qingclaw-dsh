@@ -1034,6 +1034,15 @@ export function filesFace(
             : undefined
         }
         const forget = (): void => { covered = undefined }
+        // A visible preview can regain focus between two fullscreen measurements.
+        // Tabbing into an iframe blurs its window without a focusin on the frame.
+        const trackFocus = (): void => {
+          forget()
+          const active = document.activeElement
+          if (filling && active !== null && row.contains(active) && !navigator.contains(active)
+            && document.hasFocus() && viewport?.matches !== true && !hidden(active)
+            && row.getBoundingClientRect().width >= FILL_BELOW) filling = false
+        }
         const measure = (): void => {
           // Layout can blur content that the fullscreen stylesheet hides.
           const active = document.activeElement
@@ -1070,9 +1079,9 @@ export function filesFace(
         if (closable) {
           document.addEventListener('keydown', close)
           row.addEventListener('focusout', release)
-          document.addEventListener('focusin', forget, true)
+          document.addEventListener('focusin', trackFocus, true)
           document.addEventListener('pointerdown', forget, true)
-          window.addEventListener('blur', forget)
+          window.addEventListener('blur', trackFocus)
         }
         navigator.addEventListener('focusin', focusin)
         navigator.addEventListener('focusout', focusout)
@@ -1081,9 +1090,9 @@ export function filesFace(
           viewport?.removeEventListener('change', measure)
           document.removeEventListener('keydown', close)
           row.removeEventListener('focusout', release)
-          document.removeEventListener('focusin', forget, true)
+          document.removeEventListener('focusin', trackFocus, true)
           document.removeEventListener('pointerdown', forget, true)
-          window.removeEventListener('blur', forget)
+          window.removeEventListener('blur', trackFocus)
           navigator.removeEventListener('focusin', focusin)
           navigator.removeEventListener('focusout', focusout)
         }
