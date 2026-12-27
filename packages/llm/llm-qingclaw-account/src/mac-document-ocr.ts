@@ -7,6 +7,7 @@ import { HarnessError } from '@deepseek-ai/dsh-llm'
 
 const RECOGNITION_FAILURE = 'Vision could not recognize the page.'
 const PROBE_STARTED = 'qingclaw-vision-probe-start'
+const PROBE_REJECTED = 'qingclaw-vision-probe-rejected'
 const PROBE_READY = 'qingclaw-vision-probe-ready'
 const PROBE_FAILURE = 'Vision failed the Chinese text and number test.'
 // The native compiler can keep working after its client exits. Don't queue
@@ -62,6 +63,8 @@ function recognizePixels(image) {
   if (!request) request = makeRequest()
   const handler = $.VNImageRequestHandler.alloc.initWithCIImageOptions(image, $({}))
   if (!handler.performRequestsError($([request]), null)) {
+    // Distinguish a failed calibration request from a successful but inaccurate transcript.
+    if (!checked && standaloneImage && Number(request.revision) === 2) console.log(${JSON.stringify(PROBE_REJECTED)})
     // Switching models inside a failed image worker may retain an unusable
     // Vision runtime. Let the parent restart it with a fresh self-test.
     if (!checked || standaloneImage) throw Error(${JSON.stringify(RECOGNITION_FAILURE)})
@@ -232,8 +235,9 @@ function runBatch(
         // passed the self-test. A fresh worker shares the original deadline.
         const recognitionFailed = stderr.includes(RECOGNITION_FAILURE)
         const failedDefault = useDefault && (stderr.includes(PROBE_FAILURE) || recognitionFailed)
+        const rejectedProbe = stderr.includes(PROBE_STARTED) && stderr.includes(PROBE_REJECTED)
         const failedImage = !useDefault && allowProbeRestart && kind === 'image' && indexes.length === 1
-          && !error.killed && stderr.includes(PROBE_READY) && recognitionFailed
+          && !error.killed && recognitionFailed && (stderr.includes(PROBE_READY) || rejectedProbe)
         if (remaining > 0 && (stalled || failedDefault || failedImage)) {
           resolve(runBatch(bytes, indexes, kind, outputLimit, maxEdge, '2', signal, remaining, useDefault))
           return

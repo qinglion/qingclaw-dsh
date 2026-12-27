@@ -220,6 +220,33 @@ describe.runIf(process.platform === 'darwin')('page-level Vision failures', () =
     await expect(recognizeMacPages(new Uint8Array(), indexes, 'pdf')).rejects.toThrow('output limit')
   })
 
+  const rejectedProbe = 'qingclaw-vision-probe-start\nqingclaw-vision-probe-rejected\nVision could not recognize the page.'
+
+  it('restarts a rejected Vision calibration on a constrained volume within the image deadline', async () => {
+    vi.useFakeTimers()
+    try {
+      const initial = nativeResponse.mock.calls.length
+      volume.mockResolvedValueOnce({ bsize: 4096, bavail: 250_000 })
+      nativeResponse.mockImplementationOnce(() => {
+        vi.advanceTimersByTime(3996)
+        return new Error(rejectedProbe)
+      }).mockReturnValueOnce(JSON.stringify([line('recovered')]))
+      expect(await recognizeMacPages(new Uint8Array(), [0], 'image')).toEqual([line('recovered')])
+      expect(nativeResponse.mock.calls.slice(initial)).toEqual([['2'], ['2']])
+      expect(timeouts.slice(-2)).toEqual([90_000, 86_004])
+    } finally { vi.useRealTimers() }
+  })
+
+  it('stops after the replacement Vision calibration is also rejected', async () => {
+    const initial = nativeResponse.mock.calls.length
+    volume.mockResolvedValueOnce({ bsize: 4096, bavail: 250_000 })
+    nativeResponse.mockReturnValue(new Error(rejectedProbe))
+    try {
+      await expect(recognizeMacPages(new Uint8Array(), [0], 'image')).rejects.toThrow('could not recognize')
+      expect(nativeResponse.mock.calls.slice(initial)).toEqual([['2'], ['2']])
+    } finally { nativeResponse.mockReset() }
+  })
+
   it('restarts a calibrated image worker once after Vision rejects a page on a constrained volume', async () => {
     const initial = nativeResponse.mock.calls.length
     const ready = new Error('qingclaw-vision-probe-ready\nVision could not recognize the page.')
@@ -245,6 +272,9 @@ describe.runIf(process.platform === 'darwin')('page-level Vision failures', () =
   it.each([
     ['pdf', 'qingclaw-vision-probe-ready\nVision could not recognize the page.'],
     ['image', 'qingclaw-vision-probe-start\nVision could not recognize the page.'],
+    ['image', 'qingclaw-vision-probe-start\nVision failed the Chinese text and number test.'],
+    ['image', 'qingclaw-vision-probe-rejected\nVision could not recognize the page.'],
+    ['pdf', rejectedProbe],
     ['image', 'qingclaw-vision-probe-ready\nThe image could not be decoded.'],
   ] as const)('leaves other failures on the lighter model alone for %s and %s', async (kind, message) => {
     const initial = nativeResponse.mock.calls.length
