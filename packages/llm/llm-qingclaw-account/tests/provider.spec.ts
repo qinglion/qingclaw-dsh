@@ -715,6 +715,7 @@ it('keeps billable web calls in their originating steps and retains one exact co
       case '/auth-api/v0/dsh/tools/search':
         expect(request.headers.get('authorization')).toBe('Bearer gateway-key-1')
         web.push(request.headers)
+        await new Promise(resolve => setImmediate(resolve))
         return Response.json({ results: [{ url: 'https://example.test/doc', snippet: passage }] })
       case '/test/v1/chat/completions':
         sent.push(await request.json() as ChatCompletionRequest)
@@ -728,7 +729,11 @@ it('keeps billable web calls in their originating steps and retains one exact co
   ctx.tools.register(defineTool({
     name: 'web_search', description: 'Retrieve a contract excerpt.', parameters: {},
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
-    execute: async () => (await ctx.web.search({ query: 'sample' })).sources[0]!.snippet!,
+    execute: async () => {
+      const results = await Promise.all(['sample', '  sample '].map(query => ctx.web.search({ query })))
+      expect(results[0]).toEqual(results[1])
+      return results[0]!.sources[0]!.snippet!
+    },
   }))
   const agent = await loop.create(SessionId('read-loop'), { provider: 'deepseek-account', model: 'qwen-plus' })
   agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Compare.' }], source: { kind: 'user' } }))

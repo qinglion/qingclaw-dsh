@@ -36,6 +36,7 @@ interface BillingStep {
   turn: number
   step: number
   order?: ChatOrder
+  web?: object
 }
 
 function chatPurpose(purpose: string | undefined, session?: Session): Purpose {
@@ -324,6 +325,16 @@ export class BillingContext {
   tool(purpose: 'tool' | 'media', session = this.initiator(), task?: TaskName): Record<string, string> {
     const live = session && this.ctx.get('sessions')?.get(session.id) === session ? session : undefined
     return this.headers(purpose, session?.id, live, live && this.steps.get(live), live && this.turns.get(live), task)
+  }
+
+  /** Return an opaque scope for a live account step, including while its login resolves. */
+  searchScope(): object | undefined {
+    const session = this.initiator()
+    if (!session) return
+    const owner = this.turnLogins.get(session)
+    if (!owner || owner.epoch !== this.epoch) return
+    const step = this.steps.get(session)
+    return step && (step.web ??= {})
   }
 
   private headers(purpose: Purpose, id?: SessionId, session?: Session, step?: BillingStep, turn?: number, task?: TaskName) {

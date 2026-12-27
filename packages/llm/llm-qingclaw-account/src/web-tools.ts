@@ -7,10 +7,20 @@ import { WebError } from '@deepseek-ai/dsh-web'
 import type {
   WebFetchProvider, WebFetchRequest, WebFetchResult, WebSearchProvider, WebSearchRequest, WebSearchResult,
 } from '@deepseek-ai/dsh-web'
+import { waitForRequest } from './network-recovery.ts'
 import { z } from 'zod'
 
 /** Registry key and picker id of the QingClaw retrieval provider. */
 export const QINGCLAW_WEB_PROVIDER_ID = 'qingclaw-tools'
+
+// The gateway trims Unicode whitespace. A leading byte-order mark is not whitespace there.
+function trimSearchText(text: string): string {
+  let start = 0
+  let end = text.length
+  while (start < end && /\p{White_Space}/u.test(text.charAt(start))) start++
+  while (start < end && /\p{White_Space}/u.test(text.charAt(end - 1))) end--
+  return text.slice(start, end)
+}
 
 const DEFAULT_COUNT = 10
 const MAX_COUNT = 50
@@ -25,6 +35,12 @@ const searchResultItem = z.object({
 })
 const searchPayload = z.object({ results: z.array(searchResultItem) })
 const fetchPayload = z.object({ content: z.string() })
+
+interface PendingSearch {
+  readonly controller: AbortController
+  readonly response: Promise<string>
+  readers: number
+}
 
 /** Replaceable effects of one provider instance; the defaults use the global transport and a random id. */
 export interface QingclawWebToolsDependencies {
@@ -51,6 +67,7 @@ export class QingclawWebTools implements WebSearchProvider, WebFetchProvider {
   readonly id = QINGCLAW_WEB_PROVIDER_ID
   readonly title = 'QingClaw'
   readonly extendedSearch = true
+  private readonly searches = new WeakMap<object, { grant: object; active: Map<string, PendingSearch> }>()
   private readonly deps: QingclawWebToolsDependencies
 
   /** @param deps - gateway credentials, inference endpoint, and replaceable transport. */
@@ -105,23 +122,74 @@ export class QingclawWebTools implements WebSearchProvider, WebFetchProvider {
     return { url: request.url, statusCode: 200, body: { kind: 'text', content: parsed.data.content }, truncated: false }
   }
 
+  // Each consumer keeps its own deadline and login checks. Never cache a finished response.
+  private async shareSearch(
+    scope: object, grant: object, key: string, send: (signal: AbortSignal) => Promise<string>, signal?: AbortSignal,
+  ): Promise<string> {
+    signal?.throwIfAborted()
+    const prior = this.searches.get(scope)
+    const active = prior?.grant === grant ? prior.active : new Map<string, PendingSearch>()
+    let entry = active.get(key)
+    if (!entry) {
+      this.searches.set(scope, { grant, active })
+      const controller = new AbortController()
+      const response = send(controller.signal).finally(() => {
+        if (active.get(key)?.controller === controller) active.delete(key)
+      })
+      entry = { controller, response, readers: 0 }
+      active.set(key, entry)
+    }
+    entry.readers++
+    try {
+      return await waitForRequest(entry.response, signal)
+    } finally {
+      if (--entry.readers === 0 && active.get(key) === entry) {
+        active.delete(key)
+        entry.controller.abort()
+      }
+    }
+  }
+
   private async post(path: 'search' | 'fetch', body: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
     const attribution = this.deps.billing?.tool('tool', undefined, path)
+    const scope = this.deps.billing?.searchScope()
     let text: string
     try {
       const tool = await gatewayTool(this.deps.keys, this.deps.tokens, this.deps.baseURL(), path, signal)
       if (!tool) throw new WebError('Sign in to QingClaw to use web retrieval.', 'WEB_PROVIDER_CREDENTIAL_MISSING')
       const check = (binding: string) => this.deps.billing?.checkTurnLogin(undefined, binding)
+      const checkStep = () => {
+        signal?.throwIfAborted()
+        if (scope && this.deps.billing?.searchScope() !== scope) {
+          throw new WebError('The originating web retrieval step ended.', 'WEB_ABORTED')
+        }
+      }
       await tool.checkOwner(check)
-      const response = await tool.post(this.deps.request ?? fetch, JSON.stringify(body), {
-        ...attribution,
-        'content-type': 'application/json',
-        accept: 'application/json',
-        'x-qingclaw-request-id': this.deps.requestId?.() ?? randomUUID(),
-      }, signal)
-      if (!response.ok) throw await tool.failure(response.status, await response.text().catch(() => ''))
-      text = await response.text()
-      await tool.checkOwner(check, 'login')
+      checkStep()
+      const payload = JSON.stringify(body)
+      const send = async (active?: AbortSignal): Promise<string> => {
+        const response = await tool.post(this.deps.request ?? fetch, payload, {
+          ...attribution,
+          'content-type': 'application/json',
+          accept: 'application/json',
+          'x-qingclaw-request-id': this.deps.requestId?.() ?? randomUUID(),
+        }, active)
+        if (!response.ok) throw await tool.failure(response.status, await response.text().catch(() => ''))
+        return response.text()
+      }
+      try {
+        // Both account routes reject bodies larger than 128 KiB before trimming. Keep the wire payload intact.
+        if (scope && tool.searchGrant && typeof body.query === 'string' && Buffer.byteLength(payload) <= 128 * 1024) {
+          const key = JSON.stringify({ ...body, query: trimSearchText(body.query) })
+          text = await this.shareSearch(scope, tool.searchGrant, key, send, signal)
+        } else {
+          text = await send(signal)
+        }
+      } finally {
+        // An old account's rejection is no more current than its search results.
+        await tool.checkOwner(check, 'login')
+        checkStep()
+      }
     } catch (error) {
       if (signal?.aborted === true || (error instanceof LlmError && error.code === 'ABORTED')) {
         throw new WebError('QingClaw web retrieval was cancelled.', 'WEB_ABORTED', { cause: error })

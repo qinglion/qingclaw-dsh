@@ -1,4 +1,5 @@
 /** One paid tool request bound to a single route and account key generation. */
+import { createHash } from 'node:crypto'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { z } from 'zod'
 import type { ModelKeyCache } from './model-key.ts'
@@ -13,7 +14,25 @@ export type ToolKeys = Pick<ModelKeyCache, 'resolveBound' | 'isCurrent' | 'rejec
 /** Short-lived credentials for existing website tool routes. */
 export type ToolTokens = Pick<ModelTokenCache, 'resolveWithOrigin' | 'reject'>
 
+interface SearchGrant {
+  origin: string
+  identity: symbol | undefined
+  fingerprint: string | undefined
+}
+
+// ModelKeyCache returns the same object until replacement. A website token can refresh independently.
+const grants = new WeakMap<object, SearchGrant>()
+function searchGrant(key: object, origin: string, relay?: { identity: symbol; token: string }): SearchGrant {
+  const prior = grants.get(key)
+  const fingerprint = relay && createHash('sha256').update(relay.token).digest('hex')
+  if (prior?.origin === origin && prior.identity === relay?.identity && prior.fingerprint === fingerprint) return prior
+  const grant = { origin, identity: relay?.identity, fingerprint }
+  grants.set(key, grant)
+  return grant
+}
+
 interface GatewayTool {
+  readonly searchGrant?: object
   checkOwner(check: (binding: string) => void, use?: 'request' | 'login'): Promise<void>
   post(request: typeof fetch, body: string | FormData, headers: HeadersInit, signal?: AbortSignal, retry?: boolean): Promise<Response>
   failure(status: number, text: string): Promise<LlmError>
@@ -47,6 +66,7 @@ export async function gatewayTool(
   const url = new URL('/auth-api/v0/dsh/tools/' + operation, relay?.origin ?? new URL(baseURL).origin)
   let bearer = relay?.token ?? key.key
   return {
+    ...operation === 'search' && { searchGrant: searchGrant(key, url.origin, relay) },
     async checkOwner(check, use = 'request') {
       if (!await waitForRequest(keys.isCurrent(key, use, signal), signal)) {
         throw new LlmError('QingClaw account changed during web retrieval.', 'ABORTED')

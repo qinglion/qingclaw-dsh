@@ -1,4 +1,5 @@
 /** QingClaw web retrieval provider mapping, failures, and registry lifecycle. */
+import { BillingContext } from '../src/billing-context.ts'
 import { Context } from '@deepseek-ai/cordis'
 import type { DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { LlmRuntime } from '@deepseek-ai/dsh-llm'
@@ -38,6 +39,189 @@ function provider(overrides: Partial<QingclawWebToolsDependencies> = {}): Qingcl
     ...overrides,
   })
 }
+
+describe('concurrent QingClaw searches', () => {
+  const settleReaders = () => new Promise<void>(resolve => setImmediate(resolve))
+
+  function pending() {
+    const ctx = new Context()
+    contexts.push(ctx)
+    const billing = new BillingContext(ctx)
+    const step = {}
+    const scope = vi.fn((): object | undefined => step)
+    Object.assign(billing, { searchScope: scope })
+    const requests: { signal: AbortSignal; body: string; finish: (response: Response) => void }[] = []
+    const keys = toolKeys()
+    let credential = { key: 'gateway-key', sessionKey: 'session', directTools: true }
+    keys.resolveBound = async () => credential
+    const renew = () => { credential = { ...credential, key: 'renewed-key' } }
+    const tools = provider({
+      billing, keys,
+      request: (_input, init) => new Promise<Response>((finish) => {
+        requests.push({ signal: init!.signal!, body: String(init!.body), finish })
+      }),
+    })
+    return { tools, requests, scope, keys, renew }
+  }
+
+  it.each([0, 1])('keeps the other reader when reader %i cancels', async (cancelled) => {
+    const { tools, requests } = pending()
+    const readers = [new AbortController(), new AbortController()]
+    const searches = readers.map(reader => tools.search({ query: 'shared' }, reader.signal))
+    await settleReaders()
+    expect(requests).toHaveLength(1)
+    readers[cancelled]!.abort()
+    await expect(searches[cancelled]).rejects.toMatchObject({ code: 'WEB_ABORTED' })
+    expect(requests[0]!.signal.aborted).toBe(false)
+    requests[0]!.finish(respond({ results: [{ url: 'https://example.test/one' }] }))
+    await expect(searches[1 - cancelled]).resolves.toMatchObject({ sources: [{ url: 'https://example.test/one' }] })
+  })
+
+  it('detaches an abandoned search without removing the new search on a late response', async () => {
+    const { tools, requests } = pending()
+    const stop = new AbortController()
+    const query = { query: 'shared' }
+    const first = Promise.allSettled([tools.search(query, stop.signal), tools.search(query, stop.signal)])
+    await settleReaders()
+    expect(requests).toHaveLength(1)
+    stop.abort()
+    expect(await first).toMatchObject([
+      { status: 'rejected', reason: { code: 'WEB_ABORTED' } },
+      { status: 'rejected', reason: { code: 'WEB_ABORTED' } },
+    ])
+    expect(requests[0]!.signal.aborted).toBe(true)
+    const fresh = tools.search(query)
+    await settleReaders()
+    requests[0]!.finish(respond({ results: [] }))
+    await settleReaders()
+    const sibling = tools.search(query)
+    await settleReaders()
+    expect(requests).toHaveLength(2)
+    requests[1]!.finish(respond({ results: [{ url: 'https://example.test/new' }] }))
+    for (const result of await Promise.all([fresh, sibling])) expect(result.sources[0]?.url).toBe('https://example.test/new')
+  })
+
+  it('checks both readers again before delivering a response from the old login', async () => {
+    const { tools, requests, keys } = pending()
+    const searches = Promise.allSettled([tools.search({ query: 'a' }), tools.search({ query: 'a' })])
+    await settleReaders()
+    expect(requests).toHaveLength(1)
+    keys.isCurrent = vi.fn(async () => false)
+    requests[0]!.finish(respond({ results: [{ url: 'https://example.test/old' }] }))
+    expect(await searches).toMatchObject([
+      { status: 'rejected', reason: { code: 'WEB_ABORTED' } },
+      { status: 'rejected', reason: { code: 'WEB_ABORTED' } },
+    ])
+    expect(keys.isCurrent).toHaveBeenCalledTimes(2)
+  })
+
+  it('separates a renewed credential from an outstanding unauthorized request', async () => {
+    const { tools, requests, renew } = pending()
+    const stale = tools.search({ query: 'shared' })
+    await settleReaders()
+    renew()
+    const fresh = tools.search({ query: 'shared' })
+    await settleReaders()
+    expect(requests).toHaveLength(2)
+    requests[0]!.finish(respond({}, 401))
+    requests[1]!.finish(respond({ results: [] }))
+    await expect(stale).rejects.toMatchObject({ code: 'WEB_PROVIDER_ERROR' })
+    await expect(fresh).resolves.toMatchObject({ sources: [] })
+  })
+
+  it('does not send after the original step ends during credential lookup', async () => {
+    const { tools, requests, scope, keys } = pending()
+    const resolve = keys.resolveBound
+    keys.resolveBound = async () => {
+      scope.mockReturnValue(undefined)
+      return resolve()
+    }
+    const stale = tools.search({ query: 'private' })
+    const failed = expect(stale).rejects.toMatchObject({ code: 'WEB_ABORTED' })
+    await settleReaders()
+    for (const { finish } of requests) finish(respond({ results: [] }))
+    await failed
+    expect(requests).toHaveLength(0)
+  })
+
+  it('does not return a search or page to a replacement step', async () => {
+    const { tools, requests, scope } = pending()
+    const pendingResults = Promise.allSettled([
+      tools.search({ query: 'private' }), tools.fetch({ url: 'https://example.test/one' }),
+    ])
+    await settleReaders()
+    scope.mockReturnValue({})
+    for (const { finish } of requests) finish(respond({ results: [], content: 'old page' }))
+    expect(await pendingResults).toMatchObject([
+      { status: 'rejected', reason: { code: 'WEB_ABORTED' } },
+      { status: 'rejected', reason: { code: 'WEB_ABORTED' } },
+    ])
+  })
+
+  it('does not report a quota failure from a different login', async () => {
+    const { tools, requests, keys } = pending()
+    const old = tools.search({ query: 'private' })
+    await settleReaders()
+    keys.isCurrent = async () => false
+    requests[0]!.finish(respond({ error: { message: 'old account' } }, 402))
+    await expect(old).rejects.toMatchObject({ code: 'WEB_ABORTED' })
+  })
+
+  it('preserves the original payload and respects the body limit when matching query whitespace', async () => {
+    const { tools, requests } = pending()
+    const first = '\u0085shared '
+    const oversized = ' '.repeat(128 * 1024) + 'shared'
+    const queries = [first, 'shared', '\uFEFFshared', oversized]
+    const work = Promise.all(queries.map(query => tools.search({ query })))
+    await settleReaders()
+    expect(requests).toHaveLength(3)
+    expect(requests.map(request => (JSON.parse(request.body) as { query: string }).query))
+      .toEqual([first, '\uFEFFshared', oversized])
+    for (const { finish } of requests) finish(respond({ results: [] }))
+    await work
+  })
+
+  it('keeps independent steps, unscoped calls, different options and fetches separate', async () => {
+    const { tools, requests, scope } = pending()
+    const query = { query: 'a' }
+    const searches = [tools.search(query), tools.search({ ...query, includeContent: true }),
+      tools.search({ ...query, maxResults: 4 }), tools.search({ ...query, originalQuestion: 'other' }),
+      tools.search({ ...query, localization: '192.0.2.2' })]
+    await settleReaders()
+    scope.mockReturnValue({})
+    searches.push(tools.search(query))
+    await settleReaders()
+    scope.mockReturnValue(undefined)
+    searches.push(tools.search(query), tools.search(query))
+    const reads = [tools.fetch({ url: 'https://example.test' }), tools.fetch({ url: 'https://example.test' })]
+    await settleReaders()
+    expect(requests).toHaveLength(10)
+    for (const { finish } of requests) finish(respond({ results: [], content: 'ok' }))
+    const finished = await Promise.allSettled([...searches, ...reads])
+    expect(finished.slice(0, 6)).toMatchObject(Array.from({ length: 6 }, () =>
+      ({ status: 'rejected', reason: { code: 'WEB_ABORTED' } })))
+    expect(finished.slice(6).every(result => result.status === 'fulfilled')).toBe(true)
+  })
+
+  it('returns a shared quota failure once and allows a later new request', async () => {
+    const { tools, requests, keys } = pending()
+    const query = { query: 'a' }
+    const failed = Promise.allSettled([tools.search(query), tools.search(query)])
+    await settleReaders()
+    expect(requests).toHaveLength(1)
+    requests[0]!.finish(respond({ error: { message: 'quota' } }, 402))
+    expect(await failed).toMatchObject([
+      { status: 'rejected', reason: { code: 'WEB_PROVIDER_QUOTA' } },
+      { status: 'rejected', reason: { code: 'WEB_PROVIDER_QUOTA' } },
+    ])
+    expect(keys.reconcileQuota).toHaveBeenCalledTimes(1)
+    const fresh = tools.search(query)
+    await settleReaders()
+    expect(requests).toHaveLength(2)
+    requests[1]!.finish(respond({ results: [] }))
+    await expect(fresh).resolves.toMatchObject({ sources: [] })
+  })
+})
 
 describe('QingclawWebTools.search', () => {
   it('sends only the account gateway key and maps every source field', async () => {
