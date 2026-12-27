@@ -39,6 +39,11 @@ it.each(languages)('selects %s from the browser, localizes metadata and persists
   await panel.getByRole('button', { name: metadata.meta.title, exact: true }).click()
   const detail = panel.locator('[data-plugin-detail="@deepseek-ai/dsh-experimental-auto-review"]')
   await detail.getByText(metadata.meta.description, { exact: true }).first().waitFor()
+  const preview = detail.locator('[data-plugin-preview]').getByRole('img', {
+    name: 'Auto review chosen in the access mode menu, and an approval request for a call it denied', exact: true,
+  })
+  await preview.waitFor({ timeout: 5_000 })
+  await preview.evaluate(async (image: HTMLImageElement) => { await image.decode() })
   await compareOrRefreshGolden(fileURLToPath(new URL(`./expected/additional-locales/${id}.expected.md`, import.meta.url)),
     await captureStableAria(
       page,
