@@ -137,8 +137,8 @@ export function QueueDock({
     ))
   }, [pendingSubmissions, queue])
   const rowCount = queue.length + pendingQueue.length
-  const updateDenied = useAccess('session/updateQueue') === false
-  const queueMutable = useSession(s => s.subagent === null || s.subagent.address.mode === 'continuable') && !updateDenied
+  const updateAllowed = useAccess('session/updateQueue')
+  const queueMutable = useSession(s => s.subagent === null || s.subagent.address.mode === 'continuable') && updateAllowed
   const [editing, setEditing] = useState<{ id: MessageId; text: string; original: string } | null>(null)
   const [busy, setBusy] = useState<MessageId | null>(null)
   const [collapsed, setCollapsed] = useState(true)

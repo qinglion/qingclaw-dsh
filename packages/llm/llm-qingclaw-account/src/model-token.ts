@@ -2,7 +2,7 @@
 import { Buffer } from 'node:buffer'
 import type { DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { LlmError } from '@deepseek-ai/dsh-llm'
-import { credentialPost, credentialResponseError, credentialSession } from './model-credential.ts'
+import { beginCredentialRead, credentialPost, credentialResponseError, credentialSession, sessionKey } from './model-credential.ts'
 import { deadline } from '@deepseek-ai/dsh-timeout'
 import { recoverRequest, waitForRequest } from './network-recovery.ts'
 import { z } from 'zod'
@@ -51,10 +51,6 @@ export interface ModelTokenCacheDependencies {
   readonly now?: () => number
   /** HTTP implementation used for Platform exchange; defaults to global `fetch`. */
   readonly request?: typeof fetch
-}
-
-function sessionKey(session: PlatformSession): string {
-  return `${session.origin}\n${session.token}`
 }
 
 function invalidResponse(message: string, cause?: unknown): LlmError {
@@ -147,19 +143,19 @@ export class ModelTokenCache {
   async resolveWithOrigin(expectedSession?: string): Promise<{ origin: string; token: string; identity: symbol } | undefined> {
     if (this.closed) throw new LlmError('QingClaw model-token cache is disposed.', 'ABORTED')
     const lifetime = this.lifetime.signal
-    const until = Date.now() + this.timeoutMs()
-    const session = await credentialSession(this.account, lifetime, until)
+    const login = await beginCredentialRead(this.account, lifetime, this.timeoutMs())
     lifetime.throwIfAborted()
-    if (session === null) {
+    if (login && expectedSession !== undefined && login.key !== expectedSession) {
+      throw new LlmError('QingClaw account changed before the website token exchange.', 'ABORTED')
+    }
+    if (!login) {
       if (this.cached || this.inflight) this.clear()
       return undefined
     }
-    if (expectedSession !== undefined && sessionKey(session) !== expectedSession) {
-      throw new LlmError('QingClaw account changed before the website token exchange.', 'ABORTED')
-    }
-    const token = await this.tokenFor(session, lifetime, until)
+    const { session, key, until } = login
+    const token = await this.tokenFor(session, key, lifetime, until)
     const owner = this.cached
-    if (owner?.sessionKey !== sessionKey(session) || owner.token !== token) {
+    if (owner?.sessionKey !== key || owner.token !== token) {
       throw new LlmError('QingClaw account changed during credential exchange.', 'ABORTED')
     }
     return { origin: session.origin, token, identity: owner.identity }
@@ -184,8 +180,7 @@ export class ModelTokenCache {
     return session !== null && this.cached?.identity === identity && this.cached.sessionKey === sessionKey(session)
   }
 
-  private async tokenFor(session: PlatformSession, lifetime: AbortSignal, until: number): Promise<string> {
-    const key = sessionKey(session)
+  private async tokenFor(session: PlatformSession, key: string, lifetime: AbortSignal, until: number): Promise<string> {
     if (this.cached?.sessionKey === key && this.now() < this.cached.usableUntil) return this.cached.token
     if (this.inflight?.sessionKey === key) return (await this.inflight.promise).token
 

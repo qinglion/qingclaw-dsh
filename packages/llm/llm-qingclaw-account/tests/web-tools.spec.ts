@@ -50,7 +50,7 @@ describe('concurrent QingClaw searches', () => {
     const step = {}
     const scope = vi.fn((): object | undefined => step)
     Object.assign(billing, { searchScope: scope })
-    const requests: { signal: AbortSignal; body: string; finish: (response: Response) => void }[] = []
+    const requests: { signal: AbortSignal | null; body: string; finish: (response: Response) => void }[] = []
     const keys = toolKeys()
     let credential = { key: 'gateway-key', sessionKey: 'session', directTools: true }
     keys.resolveBound = async () => credential
@@ -58,7 +58,8 @@ describe('concurrent QingClaw searches', () => {
     const tools = provider({
       billing, keys,
       request: (_input, init) => new Promise<Response>((finish) => {
-        requests.push({ signal: init!.signal!, body: String(init!.body), finish })
+        if (typeof init?.body !== 'string') throw new Error('Expected a JSON request payload')
+        requests.push({ signal: init.signal ?? null, body: init.body, finish })
       }),
     })
     return { tools, requests, scope, keys, renew }
@@ -72,7 +73,7 @@ describe('concurrent QingClaw searches', () => {
     expect(requests).toHaveLength(1)
     readers[cancelled]!.abort()
     await expect(searches[cancelled]).rejects.toMatchObject({ code: 'WEB_ABORTED' })
-    expect(requests[0]!.signal.aborted).toBe(false)
+    expect(requests[0]!.signal?.aborted).toBe(false)
     requests[0]!.finish(respond({ results: [{ url: 'https://example.test/one' }] }))
     await expect(searches[1 - cancelled]).resolves.toMatchObject({ sources: [{ url: 'https://example.test/one' }] })
   })
@@ -89,7 +90,7 @@ describe('concurrent QingClaw searches', () => {
       { status: 'rejected', reason: { code: 'WEB_ABORTED' } },
       { status: 'rejected', reason: { code: 'WEB_ABORTED' } },
     ])
-    expect(requests[0]!.signal.aborted).toBe(true)
+    expect(requests[0]!.signal?.aborted).toBe(true)
     const fresh = tools.search(query)
     await settleReaders()
     requests[0]!.finish(respond({ results: [] }))

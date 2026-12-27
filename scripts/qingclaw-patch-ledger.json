@@ -21,6 +21,12 @@
       "exit": "上游提供发行版诊断说明入口后迁入青狮文档"
     },
     {
+      "glob": "apps/desktop/renderer/welcome.css",
+      "kind": "upstream-worthy",
+      "intent": "让长语言版本的欢迎说明在固定窗口内换行，并保持登录按钮居中",
+      "exit": "上游欢迎页支持长文案自动换行且各语言的登录控件保持可见后删除"
+    },
+    {
       "glob": "apps/desktop/renderer/mandatory-update.*",
       "kind": "feature",
       "intent": "强制更新失败时允许保存本次脱敏报告",

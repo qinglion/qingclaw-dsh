@@ -1109,7 +1109,8 @@ describe('QingClaw gateway order attribution', () => {
         agent.wake({ resumeQueue: true })
         await agent.whenIdle()
         expect(bodies).toHaveLength(2)
-        expect(refused).toEqual([expect.objectContaining({ message: expect.stringContaining('队列') })])
+        expect(refused).toHaveLength(1)
+        expect(refused[0]).toHaveProperty('message', expect.stringContaining('队列'))
         expect([...agent.inbox.nextTurn, ...agent.inbox.nextStep]).toEqual([queued])
       } finally { stop() }
       if (mode !== 'sign-out') {

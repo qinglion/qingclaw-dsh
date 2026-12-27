@@ -384,7 +384,7 @@ declare module '@deepseek-ai/cordis' {
      * @mode emit
      */
     'agent/input-preparing'(
-      payload: { sessionId: SessionId; onDelivery(bind: (agent: Agent, id?: MessageId) => Disposable | void): void },
+      payload: { sessionId: SessionId; onDelivery: (bind: (agent: Agent, id?: MessageId) => Disposable | void) => void },
     ): void
 
     /**
@@ -394,7 +394,7 @@ declare module '@deepseek-ai/cordis' {
      */
     'agent/inbox/claiming'(
       this: Scoped<Agent>,
-      payload: { agent: Agent; signal: AbortSignal; resumeQueue: boolean; defer(ids: Promise<ReadonlySet<MessageId>>): void },
+      payload: { agent: Agent; signal: AbortSignal; resumeQueue: boolean; defer: (ids: Promise<ReadonlySet<MessageId>>) => void },
     ): void
 
     /**

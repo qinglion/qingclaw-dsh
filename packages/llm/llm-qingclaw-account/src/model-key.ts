@@ -2,7 +2,7 @@
 import { Buffer } from 'node:buffer'
 import type { DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { LlmError } from '@deepseek-ai/dsh-llm'
-import { credentialPost, credentialResponseError, credentialSession } from './model-credential.ts'
+import { beginCredentialRead, credentialPost, credentialResponseError, credentialSession, sessionKey } from './model-credential.ts'
 import { recoverRequest } from './network-recovery.ts'
 import { z } from 'zod'
 
@@ -38,15 +38,7 @@ export interface ModelKeyCacheDependencies {
   readonly request?: typeof fetch
 }
 
-/**
- * Bind an order to the exact login that initiated it.
- *
- * @param session - Website login captured by a paid account operation.
- * @returns In-memory binding for identity comparisons. Never log, persist or transmit this value.
- */
-export function sessionKey(session: PlatformSession): string {
-  return `${session.origin}\n${session.token}`
-}
+export { sessionKey } from './model-credential.ts'
 
 function invalidResponse(message: string, cause?: unknown): LlmError {
   return new LlmError(`QingClaw model-key response ${message}`, 'INVALID_RESPONSE', cause === undefined ? undefined : { cause })
@@ -105,14 +97,13 @@ export class ModelKeyCache {
   async resolveBound(): Promise<CachedKey | undefined> {
     if (this.closed) throw new LlmError('QingClaw model-key cache is disposed.', 'ABORTED')
     const lifetime = this.lifetime.signal
-    const until = Date.now() + this.timeoutMs()
-    const session = await credentialSession(this.account, lifetime, until)
+    const login = await beginCredentialRead(this.account, lifetime, this.timeoutMs())
     lifetime.throwIfAborted()
-    if (session === null) {
+    if (!login) {
       if (this.cached || this.inflight) this.clear()
       return undefined
     }
-    const key = sessionKey(session)
+    const { session, key, until } = login
     if (this.cached?.sessionKey === key) return this.cached
     if (this.inflight?.sessionKey === key) return await this.inflight.promise
 
