@@ -110,21 +110,23 @@ async function requestQingclawListing(
   } catch (error) {
     throw new LlmError(`${url} returned invalid JSON`, 'INVALID_RESPONSE', { cause: error })
   }
-  const data = typeof body === 'object' && body !== null && Array.isArray(Reflect.get(body, 'data'))
-    ? Reflect.get(body, 'data') as unknown[]
-    : []
+  const data: unknown = typeof body === 'object' && body !== null ? Reflect.get(body, 'data') : undefined
+  if (!Array.isArray(data)) throw new LlmError('Model listing has no data array.', 'INVALID_RESPONSE')
+  const rows: readonly unknown[] = data
+  const seen = new Set<string>()
   const entries: ListingEntry[] = []
   let skipped = 0
-  for (const item of data) {
+  for (const item of rows) {
     if (typeof item !== 'object' || item === null) { skipped += 1; continue }
     const id: unknown = Reflect.get(item, 'id')
-    if (typeof id !== 'string' || id.length === 0) { skipped += 1; continue }
+    if (typeof id !== 'string' || !id.trim() || seen.has(id)) { skipped += 1; continue }
+    seen.add(id)
     const rawName: unknown = Reflect.get(item, 'name')
     const name = typeof rawName === 'string' ? rawName.trim() : ''
     const isDefault = Reflect.get(item, 'default') === true
     const rawModalities: unknown = Reflect.get(item, 'input_modalities')
     const inputModalities = Array.isArray(rawModalities)
-      ? rawModalities.filter((value): value is 'text' | 'image' => value === 'text' || value === 'image')
+      ? [...new Set(rawModalities.filter((value): value is 'text' | 'image' => value === 'text' || value === 'image'))]
       : []
     const quote = listedPricing(Reflect.get(item, 'pricing'), listedRate(Reflect.get(item, 'rate')), requestedAt)
     // The website passes each gateway card's capacity through, so a request's
@@ -148,6 +150,8 @@ async function requestQingclawListing(
       },
     })
   }
+  // The website can explicitly withdraw every model. Malformed rows do not clear a working listing.
+  if (rows.length && !entries.length) throw new LlmError('Model listing has no usable IDs.', 'INVALID_RESPONSE')
   return { entries, skipped }
 }
 

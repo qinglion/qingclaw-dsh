@@ -3331,3 +3331,116 @@ describe('model menu account changes', () => {
     expect({ grants, listed }).toEqual({ grants: 2, listed: 2 })
   })
 })
+
+describe('QingClaw catalog refresh boundaries', () => {
+  const provider = 'deepseek-account'
+  const first = () => Response.json({ data: [{ id: 'fixture-first', name: 'First', rate: 2 }] })
+  const next = () => Response.json({ data: [{ id: 'fixture-next', rate: 1 }] })
+
+  async function catalog(...responses: (() => Response)[]) {
+    const shared = jwt(1)
+    const listed = vi.fn(() => {
+      const response = responses.shift()
+      if (!response) throw new Error('Unexpected catalog load')
+      return response()
+    })
+    const { ctx } = await mount(async (input, init) => {
+      const path = new URL(new Request(input, init).url).pathname
+      if (path === '/auth-api/v0/dsh/model_token') return grant(shared)
+      if (path === '/auth-api/v0/dsh/models') return listed()
+      throw new Error('Unexpected inference request')
+    })
+    const read = () => ctx.llm.listModels(provider)
+    const refresh = async () => {
+      await ctx.llm.refreshModels(provider)
+      return read()
+    }
+    return { ctx, listed, read, refresh }
+  }
+
+  it.each([
+    ['transport interruption', () => { throw new TypeError('offline') }],
+    ['interrupted JSON', () => new Response('{"data":[')],
+    ['non-JSON body', () => new Response('<html>')],
+    ['null body', () => Response.json(null)],
+    ['missing data', () => Response.json({ error: 'unavailable' })],
+    ['non-array data', () => Response.json({ data: {} })],
+    ['invalid rows', () => Response.json({ data: [null, 1, {}, { id: 1 }, { id: '' }] })],
+    ['blank identifiers', () => Response.json({ data: [{ id: '  ', default: true }] })],
+  ] as const)('keeps the previous same-login catalog after %s', async (_label, failed) => {
+    const { read, refresh, listed } = await catalog(first, failed, next)
+    const saved = await read()
+    expect(saved).toMatchObject([{ id: 'fixture-first', name: 'First', rate: 2 }])
+    expect(await refresh()).toEqual(saved)
+    expect(await read()).toEqual(saved)
+    expect(await refresh()).toMatchObject([{ id: 'fixture-next', rate: 1 }])
+    expect(listed).toHaveBeenCalledTimes(3)
+  })
+
+  it('accepts an explicitly empty website catalog after a populated one', async () => {
+    const { read, refresh } = await catalog(first, () => Response.json({ data: [] }), next)
+    expect(await read()).toHaveLength(1)
+    expect(await refresh()).toEqual([])
+    expect(await read()).toEqual([])
+    expect(await refresh()).toMatchObject([{ id: 'fixture-next' }])
+  })
+
+  it('keeps the first card per ID while ignoring invalid rows', async () => {
+    const { read, refresh } = await catalog(first, () => Response.json({ data: [
+      null, { id: 'fixture-a', name: ' A ', rate: 2 }, { id: 'fixture-a', name: 'Other', rate: 3 },
+      { id: '', default: true }, { id: 'fixture-b', input_modalities: ['text', 'image', null, 'audio'] },
+    ] }))
+    await read()
+    expect(await refresh()).toMatchObject([
+      { id: 'fixture-a', name: 'A', rate: 2 }, { id: 'fixture-b', inputModalities: ['text', 'image'] },
+    ])
+    expect(await read()).toHaveLength(2)
+  })
+
+  it('lists each supported input modality once', async () => {
+    const { read, refresh } = await catalog(first, () => Response.json({
+      data: [{ id: 'fixture-next', input_modalities: ['text', 'image', 'image', null, 'audio', 'text'] }],
+    }))
+    await read()
+    expect(await refresh()).toMatchObject([{ id: 'fixture-next', inputModalities: ['text', 'image'] }])
+  })
+
+  it('retains a partial model card but hides an incomplete price quote', async () => {
+    const { read } = await catalog(() => Response.json({ data: [
+      { id: 'fixture-bare' },
+      { id: 'fixture-partial', rate: 2, pricing: { period: 'peak' }, name: false,
+        input_modalities: ['audio'], max_output_tokens: 0.1, context_window: -1 },
+      { id: 'fixture-legacy', rate: 3 },
+    ] }))
+    const models = await read()
+    expect(models.map(model => model.id)).toEqual(['fixture-bare', 'fixture-partial', 'fixture-legacy'])
+    expect(models[1]).toMatchObject({ name: 'fixture-partial', inputModalities: ['text'] })
+    expect(models.map(model => model.rate)).toEqual([undefined, undefined, 3])
+    expect(models[1]?.pricing).toBeUndefined()
+  })
+
+  it('does not restore the previous login on a failed listing with a reissued token', async () => {
+    const { ctx, read, refresh, listed } = await catalog(first, () => new Response('offline'), next)
+    expect(await read()).toMatchObject([{ id: 'fixture-first', rate: 2 }])
+    ctx.emit('deepseek-account/signed-out')
+    expect(await read()).toEqual([])
+    expect(await refresh()).toMatchObject([{ id: 'fixture-next', rate: 1 }])
+    expect(listed).toHaveBeenCalledTimes(3)
+  })
+
+  it('propagates a denied catalog exchange instead of returning the cached listing', async () => {
+    let count = 0
+    const { ctx } = await mount(async (input, init) => {
+      const path = new URL(new Request(input, init).url).pathname
+      if (path === '/auth-api/v0/dsh/model_token') return ++count === 1 ? grant(jwt(1)) : new Response(null, { status: 403 })
+      if (path === '/auth-api/v0/dsh/models') return first()
+      throw new Error('Unexpected inference request')
+    })
+    expect(await ctx.llm.listModels(provider)).toHaveLength(1)
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(Date.now() + 841_000)
+      await expect(ctx.llm.listModels(provider)).rejects.toMatchObject({ code: 'HTTP_403' })
+    } finally { vi.useRealTimers() }
+  })
+})
