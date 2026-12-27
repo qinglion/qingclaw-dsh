@@ -1178,6 +1178,35 @@ describe('media login isolation', () => {
     expect(submitted(calls)).toHaveLength(1)
   })
 
+  it('converges on a concurrent receipt recovery after the user edits the original file', async () => {
+    const started = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    let downloads = 0
+    const { calls } = mediaRoutes(completed, async () => {
+      if (++downloads === 2) {
+        started.resolve(undefined)
+        await release.promise
+      }
+      return bytes('original')
+    })
+    const host = await mount()
+    const get = tool(host, 'media_get')
+    const original = savedReceipt(await get.execute({ id, output_path: 'private.png' }))
+    const path = original.data[0]!.path
+    await writeFile(path, 'user edit')
+    const pending = get.execute({ id })
+    await started.promise
+    const recovered = await get.execute({ id }).finally(() => { release.resolve(undefined) })
+    expect(savedReceipt(await pending)).toEqual(savedReceipt(recovered))
+    expect(savedReceipt(await get.execute({ id }))).toEqual(savedReceipt(recovered))
+    const local = savedReceipt(recovered).data[0]!
+    expect(local.workspace_path).toMatch(/^private-[a-f0-9]{12}\.png$/u)
+    expect(await readFile(local.path, 'utf8')).toBe('original')
+    expect(await readFile(path, 'utf8')).toBe('user edit')
+    expect(downloaded(calls)).toHaveLength(3)
+    expect(submitted(calls)).toHaveLength(0)
+  })
+
   it('does not reuse another owner’s destination or bytes for the same workspace and receipt id', async () => {
     let source = 'first'
     const { calls } = mediaRoutes(completed, () => bytes(source))
