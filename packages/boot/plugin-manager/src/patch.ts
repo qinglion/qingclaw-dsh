@@ -9,6 +9,16 @@ import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 
 const ANONYMOUS_PROFILE_PLUGIN_ID = /^dsh-local-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u
 
+function parseProfilePatch(text: string) {
+  const document = parseDocument(text, {
+    customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: (value: string) => value }],
+  })
+  const error = document.errors[0]
+  if (error !== undefined) throw error
+  if (!isSeq(document.contents)) throw new PluginManagerError('Profile patch must be a YAML sequence', 'PLUGIN_MANAGER_PROFILE_READ_FAILED')
+  return { document, sequence: document.contents }
+}
+
 /** Flatten only the groups addressable by the profile's patch composer.
  * @param rows Composed top-level entries.
  * @returns Entries in depth-first order.
@@ -36,15 +46,10 @@ export async function writePluginEnabled(profile: ProfileContext, id: string, na
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     text = '[]\n'
   }
-  const document = parseDocument(text, {
-    customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: (value: string) => value }],
-  })
-  const error = document.errors[0]
-  if (error !== undefined) throw error
-  if (!isSeq(document.contents)) throw new PluginManagerError('Profile patch must be a YAML sequence', 'PLUGIN_MANAGER_PROFILE_READ_FAILED')
+  const { document, sequence } = parseProfilePatch(text)
   const patches = loadOptionalPatches('dsh', filename) ?? []
   const bundlePatches = readBundlePatches('dsh', profile)
-  const items = document.contents.items
+  const items = sequence.items
   const target = items.findLast((item, index) => {
     if (!isMap(item) || document.getIn([index, 'id']) !== id || item.has('insert')) return false
     const expectedName = document.getIn([index, 'name'])
@@ -70,7 +75,7 @@ export async function writePluginEnabled(profile: ProfileContext, id: string, na
       const comment = target.commentBefore
       const next = items[index]
       if (comment && isNode(next)) next.commentBefore = next.commentBefore ? `${comment}\n${next.commentBefore}` : comment
-      else if (comment && items.length === 0) document.contents.commentBefore = comment
+      else if (comment && items.length === 0) sequence.commentBefore = comment
       else if (comment) document.comment = document.comment ? `${comment}\n${document.comment}` : comment
     } else if (document.getIn([index, 'disabled']) === !enabled) {
       return false
@@ -101,13 +106,7 @@ export async function detachLocalProfileRows(filename: string, name: string): Pr
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined
     throw error
   }
-  const parse = (text: string) => parseDocument(text, {
-    customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: (value: string) => value }],
-  })
-  const document = parse(previous)
-  const originalError = document.errors[0]
-  if (originalError !== undefined) throw originalError
-  if (!isSeq(document.contents)) throw new PluginManagerError('Profile patch must be a YAML sequence', 'PLUGIN_MANAGER_PROFILE_READ_FAILED')
+  const { document, sequence } = parseProfilePatch(previous)
   const removedIds = new Set<string>()
   const keptIds = new Set<string>()
   const matches = (value: unknown): boolean => typeof value === 'string' && (value === name || value.startsWith(`${name}/`))
@@ -130,27 +129,24 @@ export async function detachLocalProfileRows(filename: string, name: string): Pr
     return removed
   }
   let removed = 0
-  for (const patch of document.contents.items) {
+  for (const patch of sequence.items) {
     if (!isMap(patch)) continue
     const rows = patch.get('insert', true)
     if (isSeq(rows)) removed += strip(rows)
   }
   if (removed === 0) return undefined
-  for (let index = document.contents.items.length - 1; index >= 0; index--) {
-    const patch = document.contents.items[index]
+  for (let index = sequence.items.length - 1; index >= 0; index--) {
+    const patch = sequence.items[index]
     if (!isMap(patch) || patch.has('insert')) continue
     const id = patch.get('id')
     const module = patch.get('name')
     if (typeof id === 'string' && removedIds.has(id) && !keptIds.has(id) && (module === undefined || matches(module))) {
-      document.contents.delete(index)
+      sequence.delete(index)
     }
   }
   const next = String(document)
   // A removed anchor may have had consumers elsewhere in the user layer.
-  const checked = parse(next)
-  const error = checked.errors[0]
-  if (error !== undefined) throw error
-  checked.toJS()
+  parseProfilePatch(next).document.toJS()
   return { previous, next }
 }
 
@@ -189,13 +185,8 @@ async function anonymousProfilePluginCandidates(filename: string, match: (module
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined
     throw error
   }
-  const document = parseDocument(previous, {
-    customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: (value: string) => value }],
-  })
-  const error = document.errors[0]
-  if (error !== undefined) throw error
-  if (!isSeq(document.contents)) throw new PluginManagerError('Profile patch must be a YAML sequence', 'PLUGIN_MANAGER_PROFILE_READ_FAILED')
-  const selected = [...insertedProfileRows(document, document.contents)].flatMap((row) => {
+  const { document, sequence } = parseProfilePatch(previous)
+  const selected = [...insertedProfileRows(document, sequence)].flatMap((row) => {
     const id = row.get('id')
     const moduleName = row.get('name')
     if ((id !== undefined && id !== null && id !== '') || row.get('group') === true

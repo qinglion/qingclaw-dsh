@@ -1223,8 +1223,9 @@ describe('versioned WAV input', () => {
       }
       return bytes.subarray(offset, offset + length - (mode === 'short' ? 1 : 0))
     })
+    const code = mode === 'login' ? 'ABORTED' : 'MEDIA_ARGUMENT_INVALID'
     await expect(run.execute(args, { signal: abort.signal })).rejects.toMatchObject(
-      mode === 'cancel' ? { name: 'AbortError' } : { code: mode === 'login' ? 'ABORTED' : 'MEDIA_ARGUMENT_INVALID' },
+      mode === 'cancel' ? { name: 'AbortError' } : { code },
     )
     expect(request).not.toHaveBeenCalled()
     expect(readBytes).not.toHaveBeenCalled()
