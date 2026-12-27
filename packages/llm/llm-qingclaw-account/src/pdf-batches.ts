@@ -96,9 +96,11 @@ export async function submitPdfOrder(
   try {
     return await submit(id)
   } catch (error) {
-    // An unreadable reply may already represent a paid order.
+    // Keep the pre-dispatch stop for an unreadable receipt or an explicit pending settlement.
     if (error instanceof LlmError && error.code === 'HTTP_409') orders.set(key, { id, indexes, blocked: true })
-    else if (!(error instanceof LlmError && error.code === 'INVALID_RESPONSE')) orders.set(key, { id, indexes, retryable: true })
+    else if (!(error instanceof LlmError) || (error.code !== 'INVALID_RESPONSE' && error.code !== 'OCR_BILLING_PENDING')) {
+      orders.set(key, { id, indexes, retryable: true })
+    }
     checkpoint()
     throw error
   }

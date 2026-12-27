@@ -35,7 +35,7 @@ interface GatewayTool {
   readonly searchGrant?: object
   checkOwner(check: (binding: string) => void, use?: 'request' | 'login'): Promise<void>
   post(request: typeof fetch, body: string | FormData, headers: HeadersInit, signal?: AbortSignal, retry?: boolean): Promise<Response>
-  failure(status: number, text: string): Promise<LlmError>
+  failure(status: number, text: string, pdfOrder?: boolean): Promise<LlmError>
 }
 
 /**
@@ -89,7 +89,7 @@ export async function gatewayTool(
         method: 'POST', body, headers: auth, redirect: 'error', credentials: 'omit', signal: attemptSignal ?? null,
       })
     },
-    async failure(status, text) {
+    async failure(status, text, pdfOrder) {
       let detail
       try {
         detail = errorPayload.safeParse(JSON.parse(text)).data?.error
@@ -109,6 +109,9 @@ export async function gatewayTool(
         return new LlmError(detail?.message && detail.message !== 'ACCOUNT_QUOTA' ? detail.message : '青狮账号额度不足。', 'ACCOUNT_QUOTA', { status })
       }
       if (status === 429) return new LlmError('工具服务繁忙，请稍后重试。', 'RATE_LIMIT', { status })
+      if (pdfOrder && operation === 'ocr' && status === 502 && detail?.code === 'billing_pending') {
+        return LlmError.fromFailure({ code: 'OCR_BILLING_PENDING', status, message: '该批次结算状态未明，请核对原订单。' })
+      }
       if (status === 409) return new LlmError('该批次已提交，请先检查处理进度，避免重复扣费。', 'HTTP_409', { status })
       return new LlmError(detail?.message || 'QingClaw tool request failed: ' + String(status), 'UNKNOWN', { status })
     },

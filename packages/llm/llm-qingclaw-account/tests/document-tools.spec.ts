@@ -984,6 +984,49 @@ it('preserves local text and the pending order after a null OCR receipt and rest
   }
 })
 
+it.each([
+  { status: 502, code: 'billing_pending', stop: true },
+  { status: 409, code: 'duplicate_request', stop: true },
+  { status: 502, code: '', stop: false },
+  { status: 502, code: 'upstream_error', stop: false },
+  { status: 502, code: 'unknown', stop: false },
+  { status: 503, code: 'provider_rejected', stop: false },
+  { status: 503, code: 'billing_pending', stop: false },
+])('restores a PDF order after HTTP $status with $code', async ({ status, code, stop }) => {
+  const profileDir = await mkdtemp(join(tmpdir(), 'qc-ocr-pending-'))
+  profiles.push(profileDir)
+  const ids: (string | null)[] = []
+  const grant = serve(() => { throw new Error('unexpected grant request') })
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+    if (!(init?.body instanceof FormData)) return grant(input, init)
+    ids.push(new Headers(init.headers).get('x-qingclaw-request-id'))
+    if (ids.length === 1 && !code) return new Response(null, { status })
+    if (ids.length === 1) return Response.json({ error: { code, message: 'billing_pending' } }, { status })
+    if (stop) return Response.json({ error: { code: 'duplicate_request' }, state: 'held' }, { status: 409 })
+    return Response.json({ page_count: 1, pages: [{ index: 0, text: 'Recovered', finish_reason: 'stop' }] })
+  })
+  for (const callId of ['first', 'after-restart']) {
+    const { registered, ctx } = await mount({ profileDir, sourceText: textPdf(['Visible source text']) })
+    const preview = await tool(registered, 'parse_document').execute({ path: 'book.pdf', source: 'cloud' }, {
+      agent: { session: { id: 'pdf-pending' } }, callId,
+    })
+    const info = JSON.parse(String(preview).split('\n')[0]!) as { pdf_order_check_pages?: number[]; cloud_ocr_pages: number | null }
+    if (callId === 'first' || stop) {
+      expect(info.pdf_order_check_pages).toEqual([1])
+      if (callId !== 'first' && code === 'billing_pending') expect(info.cloud_ocr_pages).toBe(0)
+      expect(String(preview)).toContain('Visible source text')
+      expect(ids).toHaveLength(1)
+    } else {
+      expect(info.pdf_order_check_pages).toBeUndefined()
+      expect(info.cloud_ocr_pages).toBe(1)
+      expect(ids).toEqual([ids[0], ids[0]])
+    }
+    expect(ids[0]).toBeTruthy()
+    contexts.splice(contexts.indexOf(ctx), 1)
+    await ctx.fiber.dispose()
+  }
+})
+
 it('stops when the gateway reports that a lost OCR request was already submitted', async () => {
   const ids: (string | null)[] = []
   const grant = serve(() => { throw new Error('unexpected grant request') })

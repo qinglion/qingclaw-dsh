@@ -381,7 +381,7 @@ export function apply(ctx: Context, config: Config): void {
           throw new LlmError('识别连接中断，请检查网络和当前批次的进度。', 'TRANSPORT', { cause: error })
         }
       })
-      if (!response.ok) throw await credential.failure(response.status, text)
+      if (!response.ok) throw await credential.failure(response.status, text, batch?.order !== undefined)
       let payload: unknown
       try {
         payload = JSON.parse(text)
