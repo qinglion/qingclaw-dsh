@@ -28,6 +28,7 @@ import { mediaDiscovery, type MediaBinding } from './media-discovery.ts'
 import { mediaInput, resolveMedia } from './media-input.ts'
 import { fileSpeech, MAX_RECORDING_BYTES } from './file-speech.ts'
 import { recognitionOptions } from './recognition-capabilities.ts'
+import { readSpeechWindow } from './local-wave.ts'
 import { segmentedSpeech, speechWindow, type SpeechFileArgs } from './segmented-speech.ts'
 import { gatewayTool } from './gateway-tools.ts'
 import { AccountRequestQueue } from './account-request-queue.ts'
@@ -642,9 +643,9 @@ export function apply(ctx: Context, config: Config): void {
             const limits = recognitionOptions('asr', route.recognize ? undefined : declared)
             const window = speechWindow(args, limits.maxSeconds, limits.maxBytes)
             const maxBytes = window || route.recognize ? MAX_RECORDING_BYTES : Math.min(route.maxBytes, limits.maxBytes)
-            const bytes = await files.readBytes(target, signal, maxBytes)
-            await binding?.check(signal)
             if (window) {
+              const bytes = await readSpeechWindow(files, target, window, maxBytes, signal)
+              await binding?.check(signal)
               const local = route.recognize
               let bound: Awaited<ReturnType<typeof gatewayTool>>
               const transcript = await segmentedSpeech(bytes, window, local ? 'local' : 'cloud', async (audio, index) => {
@@ -661,6 +662,8 @@ export function apply(ctx: Context, config: Config): void {
               await binding?.check(signal)
               return transcript
             }
+            const bytes = await files.readBytes(target, signal, maxBytes)
+            await binding?.check(signal)
             if (route.recognize) return route.recognize(bytes, signal ?? new AbortController().signal)
             limits.check(args.path, bytes.byteLength)
             const form = new FormData()

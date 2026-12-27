@@ -1,6 +1,6 @@
 /** Explicit, resumable transcription windows. Each cloud upload is a separate billed operation. */
 import { LlmError } from '@deepseek-ai/dsh-llm'
-import { localRecordings } from './local-wave.ts'
+import { localRecordings, SPEECH_BATCH } from './local-wave.ts'
 import { MediaArgumentError } from './media.ts'
 
 /** A positive segment length opts into independent windows on the selected route. */
@@ -42,7 +42,7 @@ export function speechWindow(
  * @returns JSON with completed transcripts, a continuation or an explicit unresolved segment.
  */
 export async function segmentedSpeech(
-  bytes: Uint8Array, window: { seconds: number; start: number }, route: 'local' | 'cloud',
+  bytes: Parameters<typeof localRecordings>[0], window: { seconds: number; start: number }, route: 'local' | 'cloud',
   recognize: (audio: Uint8Array, index: number) => Promise<string>, signal?: AbortSignal,
 ): Promise<string> {
   const completed: { segment: number; text: string }[] = []
@@ -51,7 +51,7 @@ export async function segmentedSpeech(
   for (const audio of localRecordings(bytes, window)) {
     signal?.throwIfAborted()
     const segment = window.start + completed.length
-    if (length >= 6000 || completed.length >= 8) return JSON.stringify({ ...progress, next_segment: segment })
+    if (length >= 6000 || completed.length >= SPEECH_BATCH) return JSON.stringify({ ...progress, next_segment: segment })
     try {
       const text = await recognize(audio, segment)
       signal?.throwIfAborted()

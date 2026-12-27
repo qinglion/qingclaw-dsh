@@ -1114,6 +1114,65 @@ it('accepts GIF and TIFF OCR fallbacks without uploading local-only requests', a
   expect(cloud).toHaveBeenCalledTimes(3)
 })
 
+describe('versioned WAV input', () => {
+  async function source() {
+    const host = await mount()
+    const bytes = recording(18, 8000)
+    const info = { version: 'v1', size: bytes.length, type: 'file' as const }
+    host.stat.mockResolvedValue(info)
+    host.readByteRange.mockImplementation(async (_, { offset, length }) => bytes.subarray(offset, offset + length))
+    const run = tool(host.registered, 'transcribe_audio')
+    return { ...host, run, info, bytes }
+  }
+
+  const args = { path: 'input.wav', segment_seconds: 1, start_segment: 9 }
+
+  it('resumes at the original frame and keeps the final interpolation sample', async () => {
+    const { ctx, bytes, run, readByteRange, readBytes } = await source()
+    const { transcribe } = voice(ctx, 'ready')
+    bytes.writeInt16LE(100, 54 + 8 * 16_000)
+    bytes.writeInt16LE(300, 54 + 9 * 16_000)
+    const part: unknown = JSON.parse(String(await run.execute({ ...args, source: 'local' })))
+    expect(part).toMatchObject({ next_segment: 17 })
+    expect(transcribe).toHaveBeenCalledTimes(8)
+    const pcm = Buffer.from(transcribe.mock.calls[0]![0].audio)
+    expect(pcm.readInt16LE(44)).toBe(100)
+    expect(pcm.readInt16LE(pcm.length - 2)).toBe(279)
+    expect(readByteRange.mock.calls.reduce((n, [, range]) => n + range.length, 0)).toBeLessThan(bytes.length)
+    expect(readBytes).not.toHaveBeenCalled()
+  })
+
+  it.each(['changed', 'short', 'cancel', 'login'])('stops before uploading when a range read is %s', async (mode) => {
+    const { session, run, info, stat, bytes, readByteRange, readBytes } = await source()
+    const request = vi.fn()
+    vi.stubGlobal('fetch', request)
+    const abort = new AbortController()
+    readByteRange.mockImplementation(async (_, { offset, length }) => {
+      if (offset > 0) {
+        if (mode === 'cancel') abort.abort()
+        if (mode === 'login') Object.assign(session, { token: 'new-login' })
+        if (mode === 'changed') stat.mockResolvedValue({ ...info, version: 'v2' })
+      }
+      return bytes.subarray(offset, offset + length - (mode === 'short' ? 1 : 0))
+    })
+    await expect(run.execute(args, { signal: abort.signal })).rejects.toMatchObject(
+      mode === 'cancel' ? { name: 'AbortError' } : { code: mode === 'login' ? 'ABORTED' : 'MEDIA_ARGUMENT_INVALID' },
+    )
+    expect(request).not.toHaveBeenCalled()
+    expect(readBytes).not.toHaveBeenCalled()
+  })
+
+  it('keeps the original bounded read when no source revision is available', async () => {
+    const { ctx, info, stat, run, bytes, readByteRange, readBytes } = await source()
+    voice(ctx, 'ready')
+    stat.mockResolvedValue({ type: 'file', size: info.size })
+    readBytes.mockResolvedValue(bytes)
+    await run.execute({ ...args, source: 'local' })
+    expect(readByteRange).not.toHaveBeenCalled()
+    expect(readBytes).toHaveBeenCalledExactlyOnceWith(expect.anything(), undefined, 64 * 1024 * 1024)
+  })
+})
+
 it('assigns separate stable orders to WAV windows and reports progress on a cloud rejection', async () => {
   const ids: (string | null)[] = []
   const sizes: number[] = []
