@@ -95,6 +95,7 @@ describe.skipIf(MODE === 'record')('web e2e: subagent result notices', () => {
         await header.click()
       }
       await page.setViewportSize({ width: 390, height: 844 })
+      await page.locator('[data-sidebar-drawer]').waitFor()
       for (const card of await page.locator('[data-turn-trigger]').all()) {
         const geometry = await card.evaluate((element) => {
           const header = element.querySelector('button')!
