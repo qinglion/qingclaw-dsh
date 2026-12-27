@@ -1,25 +1,27 @@
 /** Per-kind device preferences populated by the signed-in account's website catalog. */
 import { HarnessError } from '@deepseek-ai/dsh-error'
-import { useCallback, useEffect, useState } from 'react'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { AccountSettingsInjected } from './AccountSettingsSection.tsx'
 import css from './AccountSettingsSection.module.css'
 
 const kinds = ['image', 'video', 'audio'] as const
 type Kind = typeof kinds[number]
 type Props = PropsRuntime<'settings.section'> & PropsLocale<'qingclaw.account'>
+  & InjectFace<Pick<AccountSettingsInjected, 'hooks'>>
 interface Catalog {
   selected: string
   models: { id: string; display_name?: string; provider?: string; default?: boolean }[]
 }
 
-async function catalogRequest(kind: Kind, signal?: AbortSignal, id?: string): Promise<Catalog> {
+async function catalogRequest(kind: Kind, signal: AbortSignal, id?: string): Promise<Catalog> {
   const url = new URL('api/qingclaw-media/models', document.baseURI)
   url.searchParams.set('kind', kind)
   const shell = globalThis as typeof globalThis & { __DSH_TRANSPORT__?: { fetch?: typeof fetch } }
   const send = shell.__DSH_TRANSPORT__?.fetch ?? globalThis.fetch
   const response = await send(url, {
-    method: id === undefined ? 'GET' : 'POST', signal: signal ?? null,
+    method: id === undefined ? 'GET' : 'POST', signal,
     ...(id === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) }),
   })
   if (!response.ok) {
@@ -34,8 +36,11 @@ function ModelField({ kind, t, revision }: { kind: Kind; t: Props['t']; revision
   const [catalog, setCatalog] = useState<Catalog>()
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const active = useRef<AbortSignal | undefined>(undefined)
   useEffect(() => {
     const controller = new AbortController()
+    active.current = controller.signal
+    setSaving(false)
     setError('')
     setCatalog(undefined)
     void catalogRequest(kind, controller.signal).then((value) => {
@@ -43,14 +48,24 @@ function ModelField({ kind, t, revision }: { kind: Kind; t: Props['t']; revision
     }).catch((e: unknown) => {
       if (!controller.signal.aborted) setError(e instanceof Error ? e.message : String(e))
     })
-    return () => { controller.abort() }
+    return () => {
+      active.current = undefined
+      controller.abort()
+    }
   }, [kind, revision])
   const save = async (id: string) => {
+    const signal = active.current
+    if (!signal) return
     setSaving(true)
     setError('')
-    try { setCatalog(await catalogRequest(kind, undefined, id)) } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    } finally { setSaving(false) }
+    try {
+      const updated = await catalogRequest(kind, signal, id)
+      if (!signal.aborted) setCatalog(updated)
+    } catch (e) {
+      if (!signal.aborted) setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      if (!signal.aborted) setSaving(false)
+    }
   }
   const models = catalog?.models ?? []
   const preferred = models.find(item => item.default) ?? models[0]
@@ -71,13 +86,15 @@ function ModelField({ kind, t, revision }: { kind: Kind; t: Props['t']; revision
 }
 
 /** Choose the generation model independently of the current chat model. */
-export function MediaSettingsSection({ t }: Props) {
+export function MediaSettingsSection({ t, useAccount }: Props) {
+  const signedIn = useAccount(value => value.signedIn)
+  const generation = useAccount(value => value.generation)
   const [revision, setRevision] = useState(0)
   const refresh = useCallback(() => { setRevision(n => n + 1) }, [])
   return <section className={css.page}>
     <h2 className={css.heading}>{t('mediaNav')}</h2>
-    <p className={css.hint}>{t('mediaHint')}</p>
-    {kinds.map(kind => <ModelField key={kind} kind={kind} t={t} revision={revision} />)}
-    <div className={css.actions}><Button onClick={refresh}>{t('refresh')}</Button></div>
+    <p className={css.hint}>{t(signedIn ? 'mediaHint' : 'signedOutHint')}</p>
+    {signedIn && kinds.map(kind => <ModelField key={String(generation) + '/' + kind} kind={kind} t={t} revision={revision} />)}
+    {signedIn && <div className={css.actions}><Button onClick={refresh}>{t('refresh')}</Button></div>}
   </section>
 }

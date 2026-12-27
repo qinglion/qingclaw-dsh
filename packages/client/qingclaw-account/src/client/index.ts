@@ -151,6 +151,7 @@ export function apply(ctx: Context): void {
   }, AccountSettingsSection)))
   ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: 'qingclaw-media', order: 60, label: () => t('mediaNav'), locale: NS,
+    inject: () => ({ hooks }),
   }, MediaSettingsSection)))
   ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: 'qingclaw-usage', order: -9, label: () => t('usageTitle'), locale: NS,

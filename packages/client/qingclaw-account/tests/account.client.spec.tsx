@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /** The QingClaw account page, its first-run prompt and their registrations. */
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, vi } from 'vitest'
 import { usePinnedBrowserLanguages } from '@deepseek-ai/dsh-client-test-runtime'
 import { ClientRoster, createClientTest, webApp } from '@deepseek-ai/dsh-client-test-runtime/src/assembly/index.ts'
@@ -412,6 +412,85 @@ it('preserves media catalog messages and falls back to HTTP status for malformed
   await waitFor(() => {
     expect(screen.getAllByRole('alert').map(node => node.textContent)).toEqual(['Catalog unavailable', 'HTTP 503', 'HTTP 502'])
   })
+})
+
+it('discards the signed-out catalog and keeps the current controls during an ordinary profile refresh', async () => {
+  const send = vi.fn(async () => Response.json({ selected: 'model', models: [{ id: 'model' }] }))
+  vi.stubGlobal('__DSH_TRANSPORT__', { fetch: send })
+  const view = render(<MediaSettingsSection {...props(signedOut)} />)
+  expect(send).not.toHaveBeenCalled()
+  expect(screen.getByText('signedOutHint')).toBeTruthy()
+  view.rerender(<MediaSettingsSection {...props(signedIn)} />)
+  await waitFor(() => { expect(screen.getByLabelText<HTMLSelectElement>('image').value).toBe('model') })
+  const field = screen.getByLabelText('image')
+  field.focus()
+  view.rerender(<MediaSettingsSection {...props({ ...signedIn, topUpUrl: 'https://qingclaw.test/changed' })} />)
+  expect(document.activeElement).toBe(field)
+  expect(send).toHaveBeenCalledTimes(3)
+  view.rerender(<MediaSettingsSection {...props({ ...signedOut, generation: 2 })} />)
+  expect(screen.queryAllByRole('combobox')).toHaveLength(0)
+  expect(screen.queryAllByText('model')).toHaveLength(0)
+  expect(send).toHaveBeenCalledTimes(3)
+})
+
+it.each(['replacement', 'refresh', 'unmount', 'logout'])('retires a pending media choice on %s', async (action) => {
+  let name = 'original'
+  let writes = 0
+  let pending: AbortSignal | undefined
+  const late = Promise.withResolvers<Response>()
+  const send = vi.fn(async (url: URL, init: RequestInit) => {
+    if (init.method === 'POST') {
+      writes++
+      pending = init.signal ?? undefined
+      return late.promise
+    }
+    const model = url.searchParams.get('kind')! + '-' + name
+    return Response.json({ selected: model, models: [{ id: model }, { id: 'alternate' }] })
+  })
+  vi.stubGlobal('__DSH_TRANSPORT__', { fetch: send })
+  const view = render(<MediaSettingsSection {...props(signedIn)} />)
+  const field = () => screen.getByLabelText<HTMLSelectElement>('image')
+  await screen.findByRole('option', { name: 'image-original' })
+  fireEvent.change(field(), { target: { value: 'alternate' } })
+  expect(writes).toBe(1)
+  name = 'latest'
+  if (action === 'unmount') view.unmount()
+  if (action === 'logout') view.rerender(<MediaSettingsSection {...props({ ...signedOut, generation: 2 })} />)
+  if (action === 'replacement') view.rerender(<MediaSettingsSection {...props({ ...signedIn, generation: 2 })} />)
+  if (action === 'refresh') fireEvent.click(screen.getByRole('button', { name: 'refresh' }))
+  if (action === 'replacement' || action === 'refresh') await screen.findByRole('option', { name: 'image-latest' })
+  await act(async () => {
+    late.resolve(Response.json({ selected: 'image-stale', models: [{ id: 'image-stale' }] }))
+    await late.promise
+  })
+  expect(screen.queryByText('image-stale')).toBeNull()
+  expect(screen.queryByText('image-original')).toBeNull()
+  expect(pending?.aborted).toBe(true)
+  expect(writes).toBe(1)
+  if (action === 'replacement' || action === 'refresh') {
+    expect(field().value).toBe('image-latest')
+    expect(field().disabled).toBe(false)
+  }
+})
+
+it('only displays the new login catalog when the previous image lookup finishes last', async () => {
+  const late = Promise.withResolvers<Response>()
+  let reads = 0
+  const send = vi.fn(async (url: URL) => {
+    const kind = url.searchParams.get('kind')!
+    if (kind === 'image' && !reads++) return late.promise
+    return Response.json({ selected: '', models: [{ id: kind + '-current' }] })
+  })
+  vi.stubGlobal('__DSH_TRANSPORT__', { fetch: send })
+  const view = render(<MediaSettingsSection {...props(signedIn)} />)
+  view.rerender(<MediaSettingsSection {...props({ ...signedIn, generation: 2 })} />)
+  await act(async () => {
+    late.resolve(Response.json({ selected: 'earlier', models: [{ id: 'earlier' }] }))
+    await late.promise
+  })
+  await screen.findByRole('option', { name: 'image-current' })
+  expect(screen.queryByText('earlier')).toBeNull()
+  expect(reads).toBe(2)
 })
 
 it('saves a media choice independently and reads it back when settings reopens', async () => {
