@@ -68,10 +68,13 @@ class ProcessGroup {
     const unchanged = nodes.length === this.nodes.length && nodes.every((node, index) => node === this.nodes[index])
     const previous = this.snapshot.data
     const activity = unchanged && previous.closed === closed ? previous.summary : processActivity(nodes)
-    const summary: ProcessActivitySummary = closed ? {
-      counts: activity.counts, running: undefined, runningDetail: '',
-      ...activity.unconfirmed || activity.running !== undefined ? { unconfirmed: true } : {},
-    } : activity
+    let summary: ProcessActivitySummary = activity
+    if (closed) {
+      summary = {
+        counts: activity.counts, running: undefined, runningDetail: '',
+        ...activity.unconfirmed || activity.running !== undefined ? { unconfirmed: true } : {},
+      }
+    }
     this.nodes = nodes
     if (previous.closed !== closed || !sameSummary(previous.summary, summary)) {
       this.snapshot = {

@@ -227,10 +227,11 @@ it.each([
   ['filtered', 'PI_AI_ERROR', 'always'],
 ] as const)('keeps the first error after the gateway finishes the reply (%s)', async (scenario, code, policy) => {
   const tool = { index: 0, id: 'save', type: 'function', function: { name: 'write', arguments: '{' } }
-  const response = scenario === 'incomplete-arguments' ? completionStream([{ tool_calls: [tool] }], 'tool_calls')
-    : scenario === 'filtered' ? completionStream(undefined, 'content_filter')
-      : scenario === 'empty' ? completionStream([])
-        : completionStream()
+  let response: Response
+  if (scenario === 'incomplete-arguments') response = completionStream([{ tool_calls: [tool] }], 'tool_calls')
+  else if (scenario === 'filtered') response = completionStream(undefined, 'content_filter')
+  else if (scenario === 'empty') response = completionStream([])
+  else response = completionStream()
   const wire = await response.text()
   const body = scenario === 'missing-stop' ? wire.split('\n\n').filter(frame => !frame.includes('"finish_reason":"stop"')).join('\n\n') : wire
   const reply = new Response(body, { headers: response.headers })

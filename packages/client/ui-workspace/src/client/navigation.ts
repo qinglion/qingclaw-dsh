@@ -453,9 +453,8 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       }
       const sameWorkspace = sourceSessionId !== undefined && this.workspaces.list.getSnapshot().items
         .some(item => item.workspaceId === workspaceId && item.sessionIds.includes(sourceSessionId))
-      sessionId = mode === undefined
-        ? await this.connectBlank(workspaceId, reuse)
-        : await this.createNamed({ workspaceId, sessionId: sameWorkspace ? sourceSessionId : mode.createId(), ...reuse })
+      if (mode === undefined) sessionId = await this.connectBlank(workspaceId, reuse)
+      else sessionId = await this.createNamed({ workspaceId, sessionId: sameWorkspace ? sourceSessionId : mode.createId(), ...reuse })
       if (mode?.prepareWorkspaceSelection !== undefined && sourceSessionId !== undefined && sourceSessionId !== sessionId
         && !navigation.aborted && this.sessionModes.has(mode) && this.isCurrentBlank(sourceSessionId)) {
         await this.prepareWorkspaceSelection(mode, sourceSessionId, sessionId, navigation, beforeOpen)
@@ -603,8 +602,9 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       if (binding === undefined) this.draftPreparationFailed()
       this.prepareDraft(binding, draftOptions)
     } : undefined
+    const preset = agentPreset === undefined ? {} : { agentPreset }
     const opening = selection === undefined
-      ? this.openWorkspace(target, beforeOpen, agentPreset === undefined ? {} : { agentPreset })
+      ? this.openWorkspace(target, beforeOpen, preset)
       : this.openWorkspaceSession(target, undefined, {}, selection)
     void opening.catch(
       (reason: unknown) => { console.warn('new session failed:', reason) },

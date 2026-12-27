@@ -22,11 +22,12 @@ function fixture(code: (TurnPauseOwnerProps | OutputPauseOwnerProps)['code'], re
   }
   const openFile = vi.fn()
   const turn = resumeTurn === undefined ? {} : { resumeTurn }
+  const message = code === 'ACCOUNT_QUOTA' ? 'message.failure.accountQuota' : 'message.failure.quotaHeld'
   const matched: TurnPauseOwnerProps | OutputPauseOwnerProps = code === 'OUTPUT_LIMIT'
     ? { code, ...turn, advice: '已保留本轮进度' }
     : {
       code, openFile, ...turn,
-      advice: chatCreditMessages.zh[code === 'ACCOUNT_QUOTA' ? 'message.failure.accountQuota' : 'message.failure.quotaHeld'],
+      advice: chatCreditMessages.zh[message],
       progress: {
         completed: 1, total: 2, lastDone: '整理摘要', next: '核对证据', files: ['sample/result.md'],
         fileCount: 1, tools: 5, readCount: 2, latestSources: 3, hasReply: true,

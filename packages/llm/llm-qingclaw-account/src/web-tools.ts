@@ -97,14 +97,17 @@ export class QingclawWebTools implements WebSearchProvider, WebFetchProvider {
     if (!parsed.success) {
       throw new WebError('QingClaw web retrieval returned an unexpected search payload.', 'WEB_PROVIDER_ERROR', { cause: parsed.error })
     }
-    const sources = parsed.data.results.flatMap(item => item.url.length === 0 ? [] : [ {
-      url: item.url,
-      ...item.title == null ? {} : { title: item.title },
-      ...item.snippet == null ? {} : { snippet: item.snippet },
-      ...item.summary == null ? {} : { summary: item.summary },
-      ...request.includeContent && item.content?.trim() ? { summary: item.content } : {},
-      ...item.date == null ? {} : { publishedAt: item.date },
-    } ])
+    const sources = parsed.data.results.flatMap((item) => {
+      if (!item.url.length) return []
+      return [{
+        url: item.url,
+        ...item.title == null ? {} : { title: item.title },
+        ...item.snippet == null ? {} : { snippet: item.snippet },
+        ...item.summary == null ? {} : { summary: item.summary },
+        ...request.includeContent && item.content?.trim() ? { summary: item.content } : {},
+        ...item.date == null ? {} : { publishedAt: item.date },
+      }]
+    })
     return { sources, truncated: false }
   }
 

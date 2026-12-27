@@ -291,7 +291,9 @@ export async function pythonPdf(
   signal.throwIfAborted()
   if (!isAbsolute(runtime)) throw unavailable()
   const python = join(runtime, 'dependencies/python', process.platform === 'win32' ? 'python.exe' : 'bin/python3')
-  const mode = request.inspect === 'selection' ? 2 : request.inspect === 'whole' ? 1 : 0
+  let mode = 0
+  if (request.inspect === 'selection') mode = 2
+  else if (request.inspect === 'whole') mode = 1
   if (mode && indexes.length) throw new MediaArgumentError('Inspect only the final PDF payload.')
   const numbers = [size, windowBytes, batchBytes, maxPages, readBytes, mode, ...indexes]
   const child = spawn(python, ['-I', '-B', '-u', '-c', program, ...numbers.map(String)], {

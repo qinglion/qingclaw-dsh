@@ -47,8 +47,10 @@ it('exchanges again when the token is about to expire, when the account session 
   const ctx = new Context()
   ctx.provide('deepseekAccount', { getPlatformSession: async () => session })
   const access = new WorkbenchRegistryAccess(ctx, new AbortController().signal)
-  const fetchMock = vi.fn<typeof fetch>(async url => (url instanceof Request ? url.url : String(url)).includes('read-grant')
-    ? answered(grant(30_000)) : answered({ token: 'registry-bearer' }))
+  const fetchMock = vi.fn<typeof fetch>(async (url) => {
+    const target = url instanceof Request ? url.url : String(url)
+    return target.includes('read-grant') ? answered(grant(30_000)) : answered({ token: 'registry-bearer' })
+  })
   vi.stubGlobal('fetch', fetchMock)
   try {
     // Inside the refresh margin every read exchanges again.

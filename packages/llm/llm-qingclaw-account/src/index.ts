@@ -357,12 +357,15 @@ export function apply(ctx: Context, config: Config): void {
       const attribution = billing.tool('tool', exec?.agent?.session, path)
       // Keep the previous upload key when the call has a turn but no open step.
       const step = attribution['X-QC-Step']
-      const requestId = exec?.agent?.session && exec.callId
-        ? createHash('sha256').update(JSON.stringify([
+      let requestId: string
+      if (exec?.agent?.session && exec.callId) {
+        requestId = createHash('sha256').update(JSON.stringify([
           path, exec.agent.session.id, step === undefined ? undefined : attribution['X-QC-Turn'], step, exec.callId,
           ...(segment ? [segment.index] : []),
         ])).digest('hex')
-        : randomUUID()
+      } else {
+        requestId = randomUUID()
+      }
       const headers = { ...attribution, 'x-qingclaw-request-id': batch?.order ?? requestId }
       const { response, text } = await recoverRequest('upload', end - Date.now(), signal, async (attemptSignal, attempt) => {
         try {
@@ -571,8 +574,8 @@ export function apply(ctx: Context, config: Config): void {
               : await files.readBytes(input, exec?.signal, maxBytes)
             const policy = await resolvePolicy(pdf ? args.source ?? 'auto' : 'local')
             const trace = new OcrTrace()
-            const record = pdf ? beginOcr(args.source ?? 'auto', !(bytes instanceof Uint8Array), trace, policy.revision,
-              args.quality === 'accurate' ? 'accurate' : 'fast') : undefined
+            const quality = args.quality === 'accurate' ? 'accurate' : 'fast'
+            const record = pdf ? beginOcr(args.source ?? 'auto', !(bytes instanceof Uint8Array), trace, policy.revision, quality) : undefined
             try {
               const owner = exec?.agent?.session ?? exec?.agent
               const resume = pdf && exec?.agent?.session

@@ -107,7 +107,8 @@ function ModelRetryItem({ node, waiting, failed, grouped, inspect, t }: {
   const deadline = useMemo(() => Date.now() + node.delayMs, [node.delayMs, node.seq])
   const scheduled = node.retryState === 'scheduled'
   const uploadInterrupted = node.failure.code === 'ACCOUNT_UPLOAD_INTERRUPTED'
-  const maximum = uploadInterrupted ? node.retry : node.mode === 'normal' ? node.maxRetries : '∞'
+  const retryLimit = node.mode === 'normal' ? node.maxRetries : '∞'
+  const maximum = uploadInterrupted ? node.retry : retryLimit
   const [countdown, setCountdown] = useState<RetryCountdown>(() => ({
     deadline,
     seconds: retrySeconds(deadline - Date.now()),

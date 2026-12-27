@@ -126,9 +126,14 @@ export function registerSessionArchive(
       }
     } catch {
       // Reuse both the exact export bytes and the ID if a response was lost.
+      return retry(share)
     }
+    retry(share)
+  }
+
+  function retry(share: Share) {
     if (active !== share) return
-    view.state = 'retrying'
+    share.view.state = 'retrying'
     share.retry = Math.min(900_000, Math.max(30_000, share.retry * 2))
     schedule(share, share.retry)
   }

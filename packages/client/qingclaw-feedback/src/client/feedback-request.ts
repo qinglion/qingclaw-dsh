@@ -87,14 +87,20 @@ export function createPreview(
     void publish(code, active.signal)
   }
   async function publish(code: string, signal: AbortSignal) {
+    let response: Response
     try {
-      const response = await request({
+      response = await request({
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error_code: code }),
         signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
       })
-      await response.body?.cancel()
     } catch {
       // Local transport failure cannot recurse into the window error handlers.
+      return
+    }
+    try {
+      await response.body?.cancel()
+    } catch (_cancelFailed) {
+      // This best-effort report has no consumer for the response body.
     }
   }
   ctx.effect(() => {

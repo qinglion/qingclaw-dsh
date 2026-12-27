@@ -445,12 +445,15 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     await page.route('**/api/qingclaw-account/usage?*', async (route) => {
       const params = new URL(route.request().url()).searchParams
       const history = params.has('history')
+      function charge(i: number) {
+        if (i < 10) return { kind: 'parse', model: 'tool:ocr', units: 7, charged_micro: '12000000' }
+        if (i < 26) return { kind: 'search', model: 'tool:search', units: 1, charged_micro: '5000000' }
+        return { kind: 'text', model: 'deepseek-flash', units: 0, charged_micro: '25150000' }
+      }
       const orders = Array.from({ length: history ? 122 : 20 }, (_, i) => ({
         session_id: i === 0 && !history ? '' : session.session_id, turn: i === 0 && !history ? 0 : 3,
         step: 122 - i, closed_at: asOf, input_tokens: 0, cache_read_tokens: 0, output_tokens: 0,
-        ...(i < 10 ? { kind: 'parse', model: 'tool:ocr', units: 7, charged_micro: '12000000' }
-          : i < 26 ? { kind: 'search', model: 'tool:search', units: 1, charged_micro: '5000000' }
-            : { kind: 'text', model: 'deepseek-flash', units: 0, charged_micro: '25150000' }),
+        ...charge(i),
       }))
       if (history) orders.push({
         ...review, turn: 0, step: 1, closed_at: asOf, input_tokens: 2000, cache_read_tokens: 100000, output_tokens: 750,

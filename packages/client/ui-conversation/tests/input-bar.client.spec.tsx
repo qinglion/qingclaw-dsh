@@ -211,15 +211,16 @@ function bench(over?: BenchOptions) {
     useContextMenu: contextMenuHook(),
     ...responsiveHooks({ mobile: over?.mobile ?? false }), ...themeHooks(),
     useAccess: endpoint => !(over?.deniedEndpoints ?? []).includes(endpoint),
-    useProjection: ((key: string, selector: (v: unknown) => unknown = v => v) =>
-      selector(key === 'plan'
-        ? over?.plan
-        : key === 'modelSelection' ? { next: over?.provider ? { provider: over.provider } : null }
-          : key === 'goal' ? over?.goal
-            : key === 'conversationContinuation' ? over?.retryableFailure
-              : key === 'inbox' ? { 'next-turn': over?.queue ?? [], 'next-step': over?.nextStep ?? [] }
-                : key === 'imageLimits' ? over?.imageLimits
-                  : key === 'contextPressure' ? over?.contextPressure : undefined)),
+    useProjection: (key: string, selector: (v: unknown) => unknown = v => v) => {
+      if (key === 'plan') return selector(over?.plan)
+      if (key === 'modelSelection') return selector({ next: over?.provider ? { provider: over.provider } : null })
+      if (key === 'goal') return selector(over?.goal)
+      if (key === 'conversationContinuation') return selector(over?.retryableFailure)
+      if (key === 'inbox') return selector({ 'next-turn': over?.queue ?? [], 'next-step': over?.nextStep ?? [] })
+      if (key === 'imageLimits') return selector(over?.imageLimits)
+      if (key === 'contextPressure') return selector(over?.contextPressure)
+      return selector(undefined)
+    },
     useInput: bindSnapshotSelector(shell.state),
     inputActions: shell.actions,
     keyboard: shell,

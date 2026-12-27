@@ -60,11 +60,12 @@ export function ArchivePanel({ t, request, currentSession }: Props) {
   }, [consent, id, update])
   const refresh = useCallback(() => { void update({ action: 'status' }) }, [update])
   if (!id && !active) return null
+  const archiveLocation = active?.session_id === id ? 'archiveCurrent' : 'archiveOther'
   return <section className={css.archive} aria-label={t('archiveTitle')}>
     <strong>{t('archiveTitle')}</strong>
     {active ? <>
       <p role="status" className={css.hint}>{t(active.state)} {active.receipt}</p>
-      <p className={css.hint}>{active.session_id === id ? t('archiveCurrent') : t('archiveOther')}</p>
+      <p className={css.hint}>{t(archiveLocation)}</p>
       <Button variant="outline" disabled={busy} onClick={stop}>{t('archiveStop')}</Button>
     </> : id && <>
       <p className={css.hint}>{t('archiveDisclosure')}</p>

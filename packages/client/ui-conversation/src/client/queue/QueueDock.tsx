@@ -232,45 +232,44 @@ export function QueueDock({
               <li key={row.id} className={css.row}>
                 {/* Single-item strip has no count header, so the row itself carries the queue glyph. */}
                 {rowCount === 1 && <span className={css.lead} aria-hidden><IconQueueOutlineRegular /></span>}
-                {editing?.id === row.id
-                  ? (
-                    <InlineEditor
-                      value={editing.text}
-                      label={t('queue.edit')}
-                      onChange={changeEdit}
-                      onSave={commitEdit}
-                      onCancel={cancelEdit}
-                    />
-                  )
-                  : (
-                    <>
-                      {attachments.length > 0 && (
-                        <span className={css.attachments}>
-                          {attachments.map((item, index) => item.type === 'image'
-                            ? (
-                              <QueueThumb
-                                key={`${item.attachment.attachmentId}:${index}`}
-                                attachment={item.attachment}
-                                loadImage={loadImage}
-                                label={t('queue.image')}
-                              />
-                            )
-                            : (
-                              <QueueFile
-                                key={`${item.attachment.attachmentId}:${item.attachment.name}:${index}`}
-                                attachment={item.attachment}
-                                label={t('queue.file', { name: item.attachment.name })}
-                              />
-                            ))}
-                        </span>
-                      )}
-                      <span className={css.preview}>{renderFactorySlot('conversation.user.text', {
-                        text: retry ? t('input.continue') : extractTextContent(row.content),
-                        facts: QUEUE_TEXT_FACTS,
-                        interactive: false, ellipsis: true,
-                      })}</span>
-                    </>
-                  )}
+                {editing?.id === row.id && (
+                  <InlineEditor
+                    value={editing.text}
+                    label={t('queue.edit')}
+                    onChange={changeEdit}
+                    onSave={commitEdit}
+                    onCancel={cancelEdit}
+                  />
+                )}
+                {editing?.id !== row.id && (
+                  <>
+                    {attachments.length > 0 && (
+                      <span className={css.attachments}>
+                        {attachments.map((item, index) => item.type === 'image'
+                          ? (
+                            <QueueThumb
+                              key={`${item.attachment.attachmentId}:${index}`}
+                              attachment={item.attachment}
+                              loadImage={loadImage}
+                              label={t('queue.image')}
+                            />
+                          )
+                          : (
+                            <QueueFile
+                              key={`${item.attachment.attachmentId}:${item.attachment.name}:${index}`}
+                              attachment={item.attachment}
+                              label={t('queue.file', { name: item.attachment.name })}
+                            />
+                          ))}
+                      </span>
+                    )}
+                    <span className={css.preview}>{renderFactorySlot('conversation.user.text', {
+                      text: retry ? t('input.continue') : extractTextContent(row.content),
+                      facts: QUEUE_TEXT_FACTS,
+                      interactive: false, ellipsis: true,
+                    })}</span>
+                  </>
+                )}
                 {queueMutable && <div className={css.actions}>
                   {editing?.id === row.id
                     ? (

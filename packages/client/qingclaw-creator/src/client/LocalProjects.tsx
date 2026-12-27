@@ -51,7 +51,8 @@ export function LocalProjects({ workspaces, resume, t }: {
     <div className={css.sectionHead}><h2>{t('local')}</h2>
       <Button variant="ghost" disabled={loading} onClick={reload}>{t('reload')}</Button></div>
     {failed && <CreatorNotice tone="error" title={t('noticeReadFailed')}>{t('scanFailed')}</CreatorNotice>}
-    {loading ? <p>{t('loading')}</p> : rows.length ? <ul className={css.list}>
+    {loading && <p>{t('loading')}</p>}
+    {!loading && (rows.length ? <ul className={css.list}>
       {rows.map(row => <li className={css.row} key={row.workspace.workspaceId}>
         <div>
           <button className={css.package} onClick={() => { resume(row.workspace.workspaceId) }}>
@@ -60,6 +61,6 @@ export function LocalProjects({ workspaces, resume, t }: {
         </div>
         {row.project && <code>{row.project.version}</code>}
       </li>)}
-    </ul> : <p className={css.muted}>{t('noWorkspaces')}</p>}
+    </ul> : <p className={css.muted}>{t('noWorkspaces')}</p>)}
   </section>
 }

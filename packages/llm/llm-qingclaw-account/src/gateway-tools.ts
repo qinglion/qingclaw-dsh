@@ -93,7 +93,7 @@ export async function gatewayTool(
       let detail
       try {
         detail = errorPayload.safeParse(JSON.parse(text)).data?.error
-      } catch {
+      } catch (_invalidErrorPayload) {
         // The gateway may have closed the response after sending the status.
       }
       if (status === 401) {

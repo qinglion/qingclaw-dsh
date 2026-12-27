@@ -64,13 +64,14 @@ function Balance({ profile, openTopUp, t }: Pick<Props, 'openTopUp' | 't'> & { p
   const available = profile?.quotaRemaining
   const held = heldCredits(profile?.quotaHeld)
   const tier = planTier(profile?.plan, profile?.subscriptionActive)
+  const personalPlan = tier === 'pro' ? 'planPro' : 'planFree'
   const share = balancePercent(balance, profile?.quotaTotal)
   return <section className={css.balance}>
     <div className={css.row}>
       <div>
         <div className={css.line}>
           <h3>{t('quotaBalance')}</h3>
-          {tier && <span className={css.badge}>{t(tier === 'pro' ? 'planPro' : tier === 'team' ? 'planTeam' : 'planFree')}</span>}
+          {tier && <span className={css.badge}>{t(tier === 'team' ? 'planTeam' : personalPlan)}</span>}
           {tier && tier !== 'free' && profile?.subscriptionEndsAt &&
             <small>{t('planEndsAt', { date: profile.subscriptionEndsAt.slice(0, 10) })}</small>}
         </div>
@@ -184,8 +185,11 @@ function Outside({ report, screen, t, drill, history, reconcile }: ResultsProps)
   const tasks = report.tasks ?? []
   const missing = report.unassignedCount - tasks.reduce((n, row) => n + row.settledCount, 0)
   const remainder = tasks.reduce((n, row) => n - BigInt(row.chargedMicro), BigInt(report.unassignedMicro))
-  const note = history === 'reading' ? t('usageMatching') : history === 'failed' ? t('usageMatchError')
-    : history === 'large' ? t('usageMatchLimit') : history === 'idle' ? t('usageMatchInfo') : undefined
+  let note: string | undefined
+  if (history === 'reading') note = t('usageMatching')
+  else if (history === 'failed') note = t('usageMatchError')
+  else if (history === 'large') note = t('usageMatchLimit')
+  else if (history === 'idle') note = t('usageMatchInfo')
   return <div className={css.unassigned}>
     <Ranking name={t(tasks.length ? 'usageOutside' : 'usageOther')} amount={report.unassignedMicro}
       count={report.unassignedCount} total={report.chargedMicro} t={t} drill={drill} query={screen.query} unassigned />
@@ -310,9 +314,13 @@ function Results(props: ResultsProps) {
   const { report, screen, t, paginate } = props
   const { view, query } = screen
   const calls = view === 'orders' || (view === 'turns' && !report.turnCount)
-  const key = calls ? 'page' : view === 'turns' ? 'turnPage' : 'sessionPage'
+  const rankingPage = view === 'turns' ? 'turnPage' : 'sessionPage'
+  const key = calls ? 'page' : rankingPage
   const page = query[key] ?? 1
-  const count = calls ? report.totalCount : view === 'sessions' ? report.sessionCount : view === 'turns' ? report.turnCount : 0
+  let count = 0
+  if (calls) count = report.totalCount
+  else if (view === 'sessions') count = report.sessionCount
+  else if (view === 'turns') count = report.turnCount
   const pages = Math.max(1, Math.ceil(count / USAGE_PAGE_SIZE))
   const go = useCallback((next: number) => {
     paginate({ view, query: { ...query, [key]: next } })
@@ -332,8 +340,8 @@ function Results(props: ResultsProps) {
     </div>
     {view !== 'overview' && report.settledCount > 1 && <small>{t('usageRounded')}</small>}
     {calls && (query.sessionId || query.unassigned) && !query.model && report.models.length > 1 && <ModelRows {...props} />}
-    {report.settledCount === 0 ? <p role="status">{t('ledgerNone')}</p>
-      : calls ? <Orders {...props} /> : <Rankings {...props} />}
+    {report.settledCount === 0 && <p role="status">{t('ledgerNone')}</p>}
+    {report.settledCount !== 0 && (calls ? <Orders {...props} /> : <Rankings {...props} />)}
     {(pages > 1 || page > 1) && <div className={css.paging}>
       <Button variant="outline" disabled={page <= 1} onClick={previous}>{t('usagePrev')}</Button>
       <span>{page} / {pages}</span>
@@ -476,12 +484,12 @@ function Dashboard({ t, profile, read, matchHistory, refresh, openTopUp, openWeb
         <button type="button" className={css.link} onClick={reload}>{t('refresh')}</button>
       </div>
     </div>
-    {overview ? <Balance t={t} profile={profile} openTopUp={openTopUp} />
-      : path.length === 0 ? <div className={css.tabs}>
-        {dimensionNames.map(tab => <button key={tab} type="button" onClick={() => { show(tab) }}
-          aria-pressed={tab === view}>{t(dimensions[tab])}</button>)}
-      </div> : <Scope key={query.sessionId} screen={screen} t={t} lookup={lookup} openSession={openSession}
-        close={close} back={back} />}
+    {overview && <Balance t={t} profile={profile} openTopUp={openTopUp} />}
+    {!overview && (path.length === 0 ? <div className={css.tabs}>
+      {dimensionNames.map(tab => <button key={tab} type="button" onClick={() => { show(tab) }}
+        aria-pressed={tab === view}>{t(dimensions[tab])}</button>)}
+    </div> : <Scope key={query.sessionId} screen={screen} t={t} lookup={lookup} openSession={openSession}
+      close={close} back={back} />)}
     {typeof history === 'object' && <small role="status">
       {history.recovered ? t('usageMatchDone', { count: history.recovered.toLocaleString() }) : t('usageMatchEmpty')}
     </small>}

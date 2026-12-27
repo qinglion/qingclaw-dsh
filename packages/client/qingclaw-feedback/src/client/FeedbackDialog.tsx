@@ -90,12 +90,13 @@ export function FeedbackDialog({ close, t, preview, submit, exportDiagnostics, a
 
   return <Modal open title={t('entry')} closeLabel={t('close')} onClose={close}
     className={css.dialog ?? ''} contentClassName={css.content ?? ''}>
-    {status === 'sent' ? <div className={css.receipt} role="status">
+    {status === 'sent' && <div className={css.receipt} role="status">
       <strong>{t('sent')}</strong>
       <span>{t('reference')}</span>
       <code>{attempt?.submission_id}</code>
       <Button variant="outline" onClick={onCopy}>{t(copied ? 'copied' : 'copy')}</Button>
-    </div> : <form className={css.form} onSubmit={(event) => { event.preventDefault(); void send() }}>
+    </div>}
+    {status !== 'sent' && <form className={css.form} onSubmit={(event) => { event.preventDefault(); void send() }}>
       <div className={css.categories} role="group" aria-label={t('category')}>
         {submissionSchema.shape.category.options.map(value => (
           <Button key={value} size="sm" variant={category === value ? 'primary' : 'outline'}

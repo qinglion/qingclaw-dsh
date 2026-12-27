@@ -44,10 +44,10 @@ export function AccountQuotaBanner({ sessionId, useAccount, usePauses, openTopUp
   const covered = usePauses(sessions => sessions.has(sessionId))
   const warning = quotaWarning(profile)
   if (covered || !warning) return null
-  const text = warning.kind === 'empty'
-    ? t('quotaBannerEmpty')
-    : warning.balance < 0.5 ? t('quotaBannerAlmostEmpty')
-      : t('quotaBannerLow', { remaining: formatCredits(warning.balance) })
+  let text: string
+  if (warning.kind === 'empty') text = t('quotaBannerEmpty')
+  else if (warning.balance < 0.5) text = t('quotaBannerAlmostEmpty')
+  else text = t('quotaBannerLow', { remaining: formatCredits(warning.balance) })
   return <div className={css.bar} role="status">
     <span className={css.quotaText}>{text}</span>
     <button type="button" className={css.action} onClick={() => { openTopUp() }}>

@@ -379,7 +379,8 @@ export class DocumentReader {
   ): Promise<OcrDocument> {
     const pdf = pending !== undefined
     const cached = files.get(key)
-    const restored = disk ? (disk.total ? disk : undefined) : cached
+    const diskProgress = disk?.total ? disk : undefined
+    const restored = disk ? diskProgress : cached
     const start = (args.start_page ?? 1) - 1
     const check = indexes ?? (pdf && start > 0 ? [start] : undefined)
     const count = check ? await checkedCount(bytes, check, signal) : restored?.total
@@ -435,10 +436,12 @@ export class DocumentReader {
     if (indexes) processing.selected_pages = indexes.map(index => index + 1)
     // Preserve the original provider receipt only when reusing the whole document.
     const receipt = fresh ?? (!range ? cached?.receipt : undefined)
+    let note: string | undefined
+    if (localOnly) note = 'A prior OCR upload was interrupted. Only local text was used. Check the original order before another paid read.'
+    else if (pending?.size && !receipt?.note) note = 'Check the previous unconfirmed OCR order before retrying.'
     return {
       ...receipt, pages, page_count: pages.length, ...(range ? { source_page_count: total } : {}), processing,
-      ...(localOnly ? { note: 'A prior OCR upload was interrupted. Only local text was used. Check the original order before another paid read.' }
-        : pending?.size && !receipt?.note ? { note: 'Check the previous unconfirmed OCR order before retrying.' } : {}),
+      ...(note ? { note } : {}),
     }
   }
 }

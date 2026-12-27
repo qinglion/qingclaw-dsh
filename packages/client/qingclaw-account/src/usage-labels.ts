@@ -38,18 +38,19 @@ export async function withUsageLabels<T extends {
   const ids = new Set([...data.sessions, ...data.orders].map(row => row.session_id))
   ids.delete('')
   if (!ids.size) return data
+  let labels
   try {
-    const labels = await readLabels(home)
-    if (!labels) return data
-    const tasks: [string, string][] = []
-    for (const id of ids) {
-      if (!Object.hasOwn(labels, id)) continue
-      const name = taskLabel.safeParse(labels[id]).data
-      if (name) tasks.push([id, name])
-    }
-    if (tasks.length) return { ...data, local_tasks: tasks }
+    labels = await readLabels(home)
   } catch {
     // Local labels are optional. The account receipt remains usable without them.
+    return data
   }
-  return data
+  if (!labels) return data
+  const tasks: [string, string][] = []
+  for (const id of ids) {
+    if (!Object.hasOwn(labels, id)) continue
+    const name = taskLabel.safeParse(labels[id]).data
+    if (name) tasks.push([id, name])
+  }
+  return tasks.length ? { ...data, local_tasks: tasks } : data
 }
