@@ -650,7 +650,7 @@ export function apply(ctx: Context, config: Config): void {
                 const part = new FormData()
                 part.append('file', new Blob([new Uint8Array(audio)]), 'segment.wav')
                 const result = await toolRequest('asr', part, exec, signal, binding, { index, credential: bound })
-                if (typeof result.text !== 'string') throw new LlmError('转写结果缺少文本。', 'INVALID_RESPONSE')
+                if (typeof result?.text !== 'string') throw new LlmError('转写结果缺少文本。请先核对扣费状态，不要自动重新上传。', 'INVALID_RESPONSE')
                 return result.text
               }, signal)
               await binding?.check(signal)
@@ -662,7 +662,8 @@ export function apply(ctx: Context, config: Config): void {
             form.append('file', new Blob([new Uint8Array(bytes)]), fileNameOf(args.path))
             const result = await toolRequest('asr', form, exec, signal, binding)
             await binding?.check(signal)
-            return typeof result.text === 'string' ? result.text : ''
+            if (typeof result?.text !== 'string') throw new LlmError('转写结果缺少文本。请先核对扣费状态，不要自动重新上传。', 'INVALID_RESPONSE')
+            return result.text
           },
         }),
         ...['video_get', 'media_get'].map(name => toolRegistry.register({

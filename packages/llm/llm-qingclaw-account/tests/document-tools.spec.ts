@@ -1001,6 +1001,26 @@ it('scopes OCR and speech order IDs to the originating session, operation and to
 describe.each([false, true])('cloud transcription with segmentation %s', (segmented) => {
   const args = { path: 'voice.wav', ...(segmented ? { segment_seconds: 1 } : {}) }
 
+  it.each([null, { duration_ms: 1 }, { text: null }, { text: 42 }])('rejects invalid ASR data %j without retry', async (data) => {
+    const upload = vi.fn(() => data)
+    vi.stubGlobal('fetch', serve(upload))
+    const { registered, readBytes } = await mount()
+    readBytes.mockResolvedValue(recording())
+    await expect(tool(registered, 'transcribe_audio').execute(args)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+    expect(upload).toHaveBeenCalledOnce()
+  })
+
+  it('accepts a silent ASR recording with an explicit empty transcript', async () => {
+    const upload = vi.fn(() => ({ text: '', duration_ms: 1000 }))
+    vi.stubGlobal('fetch', serve(upload))
+    const { registered, readBytes } = await mount()
+    readBytes.mockResolvedValue(recording())
+    const result = await tool(registered, 'transcribe_audio').execute(args)
+    if (segmented) expect(JSON.parse(String(result))).toMatchObject({ completed: [{ segment: 1, text: '' }] })
+    else expect(result).toBe('')
+    expect(upload).toHaveBeenCalledOnce()
+  })
+
   it('does not upload a file read under another login', async () => {
     const requests = vi.fn(async (_url: URL | RequestInfo, init?: RequestInit) => init?.body instanceof FormData
       ? Response.json({ text: 'wrong account' })
