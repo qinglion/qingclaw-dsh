@@ -3,16 +3,19 @@ import { LlmError } from '@deepseek-ai/dsh-llm'
 import { describe, expect, it, vi } from 'vitest'
 import { DocumentReader } from '../src/document-reader.ts'
 import * as localDocument from '../src/local-document.ts'
-import { readPdfText } from '../src/local-pdf.ts'
+import { readPdfText, selectPdfPages } from '../src/local-pdf.ts'
 import { MediaArgumentError } from '../src/media.ts'
 import { processingTotals } from '../src/ocr-output.ts'
 import { readPdfBatches, type PdfInput, type PendingBatch } from '../src/pdf-batches.ts'
+import { PdfUploadRefusal, pythonPdf } from '../src/pdf-range-python.ts'
 import { textPdf } from './annotated-pdf.ts'
 
 const runtime = process.env.DSH_PRIMARY_RUNTIME
+const note = 'FirstNote'.repeat(4096)
 const forms = ['inline resources', 'indirect resources', 'indirect XObject dictionary'] as const
 const files = ['catalog names', 'catalog AF', 'page AF', 'page attachment'] as const
 interface Stamp {
+  labels?: boolean
   flags?: number
   rect?: string
   attributes?: string
@@ -20,7 +23,7 @@ interface Stamp {
   unused?: boolean
   attached?: boolean
 }
-type Sample = typeof forms[number] | typeof files[number] | 'annotated resources' | Stamp
+type Sample = typeof forms[number] | typeof files[number] | 'annotated resources' | 'document properties' | 'thumbnail' | Stamp
 type Mode = 'memory' | 'range'
 
 function stream(body: string, attributes = '') {
@@ -41,6 +44,22 @@ function sample(kind: Sample, mode: Mode, mixed = false): Uint8Array | PdfInput 
     stream('AdditionalNote', '/Type /EmbeddedFile /Subtype /text#2Fplain'),
   ]
   switch (kind) {
+    case 'thumbnail':
+      page = '/Thumb 8 0 R'
+      extra = [stream('PagePreviewBytes', '/Type /XObject /Subtype /Image /ColorSpace /DeviceGray /Width 16 /Height 1 /BitsPerComponent 8')]
+      break
+    case 'document properties':
+      catalog = '/Outlines 9 0 R /PageLabels << /Nums [0 << /P (InnerLabel) /S /D >>] >>'
+      page = '/Annots [12 0 R]'
+      extra = [
+        '<< /Title (WholeTitle) /ProjectName (InternalProject) >>',
+        '<< /Type /Outlines /First 10 0 R /Last 10 0 R /Count 2 >>',
+        '<< /Title (OtherHeading) /Parent 9 0 R /First 11 0 R /Last 11 0 R /Count 1 /Dest [5 0 R /Fit] >>',
+        '<< /Title (FirstHeading) /Parent 10 0 R /Dest [4 0 R /Fit] >>',
+        '<< /Type /Annot /Subtype /Square /Rect [5 5 40 30] /Contents (' + note + ') /F 4 /AP << /N 13 0 R >> >>',
+        stream('q 1 0 0 rg 0 0 35 25 re f Q', '/Type /XObject /Subtype /Form /BBox [0 0 35 25] /Resources << >>'),
+      ]
+      break
     case 'catalog names': catalog = '/Names << /EmbeddedFiles << /Names [(extra.txt) 8 0 R] >> >>'; break
     case 'catalog AF': catalog = '/AF [8 0 R]'; break
     case 'page AF': page = '/AF [8 0 R]'; break
@@ -50,6 +69,7 @@ function sample(kind: Sample, mode: Mode, mixed = false): Uint8Array | PdfInput 
       break
     default:
       if (typeof kind !== 'string') {
+        if (kind.labels) catalog = '/PageLabels << /Nums [0 << /P (InnerLabel) /S /D >>] >>'
         page = '/Annots [8 0 R]'
         const appearance = kind.stateful ? '<< /Approved 9 0 R >>' : '9 0 R'
         const image = stream('FF0000FF0000FF0000FF0000>', '/Type /XObject /Subtype /Image /ColorSpace /DeviceRGB ' +
@@ -125,7 +145,8 @@ function sample(kind: Sample, mode: Mode, mixed = false): Uint8Array | PdfInput 
   const end = gap ? '\nendstream\nendobj\n' : ''
   const offset = body.length + gap
   const size = String(offsets.length)
-  const trailer = end + 'xref\n0 ' + size + '\n' + offsets.join('\n') + '\ntrailer\n<< /Root 1 0 R /Size ' + size +
+  const info = kind === 'document properties' ? ' /Info 8 0 R' : ''
+  const trailer = end + 'xref\n0 ' + size + '\n' + offsets.join('\n') + '\ntrailer\n<< /Root 1 0 R /Size ' + size + info +
     ' >>\nstartxref\n' + String(offset + end.length) + '\n%%EOF\n'
   if (!gap) return Buffer.from(body + trailer)
   const prefix = Buffer.from(body)
@@ -460,6 +481,71 @@ describe.runIf(runtime)('mixed PDF batch preflight', { timeout: 30_000 }, () => 
 })
 
 describe.runIf(runtime)('desktop PDF cloud upload', () => {
+  it.each(['memory', 'range'] as const)('omits document properties from a %s selection but retains the page annotation', async (mode) => {
+    const { upload, result } = await recognize('document properties', mode, 1, runtime)
+    expect(upload).toHaveBeenCalledOnce()
+    expect(result?.processing.cloud_ocr_pages).toBe(1)
+    const bytes = upload.mock.calls[0]![0]
+    const { getDocument, VerbosityLevel } = await import('pdfjs-dist/legacy/build/pdf.mjs')
+    const task = getDocument({ data: new Uint8Array(bytes), verbosity: VerbosityLevel.ERRORS })
+    try {
+      const pdf = await task.promise
+      expect(pdf.numPages).toBe(1)
+      const page = await pdf.getPage(1)
+      expect(await page.getAnnotations()).toMatchObject([{ subtype: 'Square', hasAppearance: true, contentsObj: { str: note } }])
+      expect(await pdf.getOutline()).toBeNull()
+      expect(await pdf.getPageLabels()).toBeNull()
+      const details = await pdf.getMetadata()
+      expect(details.info).not.toHaveProperty('Title')
+      expect(details.info).not.toHaveProperty('Custom')
+    } finally { await task.destroy() }
+  })
+
+  it('allows a smaller batch when rebuilding a compressed annotation exceeds the upload limit', async () => {
+    const input = sample('document properties', 'memory')
+    if (!(input instanceof Uint8Array)) throw new Error('Expected an in-memory PDF.')
+    const signal = new AbortController().signal
+    const bytes = await selectPdfPages(input, [0], signal)
+    // The exported note fits in a compressed object stream. The rebuilt copy expands it.
+    const batchBytes = 16 * 1024
+    expect(bytes.length).toBeLessThan(batchBytes)
+    expect(note.length).toBeGreaterThan(batchBytes)
+    await expect(pythonPdf({
+      runtime: runtime!, signal, inspect: 'selection', size: bytes.length, batchBytes,
+      maxPages: 16, windowBytes: 1024 * 1024, readBytes: 4096,
+      read: (offset, length) => Promise.resolve(bytes.subarray(offset, offset + length)),
+    }, [])).rejects.toBeInstanceOf(PdfUploadRefusal)
+  })
+
+  it('omits a separate page thumbnail from the selected upload', async () => {
+    const { upload, result } = await recognize('thumbnail', 'memory', 1, runtime)
+    expect(upload).toHaveBeenCalledOnce()
+    expect(result?.processing.cloud_ocr_pages).toBe(1)
+    const bytes = upload.mock.calls[0]![0]
+    expect((await readPdfText(bytes)).map(page => page.text)).toEqual(['First'])
+    // The sample uses an uncompressed, single-use image stream.
+    expect(Buffer.from(bytes).includes('PagePreviewBytes')).toBe(false)
+  })
+
+  it('keeps a visible stamp when stripping document properties from a selection', async () => {
+    const { upload } = await recognize({ labels: true }, 'memory', 1, runtime)
+    expect(upload).toHaveBeenCalledOnce()
+    const { getDocument, OPS, VerbosityLevel } = await import('pdfjs-dist/legacy/build/pdf.mjs')
+    const task = getDocument({ data: new Uint8Array(upload.mock.calls[0]![0]), verbosity: VerbosityLevel.ERRORS })
+    try {
+      const pdf = await task.promise
+      expect(await pdf.getPageLabels()).toBeNull()
+      const page = await pdf.getPage(1)
+      expect((await page.getOperatorList()).fnArray).toContain(OPS.paintImageXObject)
+    } finally { await task.destroy() }
+  })
+
+  it('leaves the original whole-document upload unchanged', async () => {
+    const { upload } = await recognize('document properties', 'memory', undefined, runtime)
+    expect(upload).toHaveBeenCalledOnce()
+    expect(Buffer.from(upload.mock.calls[0]![0])).toEqual(sample('document properties', 'memory'))
+  })
+
   it('distinguishes a font resource named AF from associated files', async () => {
     const data = Buffer.from(textPdf(['first', 'second']).replaceAll('/F1', '/AF'))
     const upload = vi.fn(async () => ({ page_count: 1, pages: [{ index: 0, text: 'first', finish_reason: 'stop' }] }))

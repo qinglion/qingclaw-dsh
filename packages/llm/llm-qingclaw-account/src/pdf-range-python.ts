@@ -69,19 +69,22 @@ class Document(io.BufferedReader):
 class Output(io.BytesIO):
     def write(self, value):
         if self.tell() + len(value) > cap:
+            # Rebuilding a compressed selection can expand annotations past the limit.
+            if inspect == 2:
+                sys.exit(28)
             raise Limit()
         return super().write(value)
 def emit(out):
     out.seek(0)
     while data := out.read(49152):
         print("d", base64.b64encode(data).decode("ascii"))
-def inspect_upload(reader, selected, rewritten=False):
+def inspect_upload(reader, selected, rewritten=False, *, allow_pruning=True):
     from pypdf.generic import ArrayObject, ContentStream, DictionaryObject, IndirectObject, StreamObject
     # Follow the serialized object graph, including objects inside compressed
     # streams. Page counts and visible text cannot account for embedded files.
     pending = [reader.root_object]
     seen, dictionaries, graphics = set(), {}, set()
-    prune = selected and not rewritten
+    prune = allow_pruning and selected and not rewritten
     while pending:
         obj = pending.pop()
         if isinstance(obj, IndirectObject):
@@ -199,6 +202,38 @@ def inspect_upload(reader, selected, rewritten=False):
         sys.exit(26)
     inspect_upload(checked, True, rewritten=True)
     emit(out)
+    return True
+def trim_document_properties(reader):
+    # This reader holds only the temporary page selection, after inspection.
+    # Root cloning preserves its form fields without copying the trailer Info.
+    root = reader.root_object
+    keys = ("/PageLabels", "/Outlines", "/Metadata")
+    # The page exporter sets its own creator, producer and creation time.
+    properties = set(reader.trailer["/Info"]) if "/Info" in reader.trailer else set()
+    thumbnails = [page for page in reader.pages if "/Thumb" in page]
+    if not thumbnails and not any(k in root for k in keys) and properties <= {"/CreationDate", "/Creator", "/Producer"}:
+        return
+    for page in thumbnails:
+        # PdfReader.pages exposes a flattened view. The catalog clone follows its original page object.
+        if page.indirect_reference is None:
+            sys.exit(26)
+        page.indirect_reference.get_object().pop("/Thumb", None)
+    for key in keys:
+        root.pop(key, None)
+    writer = PdfWriter()
+    writer.clone_reader_document_root(reader)
+    out = Output()
+    writer.write(out)
+    out.seek(0)
+    checked = PdfReader(out, strict=True)
+    if len(checked.pages) != len(reader.pages) or any(k in checked.root_object for k in keys):
+        sys.exit(26)
+    if any("/Thumb" in page for page in checked.pages):
+        sys.exit(26)
+    # Metadata removal preserves the checked page graph, including widget appearances.
+    # Reject any new unused resource instead of pruning and emitting a second payload.
+    inspect_upload(checked, True, allow_pruning=False)
+    emit(out)
 try:
     reader = PdfReader(Document(Source()), strict=True)
     root = reader.root_object
@@ -209,7 +244,9 @@ try:
         sys.exit(25)
     print("n", count)
     if inspect:
-        inspect_upload(reader, inspect == 2)
+        rebuilt = inspect_upload(reader, inspect == 2)
+        if inspect == 2 and not rebuilt:
+            trim_document_properties(reader)
     elif pages:
         from math import isfinite
         from pypdf.generic import ArrayObject, DictionaryObject, NameObject, TextStringObject
@@ -271,7 +308,7 @@ except Exception:
 /** A parser rejection can leave a page unresolved without masking a source I/O failure. */
 export class PdfParserError extends MediaArgumentError {}
 
-/** A definite file reference or unused graphic in a serialized upload, before submission. */
+/** A pre-submission refusal that smaller page groups can resolve. */
 export class PdfUploadRefusal extends PdfParserError {}
 
 function unavailable(): MediaArgumentError {
@@ -345,6 +382,7 @@ export async function pythonPdf(
     if (code === 25) throw new PdfParserError(`A PDF must contain between 1 and ${maxPages} pages.`)
     if (code === 26) throw new PdfUploadRefusal('The selected PDF retains unused graphics from shared resources. No file was uploaded.')
     if (code === 27) throw new PdfCatalogAttachmentError('Cannot export PDF pages containing file attachments.')
+    if (code === 28) throw new PdfUploadRefusal('The rebuilt PDF exceeds the upload limit. Select fewer pages. No file was uploaded.')
     if (count && indexes.length && (code === 22 || code === 24)) return { count }
     if (code !== 0 || !count) throw invalid
     return written ? { count, bytes: Buffer.concat(output) } : { count }
