@@ -589,6 +589,12 @@ export function apply(ctx: Context, config: Config): void {
             }
             const binding = args.source === 'local' ? undefined : await waitForRequest(bindRead(), exec?.signal)
             if (binding) billing.checkTurnLogin(exec?.agent?.session, binding.original)
+            const declared = exec?.agent && toolCapabilities.get(exec.agent)?.ocr
+            const unavailable = pdf && binding && !source.pdfReady(exec?.agent, binding.identity)
+            const notice = '暂时无法确认云端 OCR 能力，本次未上传 PDF。'
+            const retry = '若此前已提交相同页面，请先核对订单。需要云端识别时，请刷新能力目录再试。'
+            if (unavailable && args.source === 'cloud') throw new MediaArgumentError(notice + retry)
+            if (unavailable && (args.source ?? 'auto') === 'auto') args.source = 'local'
             const purpose = args.purpose === 'rich_layout_recognition' ? 'rich_layout_recognition' : 'text_recognition'
             const { files, options } = await sessionFiles(exec)
             const input = await files.resolve(args.path, options)
@@ -596,7 +602,6 @@ export function apply(ctx: Context, config: Config): void {
               : await prepareOcrOutput(files, input, args.output_path, options,
                 ctx.get('sandboxPolicy'), exec?.agent?.session, allow_partial === true,
                 binding && (() => binding.check(options.signal)))
-            const declared = exec?.agent && toolCapabilities.get(exec.agent)?.ocr
             const limits = recognitionOptions('ocr', args.source === 'local' ? undefined : declared)
             const maxBytes = args.source === 'local' ? 100 * 1024 * 1024 : limits.maxBytes
             const bytes = pdf ? await documentInput(files, input, args.path, exec?.signal)
@@ -611,7 +616,7 @@ export function apply(ctx: Context, config: Config): void {
                 ? await resumeScope(ctx, exec.agent.session.id, binding?.login) : undefined
               await binding?.check(exec?.signal)
               const checkUpload = (size: number) => { limits.check(args.path, size, purpose) }
-              const document = await documents.read(owner, bytes, args, async (payload, signal, _indexes, order) => {
+              const result = await documents.read(owner, bytes, args, async (payload, signal, _indexes, order) => {
                 const form = new FormData()
                 form.append('file', new Blob([new Uint8Array(payload)]), fileNameOf(args.path))
                 form.append('purpose', purpose)
@@ -631,6 +636,11 @@ export function apply(ctx: Context, config: Config): void {
               }, !binding || resume ? limits.identity : JSON.stringify([limits.identity, binding.identity]))
               await binding?.check(exec?.signal)
               options.signal?.throwIfAborted()
+              let document = result
+              if (unavailable) {
+                const message = result.processing.unresolved_pages.length ? notice + retry : notice
+                document = { ...result, processing: { ...result.processing, cloud_ocr_notice: message } }
+              }
               const counts = document.processing
               const partial = counts.unresolved_pages.length > 0 || counts.cloud_ocr_pages === null
               record?.(partial ? 'partial' : 'ok', document.page_count, counts)

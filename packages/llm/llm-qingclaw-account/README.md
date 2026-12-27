@@ -75,6 +75,8 @@ Use `parse_document` for PDFs and images. For files other than PDFs, the active 
 | `local` | Identify unread pages without uploading the document. |
 | `cloud` | Request paid cloud OCR first. Use local text to recover incomplete pages when possible. |
 
+If the desktop cannot confirm the OCR settings for this step, `auto` reads the PDF locally and reports `cloud_ocr_notice` in the preview header or the export receipt’s `processing` object. The `cloud` option stops before upload. If you still need cloud OCR, check any earlier orders for those pages and refresh `media_capabilities` before the next step. A gateway that explicitly supports only the older protocol can still accept PDFs under its original limits.
+
 Use `pages` for distinct one-based PDF page numbers. The tool returns them in original order and never uploads other pages when splitting fails. Set `inspect_images` for seals or signatures. Check `unchecked_image_pages` before claiming coverage of embedded images. A short text layer or a long header over a scan may leave its body unread.
 
 `processed_pages` counts recognized and attempted pages. `displayed_pages` counts pages with content in the current preview. Report unread, blank and review pages separately. A low confidence score or a suspicious transcription calls for review. A cloud count of `null` means the service did not confirm how many pages it processed.

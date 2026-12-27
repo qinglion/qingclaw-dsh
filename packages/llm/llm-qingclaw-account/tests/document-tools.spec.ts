@@ -7,6 +7,7 @@ import { join, posix } from 'node:path'
 import type { ProfileContext } from '@deepseek-ai/dsh-app-boot'
 import { Context } from '@deepseek-ai/cordis'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
+import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import { LlmRuntime } from '@deepseek-ai/dsh-llm'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as QingClawAccount from '../src/index.ts'
@@ -118,6 +119,73 @@ function mixedLocalResult() {
     processing: { text_layer_pages: 1, local_ocr_pages: 1, cloud_ocr_pages: 0, unresolved_pages: [2, 4] },
   })
 }
+
+describe('PDF orders after media discovery', () => {
+  async function discover(response: Response, mixed = false) {
+    const upload = vi.fn(() => ({ page_count: 1, pages: [{ index: 0, text: 'recognized', finish_reason: 'stop' }] }))
+    const grant = serve(upload)
+    const query = vi.fn(async () => response)
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      if (typeof init?.body === 'string' && init.body.includes('capabilities')) return query()
+      if (new Headers(init?.headers).get('x-dsh-auth-token') === 'next-login') {
+        return Promise.resolve(Response.json({ code: 0, data: { biz_code: 0, biz_data: { direct_tools: true, api_key: 'gateway-key' } } }))
+      }
+      return grant(input, init)
+    })
+    const { registered, ctx, session, stat } = await mount({ sourceText: textPdf(mixed ? ['a', 'b', 'c', 'd'] : ['local page']) })
+    const agent = { session: { id: 'pdf-reopen', header: { isSeeded: false } } } as NonNullable<ToolExecution['agent']>
+    const exec = { agent, signal: new AbortController().signal }
+    await ctx.serial('agent/created', { ...exec, source: 'startup' })
+    expect(query).toHaveBeenCalledOnce()
+    stat.mockImplementation(async file => file.targetKey.endsWith('.pdf') ? { type: 'file', version: 'v1' } : undefined)
+    return { parse: tool(registered, 'parse_document'), exec, session, ctx, query, upload }
+  }
+
+  it('pauses paid reads when discovery fails and keeps local text available without another query', async () => {
+    const { parse, exec, query, upload } = await discover(new Response(null, { status: 404 }))
+    const path = 'sample.pdf'
+    await expect(parse.execute({ path, source: 'cloud' }, exec)).rejects.toThrow('核对')
+    const preview = String(await parse.execute({ path }, exec))
+    expect(preview).toContain('local page')
+    expect(preview).toContain('未上传')
+    expect(preview).not.toContain('核对订单')
+    expect(String(await parse.execute({ path, source: 'local' }, exec))).toContain('local page')
+    expect(upload).not.toHaveBeenCalled()
+    expect(query).toHaveBeenCalledOnce()
+  })
+
+  it.each([true, false])('explains the local fallback in an export receipt with unresolved pages: %s', async (partial) => {
+    const { parse, exec, upload } = await discover(new Response(null, { status: 404 }), partial)
+    if (partial) mixedLocalResult()
+    const value = await parse.execute({ path: 'sample.pdf', output_path: 'result.json', allow_partial: true }, exec)
+    const receipt: unknown = JSON.parse(String(value))
+    expect(receipt).toMatchObject({ partial, processing: { cloud_ocr_pages: 0 } })
+    expect(receipt).toHaveProperty('processing.cloud_ocr_notice', expect.stringContaining('未上传'))
+    expect(String(value).includes('核对订单')).toBe(partial)
+    expect(receipt).not.toHaveProperty('processing.pdf_order_check_pages')
+    expect(upload).not.toHaveBeenCalled()
+  })
+
+  it.each(['unsupported', 'omitted'])('uses confirmed legacy OCR when the capability is %s', async (mode) => {
+    const response = mode === 'unsupported'
+      ? Response.json({ error: { code: 'unsupported_model' } }, { status: 400 })
+      : Response.json({ schema_version: 1, models: [], tools: {} })
+    const { parse, exec, upload } = await discover(response)
+    const args = { path: 'sample.pdf', source: 'cloud' }
+    expect(String(await parse.execute(args, exec))).toContain('recognized')
+    expect(String(await parse.execute(args, exec))).toContain('recognized')
+    expect(upload).toHaveBeenCalledOnce()
+  })
+
+  it.each(['switch', 'logout'])('rejects a stale declaration after a login %s', async (change) => {
+    const ocr = { model: 'ocr', version: 'v1', formats: ['pdf'], max_bytes: 4096 }
+    const { parse, exec, ctx, session, upload } = await discover(Response.json({ schema_version: 1, models: [], tools: { ocr } }))
+    if (change === 'switch') Object.assign(session, { token: 'next-login' })
+    else ctx.emit('deepseek-account/signed-out')
+    await expect(parse.execute({ path: 'sample.pdf', source: 'cloud' }, exec)).rejects.toThrow('核对')
+    expect(upload).not.toHaveBeenCalled()
+  })
+})
 
 describe('parse_document', () => {
   it('saves unresolved PDF pages with original indexes and warnings only on explicit request', async () => {

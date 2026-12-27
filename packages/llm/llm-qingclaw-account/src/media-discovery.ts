@@ -1,4 +1,5 @@
 /** Per-account discovery with step-stable native and program tool declarations. */
+import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolDefinition, ToolRegistry } from '@deepseek-ai/dsh-tools'
 import { LlmError } from '@deepseek-ai/dsh-llm'
@@ -28,6 +29,8 @@ interface Snapshot {
   readonly gateway: GatewayMedia
   readonly origin: string
   readonly expires: number
+  readonly owner: string | undefined
+  readonly lifetime: AbortSignal
 }
 
 interface Dependencies {
@@ -56,9 +59,12 @@ function bindingFor(snapshot: Snapshot, kind: MediaKind, settings: ResolvedOptio
  * @param deps - account services and tool factory of this plugin instance.
  * @returns Read source to include in both native and program-mode roots.
  */
-export function mediaDiscovery(ctx: Context, deps: Dependencies): Pick<ToolRegistry, 'get' | 'getAll'> {
+export function mediaDiscovery(ctx: Context, deps: Dependencies): Pick<ToolRegistry, 'get' | 'getAll'> & {
+  pdfReady(agent: object | undefined, identity: string | null): boolean
+} {
   const { settings, website, connect, definition, toolCapabilities } = deps
   const views = new WeakMap<object, readonly ToolDefinition[]>()
+  const published = new WeakMap<object, Snapshot | undefined>()
   let latest: Snapshot | undefined
   let pending: Promise<Snapshot> | undefined
   let controller = new AbortController()
@@ -79,9 +85,10 @@ export function mediaDiscovery(ctx: Context, deps: Dependencies): Pick<ToolRegis
       }))
     }
     limit.signal.throwIfAborted()
-    await gateway.checkOwner()
+    let owner: string | undefined
+    await gateway.checkOwner((login) => { owner = createHash('sha256').update(login).digest('hex') })
     limit.signal.throwIfAborted()
-    return { catalog, models, gateway, origin: protocol.baseURL, expires: Date.now() + timing.maxAgeMs }
+    return { catalog, models, gateway, owner, lifetime: signal, origin: protocol.baseURL, expires: Date.now() + timing.maxAgeMs }
   }
 
   function refresh(force: boolean): Promise<Snapshot> {
@@ -129,7 +136,17 @@ export function mediaDiscovery(ctx: Context, deps: Dependencies): Pick<ToolRegis
     },
   }
   const original = [...kinds.map(kind => definition(kind)), lookup]
+  function pdfReady(agent: object | undefined, identity: string | null): boolean {
+    // Standalone hosts without an agent registry can invoke tools directly.
+    if (!agent || !published.has(agent)) return !ctx.get('agents')
+    const snapshot = published.get(agent)
+    return !!snapshot && !snapshot.lifetime.aborted && snapshot.owner === identity && snapshot.origin === settings().protocol.baseURL
+  }
+
   function publish(agent: object) {
+    // A successful legacy response has a snapshot, even without a catalog.
+    // A failed cold discovery has neither. Pin that distinction until the next step.
+    published.set(agent, latest)
     if (!latest?.catalog || latest.origin !== settings().protocol.baseURL) {
       views.delete(agent)
       toolCapabilities.delete(agent)
@@ -168,5 +185,5 @@ export function mediaDiscovery(ctx: Context, deps: Dependencies): Pick<ToolRegis
     if (event.type === 'turn/start') void refresh(false).catch(() => undefined)
   })
   const getAll = (scope?: object) => scope ? views.get(scope) ?? original : original
-  return { getAll, get: (name: string, scope?: object) => getAll(scope).find(tool => tool.name === name) }
+  return { pdfReady, getAll, get: (name: string, scope?: object) => getAll(scope).find(tool => tool.name === name) }
 }

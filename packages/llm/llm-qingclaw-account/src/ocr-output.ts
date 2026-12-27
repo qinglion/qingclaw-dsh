@@ -31,6 +31,8 @@ export interface OcrDocument {
     text_layer_pages: number
     local_ocr_pages: number
     cloud_ocr_pages: number | null
+    /** Host notice when unavailable discovery limited an automatic PDF read to local text. */
+    cloud_ocr_notice?: string
     unresolved_pages: number[]
     confirmed_cloud_ocr_pages?: number
     /** All local split failures, followed by the affected one-based pages for each cause. */
