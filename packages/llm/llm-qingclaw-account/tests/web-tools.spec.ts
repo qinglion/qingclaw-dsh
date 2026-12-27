@@ -1,4 +1,5 @@
 /** QingClaw web retrieval provider mapping, failures, and registry lifecycle. */
+import { Buffer } from 'node:buffer'
 import { BillingContext } from '../src/billing-context.ts'
 import { Context } from '@deepseek-ai/cordis'
 import type { DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
@@ -39,6 +40,65 @@ function provider(overrides: Partial<QingclawWebToolsDependencies> = {}): Qingcl
     ...overrides,
   })
 }
+
+describe('late tool rejection', () => {
+  it.each([
+    { direct: false, change: 'switch', status: 401 }, { direct: true, change: 'switch', status: 401 },
+    { direct: false, change: 'regrant', status: 401 }, { direct: true, change: 'regrant', status: 401 },
+    { direct: false, change: 'rotated', status: 401 }, { direct: false, change: 'switch', status: 403 },
+    { direct: false, change: 'pending', status: 401 },
+    { direct: false, change: 'none', status: 401 }, { direct: true, change: 'none', status: 401 },
+  ])('only retires the issuing credential for HTTP $status ($change, direct=$direct)', async ({ direct, change, status }) => {
+    const { ModelKeyCache } = await import('../src/model-key.ts')
+    const { ModelTokenCache } = await import('../src/model-token.ts')
+    const session = { origin: 'https://site.test', token: 'first-device', userId: null }
+    const account = { getPlatformSession: async () => ({ ...session }), refreshUsage: async () => {} }
+    const timeoutMs = () => 3_000
+    const reply = (value: object) => respond({ code: 0, data: { biz_code: 0, biz_data: value } })
+    const exp = Math.floor(Date.now() / 1000) + 900
+    const jwt = Buffer.from(JSON.stringify({ exp })).toString('base64url')
+    const exchangeKey = vi.fn(async () => reply({ api_key: 'shared-key', direct_tools: direct }))
+    const exchanging = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const exchangeToken = vi.fn(async () => {
+      if (change === 'pending' && session.token === 'second-device') {
+        exchanging.resolve(undefined)
+        await release.promise
+      }
+      const suffix = change === 'rotated' || change === 'pending' ? session.token : 'shared'
+      return reply({ token: 'header.' + jwt + '.' + suffix, token_type: 'Bearer', expires_in: 900, expires_at: exp })
+    })
+    const keys = new ModelKeyCache({ account, timeoutMs, request: exchangeKey })
+    const tokens = new ModelTokenCache({ account, timeoutMs, request: exchangeToken })
+    const started = Promise.withResolvers<undefined>()
+    const late = Promise.withResolvers<Response>()
+    const request = vi.fn(async () => respond({ results: [] })).mockImplementationOnce(async () => {
+      started.resolve(undefined)
+      return late.promise
+    })
+    try {
+      const tools = provider({ keys, tokens, request })
+      const pending = tools.search({ query: 'first' })
+      await started.promise
+      if (change === 'regrant') { keys.clear(); tokens.clear() }
+      if (change !== 'none' && change !== 'regrant') session.token = 'second-device'
+      const second = tools.search({ query: 'second' })
+      if (change === 'pending') await exchanging.promise
+      else await expect(second).resolves.toMatchObject({ sources: [] })
+      late.resolve(respond({}, status))
+      await expect(pending).rejects.toMatchObject({ code: change === 'none' ? 'WEB_PROVIDER_ERROR' : 'WEB_ABORTED' })
+      release.resolve(undefined)
+      if (change === 'pending') await expect(second).resolves.toMatchObject({ sources: [] })
+      await expect(tools.search({ query: 'third' })).resolves.toMatchObject({ sources: [] })
+      expect(request).toHaveBeenCalledTimes(3)
+      expect(exchangeKey).toHaveBeenCalledTimes(change === 'none' && !direct ? 1 : 2)
+      expect(exchangeToken).toHaveBeenCalledTimes(direct ? 0 : 2)
+    } finally {
+      await tokens.dispose()
+      await keys.dispose()
+    }
+  })
+})
 
 describe('concurrent QingClaw searches', () => {
   const settleReaders = () => new Promise<void>(resolve => setImmediate(resolve))

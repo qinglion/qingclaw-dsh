@@ -69,7 +69,7 @@ describe('desktop tool routing', () => {
     expect(seen.map(r => r.headers.get('authorization'))).toEqual(['Bearer jwt', 'Bearer renewed'])
     expect(seen.map(r => r.headers.get('x-qingclaw-request-id'))).toEqual(['same-order', 'same-order'])
     await tool?.failure(401, '')
-    expect(tokens.reject).toHaveBeenCalledWith('renewed')
+    expect(tokens.reject).toHaveBeenCalledWith('renewed', grant.identity)
     await keys.dispose()
   })
 })

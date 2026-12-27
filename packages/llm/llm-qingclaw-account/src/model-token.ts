@@ -226,11 +226,13 @@ export class ModelTokenCache {
   /**
    * Clear only the exact short JWT rejected by the gateway.
    * @param token - the token used by the rejected request.
+   * @param identity - original login when the same JWT may have been issued again.
    */
-  reject(token: string): void {
-    if (this.cached?.token !== token) return
+  reject(token: string, identity?: symbol): void {
+    if (this.cached?.token !== token || (identity !== undefined && this.cached.identity !== identity)) return
+    // A replacement login may already be exchanging its own token while the old one is still cached.
+    if (!this.inflight || this.inflight.sessionKey === this.cached.sessionKey) this.generation += 1
     this.cached = undefined
-    this.generation += 1
   }
 
   /** Clear all short-token state without changing the long-lived device session. */

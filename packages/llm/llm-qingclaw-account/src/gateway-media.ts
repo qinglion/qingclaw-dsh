@@ -107,9 +107,7 @@ export async function gatewayMedia(
   }
   function reject(signal?: AbortSignal) {
     if (key) keys.reject(key)
-    else if (credential && !signal?.aborted && readTokens?.listingIdentity('Bearer ' + credential.token) === credential.identity) {
-      readTokens.reject(credential.token)
-    }
+    else if (credential && !signal?.aborted) readTokens?.reject(credential.token, credential.identity)
   }
 
   async function control(data: string | undefined, signal?: AbortSignal) {

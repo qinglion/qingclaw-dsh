@@ -97,7 +97,7 @@ export async function gatewayTool(
         // The gateway may have closed the response after sending the status.
       }
       if (status === 401) {
-        if (relay) tokens.reject(bearer)
+        if (relay) tokens.reject(bearer, relay.identity)
         else keys.reject(key)
         return new LlmError('青狮凭证已失效，请重试。', 'ACCOUNT_TOKEN_INVALID', { status })
       }

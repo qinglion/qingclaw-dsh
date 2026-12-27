@@ -51,7 +51,7 @@ export function websiteMedia(ctx: Context, tokens: ModelTokenCache, namespace: s
     } })
     if (response.status === 401) {
       await checkOwner()
-      tokens.reject(credential.token)
+      tokens.reject(credential.token, credential.identity)
       throw new LlmError('请重新登录青狮账号。', 'ACCOUNT_SIGN_IN_REQUIRED', { status: 401 })
     }
     if (!response.ok) throw new LlmError('读取官网媒体目录失败（HTTP ' + String(response.status) + '）', 'UNKNOWN', { status: response.status })
