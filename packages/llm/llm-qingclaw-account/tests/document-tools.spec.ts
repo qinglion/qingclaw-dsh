@@ -1467,6 +1467,140 @@ it('pins all cloud windows to the same account even when a different user signs 
   expect(upload).toHaveBeenCalledOnce()
 })
 
+describe('memory PDF orders across OCR capability changes', () => {
+  function refusal(status: number) {
+    return Response.json({ error: { code: status === 502 ? 'billing_pending' : 'provider_rejected' } }, { status })
+  }
+
+  async function setup(reply: (call: number) => Promise<Response | undefined>) {
+    const calls: { id: string | null; pages: string[] }[] = []
+    let version = 'v1'
+    vi.stubGlobal('fetch', async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (typeof init?.body === 'string' && init.body.includes('capabilities')) {
+        return Response.json({ schema_version: 1, models: [], tools: {
+          ocr: { model: 'ocr', version, formats: ['pdf'], max_bytes: 20 * 1024 * 1024 },
+        } })
+      }
+      if (!(init?.body instanceof FormData)) {
+        return Response.json({ code: 0, data: { biz_code: 0, biz_data: { direct_tools: true, api_key: 'gateway-key' } } })
+      }
+      const file = init.body.get('file')
+      if (!(file instanceof Blob)) throw new Error('Missing PDF upload')
+      const pages = (await readPdfText(new Uint8Array(await file.arrayBuffer()))).map(page => page.text)
+      calls.push({ id: new Headers(init.headers).get('x-qingclaw-request-id'), pages })
+      const declared = version
+      const error = await reply(calls.length)
+      if (error) return error
+      return Response.json({ page_count: pages.length, pages: pages.map((text, index) => ({
+        index, text: declared + '-' + text, finish_reason: 'stop',
+      })) })
+    })
+    const { registered, session } = await mount({ sourceText: textPdf(['one', 'two', 'three']) })
+    const exec = { agent: { session: { id: 'memory' } }, signal: new AbortController().signal }
+    const change = async (next: string) => {
+      version = next
+      await tool(registered, 'media_capabilities').execute({}, exec)
+    }
+    await change(version)
+    const read = async (pages?: number[]) => String(await tool(registered, 'parse_document').execute({
+      path: 'book.pdf', source: 'cloud', ...(pages ? { pages } : {}),
+    }, exec))
+    return { calls, change, read, session }
+  }
+
+  it.each([
+    { from: undefined, to: [1], held: [1], fresh: [], status: 502 },
+    { from: [1], to: undefined, held: [1], fresh: ['two', 'three'], status: 502 },
+    { from: [1, 3], to: [2, 3], held: [3], fresh: ['two'], status: 503 },
+    { from: [2], to: [2], held: [2], fresh: [], status: 503 },
+  ])('protects $held when switching from $from to $to after HTTP $status', async ({ from, to, held, fresh, status }) => {
+    const { calls, change, read } = await setup(async call => call === 1 ? refusal(status) : undefined)
+    const prior = await read(from)
+    expect(JSON.parse(prior.split('\n')[0]!)).toMatchObject({ pdf_order_check_pages: from ?? [1, 2, 3] })
+    expect(calls[0]?.id).toBeTruthy()
+    await change('v2')
+    const result = await read(to)
+    expect(calls.slice(1).map(call => call.pages)).toEqual(fresh.length ? [fresh] : [])
+    expect(JSON.parse(result.split('\n')[0]!)).toMatchObject({ pdf_order_check_pages: held, cloud_ocr_pages: fresh.length })
+    const before = calls.length
+    await change('v1')
+    await read(from)
+    expect(calls.slice(before)).toEqual(status === 502 ? [] : [calls[0]])
+  })
+
+  it('protects the union of pending ranges without blocking a free page', async () => {
+    const { calls, change, read } = await setup(async call => call <= 2 ? refusal(502) : undefined)
+    await read([1])
+    await change('v2')
+    await read([2])
+    await change('v3')
+    const result = await read()
+    expect(calls.map(call => call.pages)).toEqual([['one'], ['two'], ['three']])
+    expect(JSON.parse(result.split('\n')[0]!)).toMatchObject({ pdf_order_check_pages: [1, 2], cloud_ocr_pages: 1 })
+    expect(await read([3])).toContain('v3-three')
+    expect(calls).toHaveLength(3)
+  })
+
+  it('preserves a pending notice even when the current version has cached text', async () => {
+    const { calls, change, read } = await setup(async call => call === 2 ? refusal(502) : undefined)
+    expect(await read([1])).toContain('v1-one')
+    await change('v2')
+    await read([1])
+    await change('v1')
+    const result = await read([1])
+    expect(result).toContain('v1-one')
+    expect(JSON.parse(result.split('\n')[0]!)).toMatchObject({ pdf_order_check_pages: [1], cached_pages: [1], cloud_ocr_pages: 0 })
+    expect(calls).toHaveLength(2)
+  })
+
+  it.each([
+    { from: undefined, to: [1] },
+    { from: [1], to: undefined },
+  ])('refuses $to while another version is uploading $from', async ({ from, to }) => {
+    const sent = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const { calls, change, read } = await setup(async (call) => {
+      if (call > 1) return
+      sent.resolve(undefined)
+      await release.promise
+      return
+    })
+    const first = read(from)
+    try {
+      await sent.promise
+      await change('v2')
+      await expect(read(to)).rejects.toMatchObject({ code: 'OCR_CONCURRENT_READER' })
+      expect(calls).toHaveLength(1)
+    } finally {
+      release.resolve(undefined)
+      await first
+    }
+  })
+
+  it('keeps orders and completed text scoped to the login and version', async () => {
+    const { calls, change, read, session } = await setup(async call => call === 1 ? refusal(502) : undefined)
+    await read([1])
+    Object.assign(session, { token: 'other-login' })
+    await expect(read([1])).rejects.toThrow('核对订单')
+    expect(calls).toHaveLength(1)
+    await change('v1')
+    expect(await read([1])).toContain('v1-one')
+    expect(await read([1])).toContain('v1-one')
+    await change('v2')
+    expect(await read([1])).toContain('v2-one')
+    expect(calls).toHaveLength(3)
+    expect(new Set(calls.map(call => call.id)).size).toBe(3)
+    Object.assign(session, { token: 'device-session' })
+    await expect(read([1])).rejects.toThrow('核对订单')
+    expect(calls).toHaveLength(3)
+    await change('v2')
+    const back = await read([1])
+    expect(back).not.toContain('v2-one')
+    expect(JSON.parse(back.split('\n')[0]!)).toMatchObject({ pdf_order_check_pages: [1] })
+    expect(calls).toHaveLength(3)
+  })
+})
+
 it('applies the agent’s current OCR declaration to byte limits, modes and page reuse', async () => {
   let version = 'v1'
   const cloud = vi.fn(() => ({ page_count: 1, pages: [{ index: 0, text: 'recognized', finish_reason: 'stop' }] }))

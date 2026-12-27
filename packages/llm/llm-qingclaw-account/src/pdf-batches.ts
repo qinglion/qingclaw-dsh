@@ -63,7 +63,7 @@ export interface PendingBatch {
  * @param requested - original zero-based pages in this read.
  * @returns one-based page numbers that need order verification.
  */
-export function pendingPages(orders: Iterable<PendingBatch>, requested: readonly number[]): number[] {
+export function pendingPages(orders: Iterable<Pick<PendingBatch, 'indexes'>>, requested: readonly number[]): number[] {
   const affected = new Set<number>()
   for (const order of orders) {
     if (!order.indexes.length) return requested.map(index => index + 1)
@@ -92,7 +92,14 @@ export async function submitPdfOrder(
   // Persist the stop before dispatch so that even an older client cannot
   // resubmit after an unclean exit. Verified pages replace it atomically.
   orders.set(key, { id, indexes, blocked: true, interrupted: true })
-  checkpoint()
+  try {
+    checkpoint()
+  } catch (error) {
+    // No dispatch yet. A later local fallback can checkpoint this same map.
+    if (previous) orders.set(key, previous)
+    else orders.delete(key)
+    throw error
+  }
   try {
     return await submit(id)
   } catch (error) {
@@ -116,6 +123,7 @@ interface BatchRead {
   cached: ReadonlyMap<number, OcrPage> | undefined
   cachedReceipt?: PdfReceipt | undefined
   pending: Map<string, PendingBatch>
+  otherOrders?: readonly Pick<PendingBatch, 'indexes'>[] | undefined
   upload: CloudUpload
   signal: AbortSignal
   checkpoint(total: number, pages: OcrPage[], settled?: readonly number[], receipt?: PdfReceipt): void
@@ -143,6 +151,10 @@ function batchUpload(
     const group = whole ? [] : indexes
     const submitted = selection ? selection.map(offset => originalIndex(indexes, offset)) : group
     const key = JSON.stringify(submitted)
+    if (request.otherOrders?.some(order => !submitted.length || !order.indexes.length
+      || order.indexes.some(index => submitted.includes(index)))) {
+      throw new MediaArgumentError('Check pending OCR orders before changing recognition capabilities.')
+    }
     if (!request.pending.has(key) && overlapsPending(request.pending, submitted)) {
       throw new LlmError('Check the earlier OCR order before changing its page range.', 'INVALID_RESPONSE')
     }
@@ -196,7 +208,8 @@ export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
     const paused = [...request.pending.values()].filter(order =>
       order.blocked || order.interrupted || request.run.deferPendingRetry
       || (order.indexes.length ? !order.indexes.every(index => free.has(index)) : !wholeRead || hits.length > 0))
-    const review = pendingPages(paused, remaining)
+    const otherOrders = request.otherOrders ?? []
+    const review = pendingPages([...paused, ...otherOrders], remaining)
     const held = new Set(review)
     const groups: number[][] = []
     // Keep protected pages separate, even when this selection contains only
@@ -332,17 +345,18 @@ export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
       throw new LlmError('The assembled PDF has missing or duplicated pages.', 'INVALID_RESPONSE')
     }
     const processing = processingTotals(pages, cloud.interrupted ? null : cloud.confirmed)
-    const unconfirmed = pendingPages(request.pending.values(), requested)
+    const unconfirmed = pendingPages([...request.pending.values(), ...otherOrders], requested)
     if (unconfirmed.length) processing.pdf_order_check_pages = unconfirmed
     if (withheld.length) processing.pdf_upload_blocked_pages = withheld.sort((a, b) => a - b)
     if (cloud.interrupted) {
       processing.confirmed_cloud_ocr_pages = cloud.confirmed
-      notices.add('Cloud OCR stopped. Later pages used local recognition only. Check order status before retrying unread pages.')
+      const stopped = 'Cloud OCR stopped. Later pages used local recognition only.'
+      notices.add(unconfirmed.length ? stopped + ' Check order status before retrying unread pages.' : stopped)
     }
     if ([...request.pending.values()].some(order => order.blocked)) {
       notices.add('An earlier cloud OCR order cannot be replayed. Check the order before requesting another paid pass.')
     }
-    if (request.pending.size && !cloud.interrupted) notices.add('A previous OCR order remains unconfirmed. Check its status before retrying.')
+    if ((request.pending.size || unconfirmed.length) && !cloud.interrupted) notices.add('A previous OCR order remains unconfirmed. Check its status before retrying.')
     if (blocked.length) {
       blocked.sort((a, b) => a.page - b.page)
       processing.oversized_or_unsplittable_pages = blocked.map(entry => entry.page)

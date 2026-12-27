@@ -11,6 +11,8 @@ import type { PendingBatch } from './pdf-batches.ts'
 
 /** Scoped to a persistent Host profile, account grant and conversation. */
 export interface ResumeScope {
+  /** Document and read settings before appending the gateway capability. */
+  readonly orderKey?: string
   readonly dir: string
   readonly secret: Buffer
   readonly isCurrent?: () => Promise<boolean>
@@ -71,17 +73,58 @@ export async function resumeScope(
   }
 }
 
+/**
+ * Keep completed results specific to the capability while identifying orders across capability changes.
+ * @param parts - document, account scope and explicit recognition settings.
+ * @param capability - optional model and revision.
+ * @returns The original cache key and the shared order key.
+ */
+export function pdfProgressKeys(parts: readonly unknown[], capability?: string) {
+  const orderKey = JSON.stringify(parts)
+  return { key: capability ? JSON.stringify([...parts, capability]) : orderKey, orderKey }
+}
+
+function documentIdentity(scope: ResumeScope, key: string) {
+  const secret = createHmac('sha256', scope.secret).update(key).digest()
+  return { secret, id: createHmac('sha256', secret).update('index').digest('hex') }
+}
+
+function seal(secret: Buffer, aad: Buffer, value: unknown): Buffer {
+  const iv = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', secret, iv)
+  cipher.setAAD(aad)
+  const parts = [cipher.update(JSON.stringify(value), 'utf8'), cipher.final()]
+  return Buffer.concat([iv, cipher.getAuthTag(), ...parts])
+}
+
+function decode(secret: Buffer, aad: Buffer, bytes: Uint8Array): string {
+  const decrypt = createDecipheriv('aes-256-gcm', secret, bytes.subarray(0, 12))
+  decrypt.setAAD(aad)
+  decrypt.setAuthTag(bytes.subarray(12, 28))
+  return Buffer.concat([decrypt.update(bytes.subarray(28)), decrypt.final()]).toString('utf8')
+}
+
+// An index entry can protect ranges only for the exact journal that recorded them.
+function orderTag(owner: string, header: Uint8Array) {
+  return Buffer.concat([Buffer.from('orders:v1:' + owner + ':'), header])
+}
+
 /** A database is open only for the life of the invocation. */
 export class PdfProgress {
   /** Results keyed by zero-based page index in the original PDF. */
   readonly pages = new Map<number, OcrPage>()
   /** Unconfirmed requests whose billing IDs must survive retries. */
   readonly pending = new Map<string, PendingBatch>()
+  /** Only protected original page ranges, never another capability's text or order IDs. */
+  readonly otherOrders: Pick<PendingBatch, 'indexes'>[] = []
   /** Original PDF page count, or zero before the first checkpoint. */
   total = 0
   private lastHeader: Uint8Array | undefined
 
-  private constructor(private readonly db: DatabaseSync, private readonly id: string, private readonly secret: Buffer) {}
+  private constructor(
+    private readonly db: DatabaseSync, private readonly id: string, private readonly secret: Buffer,
+    private readonly base: ReturnType<typeof documentIdentity>,
+  ) {}
 
   /**
    * Own the document from journal restore through the last receipt. A database
@@ -99,17 +142,22 @@ export class PdfProgress {
     signal.throwIfAborted()
     if (!scope) return operation(undefined)
     // The lock filename must never expose the document encryption key.
-    const name = createHmac('sha256', scope.secret).update('qingclaw:pdf:lock:v1\0').update(key).digest('hex')
+    const lock = (value: string) => join(scope.dir,
+      createHmac('sha256', scope.secret).update('qingclaw:pdf:lock:v1\0').update(value).digest('hex'))
+    const read = async () => {
+      const progress = await PdfProgress.open(scope, key)
+      try {
+        signal.throwIfAborted()
+        return await operation(progress)
+      } finally {
+        progress?.close()
+      }
+    }
+    const base = scope.orderKey ?? key
+    const options = { waitMs: 0, signal }
     try {
-      return await withFileLock(join(scope.dir, name), async () => {
-        const progress = await PdfProgress.open(scope, key)
-        try {
-          signal.throwIfAborted()
-          return await operation(progress)
-        } finally {
-          progress?.close()
-        }
-      }, { waitMs: 0, signal })
+      // Retain the exact lock too, for readers using the previous version.
+      return await withFileLock(lock(base), () => base === key ? read() : withFileLock(lock(key), read, options), options)
     } catch (error) {
       signal.throwIfAborted()
       // Do not queue a fresh retry of an order whose result is still unknown.
@@ -136,16 +184,22 @@ export class PdfProgress {
     const db = new DatabaseSync(file, { timeout: 2_000, allowExtension: false })
     try {
       db.exec('PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS progress ('
-        + 'doc TEXT NOT NULL, slot INTEGER NOT NULL, updated INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(doc, slot))')
-      const secret = createHmac('sha256', scope.secret).update(key).digest()
-      const handle = new PdfProgress(db, createHmac('sha256', secret).update('index').digest('hex'), secret)
-      // Evict whole documents only. Never split the order journal from its pages.
-      db.prepare('DELETE FROM progress WHERE doc IN (SELECT doc FROM progress GROUP BY doc HAVING max(updated) < ?)')
-        .run(Date.now() - RETENTION)
+        + 'doc TEXT NOT NULL, slot INTEGER NOT NULL, updated INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(doc, slot));'
+        + 'CREATE TABLE IF NOT EXISTS pdf_orders (family TEXT NOT NULL, owner TEXT NOT NULL, data BLOB NOT NULL,'
+        + ' PRIMARY KEY(family, owner))')
+      const exact = documentIdentity(scope, key)
+      const handle = new PdfProgress(db, exact.id, exact.secret, documentIdentity(scope, scope.orderKey ?? key))
+      // Evict each document and its order ranges together. Backfilling a legacy order must not extend retention.
+      const expired = ' IN (SELECT doc FROM progress GROUP BY doc HAVING max(updated) < ?)'
+      const cutoff = Date.now() - RETENTION
+      db.exec('BEGIN IMMEDIATE')
+      db.prepare('DELETE FROM pdf_orders WHERE owner' + expired).run(cutoff)
+      db.prepare('DELETE FROM progress WHERE doc' + expired).run(cutoff)
+      db.exec('COMMIT')
       let expected: number | undefined
       for (const row of db.prepare('SELECT slot, data FROM progress WHERE doc=?').iterate(handle.id)) {
         if (typeof row.slot !== 'number' || !(row.data instanceof Uint8Array)) throw new HarnessError('Invalid PDF checkpoint.', 'OCR_PROGRESS')
-        const plain = handle.decode(row.slot, row.data)
+        const plain = decode(exact.secret, Buffer.from(String(row.slot)), row.data)
         if (row.slot === -1) {
           handle.lastHeader = row.data
           const saved = JSON.parse(plain) as { total: number; orders: [string, PendingBatch][]; storedPages?: number }
@@ -166,6 +220,12 @@ export class PdfProgress {
       if ((!handle.lastHeader && handle.pages.size) || (expected !== undefined && expected !== handle.pages.size)) {
         throw new HarnessError('Missing PDF checkpoint records.', 'OCR_PROGRESS')
       }
+      // Keep potentially large page decryption outside the write transaction.
+      db.exec('BEGIN IMMEDIATE')
+      handle.verifyHeader()
+      if (handle.lastHeader) handle.indexOrders(handle.pending, handle.lastHeader)
+      handle.otherOrders.push(...handle.readOrders())
+      db.exec('COMMIT')
       return handle
     } catch (cause) {
       db.close()
@@ -173,11 +233,53 @@ export class PdfProgress {
     }
   }
 
-  private decode(slot: number, bytes: Uint8Array): string {
-    const decrypt = createDecipheriv('aes-256-gcm', this.secret, bytes.subarray(0, 12))
-    decrypt.setAAD(Buffer.from(String(slot)))
-    decrypt.setAuthTag(bytes.subarray(12, 28))
-    return Buffer.concat([decrypt.update(bytes.subarray(28)), decrypt.final()]).toString('utf8')
+  private verifyHeader() {
+    const previous = this.db.prepare('SELECT data FROM progress WHERE doc=? AND slot=-1').get(this.id)?.data
+    if (this.lastHeader ? !(previous instanceof Uint8Array && Buffer.from(previous).equals(this.lastHeader)) : previous !== undefined) {
+      throw new HarnessError('PDF progress changed in another reader. Reopen the document.', 'OCR_CONCURRENT_READER')
+    }
+  }
+
+  private indexOrders(orders: ReadonlyMap<string, PendingBatch>, header: Uint8Array) {
+    // The unversioned journal is always directly addressable, including on upgrade.
+    if (this.base.id === this.id) return
+    if (!orders.size) {
+      this.db.prepare('DELETE FROM pdf_orders WHERE family=? AND owner=?').run(this.base.id, this.id)
+      return
+    }
+    const ranges = [...orders.values()].map(({ indexes }) => ({ indexes }))
+    const data = seal(this.base.secret, orderTag(this.id, header), ranges)
+    this.db.prepare('INSERT OR REPLACE INTO pdf_orders (family, owner, data) VALUES (?, ?, ?)')
+      .run(this.base.id, this.id, data)
+  }
+
+  private readOrders() {
+    const { id, secret } = this.base
+    const ranges: Pick<PendingBatch, 'indexes'>[] = []
+    if (id !== this.id) {
+      // Consult only the authenticated header of old unversioned checkpoints. Never load their text.
+      const row = this.db.prepare('SELECT slot, data FROM progress WHERE doc=? ORDER BY slot LIMIT 1').get(id)
+      if (row) {
+        if (row.slot !== -1 || !(row.data instanceof Uint8Array)) throw new HarnessError('Missing PDF header.', 'OCR_PROGRESS')
+        const plain = decode(secret, Buffer.from('-1'), row.data)
+        const saved = JSON.parse(plain) as { orders: [string, PendingBatch][]; storedPages?: number }
+        const count = this.db.prepare('SELECT COUNT(*) AS n FROM progress WHERE doc=? AND slot>=0').get(id)?.n
+        if (saved.storedPages !== undefined && saved.storedPages !== count) {
+          throw new HarnessError('Missing PDF checkpoint records.', 'OCR_PROGRESS')
+        }
+        for (const [, { indexes }] of saved.orders) ranges.push({ indexes })
+      }
+    }
+    const rows = this.db.prepare('SELECT owner, o.data, p.data AS header FROM pdf_orders o'
+      + ' LEFT JOIN progress p ON p.doc=o.owner AND p.slot=-1 WHERE family=? AND owner<>?')
+    for (const row of rows.iterate(id, this.id)) {
+      if (typeof row.owner !== 'string' || !(row.data instanceof Uint8Array) || !(row.header instanceof Uint8Array)) {
+        throw new HarnessError('Missing PDF order journal.', 'OCR_PROGRESS')
+      }
+      const plain = decode(secret, orderTag(row.owner, row.header), row.data)
+      for (const range of JSON.parse(plain) as Pick<PendingBatch, 'indexes'>[]) ranges.push(range)
+    }
+    return ranges
   }
 
   /**
@@ -193,24 +295,28 @@ export class PdfProgress {
   ): void {
     const statement = this.db.prepare('INSERT OR REPLACE INTO progress (doc, slot, updated, data) VALUES (?, ?, ?, ?)')
     const put = (slot: number, value: unknown) => {
-      const iv = randomBytes(12)
-      const cipher = createCipheriv('aes-256-gcm', this.secret, iv)
-      cipher.setAAD(Buffer.from(String(slot)))
-      const parts = [cipher.update(JSON.stringify(value), 'utf8'), cipher.final()]
-      const encoded = Buffer.concat([iv, cipher.getAuthTag(), ...parts])
+      const encoded = seal(this.secret, Buffer.from(String(slot)), value)
       statement.run(this.id, slot, Date.now(), encoded)
       return encoded
     }
     this.db.exec('BEGIN IMMEDIATE')
     try {
-      const previous = this.db.prepare('SELECT data FROM progress WHERE doc=? AND slot=-1').get(this.id)?.data
-      if (this.lastHeader ? !(previous instanceof Uint8Array && Buffer.from(previous).equals(this.lastHeader)) : previous !== undefined) {
-        throw new HarnessError('PDF progress changed in another reader. Reopen the document.', 'OCR_CONCURRENT_READER')
+      this.verifyHeader()
+      if (orders.size) {
+        for (const other of this.readOrders()) {
+          const protectedPages = new Set(other.indexes)
+          for (const { indexes } of orders.values()) {
+            if (!indexes.length || !protectedPages.size || indexes.some(i => protectedPages.has(i))) {
+              throw new HarnessError('Another PDF order covers these pages.', 'OCR_CONCURRENT_READER')
+            }
+          }
+        }
       }
       // An imperfect paid response must not become a fresh order on every preview.
       for (const page of pages) if (page.finish_reason === 'stop' || settled.includes(page.index)) put(page.index, page)
       const storedPages = this.db.prepare('SELECT COUNT(*) AS n FROM progress WHERE doc=? AND slot>=0').get(this.id)?.n
       const header = put(-1, { total, orders: [...orders], storedPages })
+      this.indexOrders(orders, header)
       this.db.exec('COMMIT')
       this.lastHeader = header
     } catch (cause) {
@@ -223,5 +329,6 @@ export class PdfProgress {
   close(): void {
     this.db.close()
     this.secret.fill(0)
+    this.base.secret.fill(0)
   }
 }

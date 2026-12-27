@@ -633,7 +633,7 @@ export function apply(ctx: Context, config: Config): void {
                 }
               }, exec?.signal, {
                 trace, policy, checkUpload, ...(runtime ? { runtime } : {}), ...(resume ? { resume } : {}),
-              }, !binding || resume ? limits.identity : JSON.stringify([limits.identity, binding.identity]))
+              }, !binding || resume ? limits.identity : JSON.stringify([limits.identity, binding.identity]), binding?.identity)
               await binding?.check(exec?.signal)
               options.signal?.throwIfAborted()
               let document = result
