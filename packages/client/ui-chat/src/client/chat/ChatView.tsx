@@ -210,7 +210,13 @@ export function ChatView({
     // Admitted local identities outlive their bubbles until the Inbox claim watermark.
     const localIds = new Set(pendingSubmissions.filter(submission => submission.placement !== 'queued')
       .map(submission => submission.requestId))
+    // The dock owns parked steering while idle. Keep a new opening echo in claim order.
+    const parked = !running && !pendingSubmissions.some(item => item.placement === 'transcript')
     const pending = inboxSteering.flatMap<PendingInput>((item) => {
+      if (parked) {
+        if (item.source.kind === 'user' && 'rpcId' in item.source) local.delete(item.source.rpcId)
+        return []
+      }
       const source = item.source
       if (source.kind !== 'user' || !('rpcId' in source)) return [item]
       const submission = local.get(source.rpcId)
@@ -219,7 +225,7 @@ export function ChatView({
       return [submission]
     })
     return [...pending, ...local.values()]
-  }, [inboxSteering, pendingSubmissions, visibleSubmissions])
+  }, [inboxSteering, pendingSubmissions, running, visibleSubmissions])
   const deferCollapse = deferCompletedTurns
     && !pendingInputs.some(item => 'requestId' in item && item.placement === 'transcript')
 

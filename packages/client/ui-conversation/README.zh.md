@@ -162,6 +162,8 @@ View 用 `data-conversation-overscroll="none"` 关闭滚动区域的纵向过度
 
 队列面板和批量插话快捷键跳过青狮的自动接续指令和用户确认后的精简接续指令。普通排队消息保留原有顺序，生成期间仍可点击“停止生成”。
 
+对话空闲时，队列面板会显示还没发出的插话。空白重试显示为“继续生成”，不能编辑。有 `session/updateQueue` 权限时才能编辑、移除或插话。输入框为空且有 `session/resumeQueue` 权限时，可以点击“继续发送队列”。请先核对当前账号。恢复出来的消息可以用当前账号发送，仍绑定其他登录的消息会留在队列里。
+
 排队提交的本地回显在禁用的编辑、删除、插话按钮旁显示“发送中…”；折叠后的队列在标题栏保留发送状态。匹配的 Host 队列行替换回显后，各操作按原有的纯文本内容和运行状态要求启用。仅收到提示词确认不会启用队列操作。被拒绝或失败的提交不会公开回显，草稿留在 composer 中并显示错误提示。Agent 接纳阶段的拒绝（`session/prompt-rejected`）显示它自带的文字；若 `presented` 表明拒绝它的插件会在自己的界面里说明，composer 不再提示。
 
 Send 和 Stop 按钮禁用时不显示提示气泡，轮次在队列为空时结束、由 Stop 切换成禁用 Send 的按钮也遵循此规则。composer 运行时，如果草稿为空或输入不可用，主指针操作保持为 Stop。可提交的文字或附件会把同一位置切换为 Send；清空或成功提交草稿后恢复 Stop。消息等待 Host 接收期间，该位置显示发送进度，旁边另有独立的 Stop。繁忙态 Enter 设置为普通 Session 与可继续 child 选择 Queue 或 Steer 投递，运行中的 Send 按钮按 plain Enter 解析出的同一模式投递；当它在普通消息草稿上可用（没有待上传文件）时，其标签以该模式命名（排队发送或插话发送），因此该设置同时约束 Enter 与按钮，而 Cmd/Ctrl+Enter 仍使用另一模式；空闲会话、空草稿与 `/` 命令行保留普通的 Send 标签。它们的 QueueDock 行共享 Edit、Remove 与 Steer，空草稿也共享 steer-all 组合键。空闲、草稿为空、存在 Host 投影排队行且具备 `session/resumeQueue` 权限时，主按钮切换为继续发送队列（播放图标），按原队列顺序唤醒 Agent 而不插入新消息；输入文字或添加附件后恢复为发送。One-shot child 继续只读。Plan Mode 与 active goal 不改变附件入口。可继续 child 复用同一个主 Stop/Send 位置；创建者的在线状态不禁用输入，Host 接收失败使用普通提示词错误反馈（[inbox 控制](../../subagent/subagent/README.zh.md)）。

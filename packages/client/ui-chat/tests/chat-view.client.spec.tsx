@@ -5413,3 +5413,19 @@ it('does not infer menu targets from links or data attributes inside a plugin fl
   expect(custom).toHaveBeenCalledOnce()
   expect(h.props.resolveFilePath).not.toHaveBeenCalled()
 })
+
+it('leaves parked steering in the queue while idle and restores its bubble during an active turn', () => {
+  const pending: InboxState['next-step'][number] = {
+    id: 'hold' as never, role: 'user', source: { kind: 'user', rpcId: 'steer' as never },
+    content: [{ type: 'text', text: 'held instruction' }],
+  }
+  const h = makeHarness({}, { testInbox: { 'next-turn': [], 'next-step': [pending] }, running: false })
+  const view = render(<h.ChatView {...h.props} />)
+  expect(view.queryByText('held instruction')).toBeNull()
+  act(() => { h.setSession({ pendingSubmissions: [
+    { requestId: 'steer' as never, placement: 'steering', time: 1000, text: 'held instruction', attachments: [] },
+  ] }) })
+  expect(view.queryByText('held instruction')).toBeNull()
+  act(() => { h.setSession({ running: true }) })
+  expect(view.getAllByText('held instruction')).toHaveLength(1)
+})

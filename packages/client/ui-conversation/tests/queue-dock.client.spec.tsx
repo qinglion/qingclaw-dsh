@@ -352,6 +352,27 @@ describe('QueueDock', () => {
     expect(view.queryByRole('status')).toBeNull()
   })
 
+  it.each(['next-turn', 'next-step'] as const)('labels an empty retry in %s and allows removal', async (target) => {
+    const retry: UserMessage = { ...row('retry', ''), source: { kind: 'retry', rpcId: 'retry' as never }, content: [] }
+    const snap = { ...snapshotWith(target === 'next-turn' ? [retry] : [], target === 'next-step' ? [retry] : []), running: false }
+    const state = liveSession(snap)
+    const updateQueue = vi.fn(async () => {})
+    const view = render(<QueueDock {...kitFor(snap, { updateQueue })} useSession={state.useSession} useProjection={state.useProjection} />)
+    expect(view.getByText('继续生成')).toBeTruthy()
+    expect(view.getByLabelText('编辑排队消息')).toHaveProperty('disabled', true)
+    await act(async () => { fireEvent.click(view.getByLabelText('删除排队消息')) })
+    expect(updateQueue).toHaveBeenCalledExactlyOnceWith(iid('retry'), { kind: 'remove' })
+  })
+
+  it('shows pending user steering while idle and hides it during an active step', () => {
+    const initial = { ...snapshotWith([], [row('s-1', 'unsubmitted')]), running: false }
+    const source = liveSession(initial)
+    const view = render(<QueueDock {...kitFor(initial)} useSession={source.useSession} useProjection={source.useProjection} />)
+    expect(view.getByText('unsubmitted')).toBeTruthy()
+    act(() => { source.push({ ...initial, running: true }) })
+    expect(view.queryByText('unsubmitted')).toBeNull()
+  })
+
   it('leaves pending steering to the conversation flow', () => {
     const snap = snapshotWith([], [row('s-1', 'interrupt')])
     const source = liveSession(snap)
@@ -928,4 +949,64 @@ describe('QueueDock', () => {
     expect(appendToDraft('kept edit')).toBe(false)
     expect(requestDraftInitialization).toHaveBeenCalledTimes(2)
   })
+})
+
+it('keeps parked steering editable and removable by ID as other queue rows change order', async () => {
+  const unattended = { ...row('timer', 'timer'), source: { kind: 'schedule' } as never }
+  const notice = { ...row('notice', 'notice'), source: { kind: 'schedule' } as never }
+  const relay = { ...row('relay', 'relay'), source: { kind: 'im', form: 'relay' } as never }
+  const a = row('a', 'held one')
+  const b = row('b', 'held two')
+  const initial = { ...snapshotWith([relay, unattended], [a, b, notice]), running: false }
+  const state = liveSession(initial)
+  const updateQueue = vi.fn(async () => {})
+  const view = render(<QueueDock {...kitFor(initial, { updateQueue })} useSession={state.useSession} useProjection={state.useProjection} />)
+  fireEvent.click(view.getByRole('button', { name: '4 条排队消息' }))
+  expect(view.getAllByRole('button', { name: '插话发送' }).every(button => (button as HTMLButtonElement).disabled)).toBe(true)
+  fireEvent.click(view.getAllByLabelText('编辑排队消息')[0]!)
+  fireEvent.change(view.getByRole('textbox', { name: '编辑排队消息' }), { target: { value: 'withdraw' } })
+  fireEvent.click(view.getByLabelText('取消编辑'))
+  expect(view.getByText('held one')).toBeTruthy()
+  expect(updateQueue).not.toHaveBeenCalled()
+  act(() => { state.push({ ...snapshotWith([unattended, relay], [b, a]), running: false }) })
+  expect(view.getAllByRole('listitem').map(item => item.textContent)).toEqual(['held two', 'held one', 'timer', 'relay'])
+  await act(async () => { fireEvent.click(view.getAllByLabelText('删除排队消息')[1]!) })
+  expect(updateQueue).toHaveBeenCalledExactlyOnceWith(iid('a'), { kind: 'remove' })
+})
+
+it('does not append a parked edit to the composer when an unrelated turn starts', () => {
+  const initial = { ...snapshotWith([], [row('park', 'hold')]), running: false }
+  const state = liveSession(initial)
+  const appendToDraft = vi.fn(() => true)
+  const view = render(
+    <QueueDock {...kitFor(initial, { appendToDraft })} useSession={state.useSession} useProjection={state.useProjection} />,
+  )
+  fireEvent.click(view.getByLabelText('编辑排队消息'))
+  fireEvent.change(view.getByLabelText('编辑排队消息'), { target: { value: 'working edit' } })
+  act(() => { state.push({ ...initial, running: true }) })
+  expect(appendToDraft).not.toHaveBeenCalled()
+  act(() => { state.push(initial) })
+  expect(view.getByRole('textbox', { name: '编辑排队消息' })).toHaveProperty('value', 'working edit')
+  fireEvent.click(view.getByLabelText('取消编辑'))
+  expect(view.getByText('hold')).toBeTruthy()
+})
+
+it('leaves the opening transcript and steering echoes together during handoff', () => {
+  const initial = { ...snapshotWith([], [row('park', 'hold')]), running: false, pendingSubmissions: [
+    { requestId: 'opening' as never, placement: 'transcript' as const, time: 1000, text: 'open', attachments: [] },
+  ] }
+  const state = liveSession(initial)
+  const view = render(<QueueDock {...kitFor(initial)} useSession={state.useSession} useProjection={state.useProjection} />)
+  expect(view.queryByText('hold')).toBeNull()
+})
+
+it('keeps parked steering read-only without queue-update access', () => {
+  const snap = { ...snapshotWith([], [row('park', 'held')]), running: false }
+  const state = liveSession(snap)
+  const view = render(<QueueDock {...kitFor(snap)} useAccess={endpoint => endpoint !== 'session/updateQueue'}
+    useSession={state.useSession} useProjection={state.useProjection} />)
+  expect(view.getByText('held')).toBeTruthy()
+  expect(view.queryByLabelText('编辑排队消息')).toBeNull()
+  expect(view.queryByLabelText('删除排队消息')).toBeNull()
+  expect(view.queryByLabelText('插话发送')).toBeNull()
 })

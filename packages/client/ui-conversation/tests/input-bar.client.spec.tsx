@@ -69,6 +69,7 @@ interface BenchOptions {
   /** The `goal` projection value used only to prove attachment intake remains ordinary. */
   goal?: { phase: 'active'; objective: string }
   modelEntry?: React.ReactNode
+  provider?: string
   permissionEntry?: React.ReactNode
   /** Hot text-ref lexicon (injects a minimal slash stub exposing only lexicon()). */
   lexicon?: ReadonlyMap<'/' | '@', readonly string[]>
@@ -213,11 +214,12 @@ function bench(over?: BenchOptions) {
     useProjection: ((key: string, selector: (v: unknown) => unknown = v => v) =>
       selector(key === 'plan'
         ? over?.plan
-        : key === 'goal' ? over?.goal
-          : key === 'conversationContinuation' ? over?.retryableFailure
-            : key === 'inbox' ? { 'next-turn': over?.queue ?? [], 'next-step': over?.nextStep ?? [] }
-              : key === 'imageLimits' ? over?.imageLimits
-                : key === 'contextPressure' ? over?.contextPressure : undefined)),
+        : key === 'modelSelection' ? { next: over?.provider ? { provider: over.provider } : null }
+          : key === 'goal' ? over?.goal
+            : key === 'conversationContinuation' ? over?.retryableFailure
+              : key === 'inbox' ? { 'next-turn': over?.queue ?? [], 'next-step': over?.nextStep ?? [] }
+                : key === 'imageLimits' ? over?.imageLimits
+                  : key === 'contextPressure' ? over?.contextPressure : undefined)),
     useInput: bindSnapshotSelector(shell.state),
     inputActions: shell.actions,
     keyboard: shell,
@@ -315,6 +317,45 @@ it.each([
 ])('keeps the continue action unavailable with %j', (options) => {
   const b = bench({ ...options, retryableFailure: 2 as SessionSeq })
   expect(b.view.queryByRole('button', { name: '继续生成' })).toBeNull()
+})
+
+it.each(['queue', 'nextStep'] as const)('explains which account can resume pending personal input in %s', (target) => {
+  const b = bench({ [target]: [row('waiting')], provider: 'deepseek-account', mobile: target === 'nextStep' })
+  const button = b.view.getByRole('button', { name: '继续发送队列' })
+  const note = b.view.getByText(/恢复的消息会用当前账号发送/u)
+  expect(note.id).toBeTruthy()
+  expect(button.getAttribute('aria-describedby')).toBe(note.id)
+  expect(note.textContent).toContain('留在队列')
+  expect(b.resumeQueue).not.toHaveBeenCalled()
+})
+
+it.each([
+  { provider: 'local' }, { running: true }, { subagent: CONTINUABLE_CHILD },
+  { deniedEndpoints: ['session/resumeQueue'] }, { queue: [{ ...row('timer'), source: { kind: 'schedule' } as never }] },
+])('keeps the account reminder out of unrelated or unavailable actions %j', (over) => {
+  const b = bench({ queue: [row('waiting')], provider: 'deepseek-account', ...over })
+  expect(b.view.container.textContent).not.toContain('恢复的消息会用当前账号发送')
+})
+
+it('resumes a parked empty retry only on an explicit queue action', async () => {
+  const request = { ...row('again'), source: { kind: 'retry' as const, rpcId: 'again' as never }, content: [] }
+  const b = bench({ nextStep: [request], retryableFailure: 2 as SessionSeq })
+  expect(b.view.queryByRole('button', { name: '继续生成' })).toBeNull()
+  expect(b.resumeQueue).not.toHaveBeenCalled()
+  await act(async () => { fireEvent.click(b.view.getByRole('button', { name: '继续发送队列' })) })
+  expect(b.resumeQueue).toHaveBeenCalledOnce()
+  expect(b.sink).not.toHaveBeenCalled()
+  expect(b.retry).not.toHaveBeenCalled()
+})
+
+it('offers resume for parked user steering without submitting another prompt', async () => {
+  const resumeQueue = vi.fn(async () => {})
+  const b = bench({ nextStep: [row('unsubmitted')], resumeQueue })
+  await act(async () => { fireEvent.click(b.view.getByRole('button', { name: '继续发送队列' })) })
+  expect(resumeQueue).toHaveBeenCalledOnce()
+  expect(b.sink).not.toHaveBeenCalled()
+  const denied = bench({ nextStep: [row('denied')], deniedEndpoints: ['session/resumeQueue'] })
+  expect(denied.view.container.querySelector('[aria-label="继续发送队列"]')).toBeNull()
 })
 
 it('switches the empty idle primary button to Resume queue while queued rows exist', async () => {
@@ -2403,4 +2444,30 @@ it('places context usage below the composer and hides it until the activity clos
   fireEvent.click(view.getByRole('button', { name: '上下文已用 25%' }))
   expect(view.getByRole('dialog', { name: '上下文已用' })).toBeTruthy()
   expect(view.getByRole('button', { name: '发送消息' })).toBeTruthy()
+})
+
+it('does not implicitly resume a parked instruction on Enter, during a draft, or for an automatic notice', async () => {
+  const resumeQueue = vi.fn(async () => {})
+  const steer = bench({ nextStep: [row('parked')], resumeQueue })
+  fireEvent.keyDown(steer.textarea, { key: 'Enter' })
+  fireEvent.keyDown(steer.textarea, { key: 'Enter', metaKey: true })
+  expect(resumeQueue).not.toHaveBeenCalled()
+  expect(steer.sink).not.toHaveBeenCalled()
+  await act(async () => { steer.shell.setDraft('fresh') })
+  expect(steer.view.queryByRole('button', { name: '继续发送队列' })).toBeNull()
+  fireEvent.click(steer.view.getByRole('button', { name: '发送消息' }))
+  await vi.waitFor(() => { expect(steer.sink).toHaveBeenCalledOnce() })
+  expect(steer.sink.mock.calls[0]?.[0]).toBe('fresh')
+  expect(resumeQueue).not.toHaveBeenCalled()
+  const notice = bench({ nextStep: [{ ...row('timer'), source: { kind: 'schedule' } as never }], resumeQueue })
+  expect(notice.view.container.querySelector('[aria-label="继续发送队列"]')).toBeNull()
+})
+
+it('does not offer bulk steering without queue-update access', () => {
+  const steerQueue = vi.fn()
+  const b = bench({ running: true, queue: [row('q')], steerQueue, deniedEndpoints: ['session/updateQueue'] })
+  fireEvent.keyDown(b.textarea, { key: 'Enter', metaKey: true })
+  expect(steerQueue).not.toHaveBeenCalled()
+  expect(b.sink).not.toHaveBeenCalled()
+  expect(b.button.getAttribute('aria-label')).toBe('停止生成')
 })

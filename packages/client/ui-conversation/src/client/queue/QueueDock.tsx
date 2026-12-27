@@ -110,19 +110,24 @@ export type QueueDockProps = PropsRuntime<'conversation.input.dock'> & QueueDock
  * show sending status and disabled actions until their Host queue rows arrive.
  */
 export function QueueDock({
-  useSession, useProjection, updateQueue, notify, loadImage, appendToDraft, renderFactorySlot, t,
+  useSession, useProjection, useAccess, updateQueue, notify, loadImage, appendToDraft, renderFactorySlot, t,
 }: QueueDockProps) {
   const inbox = useProjection('inbox') as unknown as InboxState | undefined
   const pendingSubmissions = useSession(s => s.pendingSubmissions)
+  const running = useSession(s => s.running)
   const queue = useMemo(() => {
-    const rows = inbox?.['next-turn'] ?? EMPTY_QUEUE
+    const turns = inbox?.['next-turn'] ?? EMPTY_QUEUE
     const inChat = new Set(pendingSubmissions.filter(item => item.placement === 'transcript').map(item => item.requestId))
+    // Chat keeps steering ahead of an opening echo until the next turn takes over.
+    const rows = !running && inChat.size === 0 && inbox
+      ? [...inbox['next-step'].filter(item => item.source.kind === 'user' || item.source.kind === 'retry'), ...turns]
+      : turns
     return rows.filter((item) => {
       if (!isVisibleQueueItem(item)) return false
       const { source } = item
       return source.kind !== 'user' || !('rpcId' in source) || !inChat.has(source.rpcId)
     })
-  }, [inbox, pendingSubmissions])
+  }, [inbox, pendingSubmissions, running])
   const pendingQueue = useMemo(() => {
     const admitted = new Set(queue.flatMap(({ source }) => (
       source.kind === 'user' && 'rpcId' in source ? [source.rpcId] : []
@@ -132,8 +137,8 @@ export function QueueDock({
     ))
   }, [pendingSubmissions, queue])
   const rowCount = queue.length + pendingQueue.length
-  const running = useSession(s => s.running)
-  const queueMutable = useSession(s => s.subagent === null || s.subagent.address.mode === 'continuable')
+  const updateDenied = useAccess('session/updateQueue') === false
+  const queueMutable = useSession(s => s.subagent === null || s.subagent.address.mode === 'continuable') && !updateDenied
   const [editing, setEditing] = useState<{ id: MessageId; text: string; original: string } | null>(null)
   const [busy, setBusy] = useState<MessageId | null>(null)
   const [collapsed, setCollapsed] = useState(true)
@@ -147,13 +152,15 @@ export function QueueDock({
     if (rowCount === 0 && !collapsed) setCollapsed(true)
     // A save in flight decides its own edit.
     if (editing === null || busy === editing.id || (queueMutable && queue.some(row => row.id === editing.id))) return
+    // An active turn can hide a parked edit without removing the message.
+    if (queueMutable && inbox?.['next-step'].some(row => row.id === editing.id)) return
     // The row left the queue unsaved: the agent took it, it was steered, or another
     // Client removed it. Changed text moves to the composer instead of being dropped.
     if (queueMutable && editing.text.trim() !== '' && editing.text !== editing.original && !appendToDraft(editing.text)) {
       notify('error', t('queue.editFailed'))
     }
     setEditing(null)
-  }, [appendToDraft, busy, collapsed, editing, notify, queue, queueMutable, rowCount, t])
+  }, [appendToDraft, busy, collapsed, editing, inbox, notify, queue, queueMutable, rowCount, t])
 
   const applyAction = useCallback(async (
     itemId: MessageId,
@@ -187,7 +194,7 @@ export function QueueDock({
 
   if (rowCount === 0) return null
 
-  const interactionActive = queueMutable && (editing !== null || busy !== null)
+  const interactionActive = queueMutable && (busy !== null || (editing !== null && queue.some(row => row.id === editing.id)))
   const expanded = !collapsed || interactionActive
   const listVisible = rowCount === 1 || expanded
 
@@ -216,9 +223,10 @@ export function QueueDock({
         <ul id={listId} className={css.list} hidden={!listVisible}>
           {listVisible && queue.map((row) => {
             const attachments = queueAttachments(row.content)
-            const text = textOf(row.content)
+            const retry = row.source.kind === 'retry' && row.content.length === 0
+            const text = retry ? null : textOf(row.content)
             // Disabled buttons fire no hover events, so these hints stay native titles.
-            const editHint = text === null ? t('queue.edit.unsupported') : undefined
+            const editHint = !retry && text === null ? t('queue.edit.unsupported') : undefined
             const steerHint = running ? undefined : t('queue.steer.unavailable')
             return (
               <li key={row.id} className={css.row}>
@@ -257,7 +265,7 @@ export function QueueDock({
                         </span>
                       )}
                       <span className={css.preview}>{renderFactorySlot('conversation.user.text', {
-                        text: extractTextContent(row.content),
+                        text: retry ? t('input.continue') : extractTextContent(row.content),
                         facts: QUEUE_TEXT_FACTS,
                         interactive: false, ellipsis: true,
                       })}</span>

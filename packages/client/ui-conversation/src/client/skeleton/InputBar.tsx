@@ -4,7 +4,7 @@
  * @see [Shell and standard props](../../../README.md#shell-and-standard-props)
  */
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, KeyboardEvent, MouseEvent } from 'react'
 import clsx from 'clsx'
 import {
@@ -58,6 +58,7 @@ export const InputBar = memo(function InputBar({
   const promptDenied = useAccess('session/prompt') === false
   const cancelDenied = useAccess('session/cancel') === false
   const uploadDenied = useAccess('fileUploads/upload') === false
+  const updateDenied = useAccess('session/updateQueue') === false
   const resumeQueueDenied = useAccess('session/resumeQueue') === false
   const stopAction = cancelDenied ? undefined : stop
   void useLexicon // hook seat stays bound by the inject compartment; text-ref decoration rides the shell's editor transforms
@@ -72,7 +73,7 @@ export const InputBar = memo(function InputBar({
     inbox?.['next-step'].some(message =>
       typeof message === 'object' && message !== null && 'source' in message
       && typeof message.source === 'object' && message.source !== null && 'kind' in message.source
-      && message.source.kind === 'user') ?? false)
+      && (message.source.kind === 'user' || message.source.kind === 'retry')) ?? false)
   const historyOpen = useSession(s => s.openState === 'open') ?? false
   const submissionPending = useSession(s => s.pendingSubmissions.length > 0) ?? false
   const subagent = useSession(s => s.subagent) ?? null
@@ -161,7 +162,7 @@ export const InputBar = memo(function InputBar({
   const editorDisabled = removed || (locked && !workspaceTrigger)
   const editable = live && !locked && !machineBusy
   const steeringAvailable = subagent === null || subagent.address.mode === 'continuable'
-  const canSteerQueue = !locked && !machineBusy && !commandMenuOpen && empty && running && steeringAvailable
+  const canSteerQueue = !updateDenied && !locked && !machineBusy && !commandMenuOpen && empty && running && steeringAvailable
     && input.queue.some(isVisibleQueueItem)
 
   useEffect(() => {
@@ -362,7 +363,12 @@ export const InputBar = memo(function InputBar({
     && !pendingHumanInput && historyOpen && !submissionPending && !disabled && input.queue.length === 0
     && input.phase === 'plain' && retry !== undefined
   const primaryResumesQueue = !running && steeringAvailable && empty && !disabled && !machineBusy
-    && input.phase === 'plain' && input.queue.length > 0 && resumeQueue !== undefined && !resumeQueueDenied
+    && input.phase === 'plain' && (input.queue.length > 0 || pendingHumanInput) && resumeQueue !== undefined && !resumeQueueDenied
+  const queueHintId = useId()
+  const accountModel = useProjection('modelSelection', selection =>
+    (selection?.next ?? selection?.lastUsed)?.provider === 'deepseek-account')
+  const showQueueHint = primaryResumesQueue && subagent === null && accountModel
+    && (pendingHumanInput || input.queue.some(item => item.source.kind === 'user' || item.source.kind === 'retry'))
   const primaryContinues = primaryRetries || primaryResumesQueue
   // Disabled native buttons may omit mouseleave; their tooltip must close from state.
   const primaryDisabled = primaryStops ? stopAction === undefined
@@ -445,6 +451,11 @@ export const InputBar = memo(function InputBar({
           anchor={cardRef.current}
           onDone={dismissToast}
         />
+      )}
+      {showQueueHint && (
+        <div id={queueHintId} className={css.notice}>
+          {t('queue.resumeAccount')}
+        </div>
       )}
       {notice?.level === 'info' && (
         <div className={css.notice} role="status">
@@ -571,6 +582,7 @@ export const InputBar = memo(function InputBar({
                   type="button"
                   className={css.primary}
                   aria-label={primaryLabel}
+                  aria-describedby={showQueueHint ? queueHintId : undefined}
                   aria-busy={sending}
                   data-sending={sending ? '' : undefined}
                   disabled={primaryDisabled}
