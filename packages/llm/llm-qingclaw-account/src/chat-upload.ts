@@ -87,7 +87,7 @@ export class ChatUploadTransport {
     const auth = init.headers.get('authorization')
     const body = init.body
     if (url !== DEFAULT_BASE_URL + '/chat/completions' || init.method?.toUpperCase() !== 'POST'
-      || typeof body !== 'string' || body.length < minBytes / 3 || body.length > maxBytes || this.active >= 2
+      || typeof body !== 'string' || body.length < minBytes / 3 || body.length > maxBytes
       || !auth?.startsWith('Bearer qcg_') || auth !== 'Bearer ' + op.binding.key
       || init.headers.has('content-encoding') || !init.headers.get('idempotency-key')
       || init.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
@@ -97,8 +97,11 @@ export class ChatUploadTransport {
     if (size < minBytes || size > maxBytes) return timing.fetch(input, init)
     const signal = init.signal ?? undefined
     signal?.throwIfAborted()
-    this.active++
+    const available = this.active < 2
+    if (available) this.active++
     try {
+      // Saturation only skips compression. A missing receipt is still ambiguous for a plain POST.
+      if (!available) return await timing.fetch(input, init)
       const offered = await supported(auth, signal)
       const packed = offered
         ? await compress(body, { level: 1, maxOutputLength: Math.floor(size * 0.95) }).catch(() => undefined)
@@ -119,7 +122,7 @@ export class ChatUploadTransport {
       throw LlmError.fromFailure({ code: 'ACCOUNT_ORDER_CHECK',
         message: '暂时无法确认上传结果，已停止重试。请在用量明细中核对。' }, { cause: error })
     } finally {
-      this.active--
+      if (available) this.active--
     }
   }
 }

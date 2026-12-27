@@ -197,3 +197,35 @@ it('bounds compressed uploads and recovers capacity after cancellation', async (
   await transport.send(operation())
   expect(encodings).toEqual([null, 'gzip', 'gzip'])
 })
+
+it('stops an unconfirmed large POST even when both negotiation slots are busy', async () => {
+  const full = Promise.withResolvers<undefined>()
+  const release = Promise.withResolvers<undefined>()
+  const transport = new ChatUploadTransport()
+  const pending = [operation(), operation()]
+  const third = operation()
+  let probes = 0
+  let posts = 0
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+    if (init?.method === 'GET') {
+      probes++
+      return new Response(null, { status: 404 })
+    }
+    posts++
+    if (posts === 3) throw new TypeError('fetch failed')
+    if (posts === 2) full.resolve(undefined)
+    await release.promise
+    return new Response()
+  })
+  const waiting = pending.map(op => transport.send(op))
+  try {
+    await full.promise
+    await expect(transport.send(third)).rejects.toMatchObject({ failure: { code: 'ACCOUNT_ORDER_CHECK' } })
+    expect([probes, posts]).toEqual([2, 3])
+    expect(third.order.retryingUpload).toBe(false)
+  } finally {
+    release.resolve(undefined)
+    await Promise.all(waiting)
+    for (const op of [...pending, third]) op.timing.close()
+  }
+})
