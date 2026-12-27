@@ -1,4 +1,5 @@
 // Adapted from DataElement DSH Desktop (MIT). See THIRD-PARTY-LICENSE.txt.
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { randomUUID } from 'node:crypto'
 import { EventEmitter, once } from 'node:events'
 import WebSocket from 'ws'
@@ -246,10 +247,10 @@ export class MobileHost {
         else if (Buffer.isBuffer(data)) this.consumeMuxEnvelope(data.toString('utf8'))
       }
       const handleClose = (): void => {
-        finish(signal.aborted ? undefined : new Error('Harness mux WebSocket closed.'))
+        finish(signal.aborted ? undefined : new HarnessError('Harness mux WebSocket closed.', 'MOBILE_TRANSPORT_CLOSED'))
       }
       const handleError = (): void => {
-        finish(new Error('Harness mux WebSocket failed.'))
+        finish(new HarnessError('Harness mux WebSocket failed.', 'MOBILE_TRANSPORT_FAILED'))
       }
       socket.addEventListener('open', handleOpen)
       socket.addEventListener('message', handleMessage)
@@ -263,7 +264,7 @@ export class MobileHost {
   /** Forward one native Harness session/follow stream to an authenticated phone as SSE. */
   async stream(sessionId: string, signal: AbortSignal, emit: (value: Record<string, unknown>) => void): Promise<void> {
     const base = this.options.harnessUrl()
-    if (!base) throw new Error('Harness is not ready.')
+    if (!base) throw new HarnessError('Harness is not ready.', 'MOBILE_HOST_UNAVAILABLE')
     const cookie = this.options.harnessCookie()
     const url = new URL(REMOTE_STREAM_MUX_PATH, base)
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
@@ -404,7 +405,7 @@ export class MobileHost {
   private assertPendingQuestion(rpcId: string, sessionId: string): PendingMobileQuestion {
     const pending = this.pendingQuestions.get(rpcId)
     if (!pending || pending.sessionId !== sessionId) {
-      throw new Error('This question request is no longer pending.')
+      throw new HarnessError('This question request is no longer pending.', 'MOBILE_QUESTION_EXPIRED')
     }
     return pending
   }
@@ -498,7 +499,7 @@ export function applyWorkspaceFollowFrame(snapshot: unknown, frame: Record<strin
 
 function requiredStringField(value: unknown, field: string): string {
   if (!isRecord(value) || typeof value[field] !== 'string' || !value[field]) {
-    throw new Error(`Invalid ${field}.`)
+    throw new HarnessError(`Invalid ${field}.`, 'MOBILE_INVALID_REQUEST')
   }
   return value[field]
 }
@@ -538,17 +539,17 @@ function parseQuestionResponse(value: unknown): {
   const rpcId = requiredStringField(value, 'rpcId')
   const sessionId = requiredStringField(value, 'sessionId')
   if (!isRecord(value) || !Array.isArray(value.answers) || value.answers.length > 20) {
-    throw new Error('Invalid question answers.')
+    throw new HarnessError('Invalid question answers.', 'MOBILE_INVALID_REQUEST')
   }
   const answers = value.answers.map((item): MobileQuestionAnswer => {
     if (!isRecord(item) || typeof item.id !== 'string' || !Array.isArray(item.selected)) {
-      throw new Error('Invalid question answer.')
+      throw new HarnessError('Invalid question answer.', 'MOBILE_INVALID_REQUEST')
     }
     const selected = item.selected.map((label) => {
-      if (typeof label !== 'string') throw new Error('Invalid selected option.')
+      if (typeof label !== 'string') throw new HarnessError('Invalid selected option.', 'MOBILE_INVALID_REQUEST')
       return label
     })
-    if (selected.length > 50) throw new Error('Too many selected options.')
+    if (selected.length > 50) throw new HarnessError('Too many selected options.', 'MOBILE_INVALID_REQUEST')
     return {
       id: item.id,
       selected,
@@ -559,18 +560,18 @@ function parseQuestionResponse(value: unknown): {
 }
 
 function validateQuestionAnswers(pending: PendingMobileQuestion, answers: MobileQuestionAnswer[]): void {
-  if (answers.length !== pending.questions.length) throw new Error('Every question needs an answer or skip.')
+  if (answers.length !== pending.questions.length) throw new HarnessError('Every question needs an answer or skip.', 'MOBILE_INVALID_REQUEST')
   const answerById = new Map(answers.map(answer => [answer.id, answer]))
-  if (answerById.size !== answers.length) throw new Error('Duplicate question answer.')
+  if (answerById.size !== answers.length) throw new HarnessError('Duplicate question answer.', 'MOBILE_INVALID_REQUEST')
   for (const question of pending.questions) {
     const answer = answerById.get(question.id)
-    if (!answer) throw new Error('Every question needs an answer or skip.')
+    if (!answer) throw new HarnessError('Every question needs an answer or skip.', 'MOBILE_INVALID_REQUEST')
     const allowed = new Set((question.options ?? []).map(option => option.label))
     if (answer.selected.some(label => !allowed.has(label))) {
-      throw new Error('Answer contains an unknown option.')
+      throw new HarnessError('Answer contains an unknown option.', 'MOBILE_INVALID_REQUEST')
     }
     if (!question.multiSelect && answer.selected.length > 1) {
-      throw new Error('Only one option can be selected.')
+      throw new HarnessError('Only one option can be selected.', 'MOBILE_INVALID_REQUEST')
     }
   }
 }

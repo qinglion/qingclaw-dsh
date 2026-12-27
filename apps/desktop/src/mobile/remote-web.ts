@@ -1,4 +1,5 @@
 /** Local transport for one explicitly approved, owner-level Web client. */
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { randomUUID } from 'node:crypto'
 import { promisify } from 'node:util'
 import { gzip } from 'node:zlib'
@@ -31,7 +32,11 @@ interface Upload {
 }
 
 /** Only errors created at this boundary can be returned to the phone. */
-class WebFailure extends Error {}
+class WebFailure extends HarnessError {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, 'MOBILE_WEB_FAILED', options)
+  }
+}
 
 function check(condition: unknown, message = 'Invalid remote Web request.'): asserts condition {
   if (!condition) throw new WebFailure(message)
@@ -127,7 +132,7 @@ export class RemoteWebPlugin {
       return value
     } catch (error) {
       if (error instanceof WebFailure) throw error
-      throw new WebFailure('Desktop Web request failed.')
+      throw new WebFailure('Desktop Web request failed.', { cause: error })
     }
   }
 

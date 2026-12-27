@@ -1,6 +1,6 @@
 /** QingClaw distribution policy layered over the upstream Web application. */
 import type { Context } from '@deepseek-ai/cordis'
-import { createUserMessage, lastAssistantStreamChunk } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, HarnessError, lastAssistantStreamChunk } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-web'
@@ -113,7 +113,7 @@ export function apply(ctx: Context, config?: Config): void {
   installScriptOutcome(ctx)
   installSessionRename(ctx)
   const excerptChars = config?.continuationExcerptChars ?? 512
-  if (!Number.isSafeInteger(excerptChars) || excerptChars <= 0) throw new RangeError('continuationExcerptChars must be a positive integer')
+  if (!Number.isSafeInteger(excerptChars) || excerptChars <= 0) throw new HarnessError('continuationExcerptChars must be a positive integer', 'QINGCLAW_INVALID_CONFIG')
   const skipReview = installOutputContinuation(ctx, excerptChars)
   // The stopping hook also runs for terminal tools and output limits. Only a
   // normal model answer can request a checklist review.

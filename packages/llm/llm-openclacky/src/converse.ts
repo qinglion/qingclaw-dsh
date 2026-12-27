@@ -776,7 +776,7 @@ export class ConverseAdapter extends LlmAdapter {
     const deadline = { expired: false }
     const timer = setTimeout(() => {
       deadline.expired = true
-      controller.abort(new Error('timeout'))
+      controller.abort(new LlmError('timeout', 'TIMEOUT'))
     }, timeoutMs)
     timer.unref()
     const signal = options.signal === undefined

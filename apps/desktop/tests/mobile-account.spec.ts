@@ -22,12 +22,18 @@ it('registers at the account issuer and never follows redirects with an account 
   expect(request).toHaveBeenCalledTimes(1)
 })
 
-it.each([[404, 'Service unavailable'], [401, 'Sign in required'], [500, 'Connection failed']] as const)(
-  'keeps HTTP %i response text out of the public error', async (status, message) => {
-    const request = vi.fn<typeof fetch>().mockResolvedValue(new Response('fixture response', { status }))
-    await expect(registerMobileRoom(account.origin, account, new AbortController().signal, request))
-      .rejects.toThrow(message)
-  })
+it.each([
+  [404, 'Service unavailable', 'MOBILE_PAIRING_UNAVAILABLE'],
+  [401, 'Sign in required', 'ACCOUNT_SIGN_IN_REQUIRED'],
+  [403, 'Sign in required', 'ACCOUNT_SIGN_IN_REQUIRED'],
+  [500, 'Connection failed', 'MOBILE_PAIRING_FAILED'],
+] as const)('keeps HTTP %i response text out of the public error', async (status, message, code) => {
+  const request = vi.fn<typeof fetch>().mockResolvedValue(new Response('fixture response', { status }))
+  const result = registerMobileRoom(account.origin, account, new AbortController().signal, request)
+  await expect(result).rejects.toThrow(message)
+  await expect(result).rejects.toMatchObject({ message, code })
+  expect(request).toHaveBeenCalledOnce()
+})
 
 it('keeps the stored room when the Host session is replaced', async () => {
   const first = { restore: vi.fn(async () => {}), open: vi.fn(async () => {}), dispose: vi.fn(async () => {}) }

@@ -1,5 +1,6 @@
 /** Electron shell: desktop project ownership, custom protocol, windows, and lifecycle. */
 
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { installFileActions } from './file-actions.ts'
 import { configurationFailure, channelSaveFailure, configurationMessage } from './update-configuration.ts'
 import type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-ai/dsh-client-ui-settings-general/types'
@@ -1128,7 +1129,7 @@ async function main(): Promise<void> {
     : join(process.resourcesPath, 'icon.png')
   ipcMain.handle(DESKTOP_IPC.mobilePairingOpen, async (event) => {
     const owner = assertMainApplication(event)
-    if (backend.state.phase !== 'ready' || !hostCookie || !hostUrl || shuttingDown) throw new Error('Desktop Host unavailable')
+    if (backend.state.phase !== 'ready' || !hostCookie || !hostUrl || shuttingDown) throw new HarnessError('Desktop Host unavailable', 'DESKTOP_HOST_UNAVAILABLE')
     await phoneAccount.open(owner, locale.id.startsWith('zh') ? '连接手机' : 'Connect phone')
   })
   installFileActions(assertMainApplication, () => hostUrl)

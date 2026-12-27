@@ -171,7 +171,9 @@ it('fails before mutation when a referenced local package cannot be copied safel
   const primary = join(profile, 'node_modules', name)
   await createPackage(primary, name, 'source remains')
   await symlink(profile, join(primary, 'linked'), process.platform === 'win32' ? 'junction' : 'dir')
-  await expect(preserve()).rejects.toThrow('local plugin contains an external symlink')
+  const copy = preserve()
+  await expect(copy).rejects.toThrow('local plugin contains an external symlink')
+  await expect(copy).rejects.toMatchObject({ code: 'PLUGIN_MANAGER_UNSAFE_SOURCE' })
   expect(await readFile(join(primary, 'index.js'), 'utf8')).toBe('source remains')
 })
 

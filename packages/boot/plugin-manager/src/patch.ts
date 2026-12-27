@@ -1,4 +1,5 @@
 /** Comment-preserving profile plugin enablement edits and the entry flattening they compare against. */
+import { PluginManagerError } from './error.ts'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { isAlias, isMap, isNode, isScalar, isSeq, parseDocument, type Document, type YAMLMap, type YAMLSeq } from 'yaml'
@@ -40,7 +41,7 @@ export async function writePluginEnabled(profile: ProfileContext, id: string, na
   })
   const error = document.errors[0]
   if (error !== undefined) throw error
-  if (!isSeq(document.contents)) throw new Error('Profile patch must be a YAML sequence')
+  if (!isSeq(document.contents)) throw new PluginManagerError('Profile patch must be a YAML sequence', 'PLUGIN_MANAGER_PROFILE_READ_FAILED')
   const patches = loadOptionalPatches('dsh', filename) ?? []
   const bundlePatches = readBundlePatches('dsh', profile)
   const items = document.contents.items
@@ -106,7 +107,7 @@ export async function detachLocalProfileRows(filename: string, name: string): Pr
   const document = parse(previous)
   const originalError = document.errors[0]
   if (originalError !== undefined) throw originalError
-  if (!isSeq(document.contents)) throw new Error('Profile patch must be a YAML sequence')
+  if (!isSeq(document.contents)) throw new PluginManagerError('Profile patch must be a YAML sequence', 'PLUGIN_MANAGER_PROFILE_READ_FAILED')
   const removedIds = new Set<string>()
   const keptIds = new Set<string>()
   const matches = (value: unknown): boolean => typeof value === 'string' && (value === name || value.startsWith(`${name}/`))
@@ -193,7 +194,7 @@ async function anonymousProfilePluginCandidates(filename: string, match: (module
   })
   const error = document.errors[0]
   if (error !== undefined) throw error
-  if (!isSeq(document.contents)) throw new Error('Profile patch must be a YAML sequence')
+  if (!isSeq(document.contents)) throw new PluginManagerError('Profile patch must be a YAML sequence', 'PLUGIN_MANAGER_PROFILE_READ_FAILED')
   const selected = [...insertedProfileRows(document, document.contents)].flatMap((row) => {
     const id = row.get('id')
     const moduleName = row.get('name')
@@ -236,7 +237,7 @@ export async function writeAnonymousProfilePluginSuspension(
   })
   await beforeSuspend(rows)
   if (await readFile(filename, 'utf8') !== previous) {
-    throw new Error('The profile patch changed while suspending anonymous plugins.')
+    throw new PluginManagerError('The profile patch changed while suspending anonymous plugins.', 'PLUGIN_MANAGER_PROFILE_CONFLICT')
   }
   await writeFileAtomic(filename, String(document), { mode: 0o600 })
   return true

@@ -1,5 +1,6 @@
 /** QingClaw-owned Electron and Harness data paths established before Desktop runtime imports. */
 
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 
 const QINGCLAW_USER_DATA_DIRECTORY = 'QingClaw'
@@ -54,7 +55,7 @@ export function installedUpdateQualificationPaths(
     || journals !== join(root, 'journals')) return undefined
   // Keep the installed updater's accepted separators. A relative qualification would fail
   // when its journal opens, so reject it here before touching any profile or logs.
-  if (!isAbsolute(userData)) throw new Error('desktop update qualification: user data path must be absolute')
+  if (!isAbsolute(userData)) throw new HarnessError('desktop update qualification: user data path must be absolute', 'DESKTOP_INVALID_DATA_PATH')
   return { userData, dshHome }
 }
 

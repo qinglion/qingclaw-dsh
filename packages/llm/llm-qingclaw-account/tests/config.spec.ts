@@ -41,7 +41,11 @@ it.each([
   [{ modelOverrides: { '': {} } }, /modelOverrides keys must be non-empty model ids/],
   [{ modelOverrides: { 'qwen-plus': { id: 'other' } } }, /modelOverrides\.qwen-plus sets "id"/],
 ])('rejects %j', (options, message) => {
-  expect(() => { Reflect.apply(resolveOptions, undefined, [options]) }).toThrow(message)
+  const resolve = () => { Reflect.apply(resolveOptions, undefined, [options]) }
+  expect(resolve).toThrow(message)
+  if ('modelTokenTimeoutMs' in options || 'models' in options || 'modelOverrides' in options) {
+    expect(resolve).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }))
+  }
 })
 
 it('reads current Config values and resolves declared overrides', () => {

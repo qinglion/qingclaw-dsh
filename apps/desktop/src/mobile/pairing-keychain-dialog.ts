@@ -1,4 +1,5 @@
 /** The app's consent prompt precedes the macOS Keychain prompt for phone pairing. */
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { app, dialog, type BrowserWindow, type MessageBoxOptions } from 'electron'
 
 const copy = {
@@ -49,7 +50,7 @@ export async function requestPairingKeychainAccess(
 ): Promise<boolean> {
   const parent = await waitForOwner(owner, signal)
   signal.throwIfAborted()
-  if (parent.isDestroyed()) throw new Error('Phone pairing window closed')
+  if (parent.isDestroyed()) throw new HarnessError('Phone pairing window closed', 'MOBILE_PAIRING_STOPPED')
   const closed = new AbortController()
   const stop = (): void => { closed.abort() }
   parent.once('closed', stop)

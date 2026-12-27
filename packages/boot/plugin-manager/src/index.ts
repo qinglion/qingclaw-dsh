@@ -1299,7 +1299,7 @@ export class PluginManager extends TypertRemoteService {
           }
           if (replacement.source === null && (current?.installed
             || Object.hasOwn(directDependencies(readProfileManifest('dsh', this.profile.dir)), replacement.name))) {
-            throw new Error('The installed plugin source changed.')
+            throw new PluginManagerError('The installed plugin source changed.', 'PLUGIN_MANAGER_PROFILE_CONFLICT')
           }
           rollbackPackage = await stageLocalReplacement(
             this.profile.dir, this.profile.installAnchor, replacement.name, replacementSource(replacement.source),
@@ -1404,7 +1404,7 @@ export class PluginManager extends TypertRemoteService {
         version = manifest.version
         if (oldPatch !== undefined) {
           if (await readFile(this.profile.patchPath, 'utf8') !== oldPatch.previous) {
-            throw new Error('The profile patch changed while replacing the plugin.')
+            throw new PluginManagerError('The profile patch changed while replacing the plugin.', 'PLUGIN_MANAGER_PROFILE_CONFLICT')
           }
           await writeFileAtomic(join(dirname(run.logPath), 'profile-patch-before-replacement.yml'), oldPatch.previous, { mode: 0o600 })
           files.set(this.profile.patchPath, oldPatch.previous)
@@ -1442,7 +1442,7 @@ export class PluginManager extends TypertRemoteService {
         await restoreReplacement(error)
         try { await this.configure(() => this.publishAndReload()) }
         catch (failure) {
-          throw new Error(`${messageOf(error)}; reloading the restored profile failed: ${messageOf(failure)}`, { cause: error })
+          throw new PluginManagerError(`${messageOf(error)}; reloading the restored profile failed: ${messageOf(failure)}`, 'PLUGIN_MANAGER_RECOVERY_FAILED', { cause: error })
         }
         throw error
       }
@@ -1489,7 +1489,7 @@ export class PluginManager extends TypertRemoteService {
     return this.change(async (result) => {
       const removal = await this.configure(async () => {
         const bundle = this.listing(new Set([name])).find(item => item.name === name)
-        if (source !== undefined && bundle?.source !== source) throw new Error('The installed plugin source changed.')
+        if (source !== undefined && bundle?.source !== source) throw new PluginManagerError('The installed plugin source changed.', 'PLUGIN_MANAGER_PROFILE_CONFLICT')
         if (bundle === undefined || !bundle.removable) throw new ManagementFailure('not-removable')
         if (this.ownerContext.get('hmr') === undefined && (this.profile.startedBundles.includes(name)
           || (bundle.error === undefined && this.bundleRows(name).some(row => [...this.ctx.loader.entries()]
@@ -1533,13 +1533,13 @@ export class PluginManager extends TypertRemoteService {
   private assertInstallSource(name: string, source: string | null): void {
     const bundle = this.readBundles(new Set([name]))[0]
     if (source !== null) {
-      if (bundle?.source !== source) throw new Error('The installed plugin source changed.')
+      if (bundle?.source !== source) throw new PluginManagerError('The installed plugin source changed.', 'PLUGIN_MANAGER_PROFILE_CONFLICT')
       return
     }
     if (bundle?.installed || bundle?.enabled || bundle?.availability === 'installation'
       || Object.hasOwn(directDependencies(readProfileManifest('dsh', this.profile.dir)), name)
       || lstatSync(join(this.profile.dir, 'node_modules', name), { throwIfNoEntry: false }) !== undefined) {
-      throw new Error('A plugin with this name is already present in the profile.')
+      throw new PluginManagerError('A plugin with this name is already present in the profile.', 'PLUGIN_MANAGER_PROFILE_CONFLICT')
     }
   }
 

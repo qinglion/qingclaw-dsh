@@ -1,3 +1,4 @@
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account/types'
 import type { BrowserWindow } from 'electron'
 import { QINGCLAW_DESKTOP_DISTRIBUTION } from './distribution.ts'
@@ -6,7 +7,7 @@ import { QINGCLAW_DESKTOP_DISTRIBUTION } from './distribution.ts'
 export async function registerMobileRoom(origin: string, account: PlatformSession, signal: AbortSignal,
   request: typeof fetch = fetch): Promise<unknown> {
   const { test, production } = QINGCLAW_DESKTOP_DISTRIBUTION.services.platformOrigins
-  if (origin !== account.origin || (origin !== test && origin !== production)) throw new Error('Sign in required')
+  if (origin !== account.origin || (origin !== test && origin !== production)) throw new HarnessError('Sign in required', 'ACCOUNT_SIGN_IN_REQUIRED')
   const headers = new Headers(account.requestHeaders)
   headers.set('x-dsh-auth-token', account.token)
   headers.set('accept', 'application/json')
@@ -16,9 +17,9 @@ export async function registerMobileRoom(origin: string, account: PlatformSessio
   })
   if (!response.ok) {
     await response.body?.cancel()
-    if (response.status === 401 || response.status === 403) throw new Error('Sign in required')
-    if ([404, 405, 503].includes(response.status)) throw new Error('Service unavailable')
-    throw new Error('Connection failed')
+    if (response.status === 401 || response.status === 403) throw new HarnessError('Sign in required', 'ACCOUNT_SIGN_IN_REQUIRED')
+    if ([404, 405, 503].includes(response.status)) throw new HarnessError('Service unavailable', 'MOBILE_PAIRING_UNAVAILABLE')
+    throw new HarnessError('Connection failed', 'MOBILE_PAIRING_FAILED')
   }
   return response.json()
 }
@@ -81,7 +82,7 @@ export class DesktopMobileAccount {
     await this.closing
     const pairing = this.pairing
     if (generation !== this.generation || pairing === undefined || this.account === null) {
-      throw new Error('Sign in to QingClaw to connect a phone')
+      throw new HarnessError('Sign in to QingClaw to connect a phone', 'ACCOUNT_SIGN_IN_REQUIRED')
     }
     await pairing.open(parent, title)
   }

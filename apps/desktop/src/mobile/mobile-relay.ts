@@ -1,3 +1,4 @@
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { randomUUID } from 'node:crypto'
 import WebSocket from 'ws'
 import { isMobileResourceId } from './mobile-chat-adapter.ts'
@@ -31,7 +32,7 @@ export interface RemoteRoom {
 }
 
 export function parseRoom(value: unknown): RemoteRoom {
-  if (!fields(value)) throw new Error('Invalid room')
+  if (!fields(value)) throw new HarnessError('Invalid room', 'MOBILE_INVALID_ROOM')
   const { id, desktop_token, pairing_secret, pairing_expires_at, expires_at } = value
   const safeToken = (s: unknown): s is string => typeof s === 'string' && /^[A-Za-z0-9_-]{16,512}$/.test(s)
   if (
@@ -42,10 +43,10 @@ export function parseRoom(value: unknown): RemoteRoom {
     typeof pairing_expires_at !== 'string' ||
     typeof expires_at !== 'string'
   )
-    throw new Error('Invalid room')
+    throw new HarnessError('Invalid room', 'MOBILE_INVALID_ROOM')
   const pairingExpiresAt = Date.parse(pairing_expires_at),
     expiresAt = Date.parse(expires_at)
-  if (!(pairingExpiresAt > Date.now() && expiresAt >= pairingExpiresAt)) throw new Error('Invalid room expiration')
+  if (!(pairingExpiresAt > Date.now() && expiresAt >= pairingExpiresAt)) throw new HarnessError('Invalid room expiration', 'MOBILE_INVALID_ROOM')
   return { id, desktopToken: desktop_token, pairingSecret: pairing_secret, pairingExpiresAt, expiresAt }
 }
 

@@ -1,3 +1,4 @@
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { randomUUID } from 'node:crypto'
 import { BrowserWindow, nativeTheme, type WebContents } from 'electron'
 import type { RemoteMobileBridge } from './mobile/remote-mobile-bridge.ts'
@@ -14,7 +15,7 @@ export class MobilePairingWindow {
   constructor(private readonly bridge: PairingBridge) {}
 
   open(parent: BrowserWindow, title: string): Promise<void> {
-    if (this.disposed) return Promise.reject(new Error('Pairing has stopped'))
+    if (this.disposed) return Promise.reject(new HarnessError('Pairing has stopped', 'MOBILE_PAIRING_STOPPED'))
     if (this.opening) return this.opening
     if (this.window && !this.window.isDestroyed()) {
       this.window.show()
@@ -46,14 +47,14 @@ export class MobilePairingWindow {
   private async create(parent: BrowserWindow, title: string): Promise<void> {
     try {
       if (this.stopping) await this.stopping
-      if (this.disposed || parent.isDestroyed()) throw new Error('Pairing unavailable')
+      if (this.disposed || parent.isDestroyed()) throw new HarnessError('Pairing unavailable', 'MOBILE_PAIRING_UNAVAILABLE')
       await this.bridge.start()
       const bootstrap = this.bridge.createDesktopUrl()
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- dispose() can run while the bridge starts.
-      if (this.disposed || parent.isDestroyed() || !bootstrap) throw new Error('Pairing unavailable')
+      if (this.disposed || parent.isDestroyed() || !bootstrap) throw new HarnessError('Pairing unavailable', 'MOBILE_PAIRING_UNAVAILABLE')
       const local = new URL(bootstrap)
       if (local.protocol !== 'http:' || local.hostname !== '127.0.0.1' || local.pathname !== '/desktop') {
-        throw new Error('Invalid pairing origin')
+        throw new HarnessError('Invalid pairing origin', 'MOBILE_INVALID_ORIGIN')
       }
       const win = new BrowserWindow({
         parent, width: 420, height: 252, minWidth: 340, useContentSize: true, title, show: false,
@@ -95,12 +96,12 @@ export class MobilePairingWindow {
         win.show()
         win.focus()
       }
-    } catch {
+    } catch (cause) {
       if (this.window && !this.window.isDestroyed()) this.window.destroy()
       // A window that failed to load leaves any working pairing untouched.
       if (!this.disposed) await this.stop({ preserveRoom: true }).catch(() => undefined)
       // Electron loadURL errors may contain the local bootstrap secret.
-      throw new Error('Could not open the phone pairing window')
+      throw new HarnessError('Could not open the phone pairing window', 'MOBILE_PAIRING_FAILED', { cause })
     }
   }
 }

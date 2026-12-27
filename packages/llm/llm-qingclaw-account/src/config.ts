@@ -1,4 +1,5 @@
 /** QingClaw account route configuration and request-local resolution. */
+import { LlmError } from '@deepseek-ai/dsh-llm'
 import type { LaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment'
 import type { Volatile } from '@deepseek-ai/cordis'
 import { isVolatile } from '@deepseek-ai/cosmokit'
@@ -125,8 +126,8 @@ export function plainOptions(config: Config): Options {
  */
 export function resolveOptions(options: Options, environment?: LaunchEnvironmentSnapshot): ResolvedOptions {
   if (Object.hasOwn(options, 'models')) {
-    throw new Error('llm-qingclaw-account: models is not configurable; the website catalog supplies it. '
-      + 'Adjust single models with modelOverrides.<model id>')
+    throw new LlmError('llm-qingclaw-account: models is not configurable; the website catalog supplies it. '
+      + 'Adjust single models with modelOverrides.<model id>', 'INVALID_CONFIG')
   }
   const {
     modelsTimeoutMs: _timeout, modelsMaxAgeMs: _maxAge, modelOverrides = {},
@@ -137,7 +138,7 @@ export function resolveOptions(options: Options, environment?: LaunchEnvironment
     imageModel = '', videoModel = '', audioModel = '', ...protocolOptions
   } = options
   if (!Number.isFinite(modelTokenTimeoutMs) || modelTokenTimeoutMs <= 0 || modelTokenTimeoutMs > MAX_TIMER_DELAY_MS) {
-    throw new Error(`llm-qingclaw-account: modelTokenTimeoutMs must be a positive finite number no greater than ${MAX_TIMER_DELAY_MS}`)
+    throw new LlmError(`llm-qingclaw-account: modelTokenTimeoutMs must be a positive finite number no greater than ${MAX_TIMER_DELAY_MS}`, 'INVALID_CONFIG')
   }
   if (!Number.isSafeInteger(maxSubagentStreams) || maxSubagentStreams < 1) {
     throw /* plain-error: The stream limit must already satisfy the plugin schema. */ new Error('llm-qingclaw-account: maxSubagentStreams must be a positive safe integer')

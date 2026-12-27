@@ -1,5 +1,6 @@
 /** Host Workspace Remote owner: explicit commands and reconnect-safe state. */
 
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
@@ -85,7 +86,7 @@ export class WorkspaceController extends TypertRemoteService {
     if (this.config.documentsDirectory !== undefined) validateDocumentsDirectory(this.config.documentsDirectory)
     if (!/^[A-Za-z0-9._-]+$/u.test(this.config.defaultWorkspaceParent)
       || this.config.defaultWorkspaceParent === '.' || this.config.defaultWorkspaceParent === '..') {
-      throw new Error('workspaceController: defaultWorkspaceParent must be one safe directory name')
+      throw new HarnessError('workspaceController: defaultWorkspaceParent must be one safe directory name', 'WORKSPACE_INVALID_CONFIG')
     }
     this.commands = new WorkspaceCommands(ctx)
     this.feed = new WorkspaceFeed(ctx)

@@ -401,7 +401,7 @@ export async function runProfilePnpm(
   await using legacyPlugins = await preserveLegacyLocalPlugins(dir, context.installAnchor,
     options.stagedReplacement === undefined ? undefined : { stagedReplacement: options.stagedReplacement })
   if (options.expected !== undefined && legacyPlugins.names.has(options.expected.name)) {
-    throw new Error(`The profile already loads a local copy of ${options.expected.name}. Keep it or explicitly migrate it from its workspace before installing another copy.`)
+    throw new PluginManagerError(`The profile already loads a local copy of ${options.expected.name}. Keep it or explicitly migrate it from its workspace before installing another copy.`, 'PLUGIN_MANAGER_PROFILE_CONFLICT')
   }
   const cancellation = new AbortController()
   // A service run captures output, so execa terminates the tree it leads when the
@@ -683,7 +683,7 @@ export async function runProfilePnpm(
  */
 export async function assertProfilePackageIdle(dir: string): Promise<void> {
   const active = await activeRecordedRun(dir)
-  if (active !== undefined) throw new Error(active)
+  if (active !== undefined) throw new PluginManagerError(active, 'PLUGIN_MANAGER_BUSY')
 }
 
 type RepairRuntime = Pick<PackageOperationOptions, 'command' | 'args' | 'env' | 'idleTimeoutMs'>

@@ -4,6 +4,7 @@ type Fields = Record<string, unknown>
 type Result = { ok: boolean; value?: unknown; error?: string }
 type Invoke = (endpoint: string, args: Fields) => Promise<Result>
 
+import { HarnessError } from '@deepseek-ai/dsh-error'
 export const mobileChatMethods = new Set([
   'agentPreset.list', 'agentPreset.select', 'session.list', 'session.models', 'session.selectModel',
   'session.create', 'session.prompt', 'session.cancel', 'session.history', 'workspace.list',
@@ -31,7 +32,7 @@ function rows(value: unknown): Fields[] {
 }
 
 function valid(fields: Fields, ...keys: string[]): void {
-  if (Object.keys(fields).some(key => !keys.includes(key))) throw new Error('Unsupported mobile request fields.')
+  if (Object.keys(fields).some(key => !keys.includes(key))) throw new HarnessError('Unsupported mobile request fields.', 'MOBILE_INVALID_REQUEST')
 }
 
 export function isMobileResourceId(value: unknown): value is string {
@@ -41,9 +42,9 @@ export function isMobileResourceId(value: unknown): value is string {
 function id(fields: Fields, key: string): string {
   const value = fields[key]
   if (typeof value !== 'string' || !value.trim() || value.length > 512 || /[\u0000-\u001f\u007f]/u.test(value)) {
-    throw new Error('Invalid ' + key + '.')
+    throw new HarnessError('Invalid ' + key + '.', 'MOBILE_INVALID_REQUEST')
   }
-  if ((key === 'sessionId' || key === 'workspaceId') && !isMobileResourceId(value)) throw new Error('Invalid ' + key + '.')
+  if ((key === 'sessionId' || key === 'workspaceId') && !isMobileResourceId(value)) throw new HarnessError('Invalid ' + key + '.', 'MOBILE_INVALID_REQUEST')
   return value
 }
 
@@ -135,15 +136,15 @@ function mobileEvents(records: unknown): Fields[] {
 
 function textPrompt(fields: Fields): Fields {
   valid(fields, 'sessionId', 'mode', 'content', 'clientTimeZone')
-  if (fields.mode !== 'queue' && fields.mode !== 'steer') throw new Error('Invalid prompt mode.')
+  if (fields.mode !== 'queue' && fields.mode !== 'steer') throw new HarnessError('Invalid prompt mode.', 'MOBILE_INVALID_REQUEST')
   const parts = rows(fields.content)
   const [part] = parts
-  if (parts.length !== 1 || part === undefined) throw new Error('Enter a text message.')
+  if (parts.length !== 1 || part === undefined) throw new HarnessError('Enter a text message.', 'MOBILE_INVALID_REQUEST')
   valid(part, 'type', 'text')
-  if (part.type !== 'text' || typeof part.text !== 'string' || !part.text.trim()) throw new Error('Enter a text message.')
+  if (part.type !== 'text' || typeof part.text !== 'string' || !part.text.trim()) throw new HarnessError('Enter a text message.', 'MOBILE_INVALID_REQUEST')
   const zone = fields.clientTimeZone
   if (zone !== undefined && (typeof zone !== 'string' || zone.length > 128 || !/^[A-Za-z0-9_+/:-]+$/.test(zone))) {
-    throw new Error('Invalid time zone.')
+    throw new HarnessError('Invalid time zone.', 'MOBILE_INVALID_REQUEST')
   }
   return { requestId: randomUUID(), sessionId: id(fields, 'sessionId'), mode: fields.mode,
     content: [{ type: 'text', text: part.text }], ...(zone ? { clientTimeZone: zone } : {}) }
@@ -174,7 +175,7 @@ export async function mobileChatRpc(method: string, payload: unknown, workspaceS
         const sessionId = id(fields, 'sessionId')
         const maxMessages = fields.maxMessages ?? 100
         if (typeof maxMessages !== 'number' || !Number.isInteger(maxMessages) || maxMessages < 1 || maxMessages > 100) {
-          throw new Error('Invalid message window.')
+          throw new HarnessError('Invalid message window.', 'MOBILE_INVALID_REQUEST')
         }
         const [page, current] = await Promise.all([
           invoke('session/events', { request: { address: { kind: 'session', sessionId }, maxMessages } }),
@@ -183,7 +184,7 @@ export async function mobileChatRpc(method: string, payload: unknown, workspaceS
         if (!page.ok) return page
         if (!current.ok) return current
         const value = record(page.value)
-        if (!Array.isArray(value.records)) throw new Error('Harness returned invalid session history.')
+        if (!Array.isArray(value.records)) throw new HarnessError('Harness returned invalid session history.', 'MOBILE_INVALID_HISTORY')
         return { ok: true, value: {
           events: mobileEvents(value.records), projections: projections(current.value), hasMore: value.hasMore === true,
         } }

@@ -1,5 +1,6 @@
 /** Public QingClaw service origins sealed into one packaged Desktop application. */
 
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { QINGCLAW_DESKTOP_DISTRIBUTION } from './distribution.ts'
 
 export type QingClawDesktopDeploymentName = keyof typeof QINGCLAW_DESKTOP_DISTRIBUTION.services.platformOrigins
@@ -21,17 +22,17 @@ export interface QingClawDesktopDeployment {
  */
 export function qingclawDesktopDeployment(manifest: unknown): QingClawDesktopDeployment {
   if (typeof manifest !== 'object' || manifest === null) {
-    throw new Error('QingClaw Desktop carries invalid deployment metadata')
+    throw new HarnessError('QingClaw Desktop carries invalid deployment metadata', 'DESKTOP_INVALID_DEPLOYMENT')
   }
   const metadata = manifest as Record<string, unknown>
   const name = metadata.qingclawDesktopDeployment
   if (name !== 'test' && name !== 'production') {
-    throw new Error('QingClaw Desktop carries invalid deployment metadata')
+    throw new HarnessError('QingClaw Desktop carries invalid deployment metadata', 'DESKTOP_INVALID_DEPLOYMENT')
   }
   const platformOrigin = QINGCLAW_DESKTOP_DISTRIBUTION.services.platformOrigins[name]
   const inferenceOrigin = QINGCLAW_DESKTOP_DISTRIBUTION.services.inferenceOrigin
   if (metadata.qingclawPlatformOrigin !== platformOrigin || metadata.qingclawInferenceOrigin !== inferenceOrigin) {
-    throw new Error('QingClaw Desktop carries invalid deployment metadata')
+    throw new HarnessError('QingClaw Desktop carries invalid deployment metadata', 'DESKTOP_INVALID_DEPLOYMENT')
   }
   return Object.freeze({
     name,

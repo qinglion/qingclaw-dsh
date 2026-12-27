@@ -1,4 +1,5 @@
 /** Configuration of a route that follows a `/models` listing: cache timing and its validation. */
+import { LlmError } from '@deepseek-ai/dsh-llm'
 import type { Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
@@ -51,8 +52,8 @@ export function resolveModelOverrides(
   overrides: Readonly<Record<string, ModelOverride>>, owner: string,
 ): Record<string, ModelOverride> {
   return Object.fromEntries(Object.entries(overrides).map(([id, override]) => {
-    if (id.length === 0) throw new Error(`${owner}: modelOverrides keys must be non-empty model ids`)
-    if (Object.hasOwn(override, 'id')) throw new Error(`${owner}: modelOverrides.${id} sets "id", which is its key`)
+    if (id.length === 0) throw new LlmError(`${owner}: modelOverrides keys must be non-empty model ids`, 'INVALID_CONFIG')
+    if (Object.hasOwn(override, 'id')) throw new LlmError(`${owner}: modelOverrides.${id} sets "id", which is its key`, 'INVALID_CONFIG')
     const declared: ModelOverride = {}
     for (const [key, value] of Object.entries<unknown>(override)) {
       if (value === undefined || (Array.isArray(value) && value.length === 0)) continue
@@ -62,7 +63,7 @@ export function resolveModelOverrides(
       // The listing supplies the final modalities, so allow image fields during this check.
       resolveAdapterOptions({ models: [{ inputModalities: ['text', 'image'], ...declared, id }] })
     } catch (error) {
-      throw new Error(`${owner}: modelOverrides.${id} is invalid: ${String(error)}`, { cause: error })
+      throw new LlmError(`${owner}: modelOverrides.${id} is invalid: ${String(error)}`, 'INVALID_CONFIG', { cause: error })
     }
     return [id, declared]
   }))

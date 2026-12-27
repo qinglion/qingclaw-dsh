@@ -1,3 +1,4 @@
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { once } from 'node:events'
@@ -56,7 +57,7 @@ export class RemoteMobileBridge {
   private readonly issuer: string
   constructor(private readonly options: RemoteMobileBridgeOptions) {
     const url = new URL(options.platformOrigin)
-    if (url.protocol !== 'https:' || url.username || url.password) throw new Error('Invalid QingClaw website origin')
+    if (url.protocol !== 'https:' || url.username || url.password) throw new HarnessError('Invalid QingClaw website origin', 'MOBILE_INVALID_ORIGIN')
     this.issuer = url.origin
   }
   snapshot(): RemoteMobileBridgeSnapshot {

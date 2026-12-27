@@ -1,5 +1,6 @@
 /** Capture one viewport region of the owning application window. */
 
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { BrowserWindow, Rectangle } from 'electron'
 
 /**
@@ -12,9 +13,9 @@ export async function capturePageRegion(window: BrowserWindow, input: unknown): 
   const { webContents } = window
   const [width = 0, height = 0] = window.getContentSize()
   const rect = captureRectangle(input, webContents.getZoomFactor(), width, height)
-  if (rect === undefined) throw new Error('dsh desktop: invalid page capture region')
+  if (rect === undefined) throw new HarnessError('dsh desktop: invalid page capture region', 'DESKTOP_INVALID_REGION')
   const image = await webContents.capturePage(rect, { stayHidden: true })
-  if (image.isEmpty()) throw new Error('dsh desktop: no pixels returned for page capture')
+  if (image.isEmpty()) throw new HarnessError('dsh desktop: no pixels returned for page capture', 'DESKTOP_CAPTURE_FAILED')
   return new Uint8Array(image.toPNG())
 }
 

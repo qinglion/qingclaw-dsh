@@ -7,11 +7,17 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
  * - `PLUGIN_MANAGER_PROFILE_READ_FAILED`: the profile manifest, patches, version exemptions, or
  *   installation manifest could not be read or parsed; `cause` is the original error. Repair the
  *   profile files before retrying.
+ * - `PLUGIN_MANAGER_PROFILE_CONFLICT`: the profile or its source changed. Refresh before making a new selection.
+ * - `PLUGIN_MANAGER_BUSY`: a recorded package operation still owns the profile.
+ * - `PLUGIN_MANAGER_UNSAFE_SOURCE`: the local source cannot be isolated from the dependency tree or copied safely.
  * - `PLUGIN_MANAGER_UNAVAILABLE`: the manager was disposed before the change started.
  * - `PLUGIN_MANAGER_RECOVERY_FAILED`: the previous installation could not be saved or restored safely.
  */
 export const PLUGIN_MANAGER_ERROR_CODES = [
   'PLUGIN_MANAGER_PROFILE_READ_FAILED',
+  'PLUGIN_MANAGER_PROFILE_CONFLICT',
+  'PLUGIN_MANAGER_BUSY',
+  'PLUGIN_MANAGER_UNSAFE_SOURCE',
   'PLUGIN_MANAGER_UNAVAILABLE',
   'PLUGIN_MANAGER_RECOVERY_FAILED',
 ] as const

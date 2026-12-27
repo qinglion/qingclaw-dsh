@@ -1,4 +1,5 @@
 /** Preserve configured profile plugins that were copied into node_modules outside pnpm. */
+import { PluginManagerError } from './error.ts'
 import { createHash } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
 import { cp, lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rename, rm, symlink } from 'node:fs/promises'
@@ -111,7 +112,7 @@ async function managedPackages(profile: string): Promise<(name: string) => boole
     if (!record(lockfile)
       || (lockfile.packages != null && !record(lockfile.packages))
       || (lockfile.snapshots != null && !record(lockfile.snapshots))) {
-      throw new Error(`dsh: cannot inspect dependency ownership in ${path} while preserving local plugins`)
+      throw new PluginManagerError(`dsh: cannot inspect dependency ownership in ${path} while preserving local plugins`, 'PLUGIN_MANAGER_PROFILE_READ_FAILED')
     }
     for (const section of [lockfile.packages, lockfile.snapshots]) {
       if (!record(section)) continue
@@ -128,7 +129,7 @@ async function managedPackages(profile: string): Promise<(name: string) => boole
 /** Compare backup contents without following links or copying external data. */
 async function fingerprint(root: string): Promise<string> {
   const hash = createHash('sha256')
-  if (!(await lstat(root)).isDirectory()) throw new Error(`dsh: local plugin directory changed at ${root}`)
+  if (!(await lstat(root)).isDirectory()) throw new PluginManagerError(`dsh: local plugin directory changed at ${root}`, 'PLUGIN_MANAGER_PROFILE_CONFLICT')
   async function visit(path: string): Promise<void> {
     for (const name of (await readdir(path)).sort()) {
       const child = join(path, name)
@@ -143,11 +144,11 @@ async function fingerprint(root: string): Promise<string> {
         const target = await readlink(child)
         const inside = relative(root, resolve(dirname(child), target))
         if (isAbsolute(target) || inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
-          throw new Error(`dsh: local plugin contains an external symlink at ${child}; install the original project to keep using it`)
+          throw new PluginManagerError(`dsh: local plugin contains an external symlink at ${child}; install the original project to keep using it`, 'PLUGIN_MANAGER_UNSAFE_SOURCE')
         }
         hash.update(JSON.stringify(target))
       } else {
-        throw new Error(`dsh: local plugin contains an unsupported file at ${child}; install the original project to keep using it`)
+        throw new PluginManagerError(`dsh: local plugin contains an unsupported file at ${child}; install the original project to keep using it`, 'PLUGIN_MANAGER_UNSAFE_SOURCE')
       }
     }
   }
@@ -169,11 +170,11 @@ async function readSnapshot(archive: string, name: string): Promise<string | und
   if ((await statIfPresent(pointer))?.isFile() !== true) return undefined
   const generation = (await readFile(pointer, 'utf8')).trim()
   if (!/^copy-[a-zA-Z0-9]{6}$/.test(generation)) {
-    throw new Error(`dsh: cannot identify the saved local plugin ${name} in ${archive}`)
+    throw new PluginManagerError(`dsh: cannot identify the saved local plugin ${name} in ${archive}`, 'PLUGIN_MANAGER_RECOVERY_FAILED')
   }
   const saved = await directory(archive, [generation, 'package'])
   if (saved === undefined || !await validPackage(saved, name)) {
-    throw new Error(`dsh: cannot read the saved local plugin ${name} in ${archive}`)
+    throw new PluginManagerError(`dsh: cannot read the saved local plugin ${name} in ${archive}`, 'PLUGIN_MANAGER_RECOVERY_FAILED')
   }
   return saved
 }
@@ -185,7 +186,7 @@ async function saveSnapshot(archive: string, source: string, name: string, previ
   const saved = join(staging, 'package')
   try {
     await cp(source, saved, { recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true })
-    if (contents !== await fingerprint(saved)) throw new Error(`dsh: local plugin ${name} changed while it was copied`)
+    if (contents !== await fingerprint(saved)) throw new PluginManagerError(`dsh: local plugin ${name} changed while it was copied`, 'PLUGIN_MANAGER_PROFILE_CONFLICT')
     await writeFileAtomic(join(archive, 'current'), basename(staging) + '\n', { mode: 0o600 })
   } catch (error) {
     await rm(staging, { recursive: true, force: true })
@@ -222,17 +223,17 @@ async function preservePackage(profile: string, name: string, missingOnly: boole
   }
   if (source === undefined) return undefined
   if (!await validPackage(source, name)) {
-    throw new Error(`dsh: configured local plugin ${name} does not match ${join(source, 'package.json')}`)
+    throw new PluginManagerError(`dsh: configured local plugin ${name} does not match ${join(source, 'package.json')}`, 'PLUGIN_MANAGER_PROFILE_CONFLICT')
   }
   const archive = existingArchive ?? await directory(profile, [...archiveBase, ...parts], true)
-  if (archive === undefined) throw new Error(`dsh: cannot preserve local plugin ${name} outside node_modules`)
+  if (archive === undefined) throw new PluginManagerError(`dsh: cannot preserve local plugin ${name} outside node_modules`, 'PLUGIN_MANAGER_UNSAFE_SOURCE')
   return saveSnapshot(archive, source, name, previous)
 }
 
 async function restorePackage(profile: string, name: string, source: string): Promise<void> {
   const parts = name.split('/')
   const parent = await directory(profile, ['node_modules', ...parts.slice(0, -1)], true)
-  if (parent === undefined) throw new Error(`dsh: cannot restore local plugin ${name} inside node_modules`)
+  if (parent === undefined) throw new PluginManagerError(`dsh: cannot restore local plugin ${name} inside node_modules`, 'PLUGIN_MANAGER_UNSAFE_SOURCE')
   const target = join(parent, basename(name))
   if (await statIfPresent(target) !== undefined) return
   try { await symlink(source, target, process.platform === 'win32' ? 'junction' : 'dir') }
@@ -303,7 +304,7 @@ export async function stageLocalReplacement(
   dir: string, installAnchor: string, name: string, prior?: { readonly sourcePath?: string },
 ): Promise<(() => Promise<void>) | undefined> {
   if (packageName(name) !== name || installedInApplication(installAnchor, name)) {
-    throw new Error(`dsh: ${name} cannot replace a local profile package`)
+    throw new PluginManagerError(`dsh: ${name} cannot replace a local profile package`, 'PLUGIN_MANAGER_PROFILE_CONFLICT')
   }
   const profile = await realpath(dir)
   const parts = name.split('/')
@@ -322,29 +323,29 @@ export async function stageLocalReplacement(
     })
     const within = relative(modules, resolvedSource ?? localSource)
     if (within === '' || (within !== '..' && !within.startsWith(`..${sep}`) && !isAbsolute(within))) {
-      throw new Error(`dsh: the source of ${name} is inside node_modules; save the source outside the profile package tree before replacing it`)
+      throw new PluginManagerError(`dsh: the source of ${name} is inside node_modules; save the source outside the profile package tree before replacing it`, 'PLUGIN_MANAGER_UNSAFE_SOURCE')
     }
   }
   let original: string | undefined
   if (prior === undefined) {
-    if ((await managedPackages(profile))(name)) throw new Error(`dsh: ${name} belongs to the profile dependency tree`)
+    if ((await managedPackages(profile))(name)) throw new PluginManagerError(`dsh: ${name} belongs to the profile dependency tree`, 'PLUGIN_MANAGER_UNSAFE_SOURCE')
     if (referencedPackages(profile).has(name)) original = await preservePackage(profile, name, false)
     if (original === undefined && state === undefined) return undefined
     if (original === undefined && state?.isDirectory() !== true) {
-      throw new Error(`dsh: cannot identify the existing local copy of ${name} at ${target}; inspect it before replacing the package`)
+      throw new PluginManagerError(`dsh: cannot identify the existing local copy of ${name} at ${target}; inspect it before replacing the package`, 'PLUGIN_MANAGER_PROFILE_CONFLICT')
     }
   }
   const archive = await directory(profile, ['.plugin-manager', 'replaced-local-plugins', ...parts], true)
-  if (archive === undefined) throw new Error(`dsh: cannot preserve local plugin ${name} before replacing it`)
+  if (archive === undefined) throw new PluginManagerError(`dsh: cannot preserve local plugin ${name} before replacing it`, 'PLUGIN_MANAGER_RECOVERY_FAILED')
   if (target !== undefined && state !== undefined && original === undefined) {
     const resolved = await realpath(target)
-    if (!await validPackage(resolved, name)) throw new Error(`dsh: the installed local copy of ${name} changed`)
+    if (!await validPackage(resolved, name)) throw new PluginManagerError(`dsh: the installed local copy of ${name} changed`, 'PLUGIN_MANAGER_PROFILE_CONFLICT')
     original = state.isSymbolicLink() && resolved === resolvedSource
       ? resolved : await saveSnapshot(archive, resolved, name, await readSnapshot(archive, name))
   }
   return async () => {
     const parent = await directory(profile, parentParts, true)
-    if (parent === undefined) throw new Error(`dsh: cannot restore the previous copy of ${name}`)
+    if (parent === undefined) throw new PluginManagerError(`dsh: cannot restore the previous copy of ${name}`, 'PLUGIN_MANAGER_RECOVERY_FAILED')
     const target = join(parent, leaf)
     if (await statIfPresent(target) !== undefined) {
       const current = await realpath(target).catch((error: unknown) => {
