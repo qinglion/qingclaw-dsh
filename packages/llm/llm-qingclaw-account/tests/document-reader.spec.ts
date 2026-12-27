@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { DocumentReader } from '../src/document-reader.ts'
 import { readPdfText } from '../src/local-pdf.ts'
 import { formatOcrPreview, processingTotals, type OcrPage } from '../src/ocr-output.ts'
+import { OcrTrace } from '../src/ocr-run.ts'
 import { textPdf } from './annotated-pdf.ts'
 
 const bytes = new Uint8Array([1, 2, 3])
@@ -35,6 +36,30 @@ describe('DocumentReader', () => {
       await reader.dispose()
     }
   })
+
+  it.each([{ split: false, count: 1 }, { split: true, count: 3 }])(
+    'reports a cloud page count mismatch after local recovery (split=$split, returned=$count)', async ({ split, count }) => {
+      const reader = new DocumentReader()
+      const trace = new OcrTrace()
+      const data = Buffer.from(textPdf(['first', 'omitted', 'last']))
+      const input = split ? {
+        key: 'selection', size: data.length, verify: async (signal: AbortSignal) => { signal.throwIfAborted() },
+        read: async (offset: number, length: number) => data.subarray(offset, offset + length),
+      } : data
+      const pages = Array.from({ length: count }, (_, index) => ({ index, text: 'unexpected', finish_reason: 'stop' }))
+      const upload = vi.fn(async (_payload: Uint8Array) => ({ page_count: count, pages }))
+      try {
+        const result = await reader.read({}, input, { path: 'example.pdf', source: 'cloud', pages: [1, 3] }, upload, undefined, { trace })
+        expect(upload).toHaveBeenCalledOnce()
+        expect((await readPdfText(upload.mock.calls[0]![0])).map(page => page.text)).toEqual(['first', 'last'])
+        expect(result.pages.map(page => [page.index, page.text])).toEqual([[0, 'first'], [2, 'last']])
+        expect(result.processing).toMatchObject({ cloud_ocr_pages: null, pdf_order_check_pages: [1, 3] })
+        expect(trace.cloud).toBe('error')
+      } finally {
+        await reader.dispose()
+      }
+    },
+  )
 
   it('keeps large diagnostic lists from hiding the preview or changing complete results', () => {
     const pages = Array.from({ length: 10_000 }, (_, index): OcrPage => ({

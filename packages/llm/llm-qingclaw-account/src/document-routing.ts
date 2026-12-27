@@ -166,6 +166,12 @@ export async function readDocument(
     let result: OcrDocument
     try {
       result = cloudOcrDocument(await upload(payload, signal, indexes), options.quality)
+      if (!indexes && count !== undefined && count !== result.page_count) {
+        throw new LlmError('Cloud page count differs from the document.', 'INVALID_RESPONSE')
+      }
+      if (indexes && result.page_count !== indexes.length) {
+        throw new LlmError('Cloud OCR returned a different number of pages than were submitted.', 'INVALID_RESPONSE')
+      }
       if (trace && trace.cloud === 'none') trace.cloud = 'ok'
     } catch (error) {
       if (batch && error instanceof LlmError && (error.code === 'ACCOUNT_QUOTA' || error.code === 'ACCOUNT_QUOTA_HELD')) {
@@ -177,15 +183,7 @@ export async function readDocument(
       }
       throw error
     }
-    if (!indexes) {
-      if (count !== undefined && count !== result.page_count) {
-        throw new LlmError('Cloud page count differs from the document.', 'INVALID_RESPONSE')
-      }
-      return result
-    }
-    if (result.page_count !== indexes.length) {
-      throw new LlmError('Cloud OCR returned a different number of pages than were submitted.', 'INVALID_RESPONSE')
-    }
+    if (!indexes) return result
     const pages = result.pages.map((page, offset) => {
       const index = indexes[offset]
       if (index === undefined) throw new LlmError('Missing source page index.', 'INVALID_RESPONSE')
