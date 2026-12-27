@@ -13,6 +13,7 @@
     "src/types.ts"
   ],
   "references": [
+    { "path": "../../util/error" },
     { "path": "../../../vendor/cordis" },
     { "path": "../../api/gateway/tsconfig.client.json" },
     { "path": "../../api/remotes/tsconfig.client.json" },

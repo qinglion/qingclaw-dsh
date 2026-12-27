@@ -1,5 +1,6 @@
 import { readFile, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { withPublishedWorkbenchRanges } from './catalog-range-fallback.ts'
 import { readBoundedBody } from './feed.ts'
@@ -30,12 +31,12 @@ function url(value: unknown, source: URL, sameOrigin: boolean): string | undefin
  */
 export function parseWorkbenchCatalog(value: unknown, source: URL, registry = OFFICIAL_REGISTRY): WorkbenchCatalogEntry[] {
   if (!record(value) || value.schemaVersion !== 1 || !Array.isArray(value.workbenches)
-    || value.workbenches.length > 500) throw new Error('Invalid QingClaw workbench catalog')
+    || value.workbenches.length > 500) throw new HarnessError('Invalid QingClaw workbench catalog', 'WORKBENCH_INVALID_CATALOG')
   const names = new Set<string>()
   const panels = new Set<string>()
   const expectedRegistry = registry.endsWith('/') ? registry : registry + '/'
   return value.workbenches.map((row: unknown) => {
-    if (!record(row)) throw new Error('Invalid workbench entry')
+    if (!record(row)) throw new HarnessError('Invalid workbench entry', 'WORKBENCH_INVALID_CATALOG')
     const { packageName, panelId, version, title, description, author, category } = row
     const dsh = record(row.engines) && typeof row.engines.dsh === 'string' ? row.engines.dsh : undefined
     const entryRegistry = row.registry
@@ -48,7 +49,7 @@ export function parseWorkbenchCatalog(value: unknown, source: URL, registry = OF
       || typeof title !== 'string' || !title.trim() || typeof description !== 'string'
       || typeof author !== 'string' || typeof category !== 'string'
       || names.has(packageName) || (panelId !== undefined && panels.has(panelId))) {
-      throw new Error('Invalid QingClaw workbench entry')
+      throw new HarnessError('Invalid QingClaw workbench entry', 'WORKBENCH_INVALID_CATALOG')
     }
     names.add(packageName)
     if (panelId !== undefined) panels.add(panelId)
@@ -90,7 +91,7 @@ export async function fetchWorkbenchCatalog(
 ): Promise<WorkbenchCatalogEntry[]> {
   const response = await fetch(source, { headers: { Accept: 'application/json' }, credentials: 'omit', redirect: 'error',
     signal: AbortSignal.any([lifetime, AbortSignal.timeout(timeout)]) })
-  if (!response.ok) throw new Error(`Workbench catalog HTTP ${response.status}`)
+  if (!response.ok) throw new HarnessError(`Workbench catalog HTTP ${response.status}`, 'WORKBENCH_CATALOG_UNAVAILABLE')
   const bytes = await readBoundedBody(response, limit)
   const entries = parseWorkbenchCatalog(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)), source, registry)
   return withPublishedWorkbenchRanges(entries, source, timeout, limit, lifetime)

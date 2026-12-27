@@ -7,6 +7,7 @@
  * @module @qinglion/dsh-qingclaw-workbench/registry-auth
  */
 
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { Context } from '@deepseek-ai/cordis'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 
@@ -84,7 +85,7 @@ export class WorkbenchRegistryAccess {
     const session = await this.session()
     if (session === null) throw signInRequired()
     if (expected !== undefined && (expected?.origin !== session.origin || expected.token !== session.token)) {
-      throw new Error('青狮账号已切换，请使用当前账号重试。')
+      throw new HarnessError('青狮账号已切换，请使用当前账号重试。', 'WORKBENCH_ACCOUNT_CHANGED')
     }
     const key = [registry, session.origin, session.token].join('\n')
     const cached = this.cached.get(key)
@@ -115,7 +116,7 @@ export class WorkbenchRegistryAccess {
       // The platform withholds the credential from a free account, so the browser
       // asks for the professional plan instead of retrying.
       if (response.status === 402) throw proRequired()
-      throw new Error('无法获取青狮 npm 读取授权，请稍后重试。')
+      throw new HarnessError('无法获取青狮 npm 读取授权，请稍后重试。', 'WORKBENCH_GRANT_UNAVAILABLE')
     }
     const grant = await response.json() as {
       username?: unknown
@@ -128,17 +129,17 @@ export class WorkbenchRegistryAccess {
       || typeof grant.password !== 'string' || !/^qcn_[A-Za-z0-9_-]{43}$/.test(grant.password)
       || typeof grant.registry !== 'string' || grant.registry.replace(/\/+$/, '') !== registry.href.replace(/\/+$/, '')
       || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
-      throw new Error('青狮 npm 读取授权无效或已到期。')
+      throw new HarnessError('青狮 npm 读取授权无效或已到期。', 'WORKBENCH_GRANT_INVALID')
     }
     const login = await fetch(new URL('-/user/org.couchdb.user:' + grant.username, registry), {
       method: 'PUT', redirect: 'error', signal,
       headers: { 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify({ name: grant.username, password: grant.password, type: 'user', roles: [] }),
     })
-    if (!login.ok) throw new Error('青狮 npm 暂未接受本次读取授权，请稍后重试。')
+    if (!login.ok) throw new HarnessError('青狮 npm 暂未接受本次读取授权，请稍后重试。', 'WORKBENCH_GRANT_REJECTED')
     const answer = await login.json() as { token?: unknown }
     if (typeof answer.token !== 'string' || !answer.token || answer.token.length > 16384 || /\s/.test(answer.token)) {
-      throw new Error('青狮 npm 返回的令牌无效。')
+      throw new HarnessError('青狮 npm 返回的令牌无效。', 'WORKBENCH_INVALID_REGISTRY_REPLY')
     }
     return { token: answer.token, expiresAt }
   }

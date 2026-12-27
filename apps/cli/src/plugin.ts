@@ -1,4 +1,5 @@
 /** Profile package management and explicit, exact-version compatibility approvals. */
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { runPluginCommand, runProfilePnpm, setProfileVersionExemption, type PackageOperationOptions } from '@deepseek-ai/dsh-plugin-manager/operations'
 import { INSTALL_ANCHOR } from './profile-boot.ts'
 import { initProfile, readProfileCompatibility, resolveProfileDir, type ProfileContext } from '@deepseek-ai/dsh-app-boot'
@@ -8,9 +9,15 @@ import { existsSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
+function reportPluginFailure(error: unknown): void {
+  // Retain the CLI diagnostic prefix without exposing the implementation class.
+  const reason = error instanceof HarnessError && error.code.startsWith('CLI_') ? `Error: ${error.message}` : String(error)
+  process.stderr.write(`qingclaw: ${reason}\n`)
+}
+
 function requireDesktopProfile(dir: string): void {
   if (!existsSync(join(dir, 'package.json'))) {
-    throw new Error('Open 青狮龙虾 Desktop once to initialize its profile, then fully quit it before running qingclaw plugin --profile desktop.')
+    throw new HarnessError('Open 青狮龙虾 Desktop once to initialize its profile, then fully quit it before running qingclaw plugin --profile desktop.', 'CLI_PROFILE_UNAVAILABLE')
   }
 }
 
@@ -28,13 +35,13 @@ async function versionCommand(profile: string, args: readonly string[]): Promise
       else if (argument === '--dsh-version' && runtimeVersion === undefined) runtimeVersion = argumentsIterator.next().value
       else if (argument.startsWith('--dsh-version=') && runtimeVersion === undefined) runtimeVersion = argument.slice('--dsh-version='.length)
       else if (!argument.startsWith('-') && packageVersion === undefined) packageVersion = argument
-      else throw new Error(`unexpected argument ${JSON.stringify(argument)}`)
+      else throw new HarnessError(`unexpected argument ${JSON.stringify(argument)}`, 'CLI_INVALID_ARGUMENT')
     }
-    if (command === 'version-exemptions' && rest.length > 0) throw new Error('usage: qingclaw plugin version-exemptions')
+    if (command === 'version-exemptions' && rest.length > 0) throw new HarnessError('usage: qingclaw plugin version-exemptions', 'CLI_INVALID_ARGUMENT')
     let request: { packageVersion: string; runtimeVersion: string } | undefined
     if (command !== 'version-exemptions') {
       if (packageVersion === undefined || runtimeVersion === undefined) {
-        throw new Error(`usage: qingclaw plugin ${command} <package@version> --dsh-version <exact>${command === 'allow-version' ? ' --accept-risk' : ''}`)
+        throw new HarnessError(`usage: qingclaw plugin ${command} <package@version> --dsh-version <exact>${command === 'allow-version' ? ' --accept-risk' : ''}`, 'CLI_INVALID_ARGUMENT')
       }
       request = { packageVersion, runtimeVersion }
     }
@@ -62,7 +69,7 @@ async function versionCommand(profile: string, args: readonly string[]): Promise
     }, { waitMs: 120000 })
     return 0
   } catch (error) {
-    process.stderr.write(`qingclaw: ${String(error)}\n`)
+    reportPluginFailure(error)
     return 1
   }
 }
@@ -76,7 +83,7 @@ async function versionCommand(profile: string, args: readonly string[]): Promise
 export async function runPlugin(profile: string, args: readonly string[], packageManager?: ProfileContext['packageManager']): Promise<number> {
   if (profile === 'desktop') {
     try { requireDesktopProfile(resolveProfileDir(profile)) } catch (error) {
-      process.stderr.write(`qingclaw: ${String(error)}\n`)
+      reportPluginFailure(error)
       return 1
     }
   }

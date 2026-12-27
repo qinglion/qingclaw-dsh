@@ -4,6 +4,7 @@
  * absent. Off-screen commits still update the Tab domain.
  * @see [State](../../README.md#state)
  */
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { sidebarTargetFromElement, type SidebarRightTarget } from './focus.ts'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import { createSnapshotStore, type ObservableSnapshot, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -484,7 +485,7 @@ export class SidebarRightController implements ISidebarRight {
 
   openTabWorkspace(leading: string, trailing: readonly string[], selected: string): void {
     const { sessionId, actions } = this.require()
-    if (!trailing.includes(selected)) throw new Error(`sidebarRight: selected workspace page "${selected}" is not in the right pane`)
+    if (!trailing.includes(selected)) throw new HarnessError(`sidebarRight: selected workspace page "${selected}" is not in the right pane`, 'SIDEBAR_INVALID_SELECTION')
     for (const kind of [leading, ...trailing]) {
       if (this.tabs.get(kind) === undefined) throw new Error(`sidebarRight: no tab type is registered as "${kind}"`)
     }
@@ -648,7 +649,7 @@ export class SidebarRightController implements ISidebarRight {
     options: SidebarRightOpenTabOptions<K>,
   ): TabId | undefined {
     const definition = this.tabs.get(kind)
-    if (definition === undefined) throw new Error(`sidebarRight: no tab type is registered as "${kind}"`)
+    if (definition === undefined) throw new HarnessError(`sidebarRight: no tab type is registered as "${kind}"`, 'SIDEBAR_UNKNOWN_TAB_TYPE')
     const address = definition.multiple === true ? `${pageAddress(kind)}/${randomUUID()}` : pageAddress(kind)
     return this.place(sessionId, actions, { kind, contentId: address, title: definition.title(address) }, options)
   }

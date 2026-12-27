@@ -1,4 +1,5 @@
 /** QingClaw account surfaces composed from upstream slots: settings page, plan chip, composer notices and sidebar controls. */
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
@@ -127,13 +128,13 @@ export function apply(ctx: Context): void {
       onDesktop && transport?.streamBaseUrl !== undefined ? new URL(transport.streamBaseUrl).origin : window.location.origin,
       onDesktop ? 'desktop' : 'web',
     )
-    if (!result.ok) { popup?.close(); throw new Error('QingClaw sign-in did not start') }
+    if (!result.ok) { popup?.close(); throw new HarnessError('QingClaw sign-in did not start', 'QINGCLAW_SIGN_IN_FAILED') }
     const url = result.value.attempt?.authorizeUrl
     if (popup !== null && popup !== undefined && url !== undefined) popup.location.href = url
   }
   const signOut = async (): Promise<void> => {
     const result = await ctx.remote.account.signOut(clientMetadata())
-    if (!result.ok) throw new Error('QingClaw sign-out failed')
+    if (!result.ok) throw new HarnessError('QingClaw sign-out failed', 'QINGCLAW_SIGN_OUT_FAILED')
     await quota.refresh()
   }
   ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.section', () => ctx.slots.register({

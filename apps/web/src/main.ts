@@ -1,4 +1,5 @@
 /** Browser entry for the Web client. */
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import '@deepseek-ai/dsh-client-ui-theme/brand-font.css'
 import { AppWebEntry, applyIndexInjections } from '@deepseek-ai/dsh-client-web'
 
@@ -36,7 +37,7 @@ try {
         const script = document.createElement('script')
         script.src = src
         script.onload = () => { resolve() }
-        script.onerror = () => { reject(new Error('desktop web: failed to load ' + src)) }
+        script.onerror = () => { reject(new HarnessError('desktop web: failed to load an injected script', 'DESKTOP_SCRIPT_LOAD_FAILED')) }
         document.head.append(script)
       }))
       start()

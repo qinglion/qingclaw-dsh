@@ -10,6 +10,7 @@
  * contributing fiber: unloading a plugin removes its row, and the hub's own
  * disposal clears the registry.
  */
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { Service } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
 import type { PluginHubContract, PluginHubItem } from './contract.ts'
@@ -54,9 +55,9 @@ export class PluginHubRuntime extends Service implements PluginHubContract {
    */
   register(item: PluginHubItem): () => void {
     const dispose = this.ctx.effect(() => {
-      if (item.id === '') throw new Error('qingclaw-plugin-hub: a row needs a non-empty id')
+      if (item.id === '') throw new HarnessError('qingclaw-plugin-hub: a row needs a non-empty id', 'PLUGIN_HUB_INVALID_ROW')
       if (this.entries.has(item.id)) {
-        throw new Error(`qingclaw-plugin-hub: duplicate row "${item.id}"`)
+        throw new HarnessError(`qingclaw-plugin-hub: duplicate row "${item.id}"`, 'PLUGIN_HUB_DUPLICATE_ROW')
       }
       this.entries.set(item.id, item)
       this.publish()

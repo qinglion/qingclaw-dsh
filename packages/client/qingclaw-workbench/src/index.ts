@@ -2,6 +2,7 @@
 
 import { isAbsolute } from 'node:path'
 import { readFile } from 'node:fs/promises'
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { symbols, type Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { evaluatePluginCompatibility, getDshRuntimeVersion } from '@deepseek-ai/dsh-app-boot'
@@ -219,7 +220,7 @@ export default class QingClawWorkbench extends TypertRemoteService {
     this.assertOpen()
     const previous = this.finishedInstalls.get(requestId)?.record
     if (previous) {
-      if (previous.name !== name || previous.version !== version) throw new Error('Conflicting workbench installation request')
+      if (previous.name !== name || previous.version !== version) throw new HarnessError('Conflicting workbench installation request', 'WORKBENCH_INSTALL_CONFLICT')
       return Promise.resolve(previous)
     }
     return Promise.resolve(this.enqueueInstall(name, version, kind, requestId, managedVersion).record)
@@ -344,16 +345,16 @@ export default class QingClawWorkbench extends TypertRemoteService {
     this.assertOpen()
     if (!['install', 'update'].includes(kind) || typeof name !== 'string' || name.length > 214 || !WORKBENCH_PACKAGE.test(name)
       || typeof version !== 'string' || version.length > 255 || !WORKBENCH_VERSION.test(version)) {
-      throw new Error('Unknown workbench version')
+      throw new HarnessError('Unknown workbench version', 'WORKBENCH_UNKNOWN_VERSION')
     }
     const existing = this.activeInstalls.get(name)
     const withId = this.installByRequest(requestId)
-    if (withId && withId !== existing) throw new Error('Conflicting workbench installation request')
+    if (withId && withId !== existing) throw new HarnessError('Conflicting workbench installation request', 'WORKBENCH_INSTALL_CONFLICT')
     if (existing?.record.version === version) return existing
-    if (existing) throw new Error('Another version of this workbench is being installed.')
+    if (existing) throw new HarnessError('Another version of this workbench is being installed.', 'WORKBENCH_INSTALL_IN_PROGRESS')
     const verb = kind === 'install' ? '安装' : '升级'
     const manager = this.ctx.get('pluginManager') as BundleInstaller | undefined
-    if (manager === undefined) throw new Error(`当前运行环境不支持${verb}工作台。`)
+    if (manager === undefined) throw new HarnessError(`当前运行环境不支持${verb}工作台。`, 'WORKBENCH_UNSUPPORTED')
     // Account and source belong to the selection made at admission, even while another writer owns the profile.
     const waiting = this.executing !== undefined
     const selection = waiting ? this.captureSelection(manager, name) : Promise.resolve(undefined)
@@ -510,7 +511,7 @@ export default class QingClawWorkbench extends TypertRemoteService {
     // Cordis can wrap the same service in a fresh tracing proxy on every lookup.
     const current = this.ctx.get('pluginManager') as BundleInstaller | undefined
     if ((manager[symbols.original] ?? manager) !== (current?.[symbols.original] ?? current)) {
-      throw new Error('安装配置已切换，请在当前配置中重试。')
+      throw new HarnessError('安装配置已切换，请在当前配置中重试。', 'WORKBENCH_PROFILE_CHANGED')
     }
   }
 
@@ -549,7 +550,7 @@ export default class QingClawWorkbench extends TypertRemoteService {
       ? await this.directory.forInstall(preflight).catch((cause: unknown) => { throw unavailable('network', cause) })
       : (await this.directory.get(false)).entries
     const entry = entries.find(item => item.packageName === name && item.version === version)
-    if (!entry) throw new Error('Unknown workbench version')
+    if (!entry) throw new HarnessError('Unknown workbench version', 'WORKBENCH_UNKNOWN_VERSION')
     return { entry, entries }
   }
 
@@ -568,7 +569,7 @@ export default class QingClawWorkbench extends TypertRemoteService {
       if (job?.native) this.installPhase(job, progress.phase === 'installing' ? 'running' : progress.phase, progress.download)
     })
     if (config.cacheFile !== undefined && !isAbsolute(config.cacheFile)) {
-      throw new Error('qingclaw-workbench: cacheFile must be absolute')
+      throw new HarnessError('qingclaw-workbench: cacheFile must be absolute', 'WORKBENCH_INVALID_CONFIG')
     }
     const registryAccess: PluginRegistryAccess = {
       scope: '@qinglion',
@@ -706,10 +707,10 @@ function catalogVersionIssue(entry: WorkbenchCatalogEntry, exemptions: Record<st
 function publicHttpUrl(value: string, name = 'feedUrl'): URL {
   const url = new URL(value)
   if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.hostname === '') {
-    throw new Error(`qingclaw-workbench: ${name} must be an HTTP(S) URL`)
+    throw new HarnessError(`qingclaw-workbench: ${name} must be an HTTP(S) URL`, 'WORKBENCH_INVALID_CONFIG')
   }
   if (url.username !== '' || url.password !== '') {
-    throw new Error(`qingclaw-workbench: ${name} must not contain credentials`)
+    throw new HarnessError(`qingclaw-workbench: ${name} must not contain credentials`, 'WORKBENCH_INVALID_CONFIG')
   }
   return url
 }
@@ -718,7 +719,7 @@ function publicHttpUrl(value: string, name = 'feedUrl'): URL {
 function registryUrl(value: string): string {
   const address = publicHttpUrl(value, 'registry')
   if (address.search !== '' || address.hash !== '') {
-    throw new Error('qingclaw-workbench: registry must not carry a query or a fragment')
+    throw new HarnessError('qingclaw-workbench: registry must not carry a query or a fragment', 'WORKBENCH_INVALID_CONFIG')
   }
   return address.pathname.endsWith('/') ? address.href : address.href + '/'
 }

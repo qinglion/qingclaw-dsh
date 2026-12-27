@@ -1,3 +1,4 @@
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -56,9 +57,10 @@ export interface WorkbenchNotice {
 }
 
 /** An installation rejected by the Host's version compatibility check. */
-export class WorkbenchCompatibilityError extends Error {
+export class WorkbenchCompatibilityError extends HarnessError {
   constructor(readonly versions: WorkbenchIncompatibleVersion, diagnostic?: string) {
-    super(diagnostic ?? 'incompatible-version')
+    super(diagnostic ?? 'incompatible-version', 'WORKBENCH_INCOMPATIBLE_VERSION')
+    this.name = 'WorkbenchCompatibilityError'
   }
 }
 
@@ -159,7 +161,7 @@ const PRO_REQUIRED = 'qingclaw-workbench/pro-required'
 
 /** Keep the Host's failure code on the error so the UI can ask for a sign-in instead of a retry. */
 function remoteFailure(error: { readonly code: string; readonly message: string }): Error {
-  return Object.assign(new Error(error.message), { code: error.code })
+  return new HarnessError(error.message, error.code, { cause: error })
 }
 
 /**
@@ -245,7 +247,7 @@ function transportFault(error: { readonly code: string; readonly message: string
 }
 
 function unknownOutcome(): Error {
-  return Object.assign(new Error('Installation outcome unavailable'), { code: 'install-outcome-unknown' })
+  return new HarnessError('Installation outcome unavailable', 'install-outcome-unknown')
 }
 
 /**
@@ -325,7 +327,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
 
   function find(id: string): WorkbenchCatalogEntry {
     const entry = entries.find(item => item.packageName === id)
-    if (!entry) throw new Error('工作台目录中找不到该应用')
+    if (!entry) throw new HarnessError('工作台目录中找不到该应用', 'WORKBENCH_NOT_FOUND')
     return entry
   }
 
@@ -424,7 +426,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       throw new WorkbenchCompatibilityError(result.incompatible, result.diagnostic)
     }
     if (result.application === 'failed' || result.application === 'cancelled' || result.application === 'overridden') {
-      throw new Error(result.diagnostic ?? result.application)
+      throw new HarnessError(result.diagnostic ?? result.application, 'WORKBENCH_INSTALL_FAILED')
     }
     if (result.application === 'restart-required') restartRequired.add(id)
     if (updating) return
@@ -458,8 +460,8 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     if (disposed) return
     if (!snapshot) throw unknownOutcome()
     const [catalog, bundles, entitlement] = snapshot
-    if (!catalog.ok) throw new Error(catalog.error.message)
-    if (!bundles.ok) throw new Error(bundles.error.message)
+    if (!catalog.ok) throw remoteFailure(catalog.error)
+    if (!bundles.ok) throw remoteFailure(bundles.error)
     if (account === accountRevision) licence = entitlement
     entries = catalog.value.entries
     for (const entry of entries) {
@@ -703,7 +705,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       const reply = await ctx.remote.qingclawWorkbench.cancelWorkbenchInstall(task.record.requestId)
       if (!reply.ok) throw transportFault(reply.error) ? unknownOutcome() : remoteFailure(reply.error)
       if (reply.value.status === 'not-running') { await finish(task); return }
-      if (reply.value.status === 'too-late') throw Object.assign(new Error('Activation already started'), { code: 'cancel-too-late' })
+      if (reply.value.status === 'too-late') throw new HarnessError('Activation already started', 'cancel-too-late')
     })()
     task.cancellation = cancelling
     try { await cancelling } finally { delete task.cancellation }
@@ -767,7 +769,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     const has = present(id)
     if (kind === 'install' && has && !replaceable.has(id)) return
     if (kind === 'update' && !(has && (managed.has(id) || replaceable.has(id)))) return
-    if (offline) throw new Error(kind === 'install' ? '请联网刷新工作台目录后安装' : '请联网刷新工作台目录后更新')
+    if (offline) throw new HarnessError(kind === 'install' ? '请联网刷新工作台目录后安装' : '请联网刷新工作台目录后更新', 'WORKBENCH_OFFLINE')
     const incompatible = candidateIssue(entry)
     if (incompatible) throw new WorkbenchCompatibilityError(incompatible)
     dismissUpdateBatch()
@@ -888,7 +890,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
       if (!result.ok) throw remoteFailure(result.error)
       const { application, error } = result.value
       if (application === 'failed' || application === 'cancelled') {
-        throw new Error(error?.diagnostic ?? error?.code ?? application)
+        throw new HarnessError(error?.diagnostic ?? error?.code ?? application, 'WORKBENCH_REMOVE_FAILED')
       }
       // The profile no longer owns it; the installed inventory may still list it until a restart.
       removed.add(id)
@@ -959,7 +961,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
   const queueStream = ctx.remote.$stream<readonly WorkbenchActiveInstall[]>({
     name: 'workbench installation queue',
     open: signal => ctx.remote.qingclawWorkbench.watchActiveInstalls(signal),
-    ended: () => new Error('Workbench installation queue stream ended'),
+    ended: () => new HarnessError('Workbench installation queue stream ended', 'WORKBENCH_QUEUE_ENDED'),
   })
   void (async () => {
     for await (const frame of queueStream) {
@@ -981,7 +983,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     dismissNotice() { notices.shift(); notify() },
     async readReadme(id, version, language) {
       const entry = find(id)
-      if (entry.version !== version) throw new Error('工作台版本已变更')
+      if (entry.version !== version) throw new HarnessError('工作台版本已变更', 'WORKBENCH_VERSION_CHANGED')
       if (installed.get(id) === version) {
         const answer = await ctx.remote.pluginManager.readBundleDetail(id, language, { npmFileSources: [] })
         if (!answer.ok) throw remoteFailure(answer.error)

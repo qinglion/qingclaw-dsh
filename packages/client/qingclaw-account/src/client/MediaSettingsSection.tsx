@@ -1,4 +1,5 @@
 /** Per-kind device preferences populated by the signed-in account's website catalog. */
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { useCallback, useEffect, useState } from 'react'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -24,7 +25,7 @@ async function catalogRequest(kind: Kind, signal?: AbortSignal, id?: string): Pr
   if (!response.ok) {
     const value: unknown = await response.json().catch(() => null)
     const error = value && typeof value === 'object' && 'error' in value ? value.error : undefined
-    throw new Error(typeof error === 'string' && error ? error : 'HTTP ' + String(response.status))
+    throw new HarnessError(typeof error === 'string' && error ? error : 'HTTP ' + String(response.status), 'QINGCLAW_MEDIA_SETTINGS_UNAVAILABLE')
   }
   return await response.json() as Catalog
 }

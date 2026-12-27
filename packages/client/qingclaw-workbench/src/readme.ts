@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer'
 import { promisify } from 'node:util'
 import { gunzip } from 'node:zlib'
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { Parser } from 'tar'
 import { readBoundedBody } from './feed.ts'
 import type { WorkbenchCatalogEntry } from './types.ts'
@@ -16,7 +17,7 @@ const unpackGzip = promisify(gunzip)
 async function documentationFiles(tarball: Uint8Array, entry: WorkbenchCatalogEntry): Promise<Map<string, Buffer | null>> {
   const tar = await unpackGzip(tarball, { maxOutputLength: UNPACKED_LIMIT })
   // A published npm tar starts in package/. Do not let the tar parser decompress a nested archive.
-  if (tar.subarray(0, 8).toString() !== 'package/') throw new Error('Invalid workbench archive')
+  if (tar.subarray(0, 8).toString() !== 'package/') throw new HarnessError('Invalid workbench archive', 'WORKBENCH_INVALID_ARCHIVE')
   const files = new Map<string, Buffer | null>()
   await new Promise<void>((resolve, reject) => {
     const parser = new Parser({ strict: true, maxMetaEntrySize: 64 * 1024,
@@ -24,7 +25,7 @@ async function documentationFiles(tarball: Uint8Array, entry: WorkbenchCatalogEn
         && /(?:\.md|\.markdown|\/readme|\/package\.json|\/locale\/[\w-]+\.json)$/iu.test(path),
       onReadEntry(file) {
         const path = file.path.slice(8)
-        if (files.has(path) || files.size >= 20_000) { parser.abort(new Error('Invalid workbench document entries')); return }
+        if (files.has(path) || files.size >= 20_000) { parser.abort(new HarnessError('Invalid workbench document entries', 'WORKBENCH_INVALID_ARCHIVE')); return }
         files.set(path, null)
         if (file.size > DOCUMENT_LIMIT) { file.resume(); return }
         const chunks: Buffer[] = []
@@ -37,14 +38,14 @@ async function documentationFiles(tarball: Uint8Array, entry: WorkbenchCatalogEn
     parser.end(tar)
   })
   const manifest = JSON.parse(files.get('package.json')?.toString('utf8') ?? 'null') as { name?: unknown; version?: unknown } | null
-  if (manifest?.name !== entry.packageName || manifest.version !== entry.version) throw new Error('Workbench archive identity mismatch')
+  if (manifest?.name !== entry.packageName || manifest.version !== entry.version) throw new HarnessError('Workbench archive identity mismatch', 'WORKBENCH_ARCHIVE_MISMATCH')
   return files
 }
 
 function selectDocument(files: ReadonlyMap<string, Buffer | null>, language: string): string | null {
   const read = (name: string) => {
     const file = files.get(name)
-    if (file === null) throw new Error('Workbench document too large')
+    if (file === null) throw new HarnessError('Workbench document too large', 'WORKBENCH_DOCUMENT_TOO_LARGE')
     return file?.toString('utf8')
   }
   const parts = language.toLowerCase().split('-')
@@ -54,15 +55,15 @@ function selectDocument(files: ReadonlyMap<string, Buffer | null>, language: str
     const config = read('locale/' + locale + '.json')
     if (config === undefined) continue
     const value: unknown = JSON.parse(config)
-    if (value === null) throw new Error('Invalid workbench locale')
+    if (value === null) throw new HarnessError('Invalid workbench locale', 'WORKBENCH_INVALID_LOCALE')
     if (typeof value !== 'object' || !('meta' in value)) continue
     const { meta } = value
     const detail = meta && typeof meta === 'object' && 'detail' in meta ? meta.detail : undefined
     if (detail === undefined) continue
     if (typeof detail !== 'string' || !/\.(?:md|markdown)$/iu.test(detail) ||
-      detail.includes('\\') || detail.split('/').some(part => ['', '.', '..'].includes(part))) throw new Error('Invalid workbench document path')
+      detail.includes('\\') || detail.split('/').some(part => ['', '.', '..'].includes(part))) throw new HarnessError('Invalid workbench document path', 'WORKBENCH_INVALID_DOCUMENT_PATH')
     markdown = read(detail)
-    if (markdown === undefined) throw new Error('Missing declared workbench document')
+    if (markdown === undefined) throw new HarnessError('Missing declared workbench document', 'WORKBENCH_MISSING_DOCUMENT')
     break
   }
   if (markdown === undefined) {
@@ -86,14 +87,14 @@ function selectDocument(files: ReadonlyMap<string, Buffer | null>, language: str
 export async function readRegistryReadme(
   entry: WorkbenchCatalogEntry, language: string, lifetime: AbortSignal, token: string,
 ): Promise<string | null> {
-  if (!/^[a-z]{2,8}(?:-[a-z0-9]{1,8})*$/iu.test(language) || language.length > 64) throw new Error('Invalid workbench locale')
+  if (!/^[a-z]{2,8}(?:-[a-z0-9]{1,8})*$/iu.test(language) || language.length > 64) throw new HarnessError('Invalid workbench locale', 'WORKBENCH_INVALID_LOCALE')
   const signal = AbortSignal.any([lifetime, AbortSignal.timeout(ARCHIVE_DOWNLOAD_TIMEOUT_MS)])
   const leaf = entry.packageName.split('/')[1]
   const url = new URL(`${entry.packageName}/-/${leaf}-${entry.version}.tgz`, entry.registry)
   const response = await fetch(url, {
     signal, redirect: 'error', credentials: 'omit', headers: { authorization: 'Bearer ' + token },
   })
-  if (!response.ok) throw new Error('Workbench archive HTTP ' + String(response.status))
+  if (!response.ok) throw new HarnessError('Workbench archive HTTP ' + String(response.status), 'WORKBENCH_ARCHIVE_UNAVAILABLE')
   const source = await documentationFiles(await readBoundedBody(response, 100 * 1024 * 1024), entry)
   signal.throwIfAborted()
   return selectDocument(source, language)

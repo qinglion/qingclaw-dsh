@@ -1,4 +1,5 @@
 /** One authorized session tree per Host. A new login never inherits the previous share. */
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-client-connection'
@@ -30,7 +31,7 @@ async function exportTree(ctx: Context, id: string, signal: AbortSignal) {
   const response = await handler.fetch(new Request(url, { signal }), ctx.connection.browserPeer)
   if (!response.ok || !response.body || response.headers.get('content-type') !== 'application/zip') {
     await response.body?.cancel()
-    if (response.status >= 500) throw new Error('Session export unavailable')
+    if (response.status >= 500) throw new HarnessError('Session export unavailable', 'QINGCLAW_SESSION_EXPORT_UNAVAILABLE')
     return 'rejected'
   }
   const parts: Uint8Array<ArrayBuffer>[] = []

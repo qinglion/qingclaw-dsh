@@ -1,6 +1,8 @@
 import { constants } from 'node:fs'
 import { lstat, open, readdir, realpath } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
+import { ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
+import { QingClawPublishError } from './publish-error.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -72,10 +74,10 @@ export async function packageDirectory(root: string, directory: string): Promise
   // `./dsh-codex`, or `.`. Any name a filesystem accepts is a valid segment —
   // Chinese and spaces included. Only paths that could leave the root are refused.
   if (directory.startsWith('/') || directory.includes('\\') || /[\x00-\x1f]/.test(directory)) {
-    throw new Error('包目录必须是工作区内的相对路径。')
+    throw new ToolArgsError(['包目录必须是工作区内的相对路径。'])
   }
   const segments = directory.split('/').filter(segment => segment !== '' && segment !== '.')
-  if (segments.some(segment => segment === '..')) throw new Error('包目录必须是工作区内的相对路径。')
+  if (segments.some(segment => segment === '..')) throw new ToolArgsError(['包目录必须是工作区内的相对路径。'])
   const relative = segments.length === 0 ? '.' : segments.join('/')
   const resolved = join(root, relative)
   return await realpath(resolved).catch(() => undefined) === resolved ? resolved : undefined
@@ -96,7 +98,7 @@ interface WorkingDirectoryReader {
 export function sessionDirectory(ctx: Context, session: Session): string {
   const service = ctx.get('workingDirectory') as WorkingDirectoryReader | undefined
   const root = service?.get(session) ?? session.header.cwd
-  if (root === undefined) throw new Error('当前会话没有工作目录，无法定位要发布的包。')
+  if (root === undefined) throw new ToolContextUnavailableError('当前会话没有工作目录，无法定位要发布的包。')
   return root
 }
 
@@ -138,7 +140,7 @@ export async function listPluginPackages(root: string): Promise<PublishCandidate
     const next: { relative: string; directory: string }[] = []
     for (const { relative, directory } of level) {
       if (++inspected > MAX_LOOKUP_DIRECTORIES) {
-        throw new Error('工作区目录过多，请指定要发布的包目录。')
+        throw new QingClawPublishError('工作区目录过多，请指定要发布的包目录。', 'PUBLISH_WORKSPACE_TOO_LARGE')
       }
       const project = await detectPluginProject(directory)
       if (project) candidates.push({ directory: relative, project })

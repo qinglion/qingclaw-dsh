@@ -1,3 +1,4 @@
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { creatorFetch } from './api.ts'
 import { PROJECT_PATH } from '../types.ts'
 import type { WorkspacePluginState } from '../project-types.ts'
@@ -10,7 +11,7 @@ async function projectAt(query: Record<string, string>, signal: AbortSignal): Pr
     // Name the refusal so the page can show why it could not read the directory.
     const detail = await response.json().catch(() => null) as { error?: string; detail?: string } | null
     const code = detail?.error ?? 'http_' + String(response.status)
-    throw new Error(detail?.detail === undefined ? code : code + ' · ' + detail.detail)
+    throw new HarnessError(detail?.detail === undefined ? code : code + ' · ' + detail.detail, 'QINGCLAW_PROJECT_READ_FAILED')
   }
   const body = await response.json() as WorkspacePluginState
   return body
@@ -53,8 +54,8 @@ export async function getWorkspacePluginState(workspaceId: string, signal: Abort
   const url = new URL(PROJECT_PATH.slice(1), document.baseURI)
   url.searchParams.set('workspace', workspaceId)
   const response = await creatorFetch(url, { method: 'GET', signal })
-  if (response.status === 401 || response.status === 403) throw new Error('creator_required')
-  if (!response.ok) throw new Error('workspace_unavailable')
+  if (response.status === 401 || response.status === 403) throw new HarnessError('creator_required', 'QINGCLAW_CREATOR_REQUIRED')
+  if (!response.ok) throw new HarnessError('workspace_unavailable', 'QINGCLAW_WORKSPACE_UNAVAILABLE')
   const body = await response.json() as WorkspacePluginState
   return body
 }

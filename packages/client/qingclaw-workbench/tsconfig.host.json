@@ -17,6 +17,7 @@
     "src/types.ts"
   ],
   "references": [
+    { "path": "../../util/error" },
     { "path": "../../../vendor/cordis" },
     { "path": "../../../vendor/schemastery" },
     { "path": "../../typert/protocol" },

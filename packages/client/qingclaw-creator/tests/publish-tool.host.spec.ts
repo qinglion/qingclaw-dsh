@@ -239,7 +239,10 @@ it('offers publishing to signed-in creators, revoking discovery and execution af
   await vi.waitFor(() => { expect(host.remove).toHaveBeenCalledOnce() })
   const execute = await toolSession(tool, '/unused')
   expect(await execute({ packageName: '@qinglion/editor', version: '1.0.0', archive: 'editor.tgz',
-    integrity: 'sha512-unused', account: 'qc-11' })).toMatchObject({ isError: true, error: { message: '当前青狮账号没有发布权限。' } })
+    integrity: 'sha512-unused', account: 'qc-11' })).toMatchObject({
+    isError: true,
+    error: { message: '当前青狮账号没有发布权限。', info: { name: 'QingClawPublishError', code: 'PUBLISH_PERMISSION_DENIED' } },
+  })
 })
 
 it('ignores a creator lookup that completes after sign-out', async () => {
@@ -291,6 +294,13 @@ it('binds the package the user chose to the session so a later request needs no 
       f.setVersion('sha512-' + createHash('sha512').update(bytes).digest('base64'))
     })
     const execute = await toolSession(tool, f.directory)
+    expect(await execute({ ...args, directory: '../' })).toMatchObject({
+      isError: true, error: { info: { name: 'ToolArgsError', code: 'INVALID_ARGS' } },
+    })
+    expect(await execute(args)).toMatchObject({
+      isError: true, error: { info: { name: 'QingClawPublishError', code: 'PUBLISH_AMBIGUOUS_PACKAGE' } },
+    })
+    expect(upload).not.toHaveBeenCalled()
     // Naming the directory is the user's choice among equal candidates.
     expect(await execute({ ...args, directory: 'b' })).toMatchObject({ isError: false, value: { directory: 'b' } })
     // The session keeps that choice: resolving again would report two candidates.

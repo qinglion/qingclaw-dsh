@@ -5,6 +5,7 @@
  * @module @deepseek-ai/dsh/args
  */
 
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { Command, CommanderError, InvalidArgumentError } from 'commander'
 
 /** Boot a named profile and hand it the invocation's inner arguments. */
@@ -216,6 +217,6 @@ export function parseDshArgs(argv: readonly string[], version: string, manageDes
     return { mode: 'exit', exitCode: error.exitCode }
   }
   /* v8 ignore next -- an action resolves or Commander throws */
-  if (resolved === undefined) throw new Error('qingclaw: no invocation resolved')
+  if (resolved === undefined) throw new HarnessError('qingclaw: no invocation resolved', 'CLI_INVOCATION_UNRESOLVED')
   return resolved
 }

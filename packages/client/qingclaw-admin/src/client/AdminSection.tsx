@@ -1,3 +1,4 @@
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { type ChangeEvent, type MouseEvent, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Button, IconRefreshOutlineRegular, Input, Pill, SegmentedControl, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -26,7 +27,7 @@ function useList<K extends keyof Lists>(action: K, query: string, revision: numb
     marketRequest<Partial<Lists>>(action, controller.signal, { params: query ? { q: query } : {} })
       .then((payload) => {
         const entries = payload[action]
-        if (!entries || !Array.isArray(entries)) throw new Error('Invalid response')
+        if (!entries || !Array.isArray(entries)) throw new HarnessError('Invalid response', 'QINGCLAW_MARKET_INVALID_RESPONSE')
         if (!controller.signal.aborted) setRows(entries)
       })
       .catch((err: unknown) => {

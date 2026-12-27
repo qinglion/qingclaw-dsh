@@ -2,8 +2,9 @@ import { Agent as HttpAgent } from 'node:http'
 import { Agent as HttpsAgent } from 'node:https'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import { publish } from 'libnpmpublish'
+import { QingClawPublishError } from './publish-error.ts'
 import { sessionDirectory } from './project.ts'
 import { inspectArchive, registry, type PublishTarget } from './publish-archive.ts'
 
@@ -19,18 +20,18 @@ async function publishedIntegrity(
     redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
   })
   if (response.status === 404) return
-  if (!response.ok) throw new Error('无法核对私服版本，请稍后重试。')
+  if (!response.ok) throw new QingClawPublishError('无法核对私服版本，请稍后重试。', 'PUBLISH_REGISTRY_UNAVAILABLE')
   const packument: unknown = await response.json()
   if (!packument || typeof packument !== 'object' || !('name' in packument) || packument.name !== target.packageName
       || !('versions' in packument) || !packument.versions || typeof packument.versions !== 'object'
       || Array.isArray(packument.versions)) {
-    throw new Error('私服返回的包信息无效。')
+    throw new QingClawPublishError('私服返回的包信息无效。', 'PUBLISH_INVALID_REGISTRY_REPLY')
   }
   if (!Object.hasOwn(packument.versions, target.version)) return
   const version: unknown = (packument.versions as Record<string, unknown>)[target.version]
   const dist = version && typeof version === 'object' && 'dist' in version ? version.dist : undefined
   const integrity = dist && typeof dist === 'object' && 'integrity' in dist ? dist.integrity : undefined
-  if (typeof integrity !== 'string' || !integrity.trim()) throw new Error('私服版本缺少完整性记录。')
+  if (typeof integrity !== 'string' || !integrity.trim()) throw new QingClawPublishError('私服版本缺少完整性记录。', 'PUBLISH_INVALID_REGISTRY_REPLY')
   return integrity
 }
 
@@ -60,13 +61,13 @@ export async function publishPackage(
 }> {
   const directory = root()
   const session = await ctx.deepseekAccount.getPlatformSession()
-  if (!session) throw new Error('请先登录青狮后再发布。')
+  if (!session) throw new QingClawPublishError('请先登录青狮后再发布。', 'PUBLISH_SIGN_IN_REQUIRED')
   const prepared = await inspectArchive(directory, target)
   const verifyAccount = async () => {
     signal.throwIfAborted()
     const now = await ctx.deepseekAccount.getPlatformSession()
-    if (now?.origin !== session.origin || now.token !== session.token) throw new Error(accountChanged)
-    if (root() !== directory) throw new Error('发布期间会话目录已变更，请重新发起发布。')
+    if (now?.origin !== session.origin || now.token !== session.token) throw new QingClawPublishError(accountChanged, 'PUBLISH_ACCOUNT_CHANGED')
+    if (root() !== directory) throw new QingClawPublishError('发布期间会话目录已变更，请重新发起发布。', 'PUBLISH_WORKSPACE_CHANGED')
   }
   await verifyAccount()
   const headers = new Headers(session.requestHeaders)
@@ -76,15 +77,15 @@ export async function publishPackage(
     method: 'POST', headers, redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
   })
   if (!response.ok) {
-    throw new Error(response.status === 402 ? '发布插件需要专业版，请先开通专业版后再试。'
-      : response.status === 403 ? '当前青狮账号没有发布权限。'
-        : '无法获取青狮发布授权，请检查登录状态后重试。')
+    if (response.status === 402) throw new QingClawPublishError('发布插件需要专业版，请先开通专业版后再试。', 'PUBLISH_PRO_REQUIRED')
+    if (response.status === 403) throw new QingClawPublishError('当前青狮账号没有发布权限。', 'PUBLISH_PERMISSION_DENIED')
+    throw new QingClawPublishError('无法获取青狮发布授权，请检查登录状态后重试。', 'PUBLISH_GRANT_UNAVAILABLE')
   }
   const grant = await response.json() as { username?: string; password?: string; registry?: string; expires_at?: string }
-  if (grant.username !== target.account || !/^qc-[1-9]\d*$/.test(target.account)) throw new Error(accountChanged)
+  if (grant.username !== target.account || !/^qc-[1-9]\d*$/.test(target.account)) throw new QingClawPublishError(accountChanged, 'PUBLISH_ACCOUNT_CHANGED')
   if (!grant.password || !/^qcn_[a-zA-Z0-9_-]{43}$/.test(grant.password)
       || (grant.registry !== registryUrl && grant.registry !== registryUrl.slice(0, -1))
-      || !(Date.parse(grant.expires_at ?? '') > Date.now())) throw new Error('青狮发布授权无效或已到期。')
+      || !(Date.parse(grant.expires_at ?? '') > Date.now())) throw new QingClawPublishError('青狮发布授权无效或已到期。', 'PUBLISH_GRANT_INVALID')
 
   // Log in first: the same token authorizes the version check that follows.
   const login = await fetch(new URL('-/user/org.couchdb.user:' + grant.username, registryUrl), {
@@ -92,16 +93,16 @@ export async function publishPackage(
     headers: { 'content-type': 'application/json', accept: 'application/json' },
     body: JSON.stringify({ name: grant.username, password: grant.password, type: 'user', roles: [] }),
   })
-  if (!login.ok) throw new Error('青狮 npm 暂未接受本次发布授权，请稍后重试。')
+  if (!login.ok) throw new QingClawPublishError('青狮 npm 暂未接受本次发布授权，请稍后重试。', 'PUBLISH_GRANT_REJECTED')
   const auth = await login.json() as { token?: unknown }
   const token = auth.token
   if (typeof token !== 'string' || !token || token.length > 16384 || /\s/.test(token)) {
-    throw new Error('青狮 npm 返回的令牌无效。')
+    throw new QingClawPublishError('青狮 npm 返回的令牌无效。', 'PUBLISH_INVALID_REGISTRY_REPLY')
   }
   await verifyAccount()
   const inspectVersion = async () => {
     const known = await publishedIntegrity(target, signal, registryUrl, token)
-    if (known && known !== prepared.integrity) throw new Error('该版本已被其他内容占用，请更新版本号后重新打包。')
+    if (known && known !== prepared.integrity) throw new QingClawPublishError('该版本已被其他内容占用，请更新版本号后重新打包。', 'PUBLISH_VERSION_CONFLICT')
     return known
   }
   const result = { packageName: target.packageName, version: target.version, integrity: prepared.integrity, directory: prepared.directory }
@@ -112,7 +113,7 @@ export async function publishPackage(
   const transport = endpoint.protocol === 'https:' ? new HttpsAgent() : new HttpAgent()
   const abortUpload = () => { transport.destroy() }
   signal.addEventListener('abort', abortUpload, { once: true })
-  let failureCode = ''
+  let failure: QingClawPublishError | undefined
   try {
     // Options are assembled here. The workspace's .npmrc, hooks and environment
     // never receive these credentials. Redirects may not forward them off-origin.
@@ -123,7 +124,7 @@ export async function publishPackage(
       agent: (url: URL) => {
         signal.throwIfAborted()
         if (url.origin !== endpoint.origin || decodeURIComponent(url.pathname) !== '/' + target.packageName || url.search) {
-          throw new Error('Unexpected npm upload destination')
+          throw new QingClawPublishError('Unexpected npm upload destination', 'PUBLISH_INVALID_REGISTRY')
         }
         return transport
       },
@@ -133,15 +134,19 @@ export async function publishPackage(
     // npm errors may carry request options. Keep all such objects inside this host call.
     const code: unknown = error && typeof error === 'object' && 'code' in error ? error.code : undefined
     const status: unknown = error && typeof error === 'object' && 'statusCode' in error ? error.statusCode : undefined
-    failureCode = status === 413 || code === 'E413'
-      ? '包归档超过私服允许的 100 MB，请精简包内容（例如预览图）后重新发版。'
-      : code === 'E403' || code === 'E401' ? '私服拒绝发布，请检查当前账号的创作者权限和包归属。' : '无法确认私服写入结果，请稍后重试。'
+    if (status === 413 || code === 'E413') {
+      failure = new QingClawPublishError('包归档超过私服允许的 100 MB，请精简包内容（例如预览图）后重新发版。', 'PUBLISH_ARCHIVE_TOO_LARGE')
+    } else if (code === 'E403' || code === 'E401') {
+      failure = new QingClawPublishError('私服拒绝发布，请检查当前账号的创作者权限和包归属。', 'PUBLISH_PERMISSION_DENIED')
+    } else {
+      failure = new QingClawPublishError('无法确认私服写入结果，请稍后重试。', 'PUBLISH_OUTCOME_UNKNOWN')
+    }
   } finally {
     signal.removeEventListener('abort', abortUpload)
     transport.destroy()
   }
   if (await inspectVersion()) return { ...result, status: 'published' }
-  throw new Error(failureCode || '私服尚未返回对应版本，请稍后重试。')
+  throw failure ?? new QingClawPublishError('私服尚未返回对应版本，请稍后重试。', 'PUBLISH_OUTCOME_UNKNOWN')
 }
 
 /**
@@ -175,8 +180,8 @@ export function registerPublishTool(ctx: Context, canReadProjects: () => Promise
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
     async execute(args, exec) {
-      if (!await canReadProjects()) throw new Error('当前青狮账号没有发布权限。')
-      if (!exec.agent) throw new Error('当前工具仅支持工作区会话。')
+      if (!await canReadProjects()) throw new QingClawPublishError('当前青狮账号没有发布权限。', 'PUBLISH_PERMISSION_DENIED')
+      if (!exec.agent) throw new ToolContextUnavailableError('当前工具仅支持工作区会话。')
       const session = exec.agent.session
       const chosen = args.directory ?? bound.get(session.id)
       try {

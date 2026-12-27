@@ -1,3 +1,4 @@
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { CREATOR_PATH, type CreatorPackage } from '../types.ts'
 
 type Transport = { __DSH_TRANSPORT__?: { fetch?(url: URL, init: RequestInit): Promise<Response> } }
@@ -22,7 +23,7 @@ async function request<T>(action: string, signal: AbortSignal, post = false, fie
     const detail = data && typeof data === 'object' ? data : {}
     const message = 'message' in detail && typeof detail.message === 'string' ? detail.message : ''
     const error = 'error' in detail && typeof detail.error === 'string' ? detail.error : ''
-    throw new Error(message || error || `HTTP ${response.status}`, { cause: response.status })
+    throw new HarnessError(message || error || `HTTP ${response.status}`, 'QINGCLAW_CREATOR_REQUEST_FAILED', { cause: response.status })
   }
   return data as T
 }

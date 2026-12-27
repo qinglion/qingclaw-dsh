@@ -1,3 +1,4 @@
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { CONTROL_PATH } from './types.ts'
 
 type ShellTransport = { __DSH_TRANSPORT__?: { fetch?: (url: URL, init: RequestInit) => Promise<Response> } }
@@ -22,10 +23,10 @@ export async function marketRequest<T>(action: string, signal: AbortSignal, opti
   })
   const payload: unknown = await response.json().catch(() => undefined)
   if (!response.ok || payload === undefined) {
-    if (action === 'list' && response.status === 404) throw new Error('listing_api_unavailable')
+    if (action === 'list' && response.status === 404) throw new HarnessError('listing_api_unavailable', 'QINGCLAW_MARKET_LISTING_UNAVAILABLE')
     const details = payload && typeof payload === 'object' ? payload as Record<string, unknown> : {}
     const message = typeof details.message === 'string' ? details.message : details.error
-    throw new Error(typeof message === 'string' ? message : `HTTP ${response.status}`, { cause: response.status })
+    throw new HarnessError(typeof message === 'string' ? message : `HTTP ${response.status}`, 'QINGCLAW_MARKET_REQUEST_FAILED', { cause: response.status })
   }
   return payload as T
 }

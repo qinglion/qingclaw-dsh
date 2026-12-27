@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 const boot = vi.hoisted(() => ({
   run: vi.fn(),
-  applyIndexInjections: vi.fn(async () => {}),
+  applyIndexInjections: vi.fn(async (_rows: unknown, _load: (src: string) => Promise<void>) => {}),
 }))
 vi.mock('@deepseek-ai/dsh-client-web', () => ({
   AppWebEntry: class { run = boot.run },
@@ -43,6 +43,31 @@ it('rejects the shared boot wait when the Desktop Host cannot start', async () =
   await rejected
   expect(boot.applyIndexInjections).not.toHaveBeenCalled()
   expect(boot.run).toHaveBeenCalledWith(expect.any(Function))
+})
+
+it('rejects a failed Desktop script without forwarding its private URL to recovery', async () => {
+  document.body.innerHTML = '<div id="root"></div>'
+  const gate = Promise.withResolvers<undefined>()
+  const failed = vi.fn(async () => {})
+  const src = '/fixture-plugin.js?ticket=private-fixture#session'
+  boot.applyIndexInjections.mockImplementationOnce(async (_rows, load) => {
+    const pending = load(src)
+    const script = document.head.querySelector('script[src^="/fixture-plugin.js"]')
+    if (!script) throw new Error('Expected the injected test script')
+    script.dispatchEvent(new Event('error'))
+    script.remove()
+    await pending
+  })
+  const rejected = expect(gate.promise).rejects.toMatchObject({
+    code: 'DESKTOP_SCRIPT_LOAD_FAILED', message: 'desktop web: failed to load an injected script',
+  })
+  vi.stubGlobal('__DSH_BOOT_READY__', gate)
+  vi.stubGlobal('dshDesktopBoot', { ready: async () => ({ injections: [], streamBaseUrl: 'http://127.0.0.1:3080' }), failed })
+  vi.stubGlobal('__DSH_TRANSPORT__', undefined)
+  await import('../src/main.ts')
+  await rejected
+  expect(boot.run).toHaveBeenCalledOnce()
+  expect(failed).not.toHaveBeenCalled()
 })
 
 it('leaves browser failure presentation with the Web boot kernel', async () => {

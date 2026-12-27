@@ -1,5 +1,6 @@
 /** Validation, bounded download, and durable-cache encoding for the QingClaw Feed v1 boundary. */
 
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { WorkbenchCourse, WorkbenchFeed, WorkbenchVideo } from './types.ts'
 
 /** Hard protocol limits inherited from the public Feed v1 producer. */
@@ -25,8 +26,11 @@ export interface WorkbenchCacheRecord {
 }
 
 /** A malformed or unsupported public response. */
-export class WorkbenchFeedFormatError extends Error {
-  override name = 'WorkbenchFeedFormatError'
+export class WorkbenchFeedFormatError extends HarnessError {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, 'WORKBENCH_INVALID_FEED', options)
+    this.name = 'WorkbenchFeedFormatError'
+  }
 }
 
 /**
@@ -45,7 +49,7 @@ export async function fetchOfficialFeed(options: FeedFetchOptions): Promise<Work
     redirect: 'follow',
     signal,
   })
-  if (!response.ok) throw new Error(`QingClaw Feed returned HTTP ${String(response.status)}`)
+  if (!response.ok) throw new HarnessError(`QingClaw Feed returned HTTP ${String(response.status)}`, 'WORKBENCH_FEED_UNAVAILABLE')
   const bytes = await readBoundedBody(response, options.maxResponseBytes)
   let text: string
   try {
@@ -182,7 +186,7 @@ function parseCourse(value: unknown): WorkbenchCourse | undefined {
  */
 export async function readBoundedBody(response: Response, limit: number): Promise<Uint8Array> {
   const declared = Number(response.headers.get('content-length'))
-  if (Number.isFinite(declared) && declared > limit) throw new Error('QingClaw Feed response exceeds the byte limit')
+  if (Number.isFinite(declared) && declared > limit) throw new HarnessError('QingClaw Feed response exceeds the byte limit', 'WORKBENCH_FEED_TOO_LARGE')
   const reader = response.body?.getReader()
   if (reader === undefined) return new Uint8Array()
   const chunks: Uint8Array[] = []
@@ -194,7 +198,7 @@ export async function readBoundedBody(response: Response, limit: number): Promis
       total += value.byteLength
       if (total > limit) {
         await reader.cancel()
-        throw new Error('QingClaw Feed response exceeds the byte limit')
+        throw new HarnessError('QingClaw Feed response exceeds the byte limit', 'WORKBENCH_FEED_TOO_LARGE')
       }
       chunks.push(value)
     }
