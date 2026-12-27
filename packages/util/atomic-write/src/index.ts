@@ -154,18 +154,25 @@ async function readLockRecord(lockPath: string): Promise<string | undefined> {
  * holder can no longer release it, and no other contender can remove it
  * without the claim, so a removal never deletes a lock another contender
  * acquired after the dead holder's, including one whose holder reused the PID.
- * @returns Whether this call removed the dead holder's lock.
+ * @returns Whether it removed a dead holder's lock or an abandoned claim.
+ * Either result requires a fresh acquisition attempt on the original lock.
  */
-async function takeOverExitedLock(lockPath: string): Promise<boolean> {
+async function takeOverExitedLock(lockPath: string, recoverClaim = true): Promise<boolean> {
   const record = await readLockRecord(lockPath)
   if (record === undefined || !holderExited(record)) return false
   const claim = `${lockPath}.takeover-${createHash('sha256').update(record).digest('hex').slice(0, 16)}`
   try {
     await writeFile(claim, `${process.pid}\n`, { mode: 0o600, flag: 'wx' })
   } catch (error) {
-    // Another contender owns the claim for this record, or Windows still deletes the claim it released.
-    const code = (error as NodeJS.ErrnoException).code
-    if (code === 'EEXIST' || code === 'EPERM') return false
+    // The claimant can exit before removing the old lock. Serialize recovery
+    // of that claim the same way, at most one level deep. A live or incomplete
+    // claim still blocks takeover, as does a contended recovery claim.
+    if (await isLockContention(error, claim)) {
+      if (!recoverClaim) return false
+      return takeOverExitedLock(claim, false)
+    }
+    // Windows can still be deleting a released claim.
+    if ((error as NodeJS.ErrnoException).code === 'EPERM') return false
     throw error
   }
   try {
@@ -180,7 +187,7 @@ async function takeOverExitedLock(lockPath: string): Promise<boolean> {
     return true
   } finally {
     await rm(claim, { force: true }).catch((error: unknown) => {
-      // A claim left behind names a record that is no longer the lock, so it blocks no later takeover.
+      // Preserve the result of the attempt even when claim cleanup fails.
       void error
     })
   }

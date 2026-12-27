@@ -299,7 +299,7 @@
     {
       "glob": "packages/util/**",
       "kind": "upstream-worthy",
-      "intent": "原子写入与官方 bundle 注册的发行版补充",
+      "intent": "原子写入可选择持久化，写入方和接管者先后退出时可恢复文件锁，保留官方 bundle 注册",
       "exit": "上游合并 PR 后删除",
       "pr": "待提交"
     },

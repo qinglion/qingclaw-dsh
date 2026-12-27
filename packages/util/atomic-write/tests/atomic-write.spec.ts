@@ -109,6 +109,11 @@ function record(pid: number): string {
   return `${String(pid)}\n`
 }
 
+/** The sibling that coordinates contenders for one holder record. */
+function claimPath(lock: string, held: string): string {
+  return `${lock}.takeover-${createHash('sha256').update(held).digest('hex').slice(0, 16)}`
+}
+
 /** Resolve once the lockfile exists, so contention is measured against a held lock. */
 async function waitForLock(lockPath: string): Promise<void> {
   for (;;) {
@@ -420,17 +425,73 @@ describe('withFileLock', () => {
     await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/timed out waiting for the writer lock/)
   })
 
-  it('leaves an exited holder\'s lock to the contender that claimed its record', async () => {
+  it.each([
+    ['a live claimant', record(process.pid)],
+    ['a partial record', String(EXITED_PID)],
+    ['an empty record', ''],
+  ])('leaves the lock in place for %s', async (_label, owner) => {
     const dir = await scratch()
     const target = join(dir, 'document')
     probeExited()
     const held = record(EXITED_PID)
     await writeFile(`${target}.lock`, held)
-    const claim = `${target}.lock.takeover-${createHash('sha256').update(held).digest('hex').slice(0, 16)}`
-    await writeFile(claim, '1\n')
+    const claim = claimPath(`${target}.lock`, held)
+    await writeFile(claim, owner)
 
-    await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/timed out waiting for the writer lock/)
+    await expect(withFileLock(target, async () => {}, { waitMs: 0 })).rejects.toBeInstanceOf(FileLockError)
+    expect(await readFile(claim, 'utf8')).toBe(owner)
     expect(await readFile(`${target}.lock`, 'utf8')).toBe(held)
+  })
+
+  it('recovers without waiting when both a writer and its claimant exited', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const held = record(EXITED_PID)
+    const claim = claimPath(`${target}.lock`, held)
+    probeExited([EXITED_PID, EXITED_PID + 1])
+    await writeFile(`${target}.lock`, held)
+    await writeFile(claim, record(EXITED_PID + 1))
+    const operation = vi.fn(async () => readFile(`${target}.lock`, 'utf8'))
+
+    await expect(withFileLock(target, operation, { waitMs: 0 })).resolves.toBe(record(process.pid))
+    expect(operation).toHaveBeenCalledOnce()
+    expect(await readdir(dir)).toEqual([])
+  })
+
+  it('keeps a claim that a new contender acquired during recovery', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const held = record(EXITED_PID)
+    const claim = claimPath(`${target}.lock`, held)
+    probeExited([EXITED_PID, EXITED_PID + 1])
+    await writeFile(`${target}.lock`, held)
+    await writeFile(claim, record(EXITED_PID + 1))
+    state.afterClaim = async () => {
+      state.afterClaim = undefined
+      await rm(claim)
+      await writeFile(claim, record(process.pid))
+    }
+    const operation = vi.fn(async () => {})
+
+    await expect(withFileLock(target, operation, { waitMs: 0 })).rejects.toBeInstanceOf(FileLockError)
+    expect(operation).not.toHaveBeenCalled()
+    expect(await readFile(claim, 'utf8')).toBe(record(process.pid))
+    expect(await readFile(`${target}.lock`, 'utf8')).toBe(held)
+  })
+
+  it('stops at a contended recovery claim', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const held = record(EXITED_PID)
+    const claim = claimPath(`${target}.lock`, held)
+    const nested = claimPath(claim, held)
+    probeExited()
+    for (const path of [`${target}.lock`, claim, nested]) await writeFile(path, held)
+    const operation = vi.fn(async () => {})
+
+    await expect(withFileLock(target, operation, { waitMs: 0 })).rejects.toBeInstanceOf(FileLockError)
+    expect(operation).not.toHaveBeenCalled()
+    for (const path of [`${target}.lock`, claim, nested]) expect(await readFile(path, 'utf8')).toBe(held)
   })
 
   it('keeps a lock that another contender acquired while this one claimed the exited record', async () => {
