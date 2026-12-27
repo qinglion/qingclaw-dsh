@@ -65,3 +65,22 @@ it('continues the first local page after a short whole-PDF order conflicts', asy
     expect(upload).toHaveBeenCalledOnce()
   } finally { await reader.dispose() }
 })
+
+it('checks image markers independently while another uncached read is in flight', async () => {
+  const reader = new DocumentReader()
+  const owner = {}
+  const upload = vi.fn(async () => receipt)
+  try {
+    const initial = await reader.read(owner, png, image, upload)
+    const cursor = continuation(formatOcrPreview(initial))
+    const fresh = reader.read(owner, png, image, upload)
+    const shared = reader.read(owner, png, { ...image, ...cursor }, upload)
+    const stale = reader.read(owner, png, { ...image, ...cursor, start_offset: cursor.start_offset - 1 }, upload)
+    await Promise.all([
+      expect(fresh).resolves.toMatchObject({ pages: [{ text }] }),
+      expect(shared).resolves.toMatchObject({ pages: [{ text }] }),
+      expect(stale).rejects.toThrow('start_offset'),
+    ])
+    expect(upload).toHaveBeenCalledTimes(2)
+  } finally { await reader.dispose() }
+})
