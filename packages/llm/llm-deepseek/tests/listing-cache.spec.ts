@@ -553,3 +553,24 @@ it('keeps the committed listing and reports a failed change observer', async () 
   await expect(first).resolves.toMatchObject({ listing: listing('a') })
   expect(warn).toHaveBeenCalledWith(expect.stringContaining('change notification failed'))
 })
+
+it.each(['credential', 'url'])('withholds the replacement listing from previous first readers after a %s change', async (change) => {
+  const { catalog, loads, flush, credential, settings } = harness(60_000, false)
+  const first = catalog.view()
+  const sibling = catalog.view()
+  await flush()
+  expect(loads).toHaveLength(1)
+  if (change === 'credential') credential('token-b')
+  else settings.url = 'https://other.example/models'
+  const replacement = catalog.view()
+  await flush()
+  expect(loads[0]!.signal.aborted).toBe(true)
+  loads[1]!.settle.resolve(listing('b'))
+  await expect(replacement).resolves.toEqual({ authenticated: true, listing: listing('b') })
+  loads[0]!.settle.resolve(listing('a'))
+  for (const previous of [first, sibling]) {
+    await expect(previous).resolves.toEqual({ authenticated: false, listing: undefined })
+  }
+  expect(catalog.current()).toEqual({ authenticated: true, listing: listing('b') })
+  expect(loads).toHaveLength(2)
+})

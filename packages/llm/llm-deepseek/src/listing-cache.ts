@@ -94,7 +94,7 @@ export class ModelListingCache {
    * automatic refresh uses the latest route settings; failures retain the last successful listing, including badges.
    * @param settings - endpoint and timing of the caller's configuration generation.
    * @param signal - abandons this wait only; the shared load continues.
-   * @returns the view after any first load of the scope settles.
+   * @returns the listing for this scope or an unauthenticated view if it changed during the first load.
    */
   async view(settings: ListingSettings, signal?: AbortSignal): Promise<ListingView> {
     const authorization = await this.dependencies.credential(settings.url)
@@ -102,8 +102,12 @@ export class ModelListingCache {
     if (this.closed) return this.current()
     const credential = this.selectCredential(settings, authorization)
     if (credential !== undefined) {
-      if (this.settledAt === undefined) await abandonable(this.start(settings, credential), signal)
-      else if (this.dependencies.now() - this.settledAt >= settings.maxAgeMs) void this.start(settings, credential)
+      if (this.settledAt === undefined) {
+        const scope = this.scope
+        await abandonable(this.start(settings, credential), signal)
+        // A superseded first reader must not inherit the replacement credential's listing.
+        if (scope !== this.scope) return { authenticated: false, listing: undefined }
+      } else if (this.dependencies.now() - this.settledAt >= settings.maxAgeMs) void this.start(settings, credential)
     }
     return this.current()
   }

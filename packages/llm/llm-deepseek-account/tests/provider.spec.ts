@@ -252,3 +252,30 @@ it('connects its route id and deployment, so other DeepSeek consumers send the a
   expect(await ctx.deepseekAuth.authorize(search)).toMatchObject({ endpoint: 'https://api.deepseek.com/v1/tools/search' })
   expect(asked).toEqual(['https://account.deepseek.test/v1/tools/search', 'https://api.deepseek.com/v1/tools/search'])
 })
+
+it('withholds the replacement login listing from the old account reader', async () => {
+  let token = 'first-account'
+  const opened = Promise.withResolvers<undefined>()
+  const late = Promise.withResolvers<Response>()
+  const origin = 'https://account.deepseek.test'
+  const calls = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const request = new Request(input, init)
+    if (request.url !== origin + '/models') throw new Error('unexpected route')
+    if (request.headers.get('x-dsh-auth-token') === 'first-account') {
+      opened.resolve(undefined)
+      return late.promise
+    }
+    return Response.json({ data: [PRO] })
+  })
+  const ctx = await host(origin, () => token)
+  await ctx.plugin(DeepSeekAuth)
+  await ctx.plugin(Account, { baseURL: origin + '/anthropic' })
+  const first = ctx.llm.listModels('deepseek-account')
+  await opened.promise
+  token = 'second-account'
+  const other = await ctx.llm.listModels('deepseek-account')
+  late.resolve(Response.json({ data: [FLASH] }))
+  expect(other.map(row => row.id)).toEqual(['deepseek-v4-pro'])
+  await expect(first).resolves.toEqual([])
+  expect(calls).toHaveBeenCalledTimes(2)
+})

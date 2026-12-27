@@ -26,7 +26,7 @@ afterEach(async () => {
 })
 
 /** Answer the official listing URL with `reply`; any other request fails, so nothing reaches the network. */
-function officialListing(reply: (request: Request, index: number) => Response) {
+function officialListing(reply: (request: Request, index: number) => Response | Promise<Response>) {
   const requests: Request[] = []
   vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
     const request = new Request(input, init)
@@ -223,4 +223,25 @@ it.each([undefined, null])('notifies an idle client when a badge is replaced and
   await vi.advanceTimersByTimeAsync(600_000)
   expect(changed).toHaveBeenCalledTimes(3)
   expect((await ctx.llm.listModels('deepseek-official'))[0]).not.toHaveProperty('badge')
+})
+
+it('withholds the replacement listing from the prior API-key reader', async () => {
+  const late = Promise.withResolvers<Response>()
+  const opened = Promise.withResolvers<undefined>()
+  const requests = officialListing((_request, index) => {
+    if (index > 0) return listing(PRO)()
+    opened.resolve(undefined)
+    return late.promise
+  })
+  const { ctx } = await host()
+  await ctx.plugin(DeepSeekAuth)
+  await ctx.plugin(ApiKey, {})
+  const first = ids(ctx)
+  await opened.promise
+  vi.stubEnv('DEEPSEEK_API_KEY', 'next-fixture-key')
+  const second = await ids(ctx)
+  late.resolve(listing(FLASH)())
+  expect(second).toEqual(['deepseek-v4-pro'])
+  await expect(first).resolves.toEqual([])
+  expect(requests.map(request => request.headers.get('x-api-key'))).toEqual(['fixture-api-key', 'next-fixture-key'])
 })

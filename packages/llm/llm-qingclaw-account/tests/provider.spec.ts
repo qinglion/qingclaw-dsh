@@ -3183,7 +3183,10 @@ describe('model menu account changes', () => {
     expect(grants).toBe(2)
   })
 
-  it.each([200, 401])('ignores a late website catalog HTTP %s when a new login obtains the same JWT', async (status) => {
+  it.each([
+    { first: false, status: 200 }, { first: false, status: 401 },
+    { first: true, status: 200 }, { first: true, status: 401 }, { first: true, status: 503 },
+  ])('isolates a late catalog HTTP $status with a reissued JWT (first read: $first)', async ({ first, status }) => {
     const shared = jwt(1)
     let grants = 0
     let listed = 0
@@ -3196,22 +3199,23 @@ describe('model menu account changes', () => {
         return grant(shared)
       }
       if (path !== '/auth-api/v0/dsh/models') throw new Error('unexpected route')
-      if (++listed === 2) {
+      if (++listed === (first ? 1 : 2)) {
         opened.resolve(undefined)
         return late.promise
       }
       return Response.json({ data: [{ id: listed === 1 ? 'prior-only' : 'active-only' }] })
     })
     const list = async () => (await ctx.llm.listModels('deepseek-account')).map(model => model.id)
-    expect(await list()).toEqual(['prior-only'])
-    const refresh = ctx.llm.refreshModels('deepseek-account')
+    if (!first) expect(await list()).toEqual(['prior-only'])
+    const pending = first ? list() : ctx.llm.refreshModels('deepseek-account')
     await opened.promise
     ctx.emit('deepseek-account/signed-out')
     const visible = await list()
     late.resolve(Response.json({ data: [{ id: 'expired-response' }] }, { status }))
-    await refresh
+    const previous = await pending
+    if (first) expect(previous).toEqual([])
     const after = await list()
-    expect({ visible, after, listed, grants }).toEqual({ visible: ['active-only'], after: ['active-only'], listed: 3, grants: 2 })
+    expect({ visible, after, listed, grants }).toEqual({ visible: ['active-only'], after: ['active-only'], listed: first ? 2 : 3, grants: 2 })
   })
 
   it('discards the first response if the account changed before another menu was opened', async () => {

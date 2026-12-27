@@ -207,7 +207,7 @@
     {
       "glob": "packages/llm/**",
       "kind": "upstream-worthy",
-      "intent": "模型目录计价倍数、模态与用量口径",
+      "intent": "模型目录的登录隔离、计价倍数、模态与用量口径",
       "exit": "上游合并 PR 后删除",
       "pr": "待提交"
     },
