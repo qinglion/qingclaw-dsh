@@ -84,21 +84,25 @@ async function readBody(response: Response, max: number): Promise<unknown> {
  * @param keys - Session-bound account credentials, never the website service key.
  * @param baseURL - Inference route from the active QingClaw provider.
  * @param readTokens - Only receipt reads may use a short token when credits are exhausted or reserved.
+ * @param expectedSession - Device grant selected before preparing the workspace.
  * @returns A client that omits device credentials and attributes only new submissions.
  */
-export async function gatewayMedia(keys: ModelKeyCache, baseURL: string, readTokens?: ModelTokenCache): Promise<GatewayMedia> {
+export async function gatewayMedia(
+  keys: ModelKeyCache, baseURL: string, readTokens?: ModelTokenCache, expectedSession?: string,
+): Promise<GatewayMedia> {
   const origin = new URL(baseURL).origin
-  const key = await keys.resolveBound().catch((error: unknown) => {
+  const key = await keys.resolveBound(expectedSession).catch((error: unknown) => {
     if (readTokens && error instanceof LlmError && (error.code === 'ACCOUNT_QUOTA' || error.code === 'ACCOUNT_QUOTA_HELD')) return null
     throw error
   })
-  const token = key === null ? await readTokens?.resolve() : undefined
+  const credential = key === null ? await readTokens?.resolveWithOrigin(expectedSession) : undefined
+  const token = credential?.token
   const auth = new Headers()
   if (key) auth.set('authorization', 'Bearer ' + key.key)
   else if (token) auth.set('x-qingclaw-receipt-token', token)
   else throw new LlmError('请先登录青狮账号。', 'ACCOUNT_SIGN_IN_REQUIRED')
   const current = async (use: 'request' | 'receipt') => {
-    const same = key ? await keys.isCurrent(key, use) : await readTokens?.resolve() === token
+    const same = key ? await keys.isCurrent(key, use) : credential && await readTokens?.ownsListing(credential.identity)
     if (!same) throw new LlmError('账号已切换，已停止当前媒体任务。', 'ABORTED')
   }
   function reject() {

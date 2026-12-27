@@ -3,10 +3,11 @@ import { Buffer } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
 import { isIP } from 'node:net'
 import { posix } from 'node:path'
-import type { FileSystem, FsTarget } from '@deepseek-ai/dsh-fs'
+import type { FileSystem, FsTarget, FsVersion } from '@deepseek-ai/dsh-fs'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import { HarnessError, LlmError } from '@deepseek-ai/dsh-llm'
 import { MediaArgumentError, type MediaKind } from './media.ts'
+import type { MediaLogin } from './media-login.ts'
 import { normalizedMediaOutputDirectory } from './media-output-path.ts'
 
 const labels = { image: '图片', video: '视频', audio: '语音' }
@@ -28,6 +29,7 @@ export interface MediaWorkspace {
   files: FileSystem
   cwd: string
   sessionId: string
+  login: MediaLogin
   signal: AbortSignal
   policy?: WritePolicy
   videoContent?: (task: string, signal?: AbortSignal) => Promise<Response>
@@ -95,19 +97,26 @@ export async function checkMediaDestination(work: MediaWorkspace, args: MediaOut
 }
 
 function indexPath(work: MediaWorkspace, id: string, item?: string): string {
-  return '.dsh/qingclaw/media-output/' + digest(JSON.stringify([work.sessionId, id, item ?? 'destination'])) + '.json'
+  return '.dsh/qingclaw/media-output/' + digest(JSON.stringify([work.login.scope, work.sessionId, id, item ?? 'destination'])) + '.json'
 }
-async function readIndex(work: MediaWorkspace, path: string): Promise<Record<string, unknown> | undefined> {
+async function readIndex(work: MediaWorkspace, path: string): Promise<{ value: Record<string, unknown>; version: FsVersion } | undefined> {
   const target = await inside(work, path)
   const stat = await work.files.stat(target, work.signal)
   if (!stat || stat.type !== 'file' || (stat.size ?? Infinity) > 8192) return
   const stored: unknown = JSON.parse(await work.files.readText(target, work.signal))
-  return record(stored) ? stored : undefined
+  return record(stored) ? { value: stored, version: stat.version } : undefined
 }
-async function createIndex(work: MediaWorkspace, path: string, value: unknown): Promise<void> {
+async function createIndex(work: MediaWorkspace, path: string, value: unknown, observed?: FsVersion): Promise<void> {
   try {
-    await work.files.writeText(await inside(work, path), JSON.stringify(value), { kind: 'createIfAbsent' }, work.signal, work.policy)
+    const target = await inside(work, path)
+    await work.login.current()
+    await work.files.writeText(target, JSON.stringify(value),
+      observed === undefined ? { kind: 'createIfAbsent' } : { kind: 'replaceIfVersion', version: observed }, work.signal, work.policy)
   } catch (error) {
+    if (observed !== undefined && record(error) && error.code === 'FS_STALE_VERSION') {
+      // A concurrent recovery may already have published this same file.
+      if (JSON.stringify((await readIndex(work, path))?.value) === JSON.stringify(value)) return
+    }
     if (!record(error) || error.code !== 'FS_NOT_OBSERVED') throw error
   }
 }
@@ -226,7 +235,9 @@ async function saveItem(
   index: number,
 ) {
   const key = indexPath(work, id, JSON.stringify([plan, index]))
-  const cached = await readIndex(work, key)
+  const entry = await readIndex(work, key)
+  const cached = entry?.value
+  let stale: FsVersion | undefined
   const published = (path: string, local: FsTarget, contentType: string) => ({
     path: local.displayPath, workspace_path: path, content_type: contentType,
     markdown: (kind === 'image' ? '!' : '') + '[' + labels[kind] + '](<./' + path.replaceAll('%', '%25').replaceAll('#', '%23') + '>)',
@@ -237,6 +248,7 @@ async function saveItem(
       const file = await inside(work, path)
       const stat = await work.files.stat(file, work.signal)
       if (stat?.type === 'file' && stat.version === cached.version) return published(path, file, cached.type)
+      stale = entry.version
     }
   }
   const { bytes, type } = await download(item, kind, work)
@@ -251,16 +263,23 @@ async function saveItem(
   for (const filename of [name + ext, name + '-' + sha.slice(0, 12) + ext]) {
     const path = posix.join(plan.directory, filename)
     const target = await inside(work, path)
+    await work.login.current()
+    let version: FsVersion
     try {
-      await work.files.writeBytes(target, bytes, { kind: 'createIfAbsent' }, work.signal, work.policy)
+      version = (await work.files.writeBytes(target, bytes, { kind: 'createIfAbsent' }, work.signal, work.policy)).version
     } catch (error) {
       if (!record(error) || error.code !== 'FS_NOT_OBSERVED') throw error
       const stat = await work.files.stat(target, work.signal)
       if (stat?.size !== bytes.length || digest(await work.files.readBytes(target, work.signal, limit(kind))) !== sha) continue
+      version = stat.version
     }
     const stat = await work.files.stat(target, work.signal)
     if (!stat || stat.type !== 'file') throw new HarnessError('已保存的素材无法读取。', 'MEDIA_FILE_UNAVAILABLE')
-    await createIndex(work, key, { path, type, version: stat.version })
+    if (stat.version !== version) throw new HarnessError('保存期间素材文件已变更。', 'MEDIA_FILE_UNAVAILABLE')
+    await createIndex(work, key, { path, type, version }, stale)
+    if ((await work.files.stat(target, work.signal))?.version !== version) {
+      throw new HarnessError('保存期间素材文件已变更。', 'MEDIA_FILE_UNAVAILABLE')
+    }
     return published(path, target, type)
   }
   throw new HarnessError('同名文件已存在，请指定另一个保存位置。', 'MEDIA_FILE_CONFLICT')
@@ -290,7 +309,7 @@ export async function mediaReceipt(
   const saved = []
   try {
     const planPath = indexPath(work, id)
-    const old = await readIndex(work, planPath)
+    const old = (await readIndex(work, planPath))?.value
     const plan = !args.output_dir && !args.output_path && old
       ? destination(typeof old.file === 'string' ? { output_path: old.file } : { output_dir: String(old.directory) }, preferred, kind)
       : destination(args, preferred, kind)

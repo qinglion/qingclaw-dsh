@@ -92,13 +92,17 @@ export class ModelKeyCache {
 
   /**
    * Capture one credential generation so late errors cannot invalidate a new session or exchange.
+   * @param expectedSession - Optional caller grant that must still own the exchange.
    * @returns the session-bound gateway key, or undefined while signed out.
    */
-  async resolveBound(): Promise<CachedKey | undefined> {
+  async resolveBound(expectedSession?: string): Promise<CachedKey | undefined> {
     if (this.closed) throw new LlmError('QingClaw model-key cache is disposed.', 'ABORTED')
     const lifetime = this.lifetime.signal
     const login = await beginCredentialRead(this.account, lifetime, this.timeoutMs())
     lifetime.throwIfAborted()
+    if (expectedSession !== undefined && login?.key !== expectedSession) {
+      throw new LlmError('QingClaw account changed before the model-key exchange.', 'ABORTED')
+    }
     if (!login) {
       if (this.cached || this.inflight) this.clear()
       return undefined

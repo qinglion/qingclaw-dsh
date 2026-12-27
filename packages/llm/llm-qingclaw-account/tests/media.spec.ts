@@ -74,6 +74,7 @@ async function mount(options: { root?: string; readOnly?: boolean; imageModel?: 
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(LlmRuntime)
+  const readLogin = vi.spyOn(account, 'getPlatformSession')
   ctx.provide('deepseekAccount', account as DeepSeekAccount)
   const allowedByAgent = new WeakMap<object, Set<string>>()
   // A sibling plugin owns tools in Desktop. Providing it at the root would grant every plugin access.
@@ -101,7 +102,7 @@ async function mount(options: { root?: string; readOnly?: boolean; imageModel?: 
   const video = registered.find(tool => tool.name === 'video_generate')
   if (video === undefined) throw new Error('video_generate was not registered')
   const switchAccount = () => { session = { ...session, token: 'other-device-session' } }
-  return { ctx, video, registered, definitions, allowedByAgent, root, switchAccount, refreshUsage }
+  return { ctx, video, registered, definitions, allowedByAgent, root, switchAccount, refreshUsage, readLogin }
 }
 
 const payload = (result: Record<string, unknown>) => Response.json({ code: 0, data: { biz_code: 0, biz_data: result } })
@@ -421,6 +422,31 @@ describe('direct media generation', () => {
     expect(calls.filter(request => request.url === gatewayURL)).toHaveLength(0)
   })
 
+  it.each([
+    { default: 'false' }, { default: 1 }, { default: null }, { id: 123 }, { id: '  ' },
+    { resolutions: '720P' }, { resolutions: {} }, { resolutions: ['720P', 12] }, { resolutions: ['  '] },
+  ])('does not silently select or replace a malformed video model %j', async (fields) => {
+    const { calls } = mediaRoutes(request => gatewayReceipt(request, 'video', 'queued'), undefined, () => Response.json({
+      data: [
+        { id: 'video-first', kind: 'video', default: true, ...fields },
+        { id: 'video-second', kind: 'video', default: true },
+      ],
+    }))
+    const { video } = await mount()
+    await expect(video.execute({ prompt: 'a whale' })).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+    expect(calls.filter(request => request.url === gatewayURL)).toHaveLength(0)
+  })
+
+  it('accepts a legacy video listing without optional choices and skips unrelated models', async () => {
+    const { calls } = mediaRoutes(request => gatewayReceipt(request, 'video', 'queued'), undefined, () => Response.json({
+      data: [null, { kind: 'audio', default: 'false' }, { id: 'video-first', kind: 'video' }],
+    }))
+    const { video } = await mount()
+    const result: unknown = JSON.parse(String(await video.execute({ prompt: 'a whale' })))
+    expect(result).toMatchObject({ model: 'video-first', status: 'queued' })
+    expect(calls.filter(request => request.url === gatewayURL)).toHaveLength(1)
+  })
+
   it('submits and polls a video on the gateway, saving its receipt and billing result', async () => {
     let reads = 0
     let id = ''
@@ -449,6 +475,19 @@ describe('direct media generation', () => {
     expect(reads).toBe(2)
     expect(bodies).toHaveLength(1)
   }, 15_000)
+
+  it.each([
+    { name: 'media_get', id: 'mc_other', status: 'completed' },
+    { name: 'video_get', id: 'mc_old', status: ['completed'] },
+  ])('refuses an unrelated or malformed legacy $name receipt before downloading', async ({ name, id, status }) => {
+    const { calls } = mediaRoutes(() => payload({
+      id, status, billing: { kind: 'video' }, data: [{ url: 'https://cdn.test/movie.mp4' }],
+    }))
+    const { registered } = await mount()
+    const get = registered.find(tool => tool.name === name)!
+    await expect(get.execute({ id: 'mc_old' })).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+    expect(calls.map(r => [r.method, r.url])).toEqual([['GET', 'https://platform.test/auth-api/v0/dsh/media/generations/mc_old']])
+  })
 
   it.each(['media_get', 'video_get'])('uses the website session only for legacy %s receipts', async (name) => {
     const { calls } = mediaRoutes((request) => {
@@ -484,6 +523,30 @@ describe('direct media generation', () => {
     expect(image.isConcurrencySafe?.({ prompt: 'wave', n: 4 })).toBe(true)
     expect(image.isConcurrencySafe?.({ prompt: 'moon', output_dir: 'sky' })).toBe(true)
     expect(image.isConcurrencySafe?.({ prompt: 'moon', output_path: 'sky.png' })).toBe(false)
+  })
+
+  it.each([
+    ['queued', 'queued', 'queued'],
+    ['queued', 'in_progress', 'in_progress'],
+    ['in_progress', 'in_progress', 'in_progress'],
+    ['completed', 'queued', 'partial'],
+    ['in_progress', 'completed', 'partial'],
+  ] as const)('reports an unfinished image batch for %s and %s', async (first, second, status) => {
+    const { mediaFiles } = await import('../src/saved-files.ts')
+    const ids = [imageId('unfinished', 0), imageId('unfinished', 1)]
+    const { calls } = mediaRoutes((request) => {
+      const current = gatewayId(request) === ids[0] ? first : second
+      return gatewayReceipt(request, 'image', current, current === 'completed' ? { data: [{ url: 'https://cdn.test/image.png' }] } : {})
+    })
+    const { registered } = await mount()
+    const image = registered.find(tool => tool.name === 'image_generate')!
+    const reply = String(await image.execute({ prompt: 'wave', n: 2 }, { callId: 'unfinished' }))
+    const result: unknown = JSON.parse(reply)
+    expect(result).toMatchObject({ status, results: [{ id: ids[0], status: first }, { id: ids[1], status: second }] })
+    const files = mediaFiles({}, reply)
+    expect(files?.incomplete).toBe(true)
+    expect(files?.savedFiles).toHaveLength(status === 'partial' ? 1 : 0)
+    expect(calls.filter(r => r.url === gatewayURL).map(gatewayId).toSorted()).toEqual(ids.toSorted())
   })
 
   it('starts four images together and preserves output order across out-of-order replies', async () => {
@@ -815,6 +878,53 @@ describe('direct media generation', () => {
 })
 
 describe('workspace media delivery', () => {
+  it.each(['create', 'reuse', 'index'])('never records a file replaced during %s as the generated asset', async (mode) => {
+    const { rename } = await import('node:fs/promises')
+    const { calls } = mediaRoutes(request => gatewayReceipt(request, 'image', 'completed', {
+      data: [{ url: 'https://cdn.test/image.png' }],
+    }))
+    const { registered, ctx, root } = await mount()
+    const path = join(root, 'same.png')
+    const replacement = join(root, 'other.png')
+    await writeFile(replacement, 'changed')
+    const files = ctx.get('fs')!
+    if (mode === 'create') {
+      const write = files.writeBytes.bind(files)
+      vi.spyOn(files, 'writeBytes').mockImplementation(async (...args) => {
+        const outcome = await write(...args)
+        if (args[0].displayPath === path) await rename(replacement, path)
+        return outcome
+      })
+    } else if (mode === 'index') {
+      const write = files.writeText.bind(files)
+      vi.spyOn(files, 'writeText').mockImplementation(async (...args) => {
+        if (args[1].includes('"path":"same.png"')) await rename(replacement, path)
+        return write(...args)
+      })
+    } else {
+      await writeFile(path, 'picture')
+      const read = files.readBytes.bind(files)
+      vi.spyOn(files, 'readBytes').mockImplementation(async (...args) => {
+        const bytes = await read(...args)
+        if (args[0].displayPath === path) await rename(replacement, path)
+        return bytes
+      })
+    }
+    const image = registered.find(tool => tool.name === 'image_generate')!
+    await expect(image.execute({ prompt: 'wave', output_path: 'same.png' }, { callId: 'replaced' }))
+      .rejects.toMatchObject({ code: 'MEDIA_SAVE_INCOMPLETE' })
+    const next = await mount({ root })
+    const get = next.registered.find(tool => tool.name === 'media_get')!
+    const id = imageId('replaced', 0)
+    const recovered = savedReceipt(await get.execute({ id }))
+    expect(recovered.data[0]!.workspace_path).toMatch(/^same-[a-f0-9]{12}\.png$/u)
+    expect(await readFile(recovered.data[0]!.path, 'utf8')).toBe('picture')
+    expect(await readFile(path, 'utf8')).toBe('changed')
+    expect(savedReceipt(await get.execute({ id }))).toEqual(recovered)
+    expect(calls.filter(r => r.url === gatewayURL)).toHaveLength(1)
+    expect(calls.filter(r => r.url === 'https://cdn.test/image.png')).toHaveLength(2)
+  })
+
   it('reopens a pending task in a new plugin instance, saves every output to the original destination, and reuses it offline', async () => {
     let posted = 0
     let downloads = 0
@@ -903,5 +1013,238 @@ describe('workspace media delivery', () => {
     await symlink(tmpdir(), join(live.root, 'outside'), process.platform === 'win32' ? 'junction' : 'dir')
     await expect(tool.execute({ text: 'hello', output_dir: 'outside/sub' })).rejects.toThrow('当前会话工作区')
     expect(send).not.toHaveBeenCalled()
+  })
+})
+
+describe('media login isolation', () => {
+  const id = 'gm_' + 'e'.repeat(64)
+  const picture = { url: 'https://cdn.test/asset.png' }
+  const bytes = (data: string) => new Response(data, { headers: { 'content-type': 'image/png' } })
+  const completed = (req: Request) => gatewayReceipt(req, 'image', 'completed', { data: [picture] })
+  const tool = (host: Awaited<ReturnType<typeof mount>>, name: string) => host.registered.find(item => item.name === name)!
+  const submitted = (calls: Request[]) => calls.filter(r => r.url === gatewayURL && r.method === 'POST')
+  const downloaded = (calls: Request[]) => calls.filter(r => r.url.startsWith('https://cdn.test/'))
+
+  it.each(['generate', 'media_get', 'video_get', 'website', 'quota'])('stops %s after the login changes during a download', async (route) => {
+    let first = true
+    const receipt = route === 'website' ? 'mc_old' : id
+    const { calls, exhaustBalance } = mediaRoutes(req => route === 'website'
+      ? payload({ id: receipt, billing: { kind: 'image' }, status: 'completed', data: [picture] })
+      : completed(req), () => {
+      if (first) host.switchAccount()
+      first = false
+      return bytes('original')
+    })
+    if (route === 'quota') exhaustBalance()
+    const host = await mount()
+    const file = 'private.png'
+    const run = route === 'generate'
+      ? tool(host, 'image_generate').execute({ prompt: 'private', output_path: file }, { callId: 'original' })
+      : tool(host, route === 'video_get' ? route : 'media_get').execute({ id: receipt, output_path: file })
+    await expect(run).rejects.toMatchObject({ code: 'ABORTED' })
+    await expect(run).rejects.not.toThrow(/private|cdn[.]test/u)
+    await expect(readFile(join(host.root, file))).rejects.toMatchObject({ code: 'ENOENT' })
+    const restored = await mount({ root: host.root })
+    const original = route === 'generate' ? imageId('original', 0) : receipt
+    const result = savedReceipt(await tool(restored, 'media_get').execute({ id: original }))
+    expect(result.id).toBe(original)
+    expect(await readFile(join(host.root, file), 'utf8')).toBe('original')
+    expect(submitted(calls)).toHaveLength(route === 'generate' ? 1 : 0)
+    expect(downloaded(calls)).toHaveLength(2)
+  })
+
+  it('rejects a receipt obtained with a shared token value after the device grant changes', async () => {
+    const { calls, exhaustBalance } = mediaRoutes((req) => {
+      host.switchAccount()
+      return completed(req)
+    })
+    exhaustBalance()
+    const host = await mount()
+    await expect(tool(host, 'media_get').execute({ id })).rejects.toMatchObject({ code: 'ABORTED' })
+    expect(calls.filter(r => r.url.endsWith('/model_token'))).toHaveLength(1)
+    expect(downloaded(calls)).toHaveLength(0)
+    expect(submitted(calls)).toHaveLength(0)
+  })
+
+  it('does not disclose a completed sibling when a later download changes the account', async () => {
+    let count = 0
+    const { calls } = mediaRoutes(completed, () => {
+      if (++count === 2) host.switchAccount()
+      return bytes('original')
+    })
+    const host = await mount({ maxConcurrentImages: 1 })
+    const run = tool(host, 'image_generate').execute({ prompt: 'private', n: 3 }, { callId: 'batch' })
+    await expect(run).rejects.toMatchObject({ code: 'ABORTED' })
+    await expect(run).rejects.not.toThrow(/private|cdn[.]test|gm_/u)
+    expect(submitted(calls).map(gatewayId)).toEqual([imageId('batch', 0), imageId('batch', 1)])
+    expect(downloaded(calls)).toHaveLength(2)
+  })
+
+  it('withholds the result across a switch during a write without deleting the signed-in user’s file', async () => {
+    const { calls } = mediaRoutes(completed)
+    const host = await mount()
+    const files = host.ctx.get('fs')!
+    const write = files.writeBytes.bind(files)
+    const path = join(host.root, 'private.png')
+    vi.spyOn(files, 'writeBytes').mockImplementation(async (...args) => {
+      const result = await write(...args)
+      if (args[0].displayPath === path) host.switchAccount()
+      return result
+    })
+    const run = tool(host, 'image_generate').execute({ prompt: 'private', output_path: 'private.png' }, { callId: 'once' })
+    await expect(run).rejects.toMatchObject({ code: 'ABORTED' })
+    await expect(run).rejects.not.toThrow(/private|cdn[.]test/u)
+    expect(await readFile(path, 'utf8')).toBe('picture')
+    const restored = await mount({ root: host.root })
+    const again = savedReceipt(await tool(restored, 'media_get').execute({ id: imageId('once', 0) }))
+    expect(again.data[0]?.path).toBe(path)
+    expect(submitted(calls)).toHaveLength(1)
+  })
+
+  it('does not reuse another owner’s destination or bytes for the same workspace and receipt id', async () => {
+    let source = 'first'
+    const { calls } = mediaRoutes(completed, () => bytes(source))
+    const host = await mount()
+    const get = tool(host, 'media_get')
+    const original = savedReceipt(await get.execute({ id, output_path: 'private.png' }))
+    host.switchAccount()
+    source = 'second'
+    const other = savedReceipt(await get.execute({ id }))
+    expect(other.data[0]?.workspace_path).not.toContain('private')
+    expect(await readFile(other.data[0]!.path, 'utf8')).toBe('second')
+    expect(await readFile(original.data[0]!.path, 'utf8')).toBe('first')
+    expect(downloaded(calls)).toHaveLength(2)
+    expect(submitted(calls)).toHaveLength(0)
+  })
+
+  it.each(['media_get', 'video_get'])('binds %s before the workspace lookup', async (name) => {
+    const { calls } = mediaRoutes(completed)
+    const host = await mount()
+    vi.spyOn(host.ctx.workingDirectory, 'ensure').mockImplementationOnce(async () => {
+      host.switchAccount()
+      return host.root
+    })
+    await expect(tool(host, name).execute({ id })).rejects.toMatchObject({ code: 'ABORTED' })
+    expect(calls.filter(r => r.url.startsWith(gatewayURL))).toHaveLength(0)
+    expect(calls.filter(r => r.headers.get('x-dsh-auth-token') === 'other-device-session')).toHaveLength(0)
+  })
+
+  it.each(['completed', 'queued'])('never follows a %s website receipt into another login', async (status) => {
+    let seen = 0
+    const { calls } = mediaRoutes(() => {
+      host.switchAccount()
+      return payload({ id: 'mc_old', billing: { kind: 'image' }, status: ++seen === 1 ? status : 'completed', data: [picture] })
+    })
+    const host = await mount()
+    await expect(tool(host, 'media_get').execute({ id: 'mc_old' })).rejects.toMatchObject({ code: 'ABORTED' })
+    expect(calls.map(r => [r.method, r.headers.get('x-dsh-auth-token')])).toEqual([['GET', 'long-lived-device-session']])
+  }, 12_000)
+
+  it.each(['failed', 'running', 'succeeded', 'same'])('binds legacy video status and refund to the initiating login (%s)', async (status) => {
+    const { fetcher } = mediaRoutes(completed)
+    const handler = fetcher.getMockImplementation()!
+    const refunds: string[] = []
+    let downloads = 0
+    fetcher.mockImplementation(async (input, init) => {
+      const req = new Request(input, init)
+      const path = new URL(req.url).pathname
+      if (path === '/video/api/v1/tasks/legacy') {
+        if (status !== 'same') host.switchAccount()
+        return Response.json({ status: status === 'same' ? 'failed' : status, output: { video_url: 'https://cdn.test/private.mp4' } })
+      }
+      if (path === '/auth-api/v0/dsh/media/refund') {
+        refunds.push(req.headers.get('x-dsh-auth-token')!)
+        return payload({})
+      }
+      if (req.url.startsWith('https://cdn.test/')) downloads++
+      return handler(input, init)
+    })
+    const host = await mount()
+    const run = tool(host, 'video_get').execute({ id: 'legacy' })
+    if (status === 'same') await expect(run).resolves.toContain('failed')
+    else await expect(run).rejects.toMatchObject({ code: 'ABORTED' })
+    expect(refunds).toEqual(status === 'same' ? ['long-lived-device-session'] : [])
+    expect(downloads).toBe(0)
+  })
+
+  it('does not read the account or exchange a key while registering media tools', async () => {
+    const { calls } = mediaRoutes(completed)
+    const host = await mount()
+    expect(host.readLogin).not.toHaveBeenCalled()
+    expect(calls).toHaveLength(0)
+  })
+
+  it('recovers the same bytes with a new grant for the same user without a second submission or overwrite', async () => {
+    const { readdir, stat } = await import('node:fs/promises')
+    const { brandString } = await import('@deepseek-ai/dsh-brand')
+    const { calls } = mediaRoutes(completed)
+    const host = await mount()
+    const userId = brandString<NonNullable<PlatformSession['userId']>>('synthetic-owner')
+    const originalSession = await host.ctx.deepseekAccount.getPlatformSession()
+    if (!originalSession) throw new Error('Test login unavailable')
+    const grant = { ...originalSession, userId }
+    host.readLogin.mockResolvedValue(grant)
+    const args = { prompt: 'sample', output_path: 'original.png' }
+    const original = savedReceipt(await tool(host, 'image_generate').execute(args, { callId: 'original' }))
+    const path = original.data[0]!.path
+    const before = await stat(path)
+    host.readLogin.mockResolvedValue({ ...grant, token: 'other-device-session' })
+    const get = tool(host, 'media_get')
+    const lookup = { id: original.id, output_path: args.output_path }
+    expect(savedReceipt(await get.execute(lookup))).toEqual(original)
+    expect(savedReceipt(await get.execute(lookup))).toEqual(original)
+    const after = await stat(path)
+    expect([after.ino, after.mode, after.mtimeMs]).toEqual([before.ino, before.mode, before.mtimeMs])
+    expect(await readFile(path, 'utf8')).toBe('picture')
+    expect(submitted(calls).map(gatewayId)).toEqual([original.id])
+    expect(calls.filter(r => r.url === gatewayURL + '/' + original.id)).toHaveLength(2)
+    expect(downloaded(calls)).toHaveLength(2)
+    const folder = join(host.root, '.dsh/qingclaw/media-output')
+    const names = await readdir(folder)
+    expect(names).toHaveLength(4)
+    for (const name of names) {
+      expect(name).toMatch(/^[a-f0-9]{64}[.]json$/u)
+      expect(await readFile(join(folder, name), 'utf8')).not.toMatch(/synthetic-owner|device-session|platform[.]test/u)
+    }
+  })
+
+  it('ignores a valid pre-isolation index and leaves the unscoped workspace file untouched', async () => {
+    const { mkdir } = await import('node:fs/promises')
+    const { calls } = mediaRoutes(completed)
+    const host = await mount()
+    const directory = join(host.root, '.dsh/qingclaw/media-output')
+    await mkdir(directory, { recursive: true })
+    const plan = { directory: '.', file: 'old.png' }
+    const path = join(host.root, plan.file)
+    await writeFile(path, 'legacy')
+    const files = host.ctx.get('fs')!
+    const version = (await files.stat(await files.resolve(path)))!.version
+    const item = { path: plan.file, type: 'image/png', version }
+    const oldIndex = (key: string) => join(directory, createHash('sha256')
+      .update(JSON.stringify(['same-session', id, key])).digest('hex') + '.json')
+    await writeFile(oldIndex('destination'), JSON.stringify(plan))
+    await writeFile(oldIndex(JSON.stringify([plan, 0])), JSON.stringify(item))
+    const result = savedReceipt(await tool(host, 'media_get').execute({ id }))
+    expect(result.data[0]?.path).not.toBe(path)
+    expect(await readFile(result.data[0]!.path, 'utf8')).toBe('picture')
+    expect(await readFile(path, 'utf8')).toBe('legacy')
+    expect(downloaded(calls)).toHaveLength(1)
+    expect(submitted(calls)).toHaveLength(0)
+  })
+
+  it.each(['logout', 'unavailable', 'same-token'])('stops on %s and offers receipt recovery without disclosing the path or id', async (mode) => {
+    const { calls } = mediaRoutes(completed, () => {
+      if (mode === 'logout') host.readLogin.mockResolvedValue(null)
+      if (mode === 'unavailable') host.readLogin.mockRejectedValue(new Error('private storage'))
+      if (mode === 'same-token') host.ctx.emit('deepseek-account/signed-out')
+      return bytes('original')
+    })
+    const host = await mount()
+    const run = tool(host, 'image_generate').execute({ prompt: 'private', output_path: 'private.png' }, { callId: 'once' })
+    await expect(run).rejects.toMatchObject({ code: 'ABORTED' })
+    await expect(run).rejects.toThrow(/media_get.*原编号.*请勿重复生成/u)
+    await expect(run).rejects.not.toThrow(/private|gm_|device-session/u)
+    await expect(readFile(join(host.root, 'private.png'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(submitted(calls).map(gatewayId)).toEqual([imageId('once', 0)])
   })
 })

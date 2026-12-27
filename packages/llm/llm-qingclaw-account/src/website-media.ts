@@ -3,13 +3,20 @@ import { waitForRequest } from './network-recovery.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-settings'
+import { z } from 'zod'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import type { ModelTokenCache } from './model-token.ts'
+import type { MediaLogin } from './media-login.ts'
 import type { MediaKind } from './media.ts'
 
 const kinds = ['image', 'video', 'audio'] as const
 /** Read receipts issued by the website to older clients. */
 export const generationsPath = '/auth-api/v0/dsh/media/generations'
+const listedModel = z.looseObject({
+  id: z.string().regex(/\S/u),
+  default: z.boolean().exactOptional(),
+  resolutions: z.array(z.string().regex(/\S/u)).exactOptional(),
+})
 interface WebsiteModel { id: string; display_name?: string; provider?: string; default?: boolean; resolutions?: string[] }
 
 /**
@@ -22,11 +29,11 @@ interface WebsiteModel { id: string; display_name?: string; provider?: string; d
  */
 export function websiteMedia(ctx: Context, tokens: ModelTokenCache, namespace: string, selected: (kind: MediaKind) => string): {
   list(kind: MediaKind, signal?: AbortSignal): Promise<WebsiteModel[]>
-  model(kind: MediaKind, signal?: AbortSignal): Promise<WebsiteModel>
-  request(path: string, body?: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>>
+  model(kind: MediaKind, signal?: AbortSignal, expectedSession?: string): Promise<WebsiteModel>
+  request(login: MediaLogin, path: string, body?: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>>
 } {
-  async function list(kind: MediaKind, signal?: AbortSignal): Promise<WebsiteModel[]> {
-    const credential = await waitForRequest(tokens.resolveWithOrigin(), signal)
+  async function list(kind: MediaKind, signal?: AbortSignal, expectedSession?: string): Promise<WebsiteModel[]> {
+    const credential = await waitForRequest(tokens.resolveWithOrigin(expectedSession), signal)
     if (!credential) throw new LlmError('请先登录青狮账号。', 'ACCOUNT_SIGN_IN_REQUIRED')
     const url = new URL('/auth-api/v0/dsh/models', credential.origin)
     url.searchParams.set('kind', kind)
@@ -38,19 +45,30 @@ export function websiteMedia(ctx: Context, tokens: ModelTokenCache, namespace: s
       throw new LlmError('请重新登录青狮账号。', 'ACCOUNT_SIGN_IN_REQUIRED', { status: 401 })
     }
     if (!response.ok) throw new LlmError('读取官网媒体目录失败（HTTP ' + String(response.status) + '）', 'UNKNOWN', { status: response.status })
-    let payload: { data?: ((WebsiteModel & { kind?: string }) | null)[] } | null
+    let payload: unknown
     try {
       payload = await response.json()
     } catch (cause) {
       signal?.throwIfAborted()
       throw new LlmError('官网媒体目录响应格式异常。', 'INVALID_RESPONSE', { cause })
     }
-    if (!Array.isArray(payload?.data)) throw new LlmError('官网媒体目录响应格式异常。', 'INVALID_RESPONSE')
-    return payload.data.filter((item): item is WebsiteModel => item?.kind === kind && typeof item.id === 'string' && item.id.length > 0)
+    if (!payload || typeof payload !== 'object' || !('data' in payload) || !Array.isArray(payload.data)) {
+      throw new LlmError('官网媒体目录响应格式异常。', 'INVALID_RESPONSE')
+    }
+    const rows: unknown[] = payload.data
+    const models: WebsiteModel[] = []
+    for (const row of rows) {
+      if (typeof row !== 'object' || row === null || !('kind' in row) || row.kind !== kind) continue
+      // A malformed choice must not turn a paid request into a submission to a fallback model.
+      const parsed = listedModel.safeParse(row)
+      if (!parsed.success) throw new LlmError('官网媒体目录响应格式异常。', 'INVALID_RESPONSE')
+      models.push(parsed.data)
+    }
+    return models
   }
 
-  async function model(kind: MediaKind, signal?: AbortSignal): Promise<WebsiteModel> {
-    const models = await list(kind, signal)
+  async function model(kind: MediaKind, signal?: AbortSignal, expectedSession?: string): Promise<WebsiteModel> {
+    const models = await list(kind, signal, expectedSession)
     const id = selected(kind)
     if (id) {
       const current = models.find(item => item.id === id)
@@ -87,9 +105,10 @@ export function websiteMedia(ctx: Context, tokens: ModelTokenCache, namespace: s
     }), 'qingclaw: website media model settings')
   })
 
-  async function request(path: string, body?: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
-    const session = await ctx.deepseekAccount.getPlatformSession()
-    if (!session) throw new LlmError('请先登录青狮账号。', 'ACCOUNT_SIGN_IN_REQUIRED', { status: 401 })
+  async function request(
+    login: MediaLogin, path: string, body?: Record<string, unknown>, signal?: AbortSignal,
+  ): Promise<Record<string, unknown>> {
+    const session = await login.current()
     const response = await fetch(new URL(path, session.origin), {
       method: body === undefined ? 'GET' : 'POST', redirect: 'error', signal: signal ?? null,
       headers: { ...session.requestHeaders, 'x-dsh-auth-token': session.token, 'content-type': 'application/json' },
@@ -98,6 +117,7 @@ export function websiteMedia(ctx: Context, tokens: ModelTokenCache, namespace: s
     const envelope = await response.json().catch(() => undefined) as {
       data?: { biz_code?: number; biz_msg?: string; biz_data?: Record<string, unknown> }
     } | undefined
+    await login.current()
     const data = envelope?.data
     if (response.status === 401) throw new LlmError('请重新登录青狮账号。', 'ACCOUNT_SIGN_IN_REQUIRED', { status: 401 })
     if (response.status === 402) {
@@ -106,6 +126,10 @@ export function websiteMedia(ctx: Context, tokens: ModelTokenCache, namespace: s
     }
     if (!response.ok || data?.biz_code !== 0 || !data.biz_data) {
       throw new LlmError(data?.biz_msg || ('官网媒体请求失败（HTTP ' + String(response.status) + '）'), 'UNKNOWN', { status: response.status })
+    }
+    if (body === undefined && (typeof data.biz_data.id !== 'string' || path !== generationsPath + '/' + data.biz_data.id
+      || typeof data.biz_data.status !== 'string')) {
+      throw new LlmError('官网媒体回执与原任务不符，请用原编号重新查询。', 'INVALID_RESPONSE')
     }
     return data.biz_data
   }

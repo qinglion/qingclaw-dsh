@@ -11,19 +11,28 @@ import { timeoutOf } from '@deepseek-ai/dsh-timeout'
  */
 export async function imageResults(requests: Promise<string>[], signal: AbortSignal): Promise<string> {
   if (requests.length === 1 && requests[0]) return requests[0]
-  const results: unknown[] = []
+  const results: { status: string }[] = []
   const failures: { index: number; error: string }[] = []
   const settled = await Promise.allSettled(requests)
   if (!timeoutOf(signal, 'IMAGE_BATCH_TIMEOUT')) signal.throwIfAborted()
   for (const [index, entry] of settled.entries()) {
     if (entry.status === 'fulfilled') {
-      results.push(JSON.parse(entry.value))
+      results.push(JSON.parse(entry.value) as { status: string })
     } else {
       const cause: unknown = entry.reason
       failures.push({ index: index + 1, error: cause instanceof Error ? cause.message : String(cause) })
     }
   }
-  if (!failures.length) return JSON.stringify({ status: 'completed', results })
+  if (!failures.length) {
+    const saved = results.filter(result => result.status === 'completed').length
+    let status = 'completed'
+    if (saved < results.length) {
+      if (saved) status = 'partial'
+      else if (results.every(result => result.status === 'queued')) status = 'queued'
+      else status = 'in_progress'
+    }
+    return JSON.stringify({ status, results })
+  }
   const error = failures.map(item => '第' + String(item.index) + '张：' + item.error).join('；')
   if (!results.length) {
     const first = settled[0]

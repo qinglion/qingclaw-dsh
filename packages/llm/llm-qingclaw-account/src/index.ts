@@ -33,6 +33,7 @@ import { segmentedSpeech, speechWindow, type SpeechFileArgs } from './segmented-
 import { gatewayTool } from './gateway-tools.ts'
 import { AccountRequestQueue } from './account-request-queue.ts'
 import { imageResults } from './image-batch.ts'
+import { withMediaLogin, type MediaLogin } from './media-login.ts'
 import { gatewayMedia } from './gateway-media.ts'
 import { generationsPath, websiteMedia } from './website-media.ts'
 import { checkMediaDestination, mediaOutputProperties, mediaReceipt, type MediaOutput, type MediaWorkspace } from './media-save.ts'
@@ -319,9 +320,17 @@ export function apply(ctx: Context, config: Config): void {
         },
       })
     })
-    const refundVideoTask = async (taskId: string): Promise<void> => {
+    const runMedia = (exec: FileToolExecution | undefined, run: (login: MediaLogin) => Promise<string>) => {
+      const session = exec?.agent?.session
+      if (!session) throw new MediaArgumentError('请在有可写工作区的会话中生成或保存素材。')
+      return withMediaLogin(ctx.deepseekAccount, () => readEpoch, exec.signal, settings().modelTokenTimeoutMs, async (login) => {
+        await billing.confirmTurnLogin(session, login.binding, exec.signal)
+        return run(login)
+      })
+    }
+    const refundVideoTask = async (login: MediaLogin, taskId: string): Promise<void> => {
       try {
-        await website.request('/auth-api/v0/dsh/media/refund', { provider_task_id: taskId, reason: 'provider_failed' })
+        await website.request(login, '/auth-api/v0/dsh/media/refund', { provider_task_id: taskId, reason: 'provider_failed' })
       } catch (error) {
         console.warn(LOG_TAG, `media refund failed: ${String(error)}`)
       }
@@ -405,7 +414,7 @@ export function apply(ctx: Context, config: Config): void {
       if (directory === undefined) throw new MediaArgumentError('local files need the session working directory')
       return { files, options: { ...options, cwd: await directory.ensure(exec.agent, exec.signal) } }
     }
-    const mediaWorkspace = async (exec?: FileToolExecution): Promise<MediaWorkspace> => {
+    const mediaWorkspace = async (login: MediaLogin, exec?: FileToolExecution): Promise<MediaWorkspace> => {
       if (!exec?.agent) throw new MediaArgumentError('请在有可写工作区的会话中生成或保存素材。')
       const { files, options } = await sessionFiles(exec)
       if (!options.cwd) throw new MediaArgumentError('无法确定当前会话工作区。')
@@ -413,9 +422,11 @@ export function apply(ctx: Context, config: Config): void {
       if (policy?.mode === 'read-only' || (files.sandboxMode !== undefined && !policy)) {
         throw new MediaArgumentError('当前会话没有工作区写入权限。')
       }
-      return { files, cwd: options.cwd, sessionId: String(exec.agent.session.id), signal: exec.signal, ...(policy ? { policy } : {}) }
+      return {
+        files, login, cwd: options.cwd, sessionId: String(exec.agent.session.id), signal: exec.signal, ...(policy ? { policy } : {}),
+      }
     }
-    const connectMedia = () => gatewayMedia(keys, settings().protocol.baseURL)
+    const connectMedia = (expectedSession?: string) => gatewayMedia(keys, settings().protocol.baseURL, undefined, expectedSession)
     const generate = async (
       gateway: Awaited<ReturnType<typeof gatewayMedia>>, kind: MediaKind, model: string, parameters: Record<string, unknown>,
       output: MediaOutput, work: MediaWorkspace, exec: FileToolExecution, count: number): Promise<string> => {
@@ -474,14 +485,14 @@ export function apply(ctx: Context, config: Config): void {
         isConcurrencySafe: args => kind === 'image' && typeof args === 'object' && args !== null && !('output_path' in args),
         // Let the submission report recoverable receipt ids before the generic tool timeout.
         timeoutMs: timeout + 30_000,
-        execute: async (input, exec) => {
+        execute: async (input, exec) => runMedia(exec, async (login) => {
           const args = readMediaArgs(kind, fields, input)
           const order = mediaInput(kind, args, model)
           using batch = deadline(exec.signal, timeout, kind === 'image' ? 'IMAGE_BATCH_TIMEOUT' : 'MEDIA_SUBMISSION_TIMEOUT')
           const operation = { ...exec, signal: batch.signal }
-          const gateway = binding?.gateway ?? await connectMedia()
-          await gateway.checkOwner((login) => { billing.checkTurnLogin(exec.agent?.session, login) })
-          const current = await website.model(kind, batch.signal)
+          const gateway = binding?.gateway ?? await connectMedia(login.binding)
+          if (binding) await gateway.checkOwner(login.assert)
+          const current = await website.model(kind, batch.signal, login.binding)
           if (binding && (current.id !== model?.model || binding.origin !== settings().protocol.baseURL)) {
             throw new MediaArgumentError('所选模型已更改。请先用 media_capabilities 刷新，再确认模型和参数。')
           }
@@ -492,11 +503,11 @@ export function apply(ctx: Context, config: Config): void {
               throw new MediaArgumentError('该模型支持的分辨率为 ' + tiers.join('、'))
             }
           }
-          const work = await mediaWorkspace(operation)
+          const work = await mediaWorkspace(login, operation)
           await checkMediaDestination(work, args, DEFAULT_MEDIA_OUTPUT_DIRECTORY, kind)
           const parameters = await resolveMedia(order, kind, work, binding, exec.agent, ctx.get('attachments'))
           return await generate(gateway, kind, current.id, parameters, args, work, operation, order.count)
-        },
+        }),
       }
     }
     const source = mediaDiscovery(ctx, { settings, website, connect: connectMedia, definition, toolCapabilities })
@@ -686,13 +697,13 @@ export function apply(ctx: Context, config: Config): void {
           },
           output: { ...textOutput, presentationMeta: mediaFiles },
           timeoutMs: 180_000,
-          execute: async (args: MediaOutput & { id: string }, exec?: FileToolExecution) => {
-            const work = await mediaWorkspace(exec)
+          execute: async (args: MediaOutput & { id: string }, exec?: FileToolExecution) => runMedia(exec, async (login) => {
+            const work = await mediaWorkspace(login, exec)
             if (args.id.startsWith('mc_') || args.id.startsWith('gm_')) {
-              const gateway = args.id.startsWith('gm_') ? await gatewayMedia(keys, settings().protocol.baseURL, tokens) : undefined
+              const gateway = args.id.startsWith('gm_') ? await gatewayMedia(keys, settings().protocol.baseURL, tokens, login.binding) : undefined
               const read = () => gateway
                 ? gateway.request(args.id, exec?.signal)
-                : website.request(generationsPath + '/' + encodeURIComponent(args.id), undefined, exec?.signal)
+                : website.request(login, generationsPath + '/' + encodeURIComponent(args.id), undefined, exec?.signal)
               const until = Date.now() + 45_000
               let result = await read()
               while ((result.status === 'queued' || result.status === 'in_progress') && Date.now() < until) {
@@ -706,7 +717,7 @@ export function apply(ctx: Context, config: Config): void {
             }
             if (name === 'media_get') throw new MediaArgumentError('请提供完整的青狮媒体任务编号。')
             // Finish videos submitted by clients that returned the upstream DashScope task ID.
-            const apiKey = await keys.resolve()
+            const apiKey = (await keys.resolveBound(login.binding))?.key
             if (apiKey === undefined) throw new LlmError('Sign in to QingClaw to read media.', 'ACCOUNT_SIGN_IN_REQUIRED')
             const origin = new URL(settings().protocol.baseURL).origin
             const response = await fetch(`${origin}/video/api/v1/tasks/${encodeURIComponent(args.id)}`, {
@@ -715,13 +726,13 @@ export function apply(ctx: Context, config: Config): void {
             const text = await response.text()
             if (!response.ok) throw new LlmError(`QingClaw video status failed: ${response.status} ${text.slice(0, 300)}`, 'UNKNOWN')
             const status = videoStatusOf(text)
-            if (status === 'failed' || status === 'canceled') await refundVideoTask(args.id)
+            if (status === 'failed' || status === 'canceled') await refundVideoTask(login, args.id)
             if (status === 'succeeded' || status === 'completed') {
               const { output } = JSON.parse(text) as { output: { video_url?: string } }
               return mediaReceipt(work, { id: args.id, status: 'completed', data: [{ url: output.video_url }] }, 'video', args, DEFAULT_MEDIA_OUTPUT_DIRECTORY)
             }
             return text
-          },
+          }),
         })),
       ]
       return () => { for (const remove of dispose) remove() }
