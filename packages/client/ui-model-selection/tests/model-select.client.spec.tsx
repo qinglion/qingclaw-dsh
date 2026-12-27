@@ -1032,6 +1032,21 @@ describe('ModelSelect keyboard walk', () => {
     expect(screen.queryByRole('group', { name: '模型与推理等级' })).toBeNull()
   })
 
+  it.each([/^模型/, /推理等级/])('keeps Escape available when a refresh removes the focused row in %s', (name) => {
+    const directory = createSnapshotStore(state())
+    render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} locked={false} available
+      directory={directory} load={vi.fn()} resolveText={resolveText} select={vi.fn()} t={t}
+    />)
+    const trigger = screen.getByRole('button')
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('menuitem', { name }))
+    expect(document.activeElement?.getAttribute('role')).toBe('menuitemradio')
+    act(() => { directory.set(state({ groups: [], status: 'loading' })) })
+    expect(document.activeElement).toBe(trigger)
+    fireEvent.keyDown(trigger, { key: 'Escape' })
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  })
+
   it('focuses the checked model in a small catalog', () => {
     mountOpen()
     fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))

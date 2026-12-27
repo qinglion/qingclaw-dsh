@@ -65,7 +65,7 @@ Import this package's `/client` declarations type-only, then register through `c
 
 ### Unroutable sessions
 
-Catalog availability does not block sending with a saved selection; request execution reports missing credentials or unavailable models. Refreshes and refresh failures retain the last displayed selection and groups. A Host reset clears that display. Sign-out hides the account provider from the picker while preserving the saved provider/model ID and reasoning effort. Signing in restores the catalog name when that model is available again. Existing session logs remain unchanged.
+You can send with a saved selection even when the catalog is unavailable. The request reports missing credentials or an unavailable model. Ordinary refreshes retain the last selection and groups even on failure. When the Host reports a new or removed login, the picker immediately drops the previous account's models and prices. Other providers remain visible. The saved provider and model IDs, reasoning effort and Session logs stay intact. If the new catalog includes that model, the picker shows its current name and price when available. A Host reset clears the entire display. A login change or Host reset closes an open `/model` picker and preserves the draft. Reopen it to see the current options.
 
 ### Selection failures
 

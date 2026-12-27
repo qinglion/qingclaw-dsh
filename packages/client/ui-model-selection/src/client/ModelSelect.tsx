@@ -217,7 +217,12 @@ export function ModelSelect(
     previousShowSearch.current = showSearch
     const intent = paneFocus.current ?? (changedSearchMode && pane.kind === 'model' ? 'drill' : null)
     paneFocus.current = null
-    if (!open || intent === null) return
+    if (!open) return
+    if (intent === null) {
+      // Removing a focused option during a catalog refresh can leave Escape outside the menu.
+      if (pane.kind !== 'detail' && document.activeElement === document.body) triggerRef.current?.focus()
+      return
+    }
     if (intent === 'drill') {
       if (pane.kind === 'detail') {
         // A detail pane places its own initial focus (autoFocus commits before
@@ -243,7 +248,7 @@ export function ModelSelect(
         .find(button => button.dataset.modelMenuPane === intent.pane.key)
       : itemRefs.current[intent.kind === 'effort' ? 1 : 0]
     ;(cell !== null && cell !== undefined && !cell.disabled ? cell : triggerRef.current)?.focus()
-  }, [open, pane, showSearch, mobile])
+  }, [open, pane, showSearch, mobile, state.groups])
 
   useEffect(() => {
     const viewport = groupsRef.current

@@ -115,6 +115,35 @@ describe('ModelCatalogDirectory', () => {
     expect(subject.store.getSnapshot()).toEqual(failure)
   })
 
+  it('keeps other providers while a login change retires an older catalog read', async () => {
+    const selection = { provider: 'deepseek-account', model: 'shared' }
+    const original: ModelCatalog = {
+      ...catalog('other'),
+      default: selection,
+      auxiliaryAutomatic: selection,
+      routableProviders: [selection.provider, 'fixture'],
+      groups: [{ id: selection.provider, name: 'Account', models: [{ id: 'shared', name: 'Old', rate: 2 }] }, ...catalog('other').groups],
+      failures: [{ id: 'third', name: 'Third', message: 'unavailable' }],
+    }
+    const stale = Promise.withResolvers<unknown>()
+    const fresh = Promise.withResolvers<unknown>()
+    const subject = directory(vi.fn()
+      .mockResolvedValueOnce({ ok: true, value: original })
+      .mockReturnValueOnce(stale.promise)
+      .mockReturnValueOnce(fresh.promise))
+    await subject.load()
+    const old = subject.load(true)
+    subject.resetAccount()
+    stale.resolve({ ok: true, value: original })
+    await old
+    expect(subject.store.getSnapshot()).toMatchObject({
+      status: 'loading',
+      value: { ...catalog('other'), failures: original.failures, default: selection, auxiliaryAutomatic: null },
+    })
+    fresh.resolve({ ok: true, value: catalog('new') })
+    expect(await subject.read()).toMatchObject({ status: 'ready', value: catalog('new') })
+  })
+
   it('contains refresh failures while retaining old data and clears it on a failed Host reset', async () => {
     const models = vi.fn()
       .mockResolvedValueOnce({ ok: true, value: catalog('old') })

@@ -141,7 +141,9 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
     },
   })
   let contribution: CommandContribution | undefined
+  const dismiss = vi.fn()
   ctx.provide('commandUi', {
+    dismiss,
     register(c: CommandContribution) {
       contribution = c
       return () => { contribution = undefined }
@@ -208,7 +210,7 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
     return { ...handle, projection }
   }
   return {
-    ctx, fiber, mint, calls, remote, track,
+    ctx, fiber, mint, calls, remote, track, dismiss,
     contribution: () => contribution!,
     popup: (): PopupSelectSpec => {
       const ui = contribution!.ui
@@ -449,6 +451,49 @@ describe('ui-model-selection dual entry', () => {
       const groups = b.ctx.modelDirectories.pickerGroups(b.ctx.modelDirectories.catalogState.getSnapshot().value!.groups)
       expect(groups[0]?.name).toBe(options[0]?.group?.label)
       expect(groups[0]?.models).toEqual(GROUPS[0]!.models)
+    } finally {
+      await b.ctx.fiber.dispose()
+    }
+  })
+
+  it('drops just the previous login’s models before reloading the account catalog', async () => {
+    const b = await bench()
+    try {
+      const account = { ...GROUPS[0]!, id: 'deepseek-account' }
+      const current = { provider: account.id, model: account.models[0]!.id }
+      b.setHostCurrent(current)
+      b.setGroups([account, ...GROUPS])
+      b.mint('s1')
+      const directory = b.ctx.modelDirectories.directoryFor(sid('s1'))
+      await b.ctx.modelDirectories.refreshCatalog()
+      b.remote.emit('credentials/record-updated', ['deepseek-account-platform/device'])
+      expect(directory.store.getSnapshot()).toMatchObject({ status: 'loading', groups: [account, ...GROUPS] })
+      b.setCatalogFailure(true)
+      b.remote.emit('credentials/record-updated', ['deepseek-account-platform/default'])
+      expect(directory.store.getSnapshot()).toMatchObject({ status: 'loading', current, groups: GROUPS })
+      expect(await b.ctx.modelDirectories.readCatalog()).toMatchObject({ status: 'error', value: { groups: GROUPS } })
+      expect(directory.store.getSnapshot().retainedEffort).toBeUndefined()
+      b.setCatalogFailure(false)
+      const replacement = { ...account, models: [{ ...account.models[0]!, name: 'New account model', rate: 3 }] }
+      b.setGroups([replacement, ...GROUPS])
+      await directory.load()
+      expect(directory.store.getSnapshot()).toMatchObject({ current, groups: [replacement, ...GROUPS], routable: true })
+    } finally {
+      await b.ctx.fiber.dispose()
+    }
+  })
+
+  it('dismisses stale /model choices only when the login or Host changes', async () => {
+    const b = await bench()
+    try {
+      b.remote.emit('credentials/record-updated', ['deepseek-account-platform/device'])
+      b.remote.emit('llm/models-updated', ['deepseek-account'])
+      expect(b.dismiss).not.toHaveBeenCalled()
+      b.remote.emit('credentials/record-updated', ['deepseek-account-platform/default'])
+      expect(b.dismiss).toHaveBeenCalledExactlyOnceWith('model')
+      b.dismiss.mockClear()
+      b.ctx.emit('connection/reset')
+      expect(b.dismiss).toHaveBeenCalledExactlyOnceWith('model')
     } finally {
       await b.ctx.fiber.dispose()
     }

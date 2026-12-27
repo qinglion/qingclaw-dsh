@@ -41,16 +41,24 @@ export class ModelDirectoryResolver extends Service {
     super(ctx, 'modelDirectories')
     this.catalog = new ModelCatalogDirectory(ctx)
     void this.catalog.read()
+    // /model owns an open-time copy of the choices, independent of the live catalog.
+    const dismiss = (): void => { ctx.get('commandUi')?.dismiss('model') }
     ctx.on('connection/reset', () => {
       this.catalog.resetGeneration()
       for (const directory of this.live.directories.values) directory.resetConnected()
+      dismiss()
     })
     const refresh = () => { void this.catalog.refresh() }
     ctx.remote.$on('auxiliary-model/changed', refresh)
     ctx.remote.$on('llm/adapters-updated', refresh)
     ctx.remote.$on('llm/models-updated', refresh)
     ctx.remote.$on('settings/document-updated', refresh)
-    ctx.remote.$on('credentials/record-updated', refresh)
+    ctx.remote.$on('credentials/record-updated', (key) => {
+      if (key === 'deepseek-account-platform/default') {
+        this.catalog.resetAccount()
+        dismiss()
+      } else refresh()
+    })
     ctx.remote.$on('credentials/reference-updated', refresh)
   }
 

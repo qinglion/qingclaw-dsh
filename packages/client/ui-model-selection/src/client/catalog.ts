@@ -2,7 +2,7 @@
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
-import type { ModelCatalog, ModelProviderGroup } from '@deepseek-ai/dsh-api-settings-controller/types'
+import type { ModelCatalog, ModelCatalogModel } from '@deepseek-ai/dsh-api-settings-controller/types'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 
 /** Observable lifecycle of the shared model catalog. */
@@ -21,15 +21,15 @@ export class ModelCatalogDirectory {
     error: null,
   })
 
-  private readonly reasoning = new Map<string, ModelProviderGroup['models'][number]['reasoning']>()
+  private readonly reasoning = new Map<string, Map<string, ModelCatalogModel['reasoning']>>()
 
   /**
    * Read the last advertised reasoning metadata, including unavailable models.
    * @param selection - provider and model whose effort is displayed.
    * @returns reasoning metadata observed during this Host generation.
    */
-  reasoningFor(selection: ModelSelection): ModelProviderGroup['models'][number]['reasoning'] {
-    return this.reasoning.get(JSON.stringify([selection.provider, selection.model]))
+  reasoningFor(selection: ModelSelection): ModelCatalogModel['reasoning'] {
+    return this.reasoning.get(selection.provider)?.get(selection.model)
   }
 
   private generation = 0
@@ -66,9 +66,9 @@ export class ModelCatalogDirectory {
       }
       if (generation === this.generation) {
         for (const group of response.value.groups) {
-          for (const model of group.models) {
-            this.reasoning.set(JSON.stringify([group.id, model.id]), model.reasoning)
-          }
+          const models = this.reasoning.get(group.id) ?? new Map<string, ModelCatalogModel['reasoning']>()
+          for (const model of group.models) models.set(model.id, model.reasoning)
+          this.reasoning.set(group.id, models)
         }
         this.store.set({ value: response.value, status: 'ready', error: null })
       }
@@ -110,12 +110,11 @@ export class ModelCatalogDirectory {
 
   /**
    * Retire the old request before starting a replacement.
-   * @param clear - whether values from the previous Host generation must be hidden.
+   * @param value - catalog entries that may remain visible during this read.
    */
-  private invalidate(clear = false): void {
+  private invalidate(value = this.store.getSnapshot().value): void {
     this.generation += 1
     this.inflight = undefined
-    const value = clear ? null : this.store.getSnapshot().value
     this.store.set({ value, status: 'idle', error: null })
   }
 
@@ -128,10 +127,26 @@ export class ModelCatalogDirectory {
     await this.read()
   }
 
+  /** Retire the last login's offers immediately, even when the replacement catalog fails. */
+  resetAccount(): void {
+    const provider = 'deepseek-account'
+    this.reasoning.delete(provider)
+    const value = this.store.getSnapshot().value
+    const automatic = value?.auxiliaryAutomatic
+    this.invalidate(value === null ? null : {
+      ...value,
+      groups: value.groups.filter(group => group.id !== provider),
+      failures: value.failures.filter(failure => failure.id !== provider),
+      routableProviders: value.routableProviders.filter(id => id !== provider),
+      ...automatic && automatic !== 'primary' && automatic.provider === provider && { auxiliaryAutomatic: null },
+    })
+    void this.read()
+  }
+
   /** Clear Host-specific values and load the replacement Host generation. */
   resetGeneration(): void {
     this.reasoning.clear()
-    this.invalidate(true)
+    this.invalidate(null)
     void this.read()
   }
 }
