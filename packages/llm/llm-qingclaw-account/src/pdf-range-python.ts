@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process'
 import { isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { FsError } from '@deepseek-ai/dsh-fs'
 import { PdfCatalogAttachmentError } from './local-pdf.ts'
 import { MediaArgumentError } from './media.ts'
 
@@ -361,7 +362,15 @@ export async function pythonPdf(
         if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length <= 0
           || offset + length > size || length > readBytes || length > remaining || written) throw invalid
         remaining -= length
-        const data = await read(offset, length)
+        let data: Uint8Array
+        try {
+          data = await read(offset, length)
+        } catch (error) {
+          // A queued reader recognizes cancellation by the original signal reason.
+          // Preserve unrelated source failures even if the caller cancelled too.
+          if (error instanceof FsError && error.code === 'FS_ABORTED') signal.throwIfAborted()
+          throw error
+        }
         signal.throwIfAborted()
         if (data.byteLength !== length) throw new MediaArgumentError('The PDF changed during reading. Please reopen it.')
         child.stdin.write(data)
