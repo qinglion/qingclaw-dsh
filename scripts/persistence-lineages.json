@@ -1,0 +1,75 @@
+{
+  "release": {
+    "tag": "dsh-v0.3.0-rc.5-build.1",
+    "recordsSha256": "e07085af02bd75315001f01863b0dd82016c74d73bc3e34d19bf563e66060e06",
+    "tipsSha256": "fb8f81ba11210da6ef5a53beb61c5ff60400d40b8a5eb97daf5d420e11bacd01"
+  },
+  "upstream": {
+    "tag": "dsh-v0.4.0-alpha.2",
+    "recordsSha256": "86994b6970fd9d31fbcb1d9455ed1f123c509593ecdaff325a72113e5df1de7f",
+    "tipsSha256": "8479eb79d775adbf9265b1cd352a15f25b874420f0ff2bc5d1d5c20df98102be"
+  },
+  "shared": [
+    "2026-09-11-initial",
+    "2026-09-12-auto-review-error-metadata",
+    "2026-09-13-working-directory",
+    "2026-09-14-image-offload",
+    "2026-09-14-workspace-changes-event",
+    "2026-09-16-session-format-v4",
+    "2026-09-18-schedule-optional-title",
+    "2026-09-19-external-subagent-catalog",
+    "2026-09-20-unknown-child-catalog",
+    "2026-09-21-user-question-reply",
+    "2026-09-30-job-session-lifecycle",
+    "2026-10-05-ptc-operation-metadata",
+    "2026-10-05-working-directory-attribution",
+    "2026-10-07-title-reasoning-effort",
+    "2026-10-13-deepseek-search-thinking",
+    "2026-10-13-liveshare-share-viewer-principal",
+    "2026-10-13-user-rpc-principal",
+    "2026-10-19-plugin-reference-source",
+    "2026-10-19-session-team-mode",
+    "2026-10-21-system-section-admissions",
+    "2026-10-22-action-card-status",
+    "2026-10-25-skill-catalog-incomplete",
+    "2026-10-27-retry-control-input",
+    "2026-10-27-subagent-settlement-attribution",
+    "2026-10-28-im-message-source",
+    "2026-11-02-subagent-catalog-names",
+    "2026-11-02-team-task-owner-names",
+    "2026-11-05-timeline-priority-notice",
+    "2026-11-09-sdk-prompt-time-zone",
+    "2026-11-13-workspace-root-change",
+    "2026-11-17-action-card-decision-event",
+    "2026-11-18-cua-activity-context",
+    "2026-11-19-cua-input-notices",
+    "2026-11-20-side-session-origin",
+    "2026-11-24-session-auto-resume-source",
+    "2026-11-24-todo-reminder-source",
+    "2026-11-27-workspace-root-change-environment",
+    "2026-12-03-session-origin-rewind",
+    "2026-12-07-workspace-root-change-host"
+  ],
+  "distinct": [
+    "2026-11-25-latest-reminder-source"
+  ],
+  "releaseOnly": [
+    "2026-12-03-qingclaw-todo-review",
+    "2026-12-14-qingclaw-read-coverage",
+    "2026-12-15-qingclaw-followup",
+    "2026-12-15-qingclaw-request-timing",
+    "2026-12-16-qingclaw-migration-notices",
+    "2026-12-18-qingclaw-output-continuation",
+    "2026-12-18-qingclaw-word-preview",
+    "2026-12-23-qingclaw-guided-continuation"
+  ],
+  "adopted": [
+    "2026-12-10-environment-change-event",
+    "2026-12-13-compaction-summary-request-omissions"
+  ],
+  "upstreamOnly": [
+    "2026-12-16-browser-screenshot-css-viewport",
+    "2026-12-21-response-identifiers",
+    "2026-12-23-max-tokens-lowered-cap"
+  ]
+}

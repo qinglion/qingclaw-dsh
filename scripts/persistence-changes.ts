@@ -1,9 +1,11 @@
 /** Verify and acknowledge persistence type changes from current-tree schema history. */
 
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { JSON_SCHEMA, load } from 'js-yaml'
+import lineages from './persistence-lineages.json' with { type: 'json' }
 import {
   canonicalizeSchema, encodePersistenceSnapshot, schemaDigest,
 } from './persistence-schema-model.ts'
@@ -22,6 +24,7 @@ export { parseHistoricalPersistenceSnapshot, parsePersistenceSnapshot } from './
 const { record, keys, array, textValue, bool, digest } = snapshotReaders
 const HISTORY_DIRECTORY = 'docs/persistence-changes'
 const CURRENT_SCHEMA = 'docs/persistence-schema.json'
+const RECORD_SUFFIXES = ['.md', '.zh.md', '.schema.json', '.i18n.yaml']
 const ID_PATTERN = /^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$/u
 const EXPLANATION_PLACEHOLDER = 'TODO: explain this change.'
 const EVIDENCE_PLACEHOLDER = 'TODO: record validation evidence.'
@@ -434,8 +437,90 @@ export function loadPersistenceHistory(root: string): PersistenceHistory {
   return validatePersistenceHistory(readPersistenceEntries(root))
 }
 
+/** Check an accepted sequence against its complete record files and released root digests. */
+function verifyPublishedSequence(
+  directory: string, entries: readonly PersistenceHistoryEntry[], pinned: typeof lineages.release, ids: string[],
+  originals: readonly PersistenceHistoryEntry[] = [],
+): void {
+  const sources = new Map([...entries, ...originals].map(entry => [entry.record.id, entry]))
+  const selected = ids.map((id) => {
+    const entry = sources.get(id)
+    if (entry === undefined) throw new Error(`${pinned.tag}: missing published acknowledgement ${id}`)
+    return entry
+  })
+  const files = new Map<string, string>()
+  for (const id of ids) {
+    const external = originals.some(entry => entry.record.id === id)
+    const folder = external ? join(directory, 'upstream', pinned.tag) : directory
+    for (const suffix of RECORD_SUFFIXES) {
+      // The tags share the original pairing file. Moving a copy of the translated
+      // documents changes its link targets, so the archive has its own pairing.
+      const source = suffix === '.i18n.yaml' ? directory : folder
+      const file = id + suffix
+      files.set(file, readFileSync(join(source, file), 'utf8').replaceAll('\r\n', '\n'))
+    }
+  }
+  if (sequenceHash(files) !== pinned.recordsSha256) throw new Error(`${pinned.tag}: published persistence records changed`)
+  const history = validatePersistenceHistory(selected)
+  const roots = new Map<string, string>()
+  for (const [key, tip] of history.tips) if (tip.root !== null) roots.set(key, tip.root.digest)
+  if (sequenceHash(roots) !== pinned.tipsSha256) throw new Error(`${pinned.tag}: released persistence schemas differ`)
+}
+
+function sequenceHash(values: ReadonlyMap<string, string>): string {
+  const hash = createHash('sha256')
+  for (const key of [...values.keys()].sort()) hash.update(JSON.stringify([key, values.get(key)]) + '\n')
+  return hash.digest('hex')
+}
+
+function hasIntegratedHistory(root: string): boolean {
+  return existsSync(join(root, 'scripts/persistence-lineages.json')) || existsSync(join(root, HISTORY_DIRECTORY, 'upstream'))
+}
+
 function readPersistenceEntries(root: string, allowIncompleteId?: string): PersistenceHistoryEntry[] {
   const directory = join(root, HISTORY_DIRECTORY)
+  const entries = readRecordDirectory(directory, allowIncompleteId)
+  const archive = join(directory, 'upstream', lineages.upstream.tag)
+  const published = [...lineages.shared, ...lineages.distinct, ...lineages.releaseOnly, ...lineages.adopted, ...lineages.upstreamOnly]
+  const locked = new Set(published)
+  if (locked.size !== published.length) throw new Error('overlapping persistence lineage groups')
+  if (allowIncompleteId !== undefined && locked.has(allowIncompleteId)) {
+    throw new Error(`${allowIncompleteId}: cannot update a published acknowledgement`)
+  }
+  const common = [...lineages.shared, ...lineages.distinct]
+  const release = [...common, ...lineages.releaseOnly]
+  const upstream = [...common, ...lineages.adopted, ...lineages.upstreamOnly]
+  if (!hasIntegratedHistory(root)) {
+    // Independent checkouts retain every entry. Any published records must form
+    // one complete original sequence, even if the checkout has later successors.
+    const known = new Set(entries.map(entry => entry.record.id).filter(id => locked.has(id)))
+    if (known.size === 0) return entries
+    const single = [{ pin: lineages.release, ids: release }, { pin: lineages.upstream, ids: upstream }]
+      .find(({ ids }) => ids.length === known.size && ids.every(id => known.has(id)))
+    if (single === undefined) throw new Error('incomplete or mixed persistence histories without a manifest or archive')
+    verifyPublishedSequence(directory, entries, single.pin, single.ids)
+    return entries
+  }
+  const expected = new Set(lineages.distinct.flatMap(id => RECORD_SUFFIXES.map(suffix => id + suffix)))
+  const files = existsSync(archive) ? readdirSync(archive) : []
+  if (files.length !== expected.size || files.some(file => !expected.has(file))) {
+    throw new Error('upstream persistence archive differs from declared records')
+  }
+  const originals = readRecordDirectory(archive)
+  verifyPublishedSequence(directory, entries, lineages.release, release)
+  verifyPublishedSequence(directory, entries, lineages.upstream, upstream, originals)
+  for (const id of lineages.distinct) {
+    const source = `${HISTORY_DIRECTORY}/upstream/${lineages.upstream.tag}/${id}.md`
+    const read = (suffix: string) => readFileSync(join(archive, id + suffix), 'utf8').replaceAll('\r\n', '\n')
+    const pair = renderPersistencePair(root, source, read('.md'), read('.zh.md'))
+    if (pair[2]?.content !== read('.i18n.yaml')) throw new Error(`${source}: stale archive translation pairing`)
+  }
+  // Keep the release sequence and independent upstream acknowledgements. Overlapping
+  // upstream transitions are checked above and need a new integrated acknowledgement.
+  return entries.filter(entry => !lineages.upstreamOnly.includes(entry.record.id))
+}
+
+function readRecordDirectory(directory: string, allowIncompleteId?: string): PersistenceHistoryEntry[] {
   if (!existsSync(directory)) throw new Error('persistence history is missing; use pnpm run persistence-changes --baseline ID for explicit initialization')
   const files = readdirSync(directory).sort()
   const documents = files.filter(file => file.endsWith('.md') && !file.endsWith('.zh.md') && file !== 'README.md' && file !== 'AGENTS.md')
@@ -613,7 +698,11 @@ function executeCommand(
   const update = operation === 'update'
   const id = identifier(values.baseline ?? values.record ?? values.update, 'record id')
   const directory = join(root, HISTORY_DIRECTORY)
-  if (baseline && existsSync(directory) && readdirSync(directory).some(file => file.endsWith('.schema.json') || ID_PATTERN.test(file.replace(/\.md$/u, '')))) throw new Error('persistence baseline already exists; baseline creation cannot reset history')
+  if (baseline) {
+    const files = existsSync(directory) ? readdirSync(directory) : []
+    const recorded = files.some(file => file.endsWith('.schema.json') || ID_PATTERN.test(file.replace(/\.md$/u, '')))
+    if (hasIntegratedHistory(root) || recorded) throw new Error('persistence baseline already exists; baseline creation cannot reset history')
+  }
   if (values.decision !== undefined && values.decision !== 'same-version' && values.decision !== 'version-bump') {
     throw new Error('--decision must be same-version or version-bump')
   }
