@@ -27,7 +27,7 @@ import type { DeepSeekOnboardingInjected } from './DeepSeekOnboardingDialog.tsx'
 import { WelcomeNotice } from './WelcomeNotice.tsx'
 import type { WelcomeNoticeInjected } from './WelcomeNotice.tsx'
 import { WelcomeNoticeStore } from './welcome-store.ts'
-import { ModelsSettingsStore } from './store.ts'
+import { ModelsSettingsStore, refreshModelsPage } from './store.ts'
 import { createModelsOperations } from './operations.ts'
 import { createSettingsSchemaOperations } from './schema-operations.ts'
 import { en, ja, es, fr, de, ru, pt, zh, type ModelsKey } from './locales.ts'
@@ -64,7 +64,7 @@ export type { ModelDiscoveryOutcome, ModelsOperations, SettingsWriteOutcome } fr
  */
 export function refreshIfLoaded(controller: ModelsSettingsStore, resetAccount = false): void {
   if (controller.store.getSnapshot().status === 'idle') return
-  void controller.load(resetAccount)
+  void refreshModelsPage(controller, resetAccount)
 }
 
 /**

@@ -236,6 +236,19 @@ describe('DeepSeekOnboardingDialog', () => {
     }
   })
 
+  it.each([false, true])('completes after saving a key when explicit is %s', async (explicit) => {
+    const h = harness({ automatic: !explicit })
+    render(<DeepSeekOnboardingDialog {...h.props} explicit={explicit} />)
+    const input = await screen.findByLabelText(en.keyInput)
+    const reload = vi.spyOn(h.controller, 'load')
+    fireEvent.change(input, { target: { value: 'sample-key' } })
+    fireEvent.click(screen.getByRole('button', { name: en.onboardingSave }))
+    await waitFor(() => { expect(reload).toHaveBeenCalledOnce() })
+    expect(h.set).toHaveBeenCalledOnce()
+    await waitFor(() => { expect(h.controller.store.getSnapshot().status).toBe('ready') })
+    await waitFor(() => { expect(h.complete).toHaveBeenCalledOnce() })
+  })
+
   it('allows configure-later dismissal without opening settings', async () => {
     const h = harness()
     render(<DeepSeekOnboardingDialog {...h.props} />)

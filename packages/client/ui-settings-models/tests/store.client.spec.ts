@@ -483,7 +483,7 @@ describe('ModelsSettingsStore', () => {
       obsoleteRead.reject(new Error('obsolete transport unavailable'))
       await Promise.allSettled([obsoleteRead.promise])
       await new Promise<void>((resolve) => { setImmediate(resolve) })
-      expect(store.store.getSnapshot().status).toBe('loading')
+      expect(store.store.getSnapshot()).toMatchObject({ status: 'error', error: null })
     } finally {
       obsoleteRead.resolve(remoteOk({}))
       latestRead.resolve(remoteOk({}))

@@ -14,7 +14,7 @@ import type { LlmNativeAuth, SettingsNamespaceView } from '@deepseek-ai/dsh-api-
 import type {} from './slot-contract.ts'
 import { AuxiliaryModels, auxiliaryActions } from './AuxiliaryModels.tsx'
 import { CustomProviderCard } from './CustomProviderCard.tsx'
-import { deriveKeyRef, PI_AI_ADAPTER_NS, PI_AI_PROFILE_PATH, protocolChoices, providerUsable, reasoningLevelChoices } from './store.ts'
+import { deriveKeyRef, PI_AI_ADAPTER_NS, PI_AI_PROFILE_PATH, protocolChoices, providerUsable, reasoningLevelChoices, refreshModelsPage } from './store.ts'
 import type { ModelsSettingsStore, ProviderRow } from './store.ts'
 import type { ModelsOperations } from './operations.ts'
 import type { SettingsSchemaOperations } from './schema-operations.ts'
@@ -201,7 +201,7 @@ export async function removeProviderProfile(
     undefined,
   )
   if (written.kind !== 'written') return written.message
-  await controller.load()
+  await refreshModelsPage(controller)
   return undefined
 }
 
@@ -320,7 +320,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
     // Announced only once the refreshed directory is in the snapshot the
     // notice reads its name from: an apply can rename the route, and the
     // target captured when the card opened still carries the old name.
-    void controller.load().then(() => { setSavedTarget(target) })
+    void refreshModelsPage(controller).then((ready) => { if (ready) setSavedTarget(target) })
   }, [controller])
 
   /**
@@ -344,7 +344,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
 
   const closeCustomAdd = useCallback((changed: boolean): void => {
     closeAdd()
-    if (changed) void controller.load()
+    if (changed) void refreshModelsPage(controller)
   }, [closeAdd, controller])
 
   const changeAddMode = useCallback((next: AddMode): void => {
@@ -448,14 +448,13 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
     ? undefined
     : state.rows.find(row => row.entry.provider === draft.target.provider)
 
-  if (state.status === 'idle') void controller.load()
+  if (state.status === 'idle') void refreshModelsPage(controller)
   if (state.status === 'error') {
-    /* v8 ignore next -- an error status always carries text; the fallback satisfies the nullable type */
-    const errorText = state.error ?? ''
+    const errorText = state.error ? `${t('loadFailed')}: ${state.error}` : t('loadFailed')
     return (
       <div className={styles['section']}>
-        <p className={styles['error']}>{`${t('loadFailed')}: ${errorText}`}</p>
-        <button type="button" className={styles['secondaryButton']} onClick={() => { void controller.load() }}>
+        <p className={styles['error']}>{errorText}</p>
+        <button type="button" className={styles['secondaryButton']} onClick={() => { void refreshModelsPage(controller) }}>
           {t('retry')}
         </button>
       </div>

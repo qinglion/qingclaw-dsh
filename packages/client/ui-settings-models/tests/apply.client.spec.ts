@@ -75,6 +75,21 @@ function automaticSource(slots: SlotRegistry): ObservableSnapshot<boolean> {
   return (entry.inject as () => { hooks: { automatic: ObservableSnapshot<boolean> } })().hooks.automatic
 }
 
+async function directModels(read: () => unknown, providers = vi.fn().mockResolvedValue(ok([]))) {
+  const mock = RemoteMock.create().load(remoteDefaultResponses)
+  const namespace = {
+    ns: 'auxiliary-model', revision: 1, schema: {}, value: {}, applies: 'live' as const, secrets: [], autoGenerate: false,
+  }
+  const describeSettings = mock.remote.settings.describe
+  describeSettings.mockResolvedValue(ok({ writable: true, hasDocument: true, namespaces: [namespace] }))
+  const { ctx, slots, remote } = await bench(mock, { listProviders: providers }, { catalog: read })
+  onTestFinished(() => ctx.fiber.dispose())
+  declare(slots)
+  await ctx.plugin({ inject: [...inject], apply }, syncedConfig({})).await()
+  const { controller } = (slots.entries('settings.section')[0]!.inject!() as object) as import('../src/client/ModelsSection.tsx').ModelsSectionInjected
+  return { controller, remote, namespace, describeSettings }
+}
+
 describe('ui-settings-models apply', () => {
   it('declares a live credential-onboarding switch without Host behavior', () => {
     expect(hostPlugin.Config({}).credentialOnboarding.get()).toBe(true)
@@ -307,23 +322,44 @@ describe('ui-settings-models apply', () => {
     expect(pickerGroups).toHaveBeenCalledWith(choices)
   })
 
+  it('shows a recoverable error when the background provider read rejects', async () => {
+    const providers = vi.fn().mockResolvedValue(ok([]))
+    const { controller, remote } = await directModels(async () => ok(catalog), providers)
+    await controller.load()
+    providers.mockRejectedValueOnce(new Error('connection reset'))
+    remote.emit('llm/models-updated', ['external'])
+    await vi.waitFor(() => { expect(controller.store.getSnapshot().status).toBe('error') })
+    remote.emit('llm/models-updated', ['external'])
+    await vi.waitFor(() => { expect(controller.store.getSnapshot().status).toBe('ready') })
+  })
+
+  it('joins a login change before the first catalog and discards a late retry failure', async () => {
+    const delayed = Promise.withResolvers<unknown>()
+    const read = vi.fn().mockResolvedValue(ok(catalog))
+    const { controller, remote } = await directModels(read)
+    const first = controller.load()
+    remote.emit('credentials/record-updated', ['deepseek-account-platform/default'])
+    expect(controller.store.getSnapshot().accountPending).toBe(true)
+    await first
+    expect(controller.store.getSnapshot().status).toBe('ready')
+    expect(controller.store.getSnapshot().accountPending).toBeUndefined()
+    read.mockReturnValueOnce(delayed.promise)
+    const previous = controller.reloadAuxiliary()
+    await controller.reloadAuxiliary()
+    const current = controller.store.getSnapshot()
+    delayed.reject(new Error('previous request failed'))
+    await expect(previous).resolves.toBeNull()
+    expect(controller.store.getSnapshot()).toBe(current)
+  })
+
   it('hides the old login during reload and ignores retries superseded by a page read or another retry', async () => {
-    const mock = RemoteMock.create().load(remoteDefaultResponses)
-    const namespace = {
-      ns: 'auxiliary-model', revision: 1, schema: {}, value: {}, applies: 'live' as const, secrets: [], autoGenerate: false,
-    }
-    mock.remote.settings.describe.mockResolvedValue(ok({ writable: true, hasDocument: true, namespaces: [namespace] }))
     const other = { id: 'external', name: 'External', models: [{ id: 'shared', name: 'Other' }] }
     const offers = (name: string): ModelCatalog => ({
       ...catalog, auxiliarySlots: [], routableProviders: ['deepseek-account', other.id],
       groups: [{ id: 'deepseek-account', name: 'Account', models: [{ id: 'shared', name }] }, other],
     })
     const read = vi.fn().mockResolvedValue(ok(offers('Old')))
-    const { ctx, slots, remote } = await bench(mock, {}, { catalog: read })
-    onTestFinished(() => ctx.fiber.dispose())
-    declare(slots)
-    await ctx.plugin({ inject: [...inject], apply }, syncedConfig({})).await()
-    const { controller } = (slots.entries('settings.section')[0]!.inject!() as object) as import('../src/client/ModelsSection.tsx').ModelsSectionInjected
+    const { controller, remote, namespace } = await directModels(read)
     await controller.load()
     const snapshot = () => controller.store.getSnapshot()
     remote.emit('llm/models-updated', ['deepseek-account'])
@@ -350,6 +386,66 @@ describe('ui-settings-models apply', () => {
     delayed.resolve(ok(offers('New')))
     await older
     expect(snapshot().auxiliary).toEqual({ namespace, catalog: offers('Latest') })
+  })
+
+  it.each([
+    { outcome: 'empty', error: null },
+    { outcome: 'directory error', error: 'unavailable' },
+    { outcome: 'rejection', error: zh.loadFailed },
+    { outcome: 'settings error', error: zh.auxiliarySettingsFailed },
+  ])('lets Retry replace a pending direct page read with $outcome', async ({ outcome, error }) => {
+    const started = Promise.withResolvers<undefined>()
+    const slow = Promise.withResolvers<unknown>()
+    const empty = { ...catalog, auxiliarySlots: [] }
+    const failure = { ok: false as const, error: new RemoteError('gateway/internal', 'unavailable', {}) }
+    const read = vi.fn().mockImplementationOnce(() => { started.resolve(undefined); return slow.promise })
+      .mockResolvedValue(outcome === 'directory error' ? failure : ok(empty))
+    const { controller, namespace, describeSettings } = await directModels(read)
+    let settled = false
+    const page = controller.load().then(() => { settled = true })
+    await started.promise
+    const before = describeSettings.mock.calls.length
+    if (outcome === 'settings error') describeSettings.mockResolvedValueOnce(failure)
+    if (outcome === 'rejection') read.mockRejectedValueOnce(new Error('interrupted'))
+    try {
+      await expect(controller.reloadAuxiliary()).resolves.toBe(error)
+      expect(settled).toBe(true)
+      expect(read).toHaveBeenCalledTimes(2)
+      expect(describeSettings).toHaveBeenCalledTimes(before + 1)
+      expect(controller.store.getSnapshot().status).toBe('ready')
+    } finally {
+      slow.resolve(ok({ ...empty, failures: [{ id: 'previous', name: 'Previous' }] }))
+      await page
+      await new Promise<void>((resolve) => { setImmediate(resolve) })
+    }
+    expect(controller.store.getSnapshot().auxiliary).toEqual(error ? { error } : { namespace, catalog: empty })
+  })
+
+  it.each(['provider rejection', 'later success', 'later catalog rejection'])('settles direct retry waiters after a %s', async (outcome) => {
+    const slow = Promise.withResolvers<unknown>()
+    const started = Promise.withResolvers<undefined>()
+    const providers = vi.fn().mockResolvedValue(ok([]))
+    const read = vi.fn().mockImplementationOnce(() => { started.resolve(undefined); return slow.promise })
+      .mockResolvedValue(ok({ ...catalog, auxiliarySlots: [] }))
+    const { controller } = await directModels(read, providers)
+    const page = controller.load()
+    await started.promise
+    const reason = new Error('connection reset')
+    if (outcome === 'provider rejection') providers.mockRejectedValueOnce(reason)
+    if (outcome === 'later catalog rejection') read.mockRejectedValueOnce(reason)
+    const retry = controller.reloadAuxiliary()
+    const callers = [page]
+    if (outcome !== 'provider rejection') callers.push(controller.load())
+    const results = await Promise.allSettled(callers)
+    slow.resolve(ok(catalog))
+    await expect(retry).resolves.toBe(outcome === 'provider rejection' ? zh.loadFailed : null)
+    if (outcome === 'later success') {
+      expect(results).toEqual(callers.map(() => ({ status: 'fulfilled', value: undefined })))
+      expect(controller.store.getSnapshot().status).toBe('ready')
+    } else {
+      expect(results).toEqual(callers.map(() => ({ status: 'rejected', reason })))
+      expect(controller.store.getSnapshot().status).toBe('error')
+    }
   })
 
   it('recovers the shared catalog and built-in task page from Models retry', async () => {

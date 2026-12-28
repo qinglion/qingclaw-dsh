@@ -1486,6 +1486,18 @@ describe('ModelsSection', () => {
     expect(pathOps([], { p: 'x' }, { p: { m: 'x' } })).toEqual([{ op: 'set', path: ['p'], value: { m: 'x' } }])
   })
 
+  it('keeps a failed refresh retryable without announcing an unconfirmed provider', async () => {
+    const { set, face, controller } = await mountFirstRun()
+    face.llm.listProviders.mockRejectedValueOnce(new Error('offline'))
+    fireEvent.change(screen.getByLabelText(en.keyInput), { target: { value: 'sample-key' } })
+    fireEvent.click(screen.getByText(en.apply))
+    expect(await screen.findByText(en.loadFailed)).toBeTruthy()
+    fireEvent.click(screen.getByText(en.retry))
+    await waitFor(() => { expect(controller.store.getSnapshot().status).toBe('ready') })
+    expect(set).toHaveBeenCalledOnce()
+    expect(screen.queryByText(providerCopy(en.savedProvider, { provider: 'deepseek-official', displayName: 'DeepSeek' }))).toBeNull()
+  })
+
   it('stores a typed key write-only from the setup card without touching settings', async () => {
     const { set, mutate, face } = await mountFirstRun()
     const key = screen.getByLabelText<HTMLInputElement>(en.keyInput)
@@ -2499,6 +2511,19 @@ describe('ModelsSection', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: openaiCopy(en.deleteTitle) })).toBeNull()
     })
+  })
+
+  it('lets the user retry a rejected page read without showing internal errors', async () => {
+    const { face, controller } = await mountSection()
+    face.llm.listProviders.mockResolvedValueOnce(remoteFail('initial failure', 'gateway/internal'))
+      .mockRejectedValueOnce(new Error('internal details'))
+    await act(async () => { await controller.load() })
+    fireEvent.click(screen.getByText(en.retry))
+    expect(await screen.findByText(en.loadFailed)).toBeTruthy()
+    expect(document.body.textContent).not.toContain('internal details')
+    fireEvent.click(screen.getByText(en.retry))
+    await waitFor(() => { expect(controller.store.getSnapshot().status).toBe('ready') })
+    expect(screen.queryByText(en.loadFailed)).toBeNull()
   })
 
   it('renders the load failure with a retry control', async () => {
@@ -3667,6 +3692,25 @@ it('keeps an inherited profile endpoint ahead of dynamic provider configuration'
   const input = screen.getByLabelText<HTMLInputElement>(en.baseUrl)
   expect(input.placeholder).toBe('https://team.example/openai/v1')
   expect(input.getAttribute('aria-describedby')).toBeNull()
+})
+
+it('hides only the signed-in row while checking the new account', async () => {
+  const { controller } = await mountFace(scriptedFace({}))
+  const row = controller.store.getSnapshot().rows[0]!
+  await act(async () => { controller.store.update((state) => {
+    state.rows = [
+      { ...row, accountAvailable: true, entry: { ...row.entry, provider: 'deepseek-account' } },
+      { ...row, entry: { ...row.entry, provider: 'external', displayName: 'External' } },
+    ]
+  }) })
+  expect(screen.getByText(en.accountSignedIn)).toBeTruthy()
+  await act(async () => { controller.store.update((state) => {
+    state.status = 'loading'
+    state.accountPending = true
+  }) })
+  expect(screen.queryByText(en.accountSignedIn)).toBeNull()
+  expect(screen.queryByText(en.deepSeekAccount)).toBeNull()
+  expect(screen.getByText('External')).toBeTruthy()
 })
 
 it('renders the localized account row as signed in without an edit action', async () => {

@@ -148,7 +148,7 @@ export type AuxiliarySettings =
 /** Page snapshot. */
 export interface ModelsSettingsState {
   status: 'idle' | 'loading' | 'ready' | 'error'
-  /** Whole-load failure text; row-level write failures stay in the editor. */
+  /** Remote failure detail, or null for a generic page error. Row-level write failures stay in the editor. */
   error: string | null
   /** Credential enrichment failure; provider/settings rows remain usable. */
   credentialError: string | null
@@ -233,6 +233,22 @@ function apiKeyEnvOf(
   return typeof ref === 'string' && ref.length > 0 ? ref : undefined
 }
 
+/**
+ * Refresh a view and leave rejected reads on the page for the user to retry.
+ * @param controller - the page store.
+ * @param resetAccount - hide offers from the previous login during refresh.
+ * @returns Whether the page has a new directory to display.
+ */
+export async function refreshModelsPage(controller: ModelsSettingsStore, resetAccount = false): Promise<boolean> {
+  try {
+    await controller.load(resetAccount)
+  } catch {
+    // The store publishes a generic error. Only explicit load callers need the original cause.
+    return false
+  }
+  return controller.store.getSnapshot().status === 'ready'
+}
+
 /** The models settings page controller (one per settings surface). */
 export class ModelsSettingsStore {
   /** The snapshot the section renders from (uSES-safe store). */
@@ -242,7 +258,7 @@ export class ModelsSettingsStore {
 
   /** Latest load wins; an older response never overwrites a newer one. */
   private generation = 0
-  /** A page load or a newer Retry supersedes pending retries without cancelling a page load. */
+  /** Only the latest page read or retry may publish a retry result. */
   private retryGeneration = 0
   /** Callers follow the current refresh's outcome, including callers whose read was superseded. */
   private readonly pendingLoads = new Set<PromiseWithResolvers<void>>()
@@ -293,6 +309,21 @@ export class ModelsSettingsStore {
    * @returns The refresh failure, or null after both reads succeed.
    */
   async reloadAuxiliary(): Promise<string | null> {
+    // Shared directories already redirect pending readers. A direct retry must replace
+    // the whole read so its provider rows and auxiliary choices use the same catalog.
+    if (this.pendingLoads.size > 0 && !this.ctx.get('modelDirectories')) {
+      const replacement = this.startLoad(false, true)
+      const generation = this.retryGeneration
+      try {
+        await replacement
+      } catch {
+        if (generation !== this.retryGeneration) return null
+        return this.ctx.locale.bind('settings.models')('loadFailed')
+      }
+      if (generation !== this.retryGeneration) return null
+      const { auxiliary, error } = this.store.getSnapshot()
+      return error ?? (auxiliary && 'error' in auxiliary ? auxiliary.error : null)
+    }
     const generation = ++this.retryGeneration
     let result: CatalogResult
     try {
@@ -360,19 +391,27 @@ export class ModelsSettingsStore {
    * @throws the current read's unexpected rejection; superseded rejections are ignored.
    */
   load(resetAccount = false): Promise<void> {
+    return this.startLoad(resetAccount, false)
+  }
+
+  private startLoad(resetAccount: boolean, retry: boolean): Promise<void> {
     const pending = Promise.withResolvers<void>()
     this.pendingLoads.add(pending)
     const generation = ++this.generation
     this.retryGeneration += 1
-    void this.read(generation, resetAccount).then(
+    void this.read(generation, resetAccount, retry).then(
       () => { this.settleLoads(generation, (load) => { load.resolve() }) },
-      (error: unknown) => { this.settleLoads(generation, (load) => { load.reject(error) }) },
+      (error: unknown) => {
+        if (generation !== this.generation) return
+        this.failLoad(null)
+        this.settleLoads(generation, (load) => { load.reject(error) })
+      },
     )
     return pending.promise
   }
 
   /** Publish one joined answer; stale answers leave the current refresh in charge. */
-  private async read(generation: number, resetAccount: boolean): Promise<void> {
+  private async read(generation: number, resetAccount: boolean, retry: boolean): Promise<void> {
     this.store.update((s) => {
       s.status = 'loading'
       s.error = null
@@ -386,7 +425,7 @@ export class ModelsSettingsStore {
     const [registered, declared] = await Promise.all([
       this.ctx.remote.llm.listProviders(),
       this.ctx.remote.llm.listConfigurableProviders(),
-      this.describeFace.ensure(),
+      this.describeFace.ensure(retry ? { refresh: true } : undefined),
     ])
     if (generation !== this.generation) return
     if (!registered.ok) { this.failLoad(registered.error.message); return }
@@ -434,12 +473,20 @@ export class ModelsSettingsStore {
     if (generation !== this.generation) return
     let result: CatalogResult | undefined
     if (namespaces.has(AUXILIARY_NS) || rows.some(row => row.entry.provider === 'deepseek-account')) {
-      result = await this.readCatalog()
+      try {
+        result = await this.readCatalog()
+      } catch (error) {
+        if (!retry) throw error
+        result = { error: this.ctx.locale.bind('settings.models')('loadFailed') }
+      }
       if (generation !== this.generation) return
       for (const row of rows) {
         if (row.entry.provider === 'deepseek-account') row.accountAvailable = 'catalog' in result
           && result.catalog.groups.some(group => group.id === 'deepseek-account' && group.models.length > 0)
       }
+    }
+    if (retry && this.describeFace.getSnapshot().error !== null) {
+      result = { error: this.ctx.locale.bind('settings.models')('auxiliarySettingsFailed') }
     }
     this.store.update((s) => {
       s.status = 'ready'
@@ -476,7 +523,7 @@ export class ModelsSettingsStore {
   }
 
   /** Publish the current joined read's failure text. */
-  private failLoad(message: string): void {
+  private failLoad(message: string | null): void {
     this.store.update((s) => {
       s.status = 'error'
       s.error = message

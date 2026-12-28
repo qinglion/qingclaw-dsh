@@ -11,7 +11,7 @@ import type { ReactNode } from 'react'
 import type { ObservableSnapshot, SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsRuntime, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ModelsSettingsState, ModelsSettingsStore } from './store.ts'
-import { onboardingReadiness } from './store.ts'
+import { onboardingReadiness, refreshModelsPage } from './store.ts'
 import type { ModelsOperations } from './operations.ts'
 import type { SettingsSchemaOperations } from './schema-operations.ts'
 import { ProviderEditor } from './ProviderEditor.tsx'
@@ -67,7 +67,7 @@ export function DeepSeekOnboardingDialog(props: DeepSeekOnboardingDialogProps): 
   const readiness = onboardingReadiness(state)
 
   useEffect(() => {
-    if ((automatic || explicit) && state.status === 'idle') void controller.load()
+    if ((automatic || explicit) && state.status === 'idle') void refreshModelsPage(controller)
   }, [controller, state.status, automatic, explicit])
 
   useEffect(() => {
@@ -80,12 +80,10 @@ export function DeepSeekOnboardingDialog(props: DeepSeekOnboardingDialogProps): 
   }, [complete, readiness.kind, explicit, automatic])
 
   const finishCredential = useCallback((changed: boolean): void => {
-    if (!changed) {
-      complete()
-      return
-    }
-    void controller.load()
-  }, [complete, controller])
+    if (changed) void refreshModelsPage(controller)
+    // An explicitly opened editor can start with a usable provider.
+    if (!changed || explicit) complete()
+  }, [complete, controller, explicit])
 
   const onSubmitCredential = useCallback((): void => { track?.('api_key_save_click', {}) }, [track])
 
