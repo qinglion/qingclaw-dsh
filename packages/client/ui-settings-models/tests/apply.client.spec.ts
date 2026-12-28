@@ -307,7 +307,7 @@ describe('ui-settings-models apply', () => {
     expect(pickerGroups).toHaveBeenCalledWith(choices)
   })
 
-  it('hides the old login during reload and ignores its delayed auxiliary retry', async () => {
+  it('hides the old login during reload and ignores retries superseded by a page read or another retry', async () => {
     const mock = RemoteMock.create().load(remoteDefaultResponses)
     const namespace = {
       ns: 'auxiliary-model', revision: 1, schema: {}, value: {}, applies: 'live' as const, secrets: [], autoGenerate: false,
@@ -341,6 +341,15 @@ describe('ui-settings-models apply', () => {
     await retry
     expect(snapshot().accountPending).toBeUndefined()
     expect(snapshot().auxiliary).toEqual({ namespace, catalog: offers('New') })
+
+    // Leaving and reopening Models enables Retry again without another page load.
+    const delayed = Promise.withResolvers<unknown>()
+    read.mockReturnValueOnce(delayed.promise).mockResolvedValue(ok(offers('Latest')))
+    const older = controller.reloadAuxiliary()
+    await controller.reloadAuxiliary()
+    delayed.resolve(ok(offers('New')))
+    await older
+    expect(snapshot().auxiliary).toEqual({ namespace, catalog: offers('Latest') })
   })
 
   it('recovers the shared catalog and built-in task page from Models retry', async () => {

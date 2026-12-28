@@ -242,6 +242,8 @@ export class ModelsSettingsStore {
 
   /** Latest load wins; an older response never overwrites a newer one. */
   private generation = 0
+  /** A page load or a newer Retry supersedes pending retries without cancelling a page load. */
+  private retryGeneration = 0
   /** Callers follow the current refresh's outcome, including callers whose read was superseded. */
   private readonly pendingLoads = new Set<PromiseWithResolvers<void>>()
 
@@ -291,17 +293,16 @@ export class ModelsSettingsStore {
    * @returns The refresh failure, or null after both reads succeed.
    */
   async reloadAuxiliary(): Promise<string | null> {
-    // A newer page read owns the result even if the previous Retry settles last.
-    const generation = this.generation
+    const generation = ++this.retryGeneration
     let result: CatalogResult
     try {
       const [, answer] = await Promise.all([this.describeFace.ensure({ refresh: true }), this.readCatalog(true)])
       result = answer
     } catch (error) {
-      if (generation !== this.generation) return null
+      if (generation !== this.retryGeneration) return null
       throw error
     }
-    if (generation !== this.generation) return null
+    if (generation !== this.retryGeneration) return null
     if (this.describeFace.getSnapshot().error !== null) {
       const error = this.ctx.locale.bind('settings.models')('auxiliarySettingsFailed')
       this.store.update((s) => { if (s.auxiliary) s.auxiliary = { error } })
@@ -362,6 +363,7 @@ export class ModelsSettingsStore {
     const pending = Promise.withResolvers<void>()
     this.pendingLoads.add(pending)
     const generation = ++this.generation
+    this.retryGeneration += 1
     void this.read(generation, resetAccount).then(
       () => { this.settleLoads(generation, (load) => { load.resolve() }) },
       (error: unknown) => { this.settleLoads(generation, (load) => { load.reject(error) }) },
