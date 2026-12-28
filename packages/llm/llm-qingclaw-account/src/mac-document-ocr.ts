@@ -213,6 +213,7 @@ function runBatch(
   return new Promise((resolve, reject) => {
     let probeTimer: ReturnType<typeof setTimeout> | undefined
     let stalled = false
+    let inputFailure: Error | undefined
     const child = execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', visionScript, kind, JSON.stringify(indexes), String(maxEdge), revision], {
       encoding: 'utf8',
       timeout,
@@ -227,6 +228,8 @@ function runBatch(
         reject(signal.reason instanceof Error ? signal.reason : error)
       } else if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
         reject(new OcrOutputLimitError())
+      } else if (inputFailure && error.signal === 'SIGKILL') {
+        reject(new HarnessError('macOS local OCR could not read its input.', 'OCR_FAILED', { cause: inputFailure }))
       } else {
         // Never repeat decode errors, cancellations or malformed responses.
         const remaining = Math.floor(timeout - (performance.now() - started))
@@ -242,7 +245,8 @@ function runBatch(
           resolve(runBatch(bytes, indexes, kind, outputLimit, maxEdge, '2', signal, remaining, useDefault))
           return
         }
-        if (error.killed) {
+        // A successful kill request can race a natural exit. Preserve the actual exit diagnostic.
+        if (error.killed && !inputFailure) {
           reject(new HarnessError('Local OCR timed out.', 'OCR_TIMEOUT', { cause: error }))
           return
         }
@@ -261,7 +265,10 @@ function runBatch(
       })
     }
     // A system decoder that exits early may close its input while a write is pending.
-    child.stdin?.on('error', () => child.kill('SIGKILL'))
+    child.stdin?.on('error', (error) => {
+      if (child.killed || child.exitCode !== null || child.signalCode !== null) return
+      if (child.kill('SIGKILL')) inputFailure = error
+    })
     child.stdin?.end(bytes)
   })
 }

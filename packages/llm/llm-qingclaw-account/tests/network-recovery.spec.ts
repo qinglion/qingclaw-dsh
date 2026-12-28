@@ -29,6 +29,24 @@ it('counts suspended time against the OCR budget even if the transport ignores a
   expect(vi.getTimerCount()).toBe(0)
 })
 
+it('rejects a late upload response even before the deadline timer runs', async () => {
+  vi.useFakeTimers()
+  const send = vi.fn(async () => {
+    vi.setSystemTime(Date.now() + 240_000)
+    return 'late'
+  })
+  await expect(recoverRequest('upload', 240_000, undefined, send)).rejects.toMatchObject({ code: 'TIMEOUT' })
+  expect(send).toHaveBeenCalledOnce()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('does not retry a local error without transport information', async () => {
+  const error = new Error('invalid input')
+  const send = vi.fn().mockRejectedValue(error)
+  await expect(recoverRequest('upload', 240_000, undefined, send)).rejects.toBe(error)
+  expect(send).toHaveBeenCalledOnce()
+})
+
 it('never resubmits an explicit paid-tool error, even when the provider is unavailable', async () => {
   const error = new LlmError('unavailable', 'SERVER', { status: 503 })
   const send = vi.fn().mockRejectedValue(error)

@@ -8,7 +8,15 @@ function line(text: string) {
   return { text, confidence: 0.9 }
 }
 
-type NativeResponse = string | Error | { probe: 'stalled' | 'ready' }
+interface InputWorker {
+  kill: (signal: string) => boolean
+  killed?: boolean
+  exitCode?: number
+  signalCode?: string
+  pendingExit?: { code: number } | { signal: string }
+}
+
+type NativeResponse = string | Error | { probe: 'stalled' | 'ready' } | InputWorker
 const nativeResponse = vi.hoisted(() => vi.fn<(revision: string | undefined) => NativeResponse>())
 const timeouts = vi.hoisted(() => [] as number[])
 const volume = vi.hoisted(() => vi.fn(async () => ({ bsize: 4096, bavail: 2_000_000 })))
@@ -24,6 +32,28 @@ vi.mock('node:child_process', () => ({
     timeouts.push(options.timeout)
     const reply = nativeResponse(args.at(-1))
     if (typeof reply === 'object' && !(reply instanceof Error)) {
+      if ('kill' in reply) {
+        const child = {
+          stdin: new PassThrough(),
+          killed: reply.killed ?? false,
+          exitCode: reply.exitCode ?? null,
+          signalCode: reply.signalCode ?? null,
+          kill(signal: string): boolean {
+            child.killed = reply.kill(signal)
+            return child.killed
+          },
+        }
+        queueMicrotask(() => {
+          child.stdin.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }))
+          if (reply.pendingExit) {
+            const error = Object.assign(new Error(), { killed: child.killed, ...reply.pendingExit })
+            callback(error, '', 'code' in reply.pendingExit ? 'The image could not be decoded.' : '')
+          } else if (child.exitCode === 0) callback(null, JSON.stringify([line('finished')]), '')
+          else if (child.killed) callback(Object.assign(new Error('killed'), { killed: true, signal: 'SIGKILL' }), '', '')
+          else callback(new Error('worker exited'), '', 'The image could not be decoded.')
+        })
+        return child
+      }
       const stderr = new PassThrough()
       queueMicrotask(() => {
         stderr.write('qingclaw-vision-probe-start\n')
@@ -162,6 +192,102 @@ describe.runIf(process.platform === 'darwin')('page-level Vision failures', () =
     expect(nativeResponse.mock.calls.slice(initial)).toEqual([['default']])
   })
 
+  it('preserves a caller-supplied cancellation reason during a failed probe', async () => {
+    const initial = nativeResponse.mock.calls.length
+    const controller = new AbortController()
+    const reason = { closed: true }
+    nativeResponse.mockImplementationOnce(() => {
+      controller.abort(reason)
+      return new Error('Vision failed the Chinese text and number test.')
+    })
+    await expect(recognizeMacPages(new Uint8Array(), [0], 'image', controller.signal)).rejects.toBe(reason)
+    expect(nativeResponse.mock.calls.length).toBe(initial + 1)
+  })
+
+  it('preserves the write failure when it stops a live image worker', async () => {
+    const initial = nativeResponse.mock.calls.length
+    const kill = vi.fn((_signal: string) => true)
+    nativeResponse.mockReturnValueOnce({ kill })
+    const result = recognizeMacPages(Uint8Array.of(1), [0], 'image')
+    await expect(result).rejects.toMatchObject({ code: 'OCR_FAILED', cause: { code: 'EPIPE' } })
+    expect(kill).toHaveBeenCalledWith('SIGKILL')
+    expect(nativeResponse.mock.calls.length).toBe(initial + 1)
+  })
+
+  it.each([
+    [{ code: 1 }, 'could not be decoded'],
+    [{ signal: 'SIGTERM' }, 'SIGTERM'],
+  ] as const)('reports the actual exit when the input error raced %j', async (pendingExit, detail) => {
+    const kill = vi.fn(() => true)
+    nativeResponse.mockReturnValueOnce({ kill, pendingExit })
+    const result = recognizeMacPages(Uint8Array.of(1), [0], 'image')
+    await expect(result).rejects.toMatchObject({ code: 'OCR_FAILED' })
+    await expect(result).rejects.toThrow(detail)
+    expect(kill).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the timeout when the deadline closed the input pipe', async () => {
+    const kill = vi.fn(() => true)
+    nativeResponse.mockReturnValueOnce({ kill, killed: true })
+    await expect(recognizeMacPages(Uint8Array.of(1), [0], 'image')).rejects.toMatchObject({ code: 'OCR_TIMEOUT' })
+    expect(kill).not.toHaveBeenCalled()
+  })
+
+  it('keeps caller cancellation while stopping a worker after an input failure', async () => {
+    const controller = new AbortController()
+    const reason = new Error('cancelled')
+    const kill = () => {
+      controller.abort(reason)
+      return true
+    }
+    nativeResponse.mockReturnValueOnce({ kill })
+    await expect(recognizeMacPages(Uint8Array.of(1), [0], 'image', controller.signal)).rejects.toBe(reason)
+  })
+
+  it('accepts a completed read despite a late input error', async () => {
+    const kill = vi.fn(() => false)
+    nativeResponse.mockReturnValueOnce({ kill, exitCode: 0 })
+    await expect(recognizeMacPages(Uint8Array.of(1), [0], 'image')).resolves.toEqual([line('finished')])
+    expect(kill).not.toHaveBeenCalled()
+  })
+
+  it.each([{ exitCode: 1 }, { signalCode: 'SIGTERM' }])('does not kill a worker that already exited with %j', async (exit) => {
+    const kill = vi.fn(() => false)
+    nativeResponse.mockReturnValueOnce({ ...exit, kill })
+    await expect(recognizeMacPages(Uint8Array.of(1), [0], 'image')).rejects.toThrow('could not be decoded')
+    expect(kill).not.toHaveBeenCalled()
+  })
+
+  it('keeps the decode failure when the worker already exited with its input closed', async () => {
+    const kill = vi.fn((_signal: string) => false)
+    nativeResponse.mockReturnValueOnce({ kill })
+    const result = recognizeMacPages(Uint8Array.of(1), [0], 'image')
+    await expect(result).rejects.toMatchObject({
+      code: 'OCR_FAILED', message: 'macOS local OCR failed: The image could not be decoded.',
+    })
+    expect(kill).toHaveBeenCalledTimes(1)
+    expect(kill).toHaveBeenCalledWith('SIGKILL')
+  })
+
+  it.each([
+    ['SIGTERM', 1, 'SIGTERM'],
+    [null, 'ENOENT', 'ENOENT'],
+    [null, undefined, 'system service unavailable'],
+  ] as const)('reports an empty-stderr failure with signal %s and code %s', async (signal, code, detail) => {
+    const failure = Object.assign(new Error(), { signal, code })
+    nativeResponse.mockReturnValueOnce(failure)
+    const result = recognizeMacPages(new Uint8Array(), [0], 'image')
+    await expect(result).rejects.toMatchObject({ code: 'OCR_FAILED', message: `macOS local OCR failed: ${detail}` })
+  })
+
+  it('retains the cause of a synchronous launch failure without showing the command', async () => {
+    const cause = new Error('command details')
+    nativeResponse.mockImplementationOnce(() => { throw cause })
+    const result = recognizeMacPages(new Uint8Array(), [0], 'image')
+    await expect(result).rejects.toMatchObject({ code: 'OCR_FAILED', message: 'macOS local OCR failed.' })
+    await expect(result).rejects.toHaveProperty('cause', cause)
+  })
+
   it('carries a successful legacy retry between batches but not across requests', async () => {
     const indexes = Array.from({ length: 9 }, (_, index) => index)
     const legacy = { ...line('recovered'), revision: 2 }
@@ -187,6 +313,7 @@ describe.runIf(process.platform === 'darwin')('page-level Vision failures', () =
   })
 
   it.each([
+    [{ text: 42, confidence: 1 }],
     [{ text: 'invalid', confidence: 0.5, revision: '2' }],
     [{ text: 'invalid', confidence: -1 }],
     [{ text: 'invalid', confidence: 2 }],
@@ -211,6 +338,15 @@ describe.runIf(process.platform === 'darwin')('page-level Vision failures', () =
   it('reports failure if every requested page failed, even if the process returned JSON', async () => {
     nativeResponse.mockReturnValueOnce('[null,null]')
     await expect(recognizeMacPages(new Uint8Array(), [2, 4], 'pdf')).rejects.toThrow('could not recognize')
+  })
+
+  it('stops before starting another batch when the first reply uses the exact output budget', async () => {
+    const initial = nativeResponse.mock.calls.length
+    const reply = JSON.stringify(Array.from({ length: 8 }, () => line('text')))
+    nativeResponse.mockReturnValueOnce(reply.padEnd(16 * 1024 * 1024))
+    const indexes = Array.from({ length: 9 }, (_, i) => i)
+    await expect(recognizeMacPages(new Uint8Array(), indexes, 'pdf')).rejects.toMatchObject({ code: 'OCR_OUTPUT_LIMIT' })
+    expect(nativeResponse.mock.calls).toHaveLength(initial + 1)
   })
 
   it('propagates an output limit failure after a successful batch', async () => {
