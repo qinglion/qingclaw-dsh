@@ -60,14 +60,9 @@ export class ModelCatalogDirectory {
       this.invalidate()
     }
     const generation = this.generation
-    let request: ReturnType<typeof this.ctx.remote.models.catalog>
-    try {
-      request = this.ctx.remote.models.catalog(refresh)
-    } catch (error) {
-      // A withdrawn Remote can throw before returning a Promise. Settle the same readers.
-      request = Promise.reject(error instanceof Error ? error : new Error(String(error), { cause: error }))
-    }
-    const operation = request.then((response) => {
+    // Start the RPC immediately and settle readers even if the Remote was just withdrawn.
+    const operation = (async () => {
+      const response = await this.ctx.remote.models.catalog(refresh)
       if (!response.ok) {
         throw new Error(`${response.error.code}: ${response.error.message}`)
       }
@@ -80,7 +75,7 @@ export class ModelCatalogDirectory {
         this.store.set({ value: response.value, status: 'ready', error: null })
       }
       return response.value
-    }).catch((error: unknown) => {
+    })().catch((error: unknown) => {
       if (generation === this.generation) {
         this.store.update((draft) => {
           draft.status = 'error'
