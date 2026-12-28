@@ -34,6 +34,48 @@ describe('ModelCatalogDirectory', () => {
     expect(models).toHaveBeenCalledTimes(2)
   })
 
+  it('settles existing readers when the replacement catalog method throws before returning a Promise', async () => {
+    const stale = Promise.withResolvers<unknown>()
+    const models = vi.fn()
+      .mockReturnValueOnce(stale.promise)
+      .mockImplementationOnce(() => { AbortSignal.abort('catalog unavailable').throwIfAborted() })
+      .mockResolvedValueOnce({ ok: true, value: catalog('recovered') })
+    const subject = directory(models)
+    const waiting = subject.read()
+    const old = subject.load()
+    const refresh = subject.refresh()
+    await expect(refresh).resolves.toBeUndefined()
+    const failure = { status: 'error', value: null, error: 'catalog unavailable' }
+    await expect(waiting).resolves.toEqual(failure)
+    stale.resolve({ ok: true, value: catalog('stale') })
+    await old
+    expect(subject.store.getSnapshot()).toEqual(failure)
+    await subject.refresh()
+    expect(subject.store.getSnapshot().value).toEqual(catalog('recovered'))
+  })
+
+  it('rejects the shared selector load while readers follow a retry started by an error subscriber', async () => {
+    const error = new Error('catalog method removed')
+    const models = vi.fn()
+      .mockImplementationOnce(() => { throw error })
+      .mockResolvedValueOnce({ ok: true, value: catalog('new') })
+    const subject = directory(models)
+    const unsubscribe = subject.store.subscribe(() => {
+      if (subject.store.getSnapshot().status === 'error') subject.resetGeneration()
+    })
+    try {
+      const first = subject.load()
+      expect(subject.load()).toBe(first)
+      const waiting = subject.read()
+      expect(models).toHaveBeenCalledOnce()
+      await expect(first).rejects.toBe(error)
+      await expect(waiting).resolves.toMatchObject({ status: 'ready', value: catalog('new') })
+      expect(models).toHaveBeenCalledTimes(2)
+    } finally {
+      unsubscribe()
+    }
+  })
+
   it('shares the initial read with a selector that opens during the loading notification', async () => {
     const models = vi.fn().mockResolvedValue({ ok: true, value: catalog('current') })
     const subject = directory(models)
@@ -113,6 +155,18 @@ describe('ModelCatalogDirectory', () => {
     second.resolve({ ok: true, value: catalog('older') })
     await secondRead
     expect(subject.store.getSnapshot()).toEqual(failure)
+  })
+
+  it('waits for the new login when the first catalog has not loaded yet', async () => {
+    const stale = Promise.withResolvers<unknown>()
+    const fresh = Promise.withResolvers<unknown>()
+    const subject = directory(vi.fn().mockReturnValueOnce(stale.promise).mockReturnValueOnce(fresh.promise))
+    const first = subject.read()
+    subject.resetAccount()
+    stale.resolve({ ok: true, value: catalog('stale') })
+    fresh.resolve({ ok: true, value: catalog('current') })
+    await expect(first).resolves.toMatchObject({ status: 'ready', value: catalog('current') })
+    expect(subject.store.getSnapshot().value).toEqual(catalog('current'))
   })
 
   it('keeps other providers while a login change retires an older catalog read', async () => {

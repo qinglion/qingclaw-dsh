@@ -60,7 +60,14 @@ export class ModelCatalogDirectory {
       this.invalidate()
     }
     const generation = this.generation
-    const operation = this.ctx.remote.models.catalog(refresh).then((response) => {
+    let request: ReturnType<typeof this.ctx.remote.models.catalog>
+    try {
+      request = this.ctx.remote.models.catalog(refresh)
+    } catch (error) {
+      // A withdrawn Remote can throw before returning a Promise. Settle the same readers.
+      request = Promise.reject(error instanceof Error ? error : new Error(String(error), { cause: error }))
+    }
+    const operation = request.then((response) => {
       if (!response.ok) {
         throw new Error(`${response.error.code}: ${response.error.message}`)
       }
