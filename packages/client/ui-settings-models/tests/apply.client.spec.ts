@@ -30,7 +30,7 @@ afterEach(() => { vi.unstubAllGlobals() })
 // so browser-language detection never runs and a fresh LocaleRuntime opens on
 // FALLBACK_LOCALE (en); bench stages zh explicitly on the locale instead.
 
-async function bench(mock = RemoteMock.create().load(remoteDefaultResponses), services: object = {}) {
+async function bench(mock = RemoteMock.create().load(remoteDefaultResponses), services: object = {}, models: object = {}) {
   onTestFinished(() => { mock.assertNoUnmatched() })
   const ctx = new Context()
   await ctx.plugin(SlotRegistry).await()
@@ -50,7 +50,7 @@ async function bench(mock = RemoteMock.create().load(remoteDefaultResponses), se
       ...services,
     },
     settings: mock.remote.settings,
-    models: { initializeDefaultModel: vi.fn(async () => ({ ok: true, value: undefined })) },
+    models: { initializeDefaultModel: vi.fn(async () => ({ ok: true, value: undefined })), ...models },
   })
   await ctx.plugin({ inject: [...settingsInject], apply: settingsApply }).await()
   return { ctx, slots: ctx.get('slots') as SlotRegistry, locale, remote }
@@ -305,6 +305,42 @@ describe('ui-settings-models apply', () => {
     ] }]
     expect(injected.pickerGroups(choices)).toEqual(choices)
     expect(pickerGroups).toHaveBeenCalledWith(choices)
+  })
+
+  it('hides the old login during reload and ignores its delayed auxiliary retry', async () => {
+    const mock = RemoteMock.create().load(remoteDefaultResponses)
+    const namespace = {
+      ns: 'auxiliary-model', revision: 1, schema: {}, value: {}, applies: 'live' as const, secrets: [], autoGenerate: false,
+    }
+    mock.remote.settings.describe.mockResolvedValue(ok({ writable: true, hasDocument: true, namespaces: [namespace] }))
+    const other = { id: 'external', name: 'External', models: [{ id: 'shared', name: 'Other' }] }
+    const offers = (name: string): ModelCatalog => ({
+      ...catalog, auxiliarySlots: [], routableProviders: ['deepseek-account', other.id],
+      groups: [{ id: 'deepseek-account', name: 'Account', models: [{ id: 'shared', name }] }, other],
+    })
+    const read = vi.fn().mockResolvedValue(ok(offers('Old')))
+    const { ctx, slots, remote } = await bench(mock, {}, { catalog: read })
+    onTestFinished(() => ctx.fiber.dispose())
+    declare(slots)
+    await ctx.plugin({ inject: [...inject], apply }, syncedConfig({})).await()
+    const { controller } = (slots.entries('settings.section')[0]!.inject!() as object) as import('../src/client/ModelsSection.tsx').ModelsSectionInjected
+    await controller.load()
+    const snapshot = () => controller.store.getSnapshot()
+    remote.emit('llm/models-updated', ['deepseek-account'])
+    expect(snapshot()).toMatchObject({ status: 'loading', auxiliary: { catalog: offers('Old') } })
+    await vi.waitFor(() => { expect(snapshot().status).toBe('ready') })
+    const earlier = Promise.withResolvers<unknown>()
+    read.mockReturnValueOnce(earlier.promise).mockResolvedValue(ok(offers('New')))
+    const retry = controller.reloadAuxiliary()
+    remote.emit('credentials/record-updated', ['deepseek-account-platform/default'])
+    expect(snapshot()).toMatchObject({
+      status: 'loading', accountPending: true, auxiliary: { catalog: { groups: [other] } },
+    })
+    await vi.waitFor(() => { expect(snapshot().status).toBe('ready') })
+    earlier.resolve(ok(offers('Old')))
+    await retry
+    expect(snapshot().accountPending).toBeUndefined()
+    expect(snapshot().auxiliary).toEqual({ namespace, catalog: offers('New') })
   })
 
   it('recovers the shared catalog and built-in task page from Models retry', async () => {

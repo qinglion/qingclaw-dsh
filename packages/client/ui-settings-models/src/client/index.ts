@@ -60,10 +60,11 @@ export type { ModelDiscoveryOutcome, ModelsOperations, SettingsWriteOutcome } fr
  * Refetch the page snapshot only after its first load: an unopened Models
  * page must not fetch on background invalidations.
  * @param controller - the page store.
+ * @param resetAccount - whether the previous login's models are no longer valid.
  */
-export function refreshIfLoaded(controller: ModelsSettingsStore): void {
+export function refreshIfLoaded(controller: ModelsSettingsStore, resetAccount = false): void {
   if (controller.store.getSnapshot().status === 'idle') return
-  void controller.load()
+  void controller.load(resetAccount)
 }
 
 /**
@@ -140,12 +141,14 @@ export function apply(ctx: ClientContext, config: SyncedConfig<ModelsConfig>): v
     const refreshModels = (): void => { refreshIfLoaded(controller) }
     const disposers = [
       ctx.remote.$on('settings/document-updated', () => { refreshModels() }),
-      ctx.remote.$on('credentials/record-updated', refreshModels),
+      ctx.remote.$on('credentials/record-updated', (key) => {
+        refreshIfLoaded(controller, key === 'deepseek-account-platform/default')
+      }),
       ctx.remote.$on('credentials/reference-updated', refreshModels),
       ctx.remote.$on('llm/adapters-updated', refreshModels),
       ctx.remote.$on('llm/models-updated', refreshModels),
       ctx.remote.$on('auxiliary-model/changed', refreshModels),
-      ctx.on('connection/reset', refreshModels),
+      ctx.on('connection/reset', () => { refreshIfLoaded(controller, true) }),
     ]
     return () => {
       welcomeController.dispose()

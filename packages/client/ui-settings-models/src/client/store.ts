@@ -156,6 +156,8 @@ export interface ModelsSettingsState {
   writable: boolean
   /** Every configurable provider joined with its configured/credential state. */
   rows: readonly ProviderRow[]
+  /** Hide the old account row without reopening setup for unrelated providers during login. */
+  accountPending?: true
   /** Configurable only in profiles serving auxiliary models. */
   auxiliary?: AuxiliarySettings
   /** Namespace views by ns, for the editor's schema/layers/secrets. */
@@ -289,7 +291,17 @@ export class ModelsSettingsStore {
    * @returns The refresh failure, or null after both reads succeed.
    */
   async reloadAuxiliary(): Promise<string | null> {
-    const [, result] = await Promise.all([this.describeFace.ensure({ refresh: true }), this.readCatalog(true)])
+    // A newer page read owns the result even if the previous Retry settles last.
+    const generation = this.generation
+    let result: CatalogResult
+    try {
+      const [, answer] = await Promise.all([this.describeFace.ensure({ refresh: true }), this.readCatalog(true)])
+      result = answer
+    } catch (error) {
+      if (generation !== this.generation) return null
+      throw error
+    }
+    if (generation !== this.generation) return null
     if (this.describeFace.getSnapshot().error !== null) {
       const error = this.ctx.locale.bind('settings.models')('auxiliarySettingsFailed')
       this.store.update((s) => { if (s.auxiliary) s.auxiliary = { error } })
@@ -342,14 +354,15 @@ export class ModelsSettingsStore {
    * answer keeps the last good rows and surfaces an error; a failed settings
    * refresh reuses the mirror's held view. Concurrent callers resolve only
    * after the current refresh publishes its ready or error snapshot.
+   * @param resetAccount - hide the prior login's account models while this page refreshes.
    * @returns resolution after the current snapshot is published.
    * @throws the current read's unexpected rejection; superseded rejections are ignored.
    */
-  load(): Promise<void> {
+  load(resetAccount = false): Promise<void> {
     const pending = Promise.withResolvers<void>()
     this.pendingLoads.add(pending)
     const generation = ++this.generation
-    void this.read(generation).then(
+    void this.read(generation, resetAccount).then(
       () => { this.settleLoads(generation, (load) => { load.resolve() }) },
       (error: unknown) => { this.settleLoads(generation, (load) => { load.reject(error) }) },
     )
@@ -357,8 +370,17 @@ export class ModelsSettingsStore {
   }
 
   /** Publish one joined answer; stale answers leave the current refresh in charge. */
-  private async read(generation: number): Promise<void> {
-    this.store.update((s) => { s.status = 'loading'; s.error = null })
+  private async read(generation: number, resetAccount: boolean): Promise<void> {
+    this.store.update((s) => {
+      s.status = 'loading'
+      s.error = null
+      if (!resetAccount) return
+      s.accountPending = true
+      if (s.auxiliary && 'catalog' in s.auxiliary) {
+        const { catalog } = s.auxiliary
+        s.auxiliary.catalog = { ...catalog, groups: catalog.groups.filter(group => group.id !== 'deepseek-account') }
+      }
+    })
     const [registered, declared] = await Promise.all([
       this.ctx.remote.llm.listProviders(),
       this.ctx.remote.llm.listConfigurableProviders(),
@@ -419,6 +441,7 @@ export class ModelsSettingsStore {
     }
     this.store.update((s) => {
       s.status = 'ready'
+      delete s.accountPending
       s.error = null
       s.credentialError = credentialError
       s.rows = rows.filter(row => row.entry.provider !== 'deepseek-account' || row.accountAvailable === true).map((row) => {
