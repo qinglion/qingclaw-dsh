@@ -19,6 +19,7 @@ const documentSchema = z.looseObject({
 
 /** Known field values before consumers supply defaults for absent fields. */
 export type DesktopUpdatePreferences = z.infer<typeof preferencesSchema>
+type UpdatePatch = Partial<DesktopUpdatePreferences> & { developFor?: string | undefined }
 /** Unknown root and updates fields survive a read-modify-write operation. */
 export type DesktopSettingsDocument = z.infer<typeof documentSchema>
 /** Handling-relevant failure details; validation failures never include document contents. */
@@ -173,12 +174,12 @@ export class DesktopSettingsFile {
    * @param updates - Typed fields to replace; other fields retain their migrated values.
    * @returns After atomic replacement and lock release; otherwise throws DesktopSettingsFileError.
    */
-  async saveUpdates(updates: Partial<DesktopUpdatePreferences>): Promise<void> {
+  async saveUpdates(updates: UpdatePatch): Promise<void> {
     const result = await this.mutate({ kind: 'save', updates })
     if (result.kind === 'error') throw result.error
   }
 
-  private async mutate(request: { kind: 'initialize'; defaultChannel: 'stable' | 'develop' | 'nightly' } | { kind: 'save'; updates: Partial<DesktopUpdatePreferences> }): Promise<DesktopSettingsRead> {
+  private async mutate(request: { kind: 'initialize'; defaultChannel: 'stable' | 'develop' | 'nightly' } | { kind: 'save'; updates: UpdatePatch }): Promise<DesktopSettingsRead> {
     let effect: 'unchanged' | 'unknown' | 'written' = 'unchanged'
     try {
       await mkdir(dirname(this.path), { recursive: true, mode: 0o700 })

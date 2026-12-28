@@ -4,6 +4,23 @@ import { WebSocketServer } from 'ws'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { accountView, desktopAccountBackend } from '../src/account-backend.ts'
 
+it('accepts only live invitations with an account ID and returns a local preference key', async () => {
+  let value: unknown
+  const invoke = vi.fn(async () => value)
+  const backend = desktopAccountBackend('http://127.0.0.1:1234', invoke, '')
+  const client = { locale: 'en', version: '1.2.3', timezoneOffsetSeconds: 0 }
+  for (const id of ['', null, 'one']) {
+    for (const desktopDevelopUpdates of [true, 'true', 1, false, undefined]) {
+      value = { status: 'ready', value: { id, capabilities: { desktopDevelopUpdates } } }
+      const owner = await backend.developAccount(client)
+      if (id && desktopDevelopUpdates === true) expect(owner).toMatch(/^[a-f0-9]{64}$/u)
+      else expect(owner).toBeUndefined()
+    }
+  }
+  expect(invoke).toHaveBeenCalledWith({ namespace: 'account', method: 'getProfile', args: { client: { ...client, freshProfile: true } } },
+    expect.any(AbortSignal))
+})
+
 it('projects only safe account fields and refuses non-browser authorization schemes', () => {
   const state = { links: { usageUrl: 'http://localhost/usage', topUpUrl: 'http://localhost/top_up' }, status: 'signed-out', token: 'not-for-the-renderer',
     attempt: { id: 'test', phase: 'waiting-browser', authorizeUrl: 'https://platform.deepseek.com/dsh/authorize', codeVerifier: 'private' } }
@@ -68,7 +85,11 @@ it.each([
   const backend = desktopAccountBackend(`http://127.0.0.1:${address.port}`, () => Promise.resolve(snapshot), 'dsh-auth-fixture=signed')
   const failed = vi.fn()
   const stop = backend.watch(
-    (value) => { expect(value).toEqual(snapshot); received.resolve(undefined) }, failed, expired, onAnalyticsEnabledChanged,
+    (value, changed) => {
+      expect(value).toEqual(snapshot)
+      expect(changed).toBe(type === 'credentials-changed')
+      received.resolve(undefined)
+    }, failed, expired, onAnalyticsEnabledChanged,
   )
   onTestFinished(stop)
   const [, upgrade] = await connected as [unknown, IncomingMessage]

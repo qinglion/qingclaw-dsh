@@ -427,6 +427,28 @@ describe('Host release change confirmation', () => {
 })
 
 
+it('shows development only while the desktop account is invited', async () => {
+  const select = vi.fn(async () => {})
+  const row = (supportsDevelop?: boolean) => {
+    const state: DesktopChannelState = { channel: 'stable', unlocked: false, changing: false,
+      ...(supportsDevelop === undefined ? {} : { supportsDevelop }) }
+    return <DesktopChannelRow {...kit} t={t} select={select} supportsDevelop={false}
+      useChannel={bindSnapshotSelector(createSnapshotStore({ state, failed: false }))} />
+  }
+  const view = render(row())
+  const control = screen.getByRole('button', { name: 'Update channel' })
+  fireEvent.click(control)
+  expect(screen.queryByRole('menuitem', { name: 'Development' })).toBeNull()
+  view.rerender(row(true))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Development' }))
+  expect(select).toHaveBeenCalledWith('develop')
+  await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull() })
+  view.rerender(row(false))
+  fireEvent.click(control)
+  expect(screen.queryByRole('menuitem', { name: 'Development' })).toBeNull()
+  expect(screen.getByRole('menuitem', { name: 'Stable' })).toBeDefined()
+})
+
 it('shows the channel row while locked, shows load errors, and waits for an explicit selection to settle', async () => {
   let state: { state?: DesktopChannelState; failed: boolean; pending?: 'stable' } = { failed: false }
   const pending = Promise.withResolvers<undefined>()

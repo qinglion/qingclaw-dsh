@@ -29,16 +29,17 @@ export function DesktopChannelRow({ useChannel, select, supportsDevelop = true, 
   }, [select])
   const busy = pending !== undefined || state?.changing === true
   const channel = pending ?? state?.channel
+  const available = state?.supportsDevelop ?? supportsDevelop
   return <div className={css.row} role="group" aria-label={t('desktop.channel.title')}>
     <div className={css.rowText}>
       <div className={css.title}>{t('desktop.channel.title')}</div>
-      <div className={css.description}>{t('desktop.channel.description')}</div>
+      <div className={css.description}>{t(available ? 'desktop.channel.description' : 'desktop.channel.stableDescription')}</div>
       {(failed || state?.error !== undefined) && <div role="alert">{t(failed ? 'desktop.channel.readError' : 'desktop.channel.error')}</div>}
     </div>
     <Menu open={open} onClose={closeMenu} portal align="end"
       selectedId={channel ?? ''}
       items={[{ id: 'stable', label: t('desktop.channel.stable') },
-        ...(supportsDevelop ? [{ id: 'develop', label: t('desktop.channel.develop') }] : []),
+        ...(available ? [{ id: 'develop', label: t('desktop.channel.develop') }] : []),
         ...(state?.unlocked === true ? [{ id: 'nightly', label: t('desktop.channel.nightly') }] : [])]}
       onSelect={selectChannel}
       anchor={<button type="button" className={css.selector} disabled={busy || state === undefined}

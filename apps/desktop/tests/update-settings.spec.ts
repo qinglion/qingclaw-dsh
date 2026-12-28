@@ -5,6 +5,51 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { readDesktopSettings } from '../src/settings.ts'
 import { DesktopUpdateSettings } from '../src/update-settings.ts'
 import { DesktopSettingsFile, DesktopSettingsFileError } from '../src/settings-file.ts'
+import { DesktopDevelopUpdates } from '../src/develop-updates.ts'
+
+it('restores a development preference only with a fresh invitation for the same account', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'desktop-invited-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const settings = new DesktopUpdateSettings(root, 'stable',
+    { supportsDevelopUpdates: false, preserveLegacyNightly: true, developByAccount: true })
+  const owner = 'a'.repeat(64)
+  await settings.save('develop', false, owner)
+  const loaded = await settings.load()
+  expect(loaded).toMatchObject({ kind: 'ready', channel: 'stable', developFor: owner })
+  if (loaded.kind !== 'ready') throw new Error('expected settings')
+  const access = new DesktopDevelopUpdates(loaded.developFor)
+  expect(access.selected).toBe(false)
+  access.bind(async () => owner)
+  await access.refresh()
+  expect(access.selected).toBe(true)
+  access.bind(async () => 'b'.repeat(64))
+  await access.refresh()
+  expect(access.selected).toBe(false)
+  await settings.save('stable', false)
+  expect(await settings.load()).not.toHaveProperty('developFor')
+  await writeFile(settings.path, JSON.stringify({ version: '1', updates: { channel: 'develop', developFor: owner } }))
+  expect(await settings.load()).toEqual({ kind: 'ready', channel: 'stable', configVersion: '1', unlocked: false })
+})
+
+it('ignores late invitations after sign-out and fails closed on profile errors', async () => {
+  const access = new DesktopDevelopUpdates('first')
+  const late = Promise.withResolvers<string>()
+  access.bind(() => late.promise)
+  const pending = access.refresh()
+  expect(access.refresh()).toBe(pending)
+  access.bind()
+  late.resolve('first')
+  expect(await pending).toBe(false)
+  expect(access.account).toBeUndefined()
+  access.bind(async () => 'second')
+  await access.refresh()
+  access.remember(access.account)
+  expect(access.selected).toBe(true)
+  access.bind(async () => { throw new Error('offline') })
+  await access.refresh()
+  expect(access.selected).toBe(false)
+  expect(access.account).toBeUndefined()
+})
 
 async function fixture(defaultChannel?: 'stable' | 'develop', supportsDevelop = true) {
   const root = await mkdtemp(join(tmpdir(), 'desktop-channel-'))

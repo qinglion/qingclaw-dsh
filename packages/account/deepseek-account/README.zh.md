@@ -42,7 +42,7 @@ getPlatformSession 仅在已存授权的 issuer 与 platformOrigin 一致时导�
 
 `hasRunningAccountTasks()` 通过模型路由在 `ctx.effect()` 内用 `registerRunningTaskReport()` 注册的报告作答；没有报告时视为没有运行中的工作。`llm-deepseek-account` 路由注册一份报告，并负责在退登后取消其运行中的 Agent。
 
-账号资料将 `id_profile.picture` 映射为 `avatarUrl`，未配置头像时返回 null。`quotaRemaining` 优先使用可为负数的 `quota_available`，该字段缺失或无效时回退到 `quota_remaining`。`quota_held` 映射为 `quotaHeld`，表示运行中任务预留的额度，缺失或无效时省略。
+账号资料将 `id_profile.picture` 映射为 `avatarUrl`，未配置头像时返回 null。`quotaRemaining` 优先使用可为负数的 `quota_available`，该字段缺失或无效时回退到 `quota_remaining`。`quota_held` 映射为 `quotaHeld`，表示运行中任务预留的额度，缺失或无效时省略。 只有可选字段 `desktop_develop_updates` 为布尔值 `true` 时，账号才能使用桌面内测渠道。核验资格时，`getProfile` 使用 `freshProfile: true` 查询最新资料，即使刚登录也会查询。查询失败时返回失败状态，不使用缓存的展示资料。
 
 `getUsageLedger(session, turn, client)` 用当前登录凭据向 Platform 的 `GET /auth-api/v0/dsh/model/ledger` 查询网关用量。金额以百万分之一额度为单位，使用整数字符串传输。缺少关联用量时金额为 null。`sessionModels` 和 `turnModels` 分别按模型和工具汇总对话和轮次中的全部收费调用。客户端校验汇总金额与次数，并与最近 20 条记录交叉核对。缺少分组数据时，仅当明细完整才按明细汇总。可选的 `unassignedTurnMicro` 表示只计入对话的额度。凭据更换、数据不一致或查询失败时返回 null。
 
@@ -113,7 +113,7 @@ attemptTimeoutMs 包含初始化、等待浏览器和兑换的耗时。初始化
 <a id="dev-note"></a>
 ### 开发备注
 
-登录后首次读取资料使用 auth_exchange 返回并经筛选的 user。user 为 null 或格式无效时回退到 current；后续刷新及 Host 重启也查询 current。current 请求失败时保留 Host 内存中同一凭证最近一次成功的资料；凭证变更或服务销毁时清空。current 成功返回的稳定账号 ID 首次可用或变化时仅通知使用 `watch(signal, true)` 的 Host 订阅者，供标识使用方重新读取 getPlatformSession；重复相同 ID 的刷新不通知。exchange 负责登记提交的设备信息。
+默认情况下，登录后首次读取资料使用 auth_exchange 返回并经筛选的 user。user 为 null 或格式无效时回退到 current；后续刷新及 Host 重启也查询 current。current 请求失败时保留 Host 内存中同一凭证最近一次成功的资料；凭证变更或服务销毁时清空。current 成功返回的稳定账号 ID 首次可用或变化时仅通知使用 `watch(signal, true)` 的 Host 订阅者，供标识使用方重新读取 getPlatformSession；重复相同 ID 的刷新不通知。exchange 负责登记提交的设备信息。
 
 accountRequestHeaders 覆盖 requestHeaders，供 current、余额以及内嵌 Platform 页面/API 请求使用。Cookie 按名称合并，路由覆盖保留其他部署 Cookie。授权初始化、兑换、取消和退登保持使用 requestHeaders。两组请求头仅供 Host 和 Electron 主进程使用；快照的 userId 同样仅限 Host，渲染层 bootstrap 仅接收 origin 和 token。
 

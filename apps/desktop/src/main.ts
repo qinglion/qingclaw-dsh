@@ -5,6 +5,7 @@ import { installFileActions } from './file-actions.ts'
 import { configurationFailure, channelSaveFailure, configurationMessage } from './update-configuration.ts'
 import type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-ai/dsh-client-ui-settings-general/types'
 import { DesktopUpdateSettings, type DesktopUpdateConfigVersion } from './update-settings.ts'
+import { DesktopDevelopUpdates } from './develop-updates.ts'
 import { isDesktopUpdateChannel } from './settings-file.ts'
 import type { ProductEventMap, ProductEvent } from '@deepseek-ai/dsh-client-product-analytics/types'
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
@@ -777,8 +778,14 @@ async function main(): Promise<void> {
         if (!reportedLaunch) { reportedLaunch = true; void track('desktop_app_launch', {}) }
         stopAccount?.()
         const accountBackend = welcomeBackend.account
-        stopAccount = accountBackend.watch((state) => {
+        stopAccount = accountBackend.watch((state, credentialsChanged) => {
           if (quitting) return
+          if (state.status === 'signed-out') disconnectDevelop()
+          else if (credentialsChanged || !develop.connected) {
+            develop.bind(() => accountBackend.developAccount(desktopClientMetadata(locale.id)))
+            reconcileDevelop(false)
+            void refreshDevelop(true)
+          }
           if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) welcomeWindow.webContents.send(WELCOME_IPC.state, state)
           const attempt = state.attempt
           if (attempt?.phase === 'waiting-browser' && attempt.authorizeUrl !== undefined && openedAttempt !== attempt.id) {
@@ -807,8 +814,10 @@ async function main(): Promise<void> {
           }
           previousAccountStatus = state.status
         }, () => {
-          // The stream reconnects; a transport failure does not change account state.
+          // A disconnected account stream cannot confirm the current invitation.
+          disconnectDevelop()
         }, () => {
+          disconnectDevelop()
           diagnosticUploads.signOut()
           void phoneAccount.setSession(null)
           void readWelcomeState().then(async (value) => {
@@ -827,6 +836,7 @@ async function main(): Promise<void> {
       stop: async () => {
         analyticsEnabled = false
         stopAccount?.()
+        if (!requireCleanStop) disconnectDevelop()
         try { await host.stop(requireCleanStop) }
         catch (error) {
           if (!requireCleanStop || !(error instanceof DesktopHostUncleanExitError)) throw error
@@ -941,8 +951,10 @@ async function main(): Promise<void> {
     return startup
   }
 
-  const channelSettings = new DesktopUpdateSettings(app.getPath('userData'), defaultChannel, QINGCLAW_DESKTOP_DISTRIBUTION)
+  const channelSettings = new DesktopUpdateSettings(app.getPath('userData'), defaultChannel,
+    { ...QINGCLAW_DESKTOP_DISTRIBUTION, developByAccount: true })
   const initialChannel = await channelSettings.load()
+  const develop = new DesktopDevelopUpdates(initialChannel.kind === 'ready' ? initialChannel.developFor : undefined)
   let configVersion: DesktopUpdateConfigVersion = initialChannel.kind === 'ready' ? initialChannel.configVersion : '0'
   channelState = {
     channel: initialChannel.kind === 'ready' ? initialChannel.channel : null,
@@ -954,6 +966,7 @@ async function main(): Promise<void> {
   let cachedBundledDshVersion: string | undefined
   const readBundledDshVersion = (): string =>
     cachedBundledDshVersion ??= app.isPackaged ? readDesktopRuntime(resources.dsh).release.version : app.getVersion()
+  const authorizeDevelop = async (): Promise<boolean> => await refreshDevelop(false) && develop.selected
   const updates = new DesktopUpdateCoordinator(
     publishUpdate,
     async (assertPrepared) => {
@@ -962,6 +975,7 @@ async function main(): Promise<void> {
       await startup?.catch(() => undefined)
       const host = backend.host
       if (host === undefined) throw new DesktopUpdatePreparationError('tasks-unavailable', locale.messages.updateTasksUnavailable)
+      const developmentUpdate = updates.selectedChannel === 'develop'
       const active = await host.updateTasks('inspect')
       const warning = desktopUpdateWarning(locale.messages, active)
       const parent = currentDialogWindow()
@@ -980,6 +994,7 @@ async function main(): Promise<void> {
         const result = await updateDialog.show(parent, confirmation)
         if (result.response !== 0 || isMandatory()) return false
       }
+      if (developmentUpdate && !await authorizeDevelop()) return false
       // The update lock rejects new HTTP requests, including analytics intake.
       await track('desktop_upgrade_install_restart_click', {})
       assertPrepared()
@@ -990,6 +1005,10 @@ async function main(): Promise<void> {
         if (launchIdentity) await appImageWork
         const stillActive = await host.updateTasks('lock')
         assertPrepared()
+        if (developmentUpdate && !develop.selected) {
+          await host.updateTasks('unlock')
+          return false
+        }
         if (stillActive && !active) throw new DesktopUpdatePreparationError('tasks-changed', locale.messages.updateTasksChanged)
         mandatoryUI?.preparingRestart(stillActive !== null)
         // The embedded Platform document holds credentials issued by the Host that is about to stop.
@@ -1021,11 +1040,13 @@ async function main(): Promise<void> {
     updateChannel,
     undefined,
     () => ({ configVersion, unlocked: channelState?.unlocked ?? false, bundledDshVersion: readBundledDshVersion() }),
-    undefined, diagnostics,
+    undefined, diagnostics, authorizeDevelop,
   )
 
   if (initialChannel.kind === 'error') updates.suspendConfiguration(initialChannel.error.path)
-  const publishChannel = (state: DesktopChannelState): DesktopChannelState => {
+  const publishChannel = (selection: DesktopChannelState): DesktopChannelState => {
+    const { supportsDevelop: _previous, ...rest } = selection
+    const state = develop.account === undefined ? rest : { ...rest, supportsDevelop: true }
     channelState = state
     for (const window of BrowserWindow.getAllWindows()) {
       window.webContents.send(DESKTOP_IPC.updatesChannelChanged, state)
@@ -1036,6 +1057,10 @@ async function main(): Promise<void> {
 
   const updateSchedule = new DesktopUpdateSchedule(updates, resolveDesktopUpdateScheduleConfig(process.env))
 
+  const installUpdate = async (version: string, revision = updates.revision): Promise<DesktopUpdateState> => {
+    try { return await updates.install(version, revision) }
+    finally { reconcileDevelop(false) }
+  }
   const downloadUpdate = async (version: string, revision = updates.revision): Promise<DesktopUpdateState> => {
     void track('desktop_upgrade_click', {})
     updateJournal?.action('download-requested')
@@ -1047,7 +1072,7 @@ async function main(): Promise<void> {
     if (!isMandatory()) await windowShown()
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- A quit can begin while the show is awaited.
     if (quitting || updates.state !== state) return updates.state
-    return updates.install(version, revision)
+    return installUpdate(version, revision)
   }
   const windowShown = (): Promise<void> => new Promise((resolve) => {
     const window = currentDialogWindow()
@@ -1184,22 +1209,39 @@ async function main(): Promise<void> {
   })
   ipcMain.handle(DESKTOP_IPC.updatesChannelGet, (event) => {
     assertProductSender(event)
+    void refreshDevelop(false)
     return channelState
   })
   let channelRequests = 0
-  const changeChannel = async (channel: unknown, unlock: boolean): Promise<DesktopChannelChangeResult> => {
-    if (!isDesktopUpdateChannel(channel) || !channelSettings.isChannelAvailable(channel)) throw new Error('desktop update: unsupported channel')
+  const changeChannel = async (channel: unknown, unlock: boolean, automatic = false): Promise<DesktopChannelChangeResult> => {
+    if (!isDesktopUpdateChannel(channel)) throw new Error('desktop update: unsupported channel')
     if (channelState === undefined) throw new Error('desktop update: settings are not initialized')
+    const owner = channel === 'develop' ? develop.account : undefined
+    if (channel === 'develop') {
+      if (owner === undefined) throw new HarnessError('desktop update: unsupported channel', 'DESKTOP_UPDATE_INVITATION_REQUIRED')
+      if (!automatic && (!await refreshDevelop(false) || develop.account !== owner)) {
+        return { kind: 'failed', state: channelState, reason: 'invitation' }
+      }
+    }
     if (channel === 'nightly' && !channelState.unlocked && !unlock) {
       throw new Error('desktop update: nightly requires explicit confirmation')
+    }
+    const assertInvitation = (): void => {
+      if (channel === 'develop' && owner !== develop.account) {
+        throw new HarnessError('desktop update: invitation expired', 'DESKTOP_UPDATE_INVITATION_REQUIRED')
+      }
     }
     channelRequests++
     publishChannel({ ...channelState, changing: true })
     try {
       const kind = await updates.switchChannel(channel, async () => {
+        assertInvitation()
+        if (automatic) return
         try {
           const unlocked = channelState?.unlocked === true || unlock
-          await channelSettings.save(channel, unlocked)
+          await channelSettings.save(channel, unlocked, owner)
+          assertInvitation()
+          develop.remember(owner)
           configVersion = '1'
           if (channelState !== undefined) channelState = { ...channelState, unlocked }
         } catch (error) {
@@ -1216,6 +1258,7 @@ async function main(): Promise<void> {
           throw error
         }
       })
+      assertInvitation()
       if (kind === 'applied') void mandatoryPolicy?.check('channel-change', true).catch((error: unknown) => { console.error(error) })
       return {
         kind,
@@ -1229,8 +1272,33 @@ async function main(): Promise<void> {
       console.error('desktop update: channel change failed', error)
       const state = publishChannel({ ...channelState, changing: --channelRequests > 0,
         ...(updates.configurationFailure === 'cleanup' ? { error: 'cleanup' as const } : {}) })
+      if (error instanceof HarnessError && error.code === 'DESKTOP_UPDATE_INVITATION_REQUIRED') {
+        // The account can change while the updater is retiring the previous target.
+        reconcileDevelop(false)
+        return { kind: 'failed', state, reason: 'invitation' }
+      }
       return { kind: 'failed', state, reason: channelSaveFailure(error) }
     }
+  }
+  const reconcileDevelop = (restore: boolean): void => {
+    if (quitting || channelState === undefined) return
+    if ((channelState.supportsDevelop === true) !== (develop.account !== undefined)) publishChannel(channelState)
+    if (channelState.error !== undefined || updates.state.phase === 'installing' || channelRequests > 0) return
+    if (updates.selectedChannel === 'develop' && !develop.selected) {
+      void changeChannel('stable', false, true)
+    } else if (restore && develop.selected && updates.selectedChannel === 'stable') {
+      void changeChannel('develop', false, true)
+    }
+  }
+  const disconnectDevelop = (): void => {
+    develop.bind()
+    reconcileDevelop(false)
+  }
+  const refreshDevelop = async (restore: boolean): Promise<boolean> => {
+    const active = await develop.refresh()
+    if (quitting || !active) return false
+    reconcileDevelop(restore)
+    return true
   }
   ipcMain.handle(DESKTOP_IPC.updatesChannelSet, (event, channel: unknown) => {
     assertProductSender(event)
@@ -1306,6 +1374,7 @@ async function main(): Promise<void> {
                 configVersion = loaded.configVersion
                 channelState = { ...channelState, unlocked: loaded.unlocked }
                 await updates.switchChannel(loaded.channel, async () => {})
+                develop.remember(loaded.developFor)
                 publishChannel({
                   channel: updates.selectedChannel,
                   unlocked: loaded.unlocked,
@@ -1355,7 +1424,10 @@ async function main(): Promise<void> {
     }
     let failedOperation: 'check' | 'download' | 'install' = 'check'
     promptOperation ??= Promise.resolve().then(async () => {
-      if (manual) updateJournal?.action('check-requested')
+      if (manual) {
+        updateJournal?.action('check-requested')
+        if (updates.selectedChannel === 'stable') void refreshDevelop(false)
+      }
       const joinedPolicyAuthentication = authenticationOperation !== undefined
       if (joinedPolicyAuthentication) await authenticatePolicy()
       if (isMandatory()) {
@@ -1391,7 +1463,7 @@ async function main(): Promise<void> {
         if (state.phase === 'ready' || (state.phase === 'error' && state.failedOperation === 'install')) {
           if (state.version !== undefined) {
             failedOperation = 'install'
-            await showUpdateFailure(await updates.install(state.version, revision))
+            await showUpdateFailure(await installUpdate(state.version, revision))
           }
           return
         }
@@ -2069,7 +2141,7 @@ async function main(): Promise<void> {
         if (channelState?.error !== undefined) await showConfigurationError()
         if (channelState?.error === undefined) await Promise.all([checkPolicyManually(), updateSchedule.check(true)])
       },
-      download: downloadUpdate, install: version => updates.install(version),
+      download: downloadUpdate, install: installUpdate,
     })
     void mandatoryPolicy.check('launch').then((state) => {
       if (app.isPackaged && state.error === 'authentication-required' && !isQuitting()) queuePolicyAuthentication()

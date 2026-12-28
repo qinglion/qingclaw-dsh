@@ -1,6 +1,13 @@
 import { expect, it } from 'vitest'
 import { profile } from '../src/details.ts'
 
+it.each([true, false, undefined, 'true', 1, null])('requires an explicit development invitation (%s)', (flag) => {
+  const capabilities = { publish_plugins: true, manage_plugin_market: true, manage_users: true, desktop_develop_updates: flag }
+  const result = profile({ email: '', role: 'admin', capabilities })
+  expect(result.capabilities?.desktopDevelopUpdates === true).toBe(flag === true)
+  expect(result.capabilities?.manageUsers).toBe(true)
+})
+
 it.each([undefined, null, '', 'https://example.test/avatar.png'])('projects Platform picture %s', (picture) => {
   expect(profile({ id: 'user', email: 'masked@example.test', id_profile: { name: 'User', picture } }).avatarUrl)
     .toBe(picture || null)

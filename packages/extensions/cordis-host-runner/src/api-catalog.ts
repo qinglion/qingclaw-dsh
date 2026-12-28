@@ -8061,7 +8061,7 @@ export const EVENT_API: readonly EventApiEntry[] = [
 export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'AccountClientMetadata',
-    declaration: 'export interface AccountClientMetadata {\n    readonly version: string;\n    readonly locale: string;\n    readonly timezoneOffsetSeconds: number;\n}',
+    declaration: 'export interface AccountClientMetadata {\n    readonly version: string;\n    readonly locale: string;\n    readonly timezoneOffsetSeconds: number;\n    readonly freshProfile?: boolean;\n}',
   },
   {
     name: 'AccountDetails',
@@ -8105,7 +8105,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AccountProfile',
-    declaration: 'export interface AccountProfile {\n    readonly id: AccountUserId | null;\n    readonly name: string | null;\n    readonly contact: string | null;\n    readonly avatarUrl?: string | null;\n    readonly role?: \'user\' | \'creator\' | \'admin\' | null;\n    readonly capabilities?: {\n        readonly publishPlugins: boolean;\n        readonly managePluginMarket: boolean;\n        readonly manageUsers: boolean;\n    };\n    readonly plan?: string | null;\n    readonly subscriptionEndsAt?: string | null;\n    readonly quotaRemaining?: number | null;\n    readonly quotaHeld?: number | null;\n    readonly quotaTotal?: number | null;\n    readonly topupTokens?: number | null;\n    readonly trialTokens?: number | null;\n    readonly subscriptionActive?: boolean | null;\n    readonly quotaResetAt?: string | null;\n}',
+    declaration: 'export interface AccountProfile {\n    readonly id: AccountUserId | null;\n    readonly name: string | null;\n    readonly contact: string | null;\n    readonly avatarUrl?: string | null;\n    readonly role?: \'user\' | \'creator\' | \'admin\' | null;\n    readonly capabilities?: {\n        readonly publishPlugins: boolean;\n        readonly managePluginMarket: boolean;\n        readonly manageUsers: boolean;\n        readonly desktopDevelopUpdates?: boolean;\n    };\n    readonly plan?: string | null;\n    readonly subscriptionEndsAt?: string | null;\n    readonly quotaRemaining?: number | null;\n    readonly quotaHeld?: number | null;\n    readonly quotaTotal?: number | null;\n    readonly topupTokens?: number | null;\n    readonly trialTokens?: number | null;\n    readonly subscriptionActive?: boolean | null;\n    readonly quotaResetAt?: string | null;\n}',
   },
   {
     name: 'AccountRequestCredential',

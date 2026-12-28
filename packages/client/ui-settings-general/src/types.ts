@@ -47,6 +47,8 @@ export type DesktopUpdateChannel = 'nightly' | 'stable' | 'develop'
 /** Current runtime selection and application status; failure never implies a successful switch. */
 export interface DesktopChannelState {
   readonly channel: DesktopUpdateChannel | null
+  /** Live account eligibility when the shell restricts development updates to invited users. */
+  readonly supportsDevelop?: boolean
   readonly unlocked: boolean
   readonly changing: boolean
   readonly error?: 'read' | 'format' | 'channel' | 'cleanup'
@@ -55,11 +57,15 @@ export interface DesktopChannelState {
 /** Outcome of one UI action; failures are not global updater state. */
 export type DesktopChannelChangeResult =
   | { readonly kind: 'applied' | 'unchanged'; readonly state: DesktopChannelState }
-  | { readonly kind: 'failed'; readonly state: DesktopChannelState; readonly reason: 'save' | 'format' | 'permission' | 'apply' | 'uncertain' }
+  | {
+    readonly kind: 'failed'
+    readonly state: DesktopChannelState
+    readonly reason: 'save' | 'format' | 'permission' | 'invitation' | 'apply' | 'uncertain'
+  }
 
 /** UI choices persist in the shell configuration, independently of Host settings. */
 export interface DesktopChannelBridge {
-  /** Whether this distribution publishes a development channel. Older shells omit this field. */
+  /** Default availability when live eligibility is absent. Older shells omit this field and offer development updates. */
   readonly supportsDevelop?: boolean
   /** @returns Current shell selection and application status, without reading disk again. */
   get(): Promise<DesktopChannelState>

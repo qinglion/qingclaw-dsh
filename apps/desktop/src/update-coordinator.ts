@@ -71,6 +71,7 @@ export class DesktopUpdateCoordinator {
    * @param feedState - Samples current settings config generation, unlock status, and bundled dsh version for feed headers.
    * @param prepare - Starts background extraction only for the packaged Windows updater.
    * @param history - Optional local operation history, independent of qualification journals.
+   * @param authorizeDevelop - Revalidate an account-restricted feed before checking or using a release.
    */
   constructor(
     private readonly publish: (state: DesktopUpdateState) => DesktopUpdateState,
@@ -89,6 +90,7 @@ export class DesktopUpdateCoordinator {
     private readonly prepare: typeof prepareWindowsStage | undefined =
       process.platform === 'win32' && updater === autoUpdater && app.isPackaged ? prepareWindowsStage : undefined,
     history?: ClientDiagnostics,
+    private readonly authorizeDevelop?: () => Promise<boolean>,
   ) {
     this.diagnostics = new UpdateDiagnostics(history)
     if (updater === autoUpdater) {
@@ -220,6 +222,8 @@ export class DesktopUpdateCoordinator {
    */
   async download(version: string, revision = this.generation): Promise<DesktopUpdateState> {
     this.assertLive()
+    if (this.channel === 'develop' && this.authorizeDevelop && !await this.authorizeDevelop()) return this.current
+    this.assertLive()
     if (revision !== this.generation || this.configurationError !== undefined || this.switching > 0) return this.current
     if (this.downloaded || this.installOperation !== undefined) return this.current
     const generation = this.generation
@@ -285,6 +289,8 @@ export class DesktopUpdateCoordinator {
    * @returns Installation handoff or a recoverable preparation error.
    */
   async install(version: string, revision = this.generation): Promise<DesktopUpdateState> {
+    this.assertLive()
+    if (this.channel === 'develop' && this.authorizeDevelop && !await this.authorizeDevelop()) return this.current
     this.assertLive()
     if (revision !== this.generation) return this.current
     if (this.configurationError !== undefined || this.switching > 0) throw new Error('desktop update: channel selection is not ready')
@@ -387,6 +393,14 @@ export class DesktopUpdateCoordinator {
     try {
       this.assertLive()
       if (!this.enabled()) throw new Error('desktop update: this application has no packaged update source')
+      if (this.channel === 'develop' && this.authorizeDevelop) {
+        const authorized = await this.authorizeDevelop()
+        if (generation !== this.generation || this.disposed) return this.current
+        if (!authorized) {
+          this.diagnostics.end(undefined, true)
+          return this.current
+        }
+      }
       const result = await this.updater.checkForUpdates()
       if (generation !== this.generation || this.disposed) return this.current
       if (result === null) throw new Error('desktop update: no check result was returned')

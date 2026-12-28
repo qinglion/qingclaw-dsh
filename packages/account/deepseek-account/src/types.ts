@@ -10,6 +10,8 @@ export interface AccountClientMetadata {
   readonly locale: string
   /** Offset from UTC in seconds, positive east of Greenwich. */
   readonly timezoneOffsetSeconds: number
+  /** For getProfile only, require a current Platform reply. Omitted or false permits cached display data. */
+  readonly freshProfile?: boolean
 }
 
 /** Identity of one local login attempt, unrelated to the platform request ID. */
@@ -110,6 +112,8 @@ export interface AccountProfile {
     readonly publishPlugins: boolean
     readonly managePluginMarket: boolean
     readonly manageUsers: boolean
+    /** A current invitation to use the desktop development update feed. */
+    readonly desktopDevelopUpdates?: boolean
   }
   /** QingClaw model entitlement plan, when the deployment supplies one. */
   readonly plan?: string | null

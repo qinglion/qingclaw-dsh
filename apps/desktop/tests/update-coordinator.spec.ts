@@ -60,6 +60,7 @@ function fixture(
   version = '1.1.0-alpha.1',
   discard?: (updater: AppUpdater) => Promise<void>,
   prepare?: Prepare,
+  authorizeDevelop?: () => Promise<boolean>,
 ) {
   const events = new EventEmitter()
   const checkForUpdates = vi.fn(async () => ({
@@ -79,11 +80,29 @@ function fixture(
   const updater = Object.assign(events, { checkForUpdates, downloadUpdate, quitAndInstall }) as unknown as AppUpdater
   const coordinator = new DesktopUpdateCoordinator(
     (state) => { states.push(state); return state },
-    beforeRestart, updater, () => true, () => version, downloadResult, channel, discard, undefined, prepare,
+    beforeRestart, updater, () => true, () => version, downloadResult, channel, discard, undefined, prepare, undefined, authorizeDevelop,
   )
   coordinators.push(coordinator)
   return { coordinator, updater, events, states, checkForUpdates, downloadUpdate, quitAndInstall, beforeRestart, downloadResult }
 }
+
+it('checks current development access before feed, download and installation operations', async () => {
+  const allow = vi.fn(async () => false)
+  const f = fixture('develop', undefined, undefined, undefined, allow)
+  await f.coordinator.check()
+  expect(f.checkForUpdates).not.toHaveBeenCalled()
+  allow.mockResolvedValueOnce(true)
+  await f.coordinator.check()
+  expect(f.checkForUpdates).toHaveBeenCalledOnce()
+  await f.coordinator.download('1.1.0-rc.2')
+  expect(f.downloadUpdate).not.toHaveBeenCalled()
+  allow.mockResolvedValueOnce(true)
+  await f.coordinator.download('1.1.0-rc.2')
+  expect(f.downloadUpdate).toHaveBeenCalledOnce()
+  await f.coordinator.install('1.1.0-rc.2')
+  expect(f.beforeRestart).not.toHaveBeenCalled()
+  expect(f.quitAndInstall).not.toHaveBeenCalled()
+})
 
 function installer() {
   const exit = Promise.withResolvers<Error>()

@@ -1,11 +1,20 @@
 /** Native account commands and Gateway state stream; no renderer receives credentials. */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import { z } from 'zod'
 import WebSocket from 'ws'
 import { parseRemoteStreamServerMessage, REMOTE_STREAM_MUX_PATH } from '@deepseek-ai/dsh-api-gateway/stream-protocol'
 import type { AccountClientMetadata, AccountView, SignInAttemptId } from '@deepseek-ai/dsh-deepseek-account/types'
 
 /** Authenticated unary caller shared with native onboarding. */
-export type AccountInvoke = (request: { namespace: string; method: string; args: Record<string, unknown> }) => Promise<unknown>
+export type AccountInvoke = (
+  request: { namespace: string; method: string; args: Record<string, unknown> },
+  signal?: AbortSignal,
+) => Promise<unknown>
+
+const invitedProfile = z.object({
+  status: z.literal('ready'),
+  value: z.object({ id: z.string().trim().min(1), capabilities: z.object({ desktopDevelopUpdates: z.literal(true) }) }),
+})
 
 /** Decode the UI-safe state received across HTTP or WebSocket. @param value - wire value. @returns account projection. */
 export function accountView(value: unknown): AccountView {
@@ -55,6 +64,11 @@ function validateBrowserDestination(value: string): void {
 
 /** Native account operations and explicitly owned stream lifetime. */
 export interface DesktopAccountBackend {
+  /**
+   * @param client - Native shell identity for this profile request.
+   * @returns A local preference key only for a currently invited user. No account data enters the updater.
+   */
+  developAccount(client: AccountClientMetadata): Promise<string | undefined>
   /** @returns current account snapshot. */
   state(): Promise<AccountView>
   /** @param client - this window's identity and current language. @returns new or already-running login attempt. */
@@ -64,14 +78,14 @@ export interface DesktopAccountBackend {
   /** @param client - this window's identity. @returns state after local sign-out. */
   signOut(client: AccountClientMetadata): Promise<AccountView>
   /**
-   * @param listener - state recipient.
+   * @param listener - State recipient. The second argument distinguishes new credentials from progress or usage snapshots.
    * @param failed - stream failure recipient.
    * @param expired - live credential-expiry recipient.
    * @param onAnalyticsEnabledChanged - optional Desktop collection-policy recipient; disconnected streams publish false.
    * @returns stream disposer.
    */
   watch(
-    listener: (state: AccountView) => void, failed: () => void, expired: () => void,
+    listener: (state: AccountView, credentialsChanged: boolean) => void, failed: () => void, expired: () => void,
     onAnalyticsEnabledChanged?: (enabled: boolean) => void,
   ): () => void
 }
@@ -88,6 +102,13 @@ export function desktopAccountBackend(origin: string, invoke: AccountInvoke, coo
     accountView(await invoke({ namespace: 'account', method, args }))
   return {
     state: () => call('getState'),
+    async developAccount(client) {
+      const result = await invoke({ namespace: 'account', method: 'getProfile', args: { client: { ...client, freshProfile: true } } },
+        AbortSignal.timeout(10_000))
+      const profile = invitedProfile.safeParse(result)
+      if (!profile.success) return undefined
+      return createHash('sha256').update('desktop-develop:').update(profile.data.value.id).digest('hex')
+    },
     start: client => call('startSignIn', { client, callbackOrigin: new URL(origin).origin, loginSource: 'desktop' }),
     cancel: attemptId => call('cancelSignIn', { attemptId }), signOut: client => call('signOut', { client }),
     watch(listener, failed, expired, onAnalyticsEnabledChanged) {
@@ -107,6 +128,7 @@ export function desktopAccountBackend(origin: string, invoke: AccountInvoke, coo
           socket?.send(JSON.stringify({ type: 'open', streamId, endpoint: 'account/watch', payload: { args: {} } }))
         })
         socket.on('message', (data) => {
+          if (closed) return
           try {
             const bytes = Array.isArray(data) ? Buffer.concat(data) : Buffer.isBuffer(data) ? data : Buffer.from(data)
             const frame = parseRemoteStreamServerMessage(bytes.toString('utf8'))
@@ -123,7 +145,7 @@ export function desktopAccountBackend(origin: string, invoke: AccountInvoke, coo
                 || (update.type !== 'snapshot' && update.type !== 'credentials-changed') || !('state' in update)) {
                 throw new Error('desktop account: invalid stream update')
               }
-              listener(accountView(update.state))
+              listener(accountView(update.state), update.type === 'credentials-changed')
             }
             else socket?.close()
           } catch { socket?.close() }

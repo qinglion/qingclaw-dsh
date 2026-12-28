@@ -1167,6 +1167,30 @@ it('rejects unsupported native desktop platforms in configuration', () => {
   expect(() => DeepSeekAccount.Config({ desktopPlatform: 'freebsd' })).toThrow()
 })
 
+it('preserves the sign-in profile for display when the first permission check fails', async () => {
+  const f = await fixture()
+  f.exchangeResponse({ user: { email: 'masked@example.invalid', id_profile: { name: 'Exchange User' } } })
+  await f.account.startSignIn(clientMetadata(), f.callbackOrigin, 'desktop')
+  await f.wait('waiting-browser')
+  await fetch(f.callback(), { redirect: 'manual' })
+  f.failProfile(true)
+  expect(await f.account.getProfile({ ...clientMetadata(), freshProfile: true })).toEqual({ status: 'failed' })
+  expect(await f.account.getProfile(clientMetadata())).toMatchObject({ status: 'ready', value: { name: 'Exchange User' } })
+})
+
+it('requires a current reply for permission checks despite exchange and cached profile data', async () => {
+  const f = await fixture()
+  f.exchangeResponse({ user: { email: 'masked@example.invalid', id_profile: { name: 'Exchange User' } } })
+  await f.account.startSignIn(clientMetadata(), f.callbackOrigin, 'desktop')
+  await f.wait('waiting-browser')
+  await fetch(f.callback(), { redirect: 'manual' })
+  const client = { ...clientMetadata(), freshProfile: true }
+  expect(await f.account.getProfile(client)).toMatchObject({ status: 'ready', value: { name: 'Test Account' } })
+  f.failProfile(true)
+  expect(await f.account.getProfile(clientMetadata())).toMatchObject({ status: 'ready', value: { name: 'Test Account' } })
+  expect(await f.account.getProfile(client)).toEqual({ status: 'failed' })
+})
+
 it('retains successful profile data on current failure only for the same credential', async () => {
   const f = await fixture()
   f.exchangeResponse({ user: { email: 'e***@example.invalid', id_profile: { name: 'Exchange User' } } })

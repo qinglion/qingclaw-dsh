@@ -11,6 +11,7 @@ import { chromium, type Browser } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
 import { compareOrRefreshGolden, launchWebScaffold, watchConsole, webSnapshotMode, type WebScaffold } from './scaffold.ts'
 import { saveFailureShot } from './support.ts'
+import { connectDesktopWelcome } from '../../desktop/src/welcome-backend.ts'
 
 const OVERLAY_TEMPLATE = fileURLToPath(new URL('./fixtures/account-login/cordis.patch.yml', import.meta.url))
 const MODE = webSnapshotMode()
@@ -24,6 +25,7 @@ async function mockPlatform() {
   const pages: string[] = []
   let state: string | undefined
   let redirectUri: string | undefined
+  let invitation: 'absent' | 'invited' | 'offline' = 'absent'
   let avatarRequests = 0
   let notificationLists = 0
   const server: Server = createServer((req, res) => {
@@ -77,7 +79,10 @@ async function mockPlatform() {
     if (req.headers['x-dsh-auth-token'] !== TOKEN) { res.writeHead(401).end(); return }
     if (url.pathname === '/auth-api/v0/users/current') {
       // `email` is required by the provider's profile schema even when the account has none.
-      reply({ id: 'web-user', email: '', id_profile: { name: 'Web User', picture: `${origin}/avatar.svg` } })
+      if (invitation === 'offline') { res.writeHead(503).end(); return }
+      const capabilities = { publish_plugins: false, manage_plugin_market: false, manage_users: false,
+        ...(invitation === 'invited' && { desktop_develop_updates: true }) }
+      reply({ id: 'web-user', email: '', id_profile: { name: 'Web User', picture: `${origin}/avatar.svg` }, capabilities })
       return
     }
     if (url.pathname === '/api/v0/users/get_user_summary') {
@@ -95,6 +100,7 @@ async function mockPlatform() {
   if (address === null || typeof address === 'string') throw new Error('account login: missing mock listener')
   const origin = `http://localhost:${String(address.port)}`
   return {
+    invitation(value: typeof invitation) { invitation = value },
     origin, inits, pages, avatarRequests: () => avatarRequests, notificationLists: () => notificationLists,
     close: () => new Promise<void>((resolve) => { server.close(() => { resolve() }); server.closeAllConnections() }),
   }
@@ -211,6 +217,15 @@ describe.skipIf(MODE === 'record')('web e2e: DeepSeek account sign-in in a plain
     await expect.poll(() => account.locator('img').count()).toBe(1)
     await capture('Settings entry after rendered failure')
     await compareOrRefreshGolden(AVATAR_EXPECTED, states.join('\n'), MODE)
+    const native = connectDesktopWelcome(scaffold.baseUrl, '', (url, init) => scaffold.hostFetch(url, init))
+    const invitation = () => native.account.developAccount({ version: '1.2.3', locale: 'zh-CN', timezoneOffsetSeconds: 0 })
+    expect(await invitation()).toBeUndefined()
+    platform.invitation('invited')
+    expect(await invitation()).toMatch(/^[a-f0-9]{64}$/u)
+    platform.invitation('offline')
+    expect(await invitation()).toBeUndefined()
+    platform.invitation('absent')
+    expect(await invitation()).toBeUndefined()
     expect(console.pageErrors).toEqual([])
     await context.close()
   }, 90_000)

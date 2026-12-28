@@ -226,7 +226,7 @@ const harness = await vi.hoisted(async () => {
       }
     }),
   })
-  let accountListener: ((state: AccountView) => void) | undefined
+  let accountListener: ((state: AccountView, credentialsChanged: boolean) => void) | undefined
   let analyticsEnabled = true
   let analyticsEnabledListener: ((enabled: boolean) => void) | undefined
   const analytics = vi.fn(async (_event: unknown) => {})
@@ -251,20 +251,23 @@ const harness = await vi.hoisted(async () => {
     trays, FakeTray, backgroundNotice, shellDialog,
     menu, popup, socketHeaders: vi.fn(), connectWelcome: vi.fn(), removeLegacyHostCookies: vi.fn(async () => {}), hostCookies: {},
     loginShell, readLoginShell, updateCheck, updateDownload, updateInstall,
+    developAccount: vi.fn<() => Promise<string | undefined>>(),
+    retireChannel: vi.fn<() => void>(),
     platformDispose,
     platformCloseAndWait,
 
     get analyticsEnabled() { return analyticsEnabled },
     set analyticsEnabled(value: boolean) { analyticsEnabled = value; analyticsEnabledListener?.(value) },
     watchAccount: (
-      listener: (state: AccountView) => void, _failed: () => void, _expired: () => void,
+      listener: (state: AccountView, credentialsChanged: boolean) => void, _failed: () => void, _expired: () => void,
       onAnalyticsEnabledChanged?: (enabled: boolean) => void,
     ) => {
       analyticsEnabledListener = onAnalyticsEnabledChanged
       accountListener = listener
       return () => { accountListener = undefined; analyticsEnabledListener = undefined }
     },
-    publishAccount(state: AccountView) { accountListener?.(state) },
+    publishAccount(state: AccountView, credentialsChanged = false) { accountListener?.(state, credentialsChanged) },
+    get watchingAccount() { return accountListener !== undefined },
     ipcOn: vi.fn<(channel: string, listener: (event: { sender: unknown; senderFrame: unknown }, ...args: unknown[]) => void) => void>(),
     get updateState() { return updateState },
     set updateState(value: DesktopUpdateState) { updateState = value },
@@ -443,6 +446,7 @@ vi.mock('../src/update-coordinator.ts', () => ({ DesktopUpdateCoordinator: class
   async switchChannel(channel: 'nightly' | 'stable' | 'develop', persist: () => Promise<void>) {
     harness.feedStateOnSwitch = this.feedState?.()
     await persist()
+    harness.retireChannel()
     this.selectedChannel = channel
     this.configurationFailure = undefined
     this.revision++
@@ -480,7 +484,7 @@ vi.mock('../src/welcome-backend.ts', () => ({
       readLocalePreference: async () => null,
       read: async (): Promise<unknown> => (await harness.hosts.at(-1)!.fetch()).json() as Promise<unknown>,
       save: async () => ({ ok: true }),
-      account: { watch: harness.watchAccount, state: async () => ({ status: 'signed-out', attempt: null }) },
+      account: { watch: harness.watchAccount, developAccount: harness.developAccount, state: async () => ({ status: 'signed-out', attempt: null }) },
     }
   },
 }))
@@ -513,6 +517,8 @@ function applicationMenuItems(): MenuItemConstructorOptions[] {
 beforeEach(() => {
   vi.resetModules()
   vi.clearAllMocks()
+  harness.developAccount.mockReset().mockResolvedValue(undefined)
+  harness.retireChannel.mockReset()
   harness.dialog.showMessageBox.mockReset()
   harness.dialog.showMessageBox.mockResolvedValue({ response: 1 })
   testAuth.login.mockReset()
@@ -583,6 +589,95 @@ describe('desktop main startup', () => {
         : 'test-pnpm',
       nodeBin: packaged ? join('desktop-test-resources', 'runtime', 'bin') : join('desktop-test-app', 'scripts', 'node-bin'),
     })
+  })
+
+  it('requires an invitation at selection time and drops the development channel when accounts change', async () => {
+    await readyForUpdate()
+    await vi.waitFor(() => { expect(harness.watchingAccount).toBe(true) })
+    const owner = 'a'.repeat(64)
+    const login = { status: 'credential-stored' as const, attempt: null, links: { usageUrl: '', topUpUrl: '' } }
+    const channel = () => invoke(DESKTOP_IPC.updatesChannelGet, 'app')
+    const select = () => invoke(DESKTOP_IPC.updatesChannelSet, 'app', 'develop')
+    harness.developAccount.mockResolvedValue(owner)
+    harness.publishAccount(login)
+    await vi.waitFor(async () => { expect(await channel()).toMatchObject({ supportsDevelop: true, channel: 'stable' }) })
+    expect(await select()).toMatchObject({ kind: 'applied', state: { channel: 'develop' } })
+    const path = join(harness.app.getPath('userData'), 'desktop', 'settings.json')
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({ updates: { channel: 'stable', developFor: owner } })
+    harness.developAccount.mockClear()
+    harness.publishAccount(login)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(harness.developAccount).not.toHaveBeenCalled()
+    harness.developAccount.mockResolvedValue('b'.repeat(64))
+    harness.publishAccount(login, true)
+    await vi.waitFor(async () => { expect(await channel()).toMatchObject({ supportsDevelop: true, channel: 'stable' }) })
+    expect(await select()).toMatchObject({ kind: 'applied', state: { channel: 'develop' } })
+    harness.publishAccount({ ...login, status: 'signed-out' })
+    await vi.waitFor(async () => { expect(await channel()).toMatchObject({ channel: 'stable', changing: false }) })
+    await expect(select()).rejects.toThrow('unsupported channel')
+  })
+
+  it('leaves the Host running when the development invitation is withdrawn during confirmation', async () => {
+    const host = await readyForUpdate()
+    await vi.waitFor(() => { expect(harness.watchingAccount).toBe(true) })
+    harness.developAccount.mockResolvedValue('d'.repeat(64))
+    harness.publishAccount({ status: 'credential-stored', attempt: null, links: { usageUrl: '', topUpUrl: '' } })
+    const channel = () => invoke(DESKTOP_IPC.updatesChannelGet, 'app')
+    await vi.waitFor(async () => { expect(await channel()).toMatchObject({ supportsDevelop: true }) })
+    expect(await invoke(DESKTOP_IPC.updatesChannelSet, 'app', 'develop')).toMatchObject({ kind: 'applied' })
+    harness.dialog.showMessageBox.mockImplementationOnce(async () => {
+      harness.developAccount.mockResolvedValue(undefined)
+      return { response: 0 }
+    })
+    await expect(harness.prepareUpdate()).resolves.toBe(false)
+    expect(host.updateTasks.mock.calls).toEqual([['inspect']])
+    expect(host.stop).not.toHaveBeenCalled()
+    await vi.waitFor(async () => { expect(await channel()).toEqual({ channel: 'stable', changing: false, unlocked: false }) })
+  })
+
+  it('rejects a stale development selection without reporting a file permission problem', async () => {
+    await readyForUpdate()
+    await vi.waitFor(() => { expect(harness.watchingAccount).toBe(true) })
+    harness.developAccount.mockResolvedValue('e'.repeat(64))
+    harness.publishAccount({ status: 'credential-stored', attempt: null, links: { usageUrl: '', topUpUrl: '' } })
+    await vi.waitFor(async () => { expect(await invoke(DESKTOP_IPC.updatesChannelGet, 'app')).toMatchObject({ supportsDevelop: true }) })
+    await vi.advanceTimersByTimeAsync(0)
+    harness.developAccount.mockResolvedValue(undefined)
+    expect(await invoke(DESKTOP_IPC.updatesChannelSet, 'app', 'develop')).toEqual({
+      kind: 'failed', reason: 'invitation', state: { channel: 'stable', changing: false, unlocked: false },
+    })
+  })
+
+  it('returns to stable if sign-out interrupts the retirement of an earlier update', async () => {
+    await readyForUpdate()
+    await vi.waitFor(() => { expect(harness.watchingAccount).toBe(true) })
+    harness.developAccount.mockResolvedValue('f'.repeat(64))
+    const links = { usageUrl: '', topUpUrl: '' }
+    harness.publishAccount({ status: 'credential-stored', attempt: null, links })
+    const channel = () => invoke(DESKTOP_IPC.updatesChannelGet, 'app')
+    await vi.waitFor(async () => { expect(await channel()).toMatchObject({ supportsDevelop: true }) })
+    const { DesktopUpdateCoordinator } = await import('../src/update-coordinator.ts')
+    const switchChannel = vi.spyOn(DesktopUpdateCoordinator.prototype, 'switchChannel')
+    harness.retireChannel.mockImplementationOnce(() => { harness.publishAccount({ status: 'signed-out', attempt: null, links }) })
+    expect(await invoke(DESKTOP_IPC.updatesChannelSet, 'app', 'develop')).toMatchObject({ kind: 'failed', reason: 'invitation' })
+    await vi.waitFor(async () => { expect(await channel()).toEqual({ channel: 'stable', changing: false, unlocked: false }) })
+    expect(switchChannel).toHaveBeenLastCalledWith('stable', expect.any(Function))
+  })
+
+  it('restores a matching invitation at startup and returns to stable after a failed verification', async () => {
+    const owner = 'c'.repeat(64)
+    const directory = join(harness.app.getPath('userData'), 'desktop')
+    mkdirSync(directory, { recursive: true })
+    writeFileSync(join(directory, 'settings.json'), JSON.stringify({ version: '1', updates: { channel: 'stable', developFor: owner } }))
+    await readyForUpdate()
+    await vi.waitFor(() => { expect(harness.watchingAccount).toBe(true) })
+    const channel = () => invoke(DESKTOP_IPC.updatesChannelGet, 'app')
+    expect(await channel()).toMatchObject({ channel: 'stable' })
+    harness.developAccount.mockResolvedValue(owner)
+    harness.publishAccount({ status: 'credential-stored', attempt: null, links: { usageUrl: '', topUpUrl: '' } })
+    await vi.waitFor(async () => { expect(await channel()).toMatchObject({ supportsDevelop: true, channel: 'develop' }) })
+    harness.developAccount.mockRejectedValue(new Error('offline'))
+    await vi.waitFor(async () => { expect(await channel()).toEqual({ channel: 'stable', changing: false, unlocked: false }) })
   })
 
   it.each([['develop', 'stable'], ['nightly', 'stable'], ['stable', 'stable']])(

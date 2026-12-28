@@ -241,10 +241,14 @@ export class DeepSeekAccount extends TypertRemoteService {
     const revision = this.usageRevision
     const stored = await this.readCurrentGrant(lifetime)
     if (stored === null || lifetime.signal.aborted) return null
-    const result = await this.getDetail('profile', this.detailHeaders(client), { lifetime, stored })
+    const fresh = client.freshProfile === true
+    // A failed permission check must leave the sign-in snapshot available to the first display reader.
+    const initial = !fresh && this.attempt?.initialProfile?.token === stored.token ? this.attempt.initialProfile.value : undefined
+    const result = initial ?? await this.getDetail('profile', this.detailHeaders(client), { lifetime, stored })
     if (this.detailsLifetime !== lifetime || this.usageRevision !== revision) return null
+    if (result?.status === 'ready' && this.attempt?.initialProfile?.token === stored.token) delete this.attempt.initialProfile
     if (result !== null) this.cacheProfile(stored.token, result)
-    if (result?.status !== 'failed') return result
+    if (result?.status !== 'failed' || fresh) return result
     // Only this same grant's last ready read may stand in for a failed refresh.
     const cached = this.lastProfile?.token === stored.token && this.lastProfile.revision === revision ? this.lastProfile.profile : undefined
     return cached ?? result
@@ -438,11 +442,6 @@ export class DeepSeekAccount extends TypertRemoteService {
     const lifetime = captured?.lifetime ?? this.detailsLifetime
     const stored = captured?.stored ?? await this.readCurrentGrant(lifetime)
     if (stored === null || lifetime.signal.aborted) return null
-    if (field === 'profile' && this.attempt?.initialProfile?.token === stored.token) {
-      const initial = this.attempt.initialProfile.value
-      delete this.attempt.initialProfile
-      return initial as AccountDetails[K]
-    }
     try {
       const details = await readAccountDetail(field, this.origin, stored.token,
         AbortSignal.any([lifetime.signal, AbortSignal.timeout(field === 'balance' ? this.balanceTimeout : this.requestTimeout)]), headers)

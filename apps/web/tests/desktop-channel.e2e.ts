@@ -7,7 +7,7 @@ import { expect, it } from 'vitest'
 import { DesktopUpdateSettings } from '../../desktop/src/update-settings.ts'
 import type { DesktopChannelState, DesktopChannelChangeResult } from '../../desktop/src/ipc.ts'
 import { captureStableAria, compareOrRefreshGolden, launchWebScaffold, watchConsole, webSnapshotMode } from './scaffold.ts'
-import { openSettings } from './support.ts'
+import { openSettings, ZH_BROWSER_LOCALE } from './support.ts'
 
 it('persists a Desktop channel from Settings and keeps external edits startup-only', async () => {
   const scaffold = await launchWebScaffold({})
@@ -102,6 +102,67 @@ it('persists a Desktop channel from Settings and keeps external edits startup-on
       await page.getByRole('button', { name: 'View details', exact: true }).click()
       await expect.poll(() => detailOpens).toBe(1)
       expect(await readFile(settings.path, 'utf8')).toBe('{broken')
+      expect(tripwire.pageErrors).toEqual([])
+      expect(tripwire.warnings).toEqual([])
+    } finally { await browser.close() }
+  } finally { await scaffold.close() }
+})
+
+it('updates the Chinese channel menu in place when the shell grants and withdraws access', async () => {
+  const scaffold = await launchWebScaffold({})
+  try {
+    const browser = await chromium.launch()
+    try {
+      const page = await browser.newPage({ viewport: { width: 1120, height: 800 }, locale: ZH_BROWSER_LOCALE })
+      const tripwire = watchConsole(page)
+      await page.addInitScript(() => {
+        let state: DesktopChannelState = { channel: 'stable', unlocked: false, changing: false }
+        let notify: ((value: DesktopChannelState) => void) | undefined
+        window.addEventListener('test-invitation', (event) => {
+          state = { channel: 'stable', unlocked: false, changing: false,
+            ...((event as CustomEvent<boolean>).detail && { supportsDevelop: true }) }
+          notify?.(state)
+        })
+        Object.assign(globalThis, { dshDesktop: { protocolVersion: 1, updates: {
+          status: async () => ({ phase: 'idle' }), open: async () => {}, subscribe: () => () => {},
+          channels: {
+            supportsDevelop: false, get: async () => state,
+            subscribe: (listener: (value: DesktopChannelState) => void) => {
+              notify = listener
+              return () => { notify = undefined }
+            },
+            set: async (channel: NonNullable<DesktopChannelState['channel']>) => {
+              state = { ...state, channel }
+              return { kind: 'applied', state }
+            },
+            unlockNightly: async () => ({ kind: 'unchanged', state }),
+          },
+        } } })
+      })
+      const invite = (detail: boolean) => page.evaluate((value) => {
+        window.dispatchEvent(new CustomEvent('test-invitation', { detail: value }))
+      }, detail)
+      await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+      await openSettings(page, 'zh')
+      const row = page.getByRole('group', { name: '更新渠道', exact: true })
+      const button = row.getByRole('button', { name: '更新渠道', exact: true })
+      const choices = page.getByRole('menuitem')
+      await button.click()
+      await expect.poll(() => choices.allTextContents()).toEqual(['正式版'])
+      expect(await row.textContent()).not.toContain('内测版')
+      await invite(true)
+      await expect.poll(() => choices.allTextContents()).toEqual(['正式版', '内测版'])
+      await page.keyboard.press('Escape')
+      await page.getByRole('menu').waitFor({ state: 'hidden' })
+      await button.click()
+      await page.getByRole('menuitem', { name: '内测版', exact: true }).click()
+      await button.filter({ hasText: '内测版' }).and(page.getByRole('button', { disabled: false })).waitFor()
+      await invite(false)
+      await button.filter({ hasText: '正式版' }).waitFor()
+      await button.click()
+      await expect.poll(() => choices.allTextContents()).toEqual(['正式版'])
+      await row.getByText('更新渠道', { exact: true }).click()
+      await page.getByRole('menu').waitFor({ state: 'hidden' })
       expect(tripwire.pageErrors).toEqual([])
       expect(tripwire.warnings).toEqual([])
     } finally { await browser.close() }
