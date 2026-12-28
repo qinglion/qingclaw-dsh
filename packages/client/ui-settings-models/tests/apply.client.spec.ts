@@ -271,24 +271,30 @@ describe('ui-settings-models apply', () => {
 
   const catalog = { default: { provider: 'p', model: 'm' }, groups: [], routableProviders: [], failures: [] }
 
-  async function pluginModels(ready?: { value: ModelCatalog; occupied: string[] }) {
+  async function pluginModels(ready?: { value: ModelCatalog; occupied: string[] }, services: object = {}, profiles: string[] = []) {
     const mock = RemoteMock.create().load(remoteDefaultResponses)
     const taskRows = ready?.value.auxiliarySlots?.map(task => task.settingsNs) ?? ['auxiliary-model-session-title']
-    const namespaces = ['auxiliary-model', ...taskRows].map(ns => ({
+    const namespaces = ['auxiliary-model', ...taskRows, ...profiles].map(ns => ({
       ns, revision: 1, schema: {}, value: {}, applies: 'live' as const, secrets: [], autoGenerate: false,
     }))
     mock.remote.settings.describe.mockResolvedValue(ok({ writable: true, hasDocument: false, namespaces }))
-    const { ctx, slots } = await bench(mock)
+    const directCatalog = vi.fn()
+    const { ctx, slots } = await bench(mock, services, { catalog: directCatalog })
     onTestFinished(() => ctx.fiber.dispose())
     const source = createSnapshotStore<ModelCatalogState>({
       status: 'loading', value: null, error: null,
     })
     const refreshCatalog = vi.fn<ModelDirectoryResolver['refreshCatalog']>().mockResolvedValue(undefined)
     const pickerGroups = vi.fn<ModelDirectoryResolver['pickerGroups']>(groups => groups)
+    const readCatalog = vi.fn<ModelDirectoryResolver['readCatalog']>(async () => source.getSnapshot())
     const service: Pick<ModelDirectoryResolver, 'catalogState' | 'refreshCatalog' | 'readCatalog' | 'pickerGroups'> = {
-      catalogState: source, refreshCatalog, pickerGroups, readCatalog: async () => source.getSnapshot(),
+      catalogState: source, refreshCatalog, pickerGroups, readCatalog,
     }
-    ctx.provide('modelDirectories', service as ModelDirectoryResolver)
+    const attach = () => ctx.plugin({
+      apply(child: Context) { child.provide('modelDirectories', service as ModelDirectoryResolver) },
+    })
+    const directory = attach()
+    await directory.await()
     slots.register({
       name: 'root',
       children: {
@@ -310,7 +316,10 @@ describe('ui-settings-models apply', () => {
       pickerGroups: ModelDirectoryResolver['pickerGroups']
     })()
     expect(injected).toHaveProperty('hooks.catalog', source)
-    return { source, slots, fiber, injected, refreshCatalog, pickerGroups, settings: ctx.configForms.describe(), mock }
+    return {
+      source, slots, fiber, injected, refreshCatalog, pickerGroups, settings: ctx.configForms.describe(), mock,
+      readCatalog, attach, directory, directCatalog,
+    }
   }
 
   it('uses the shared picker to present provider names, ordering and available levels in plugin settings', async () => {
@@ -446,6 +455,187 @@ describe('ui-settings-models apply', () => {
       expect(results).toEqual(callers.map(() => ({ status: 'rejected', reason })))
       expect(controller.store.getSnapshot().status).toBe('error')
     }
+  })
+
+  const withAccount: ModelCatalog = {
+    ...catalog, auxiliarySlots: [], routableProviders: ['deepseek-account'],
+    groups: [{ id: 'deepseek-account', name: 'Account', models: [{ id: 'current', name: 'Current' }] }],
+  }
+  const empty: ModelCatalog = { ...catalog, auxiliarySlots: [] }
+
+  async function accountPage() {
+    const listProviders = vi.fn().mockResolvedValue(ok([{ id: 'deepseek-account', name: 'Account' }]))
+    const settingsNs = 'llm-qingclaw-account'
+    const listConfigurableProviders = vi.fn().mockResolvedValue(ok([{
+      provider: 'deepseek-account', displayName: 'Account', settingsNs, settingsPath: [],
+    }]))
+    const page = await pluginModels({ value: empty, occupied: [] }, { listProviders, listConfigurableProviders }, [settingsNs])
+    const entry = page.slots.entries('settings.section')[0]!
+    const { controller } = (entry.inject!() as object) as import('../src/client/ModelsSection.tsx').ModelsSectionInjected
+    await controller.load()
+    return { ...page, listProviders, controller, snapshot: () => controller.store.getSnapshot() }
+  }
+
+  it('keeps the account row and auxiliary choices on the picker catalog without refetching providers', async () => {
+    const { source, snapshot, listProviders, refreshCatalog } = await accountPage()
+    expect(snapshot().rows).toHaveLength(0)
+    source.set({ status: 'ready', error: null, value: withAccount })
+    expect(snapshot().rows).toMatchObject([{ entry: { provider: 'deepseek-account' }, configured: true, accountAvailable: true }])
+    expect(snapshot().auxiliary).toMatchObject({ catalog: withAccount })
+    source.set({ status: 'ready', error: null, value: empty })
+    expect(snapshot().rows).toHaveLength(0)
+    expect(snapshot().auxiliary).toMatchObject({ catalog: empty })
+    expect(listProviders).toHaveBeenCalledOnce()
+    expect(refreshCatalog).not.toHaveBeenCalled()
+  })
+
+  it('keeps a newer picker catalog when the settings half of a retry finishes late', async () => {
+    const { source, snapshot, controller, readCatalog, mock, settings, refreshCatalog } = await accountPage()
+    const captured = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const view = settings.getSnapshot().view!
+    mock.remote.settings.describe.mockImplementationOnce(async () => {
+      await release.promise
+      return ok({ ...view, namespaces: view.namespaces.map(row => ({ ...row, revision: 2 })) })
+    })
+    refreshCatalog.mockImplementationOnce(async () => {
+      source.set({ status: 'ready', error: null, value: withAccount })
+    })
+    readCatalog.mockImplementationOnce(async () => {
+      const earlier = source.getSnapshot()
+      captured.resolve(undefined)
+      return earlier
+    })
+    const retry = controller.reloadAuxiliary()
+    await captured.promise
+    const latest = { ...empty, default: { provider: 'p', model: 'latest' } }
+    source.set({ status: 'ready', error: null, value: latest })
+    release.resolve(undefined)
+    await expect(retry).resolves.toBeNull()
+    expect(snapshot().auxiliary).toMatchObject({ catalog: latest, namespace: { revision: 2 } })
+    expect(snapshot().rows).toHaveLength(0)
+  })
+
+  it.each(['page', 'retry'])('settles the %s on directory removal and reads the snapshot on reattachment', async (kind) => {
+    const { source, snapshot, controller, readCatalog, directory, attach } = await accountPage()
+    const started = Promise.withResolvers<undefined>()
+    const stalled = Promise.withResolvers<ModelCatalogState>()
+    readCatalog.mockImplementationOnce(() => { started.resolve(undefined); return stalled.promise })
+    const pending = kind === 'page' ? controller.load() : controller.reloadAuxiliary()
+    await started.promise
+    await directory.dispose()
+    await expect(pending).resolves.toBe(kind === 'page' ? undefined : null)
+    const retired = snapshot()
+    expect(retired.status).toBe('ready')
+    source.set({ status: 'ready', error: null, value: withAccount })
+    expect(snapshot()).toBe(retired)
+    await attach().await()
+    expect(snapshot().rows).toMatchObject([{ accountAvailable: true }])
+    expect(snapshot().auxiliary).toMatchObject({ catalog: withAccount })
+  })
+
+  it('updates account status when auxiliary choices disappear or settings have failed', async () => {
+    const { source, snapshot, controller, mock } = await accountPage()
+    source.set({ status: 'ready', error: null, value: catalog })
+    expect(snapshot().auxiliary).toBeUndefined()
+    source.set({ status: 'ready', error: null, value: withAccount })
+    const joined = snapshot().auxiliary
+    source.set({ status: 'ready', error: null, value: withAccount })
+    expect(snapshot().auxiliary).toBe(joined)
+    mock.remote.settings.describe.mockResolvedValueOnce({
+      ok: false, error: new RemoteError('gateway/internal', 'unavailable', {}),
+    })
+    await controller.reloadAuxiliary()
+    const failed = snapshot().auxiliary
+    expect(failed).toHaveProperty('error')
+    source.set({ status: 'ready', error: null, value: empty })
+    expect(snapshot().rows).toHaveLength(0)
+    expect(snapshot().auxiliary).toBe(failed)
+  })
+
+  it('does not read through a retired directory after a paused refresh returns', async () => {
+    const { controller, readCatalog, refreshCatalog, directory, attach, snapshot, source } = await accountPage()
+    const refresh = Promise.withResolvers<undefined>()
+    refreshCatalog.mockReturnValueOnce(refresh.promise)
+    const retry = controller.reloadAuxiliary()
+    expect(refreshCatalog).toHaveBeenCalledOnce()
+    await directory.dispose()
+    await expect(retry).resolves.toBeNull()
+    source.set({ status: 'ready', error: null, value: withAccount })
+    await attach().await()
+    refresh.resolve(undefined)
+    await refresh.promise
+    expect(readCatalog).toHaveBeenCalledOnce()
+    expect(snapshot().auxiliary).toMatchObject({ catalog: withAccount })
+  })
+
+  it('finishes a direct page read when the shared directory takes over', async () => {
+    const { controller, directory, directCatalog, attach, source, snapshot } = await accountPage()
+    const started = Promise.withResolvers<undefined>()
+    await directory.dispose()
+    source.set({ status: 'ready', error: null, value: withAccount })
+    const pending = Promise.withResolvers<unknown>()
+    directCatalog.mockImplementationOnce(() => { started.resolve(undefined); return pending.promise })
+    const page = controller.load()
+    await started.promise
+    await attach().await()
+    await page
+    expect(snapshot().auxiliary).toMatchObject({ catalog: withAccount })
+    pending.resolve(ok(empty))
+    await pending.promise
+    expect(snapshot().rows).toMatchObject([{ accountAvailable: true }])
+  })
+
+  it('does not switch to a direct read when a directory is removed during provider discovery', async () => {
+    const { controller, listProviders, snapshot, directCatalog, directory } = await accountPage()
+    const listing = Promise.withResolvers<unknown>()
+    listProviders.mockReturnValueOnce(listing.promise)
+    const pending = controller.load()
+    await directory.dispose()
+    listing.resolve(ok([{ id: 'deepseek-account', name: 'Account' }]))
+    await pending
+    expect(directCatalog).not.toHaveBeenCalled()
+    expect(snapshot().auxiliary).toHaveProperty('error')
+  })
+
+  it('keeps a confirmed catalog during a new refresh on the same binding', async () => {
+    const { controller, source, snapshot, readCatalog } = await accountPage()
+    readCatalog.mockImplementationOnce(async () => {
+      const current = source.getSnapshot()
+      source.set({ status: 'loading', value: current.value, error: null })
+      return current
+    })
+    await controller.load()
+    expect(snapshot().auxiliary).toMatchObject({ catalog: empty })
+    source.set({ status: 'ready', error: null, value: withAccount })
+    expect(snapshot().auxiliary).toMatchObject({ catalog: withAccount })
+  })
+
+  it('keeps waiting for the active directory while observers change hands', async () => {
+    const { controller, readCatalog, source, snapshot } = await accountPage()
+    const previous = createSnapshotStore<ModelCatalogState>({ status: 'loading', value: null, error: null })
+    const stopPrevious = controller.watchCatalog(previous)
+    const started = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    readCatalog.mockImplementationOnce(async () => {
+      started.resolve(undefined)
+      await release.promise
+      return source.getSnapshot()
+    })
+    const page = controller.load()
+    await started.promise
+    const stopCurrent = controller.watchCatalog(source)
+    stopPrevious()
+    try {
+      await new Promise<void>((resolve) => { setImmediate(resolve) })
+      expect(snapshot().status).toBe('loading')
+      source.set({ status: 'ready', error: null, value: withAccount })
+    } finally {
+      release.resolve(undefined)
+      await page
+      stopCurrent()
+    }
+    expect(snapshot().auxiliary).toMatchObject({ catalog: withAccount })
   })
 
   it('recovers the shared catalog and built-in task page from Models retry', async () => {

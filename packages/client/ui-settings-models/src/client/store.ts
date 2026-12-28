@@ -15,7 +15,7 @@ import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/type
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { SettingsDescribeFace } from '@deepseek-ai/dsh-client-ui-settings/client'
-import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
+import type { ModelDirectoryResolver } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type { SettingsSchemaOperations } from './schema-operations.ts'
 
 /** Row id of the pi-ai adapter, whose `providers` dict holds the pi-ai routes that the page adds and edits. */
@@ -138,6 +138,7 @@ export interface ProviderRow {
 /** Shared preference namespace used on both the Models and Plugins pages. */
 export const AUXILIARY_NS = 'auxiliary-model'
 
+type CatalogSource = ModelDirectoryResolver['catalogState']
 type CatalogResult = { catalog: ModelCatalog } | { error: string }
 
 /** The latest confirmed preferences and available models, or the catalog failure. */
@@ -256,6 +257,12 @@ export class ModelsSettingsStore {
     status: 'idle', error: null, credentialError: null, writable: false, rows: [], namespaces: new Map(),
   })
 
+  /** Last joined account descriptor, including its position when it has no offers. */
+  private accountRow: { row: ProviderRow; index: number } | undefined
+  /** A direct read is reusable only while no shared directory has intervened. */
+  private catalogGeneration = 0
+  /** Page and auxiliary reads awaiting a directory that can be unmounted. */
+  private readonly reads = new Map<PromiseWithResolvers<CatalogResult | undefined>, CatalogSource | undefined>()
   /** Latest load wins; an older response never overwrites a newer one. */
   private generation = 0
   /** Only the latest page read or retry may publish a retry result. */
@@ -325,28 +332,51 @@ export class ModelsSettingsStore {
       return error ?? (auxiliary && 'error' in auxiliary ? auxiliary.error : null)
     }
     const generation = ++this.retryGeneration
-    let result: CatalogResult
+    const directory = this.ctx.get('modelDirectories')
+    const source = directory?.catalogState
+    const binding = this.catalogGeneration
+    let answer: CatalogResult | undefined
     try {
-      const [, answer] = await Promise.all([this.describeFace.ensure({ refresh: true }), this.readCatalog(true)])
-      result = answer
+      const [, result] = await Promise.all([this.describeFace.ensure({ refresh: true }), this.readCatalog(directory, true)])
+      answer = result
     } catch (error) {
       if (generation !== this.retryGeneration) return null
       throw error
     }
     if (generation !== this.retryGeneration) return null
+    const result = this.currentCatalog(source, binding, answer)
     if (this.describeFace.getSnapshot().error !== null) {
       const error = this.ctx.locale.bind('settings.models')('auxiliarySettingsFailed')
       this.store.update((s) => { if (s.auxiliary) s.auxiliary = { error } })
       return error
     }
-    this.updateAuxiliary(result)
+    this.updateAuxiliary(result, true)
+    // An obsolete retry must not leave the next directory's controls disabled.
+    if (binding !== this.catalogGeneration || generation !== this.retryGeneration) return null
     return 'error' in result ? result.error : null
   }
 
-  private async readCatalog(refresh = false): Promise<CatalogResult> {
-    const directory = this.ctx.get('modelDirectories')
+  private async readCatalog(
+    directory: ModelDirectoryResolver | undefined, refresh = false,
+  ): Promise<CatalogResult | undefined> {
+    const read = Promise.withResolvers<CatalogResult | undefined>()
+    this.reads.set(read, directory?.catalogState)
+    void this.fetchCatalog(directory, refresh).then(read.resolve, read.reject)
+    try {
+      return await read.promise
+    } finally {
+      this.reads.delete(read)
+    }
+  }
+
+  private async fetchCatalog(directory: ModelDirectoryResolver | undefined, refresh: boolean): Promise<CatalogResult> {
     if (directory) {
+      const source = directory.catalogState
+      const binding = this.catalogGeneration
       if (refresh) await directory.refreshCatalog()
+      if (binding !== this.catalogGeneration || source !== this.ctx.get('modelDirectories')?.catalogState) {
+        return { error: this.ctx.locale.bind('settings.models')('loadFailed') }
+      }
       const snapshot = await directory.readCatalog()
       if (snapshot.status === 'ready' && snapshot.value !== null) return { catalog: snapshot.value }
       return { error: this.ctx.locale.bind('settings.models')('loadFailed') }
@@ -356,11 +386,71 @@ export class ModelsSettingsStore {
     return { catalog: response.value }
   }
 
+  /** Inspect the current value synchronously before publishing a joined result. */
+  private currentCatalog(
+    source: CatalogSource | undefined, binding: number, result: CatalogResult | undefined,
+  ): CatalogResult {
+    const current = this.ctx.get('modelDirectories')?.catalogState
+    if (binding === this.catalogGeneration && !current && !source && result) return result
+    const snapshot = current?.getSnapshot()
+    const retained = current === source && binding === this.catalogGeneration && snapshot?.status === 'loading'
+    if (snapshot?.value && (snapshot.status === 'ready' || retained)) {
+      return { catalog: snapshot.value }
+    }
+    return { error: this.ctx.locale.bind('settings.models')('loadFailed') }
+  }
+
+  /**
+   * Observe an installed selector and settle readers when its scope goes away.
+   * @param source - current shared directory.
+   * @returns A disposer for the injected scope.
+   */
+  watchCatalog(source: CatalogSource): () => void {
+    const sync = (): void => {
+      const { status, value } = source.getSnapshot()
+      const page = this.store.getSnapshot()
+      if (status !== 'ready' || !value || page.status !== 'ready') return
+      const namespace = page.namespaces.get(AUXILIARY_NS)
+      const settings = this.describeFace.getSnapshot()
+      this.store.update((state) => {
+        if (namespace && settings.error === null) {
+          if (value.auxiliarySlots === undefined) delete state.auxiliary
+          else if (!page.auxiliary || !('catalog' in page.auxiliary) || page.auxiliary.catalog !== value) {
+            state.auxiliary = { namespace, catalog: value }
+          }
+        }
+        this.updateAccount(state, value)
+      })
+    }
+    this.catalogGeneration += 1
+    const stop = source.subscribe(sync)
+    for (const [read, owner] of this.reads) if (owner !== source) read.resolve(undefined)
+    sync()
+    return () => {
+      this.catalogGeneration += 1
+      stop()
+      for (const [read, owner] of this.reads) if (owner === source) read.resolve(undefined)
+    }
+  }
+
+  private updateAccount(state: ModelsSettingsState, catalog: ModelCatalog): void {
+    const account = this.accountRow
+    if (!account) return
+    const available = catalog.groups.some(group => group.id === 'deepseek-account' && group.models.length > 0)
+    if (available === state.rows.some(row => row.entry.provider === 'deepseek-account')) return
+    const rows = state.rows.filter(row => row.entry.provider !== 'deepseek-account')
+    if (available) rows.splice(account.index, 0, { ...account.row, accountAvailable: true })
+    state.rows = rows
+  }
+
   /** Keep the provider join intact when only the auxiliary preferences change. */
-  private updateAuxiliary(result: CatalogResult | undefined): void {
+  private updateAuxiliary(result: CatalogResult | undefined, refreshed = false): void {
     const state = this.store.getSnapshot()
     if (state.status === 'idle') return
-    this.store.update((s) => { this.publishNamespaces(s, new Map(state.namespaces), result) })
+    this.store.update((s) => {
+      if (refreshed && state.status === 'ready' && result && 'catalog' in result) this.updateAccount(s, result.catalog)
+      this.publishNamespaces(s, new Map(state.namespaces), result)
+    })
   }
 
   /** A write may have advanced the mirror while the page was waiting for credentials. */
@@ -412,6 +502,7 @@ export class ModelsSettingsStore {
 
   /** Publish one joined answer; stale answers leave the current refresh in charge. */
   private async read(generation: number, resetAccount: boolean, retry: boolean): Promise<void> {
+    const binding = this.catalogGeneration
     this.store.update((s) => {
       s.status = 'loading'
       s.error = null
@@ -474,7 +565,9 @@ export class ModelsSettingsStore {
     let result: CatalogResult | undefined
     if (namespaces.has(AUXILIARY_NS) || rows.some(row => row.entry.provider === 'deepseek-account')) {
       try {
-        result = await this.readCatalog()
+        const directory = this.ctx.get('modelDirectories')
+        if (binding === this.catalogGeneration) result = await this.readCatalog(directory)
+        result = this.currentCatalog(directory?.catalogState, binding, result)
       } catch (error) {
         if (!retry) throw error
         result = { error: this.ctx.locale.bind('settings.models')('loadFailed') }
@@ -488,6 +581,9 @@ export class ModelsSettingsStore {
     if (retry && this.describeFace.getSnapshot().error !== null) {
       result = { error: this.ctx.locale.bind('settings.models')('auxiliarySettingsFailed') }
     }
+    const index = rows.findIndex(row => row.entry.provider === 'deepseek-account')
+    const row = rows[index]
+    this.accountRow = row ? { row, index } : undefined
     this.store.update((s) => {
       s.status = 'ready'
       delete s.accountPending

@@ -111,6 +111,7 @@ export function apply(ctx: ClientContext, config: SyncedConfig<ModelsConfig>): v
   ctx.inject(['modelDirectories'], (child) => {
     const settings = child.configForms.describe()
     const catalog = child.modelDirectories.catalogState
+    child.effect(() => controller.watchCatalog(catalog), 'ui-settings-models: account visibility')
     registerPluginModels(child, {
       ...auxiliaryActions(controller, operations),
       t, hooks: { settings, catalog },
