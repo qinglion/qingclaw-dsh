@@ -1,6 +1,7 @@
 /** One paid tool request bound to a single route and account key generation. */
 import { createHash } from 'node:crypto'
 import { LlmError } from '@deepseek-ai/dsh-llm'
+import { identifyToolClient } from './tool-client.ts'
 import { z } from 'zod'
 import type { ModelKeyCache } from './model-key.ts'
 import type { ModelTokenCache } from './model-token.ts'
@@ -84,6 +85,7 @@ export async function gatewayTool(
       }
       attemptSignal?.throwIfAborted()
       const auth = new Headers(headers)
+      identifyToolClient(auth)
       auth.set('authorization', 'Bearer ' + bearer)
       return request(url, {
         method: 'POST', body, headers: auth, redirect: 'error', credentials: 'omit', signal: attemptSignal ?? null,

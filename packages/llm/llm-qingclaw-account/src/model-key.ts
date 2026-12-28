@@ -4,6 +4,7 @@ import type { DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { beginCredentialRead, credentialPost, credentialResponseError, credentialSession, sessionKey } from './model-credential.ts'
 import { recoverRequest } from './network-recovery.ts'
+import { identifyToolClient } from './tool-client.ts'
 import { z } from 'zod'
 
 const KEY_PATH = '/auth-api/v0/dsh/model_key'
@@ -208,6 +209,9 @@ export class ModelKeyCache {
 
   private async exchange(session: PlatformSession, signal: AbortSignal): Promise<Pick<CachedKey, 'key' | 'directTools'>> {
     const init = credentialPost(session, signal)
+    const headers = new Headers(init.headers)
+    identifyToolClient(headers)
+    init.headers = headers
     const url = new URL(KEY_PATH, session.origin).href
     let response: Response
     try {

@@ -24,6 +24,52 @@ const gateway = 'https://inference.test/v1'
 const headers = { 'x-qingclaw-request-id': 'same-order' }
 
 describe('desktop tool routing', () => {
+  it.each([true, false])('identifies direct-capable clients on each actual tool route, direct grant %s', async (direct) => {
+    const { keys, tokens, seen, request } = setup(direct)
+    vi.stubEnv('DSH_CLIENT_VERSION', '0.4.0-rc.1.20261228.1')
+    try {
+      for (const operation of ['ocr', 'asr', 'fetch', 'search'] as const) {
+        const tool = await gatewayTool(keys, tokens, gateway, operation)
+        await tool?.post(request, '{}', { ...headers, 'X-QingClaw-Client-Version': 'invalid', 'X-QingClaw-Tools': 'legacy' })
+      }
+      expect(seen).toHaveLength(4)
+      for (const posted of seen) {
+        expect(posted.headers.get('x-qingclaw-tools')).toBe('direct-v1')
+        expect(posted.headers.get('x-qingclaw-client-version')).toBe('0.4.0-rc.1.20261228.1')
+        expect(posted.headers.get('x-qingclaw-request-id')).toBe('same-order')
+        expect(new URL(posted.url).origin).toBe(direct ? 'https://inference.test' : 'https://site.test')
+      }
+      expect(tokens.resolveWithOrigin).toHaveBeenCalledTimes(direct ? 0 : 4)
+    } finally {
+      vi.unstubAllEnvs()
+      await keys.dispose()
+    }
+  })
+
+  it.each(['0.4.0-rc.1', '0.3.0', 'unrelated/text', '1.2.3-rc.1 extra', '', undefined])(
+    'reports only a recognized build or unknown when exchanging a key (%s)', async (version) => {
+      vi.stubEnv('DSH_CLIENT_VERSION', version)
+      const session = { origin: 'https://site.test', token: 'device', userId: null }
+      const calls: Headers[] = []
+      const cache = new ModelKeyCache({
+        account: { getPlatformSession: async () => session, refreshUsage: async () => {} },
+        timeoutMs: () => 5000,
+        request: async (_url, init) => {
+          calls.push(new Headers(init?.headers))
+          return Response.json({ code: 0, data: { biz_code: 0, biz_data: { api_key: 'gateway', direct_tools: true } } })
+        },
+      })
+      try {
+        expect((await cache.resolveBound())?.directTools).toBe(true)
+        expect(calls[0]?.get('x-qingclaw-tools')).toBe('direct-v1')
+        expect(calls[0]?.get('x-qingclaw-client-version')).toBe(version?.startsWith('0.') ? version : 'unknown')
+      } finally {
+        vi.unstubAllEnvs()
+        await cache.dispose()
+      }
+    },
+  )
+
   it.each(['ocr', 'asr', 'search', 'fetch'] as const)('keeps %s on the website for existing grants', async (operation) => {
     const { keys, tokens, seen, request } = setup()
     const tool = await gatewayTool(keys, tokens, gateway, operation)

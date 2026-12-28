@@ -68,6 +68,8 @@ The listing's `default` entry becomes the deployment default only while the save
 
 With `ctx.web` mounted, the plugin registers the `qingclaw-tools` provider. Search and fetch post to `/auth-api/v0/dsh/tools/search` and `/auth-api/v0/dsh/tools/fetch` on the inference gateway when the model key grant includes `direct_tools: true`. Otherwise, search, fetch, cloud OCR and cloud transcription use the signed-in website relay. Each request keeps its original route even if it fails. Each call sends an `X-QingClaw-Request-Id` for billing. The plugin maps sources and page Markdown to the same tool cards across models. Signed-out calls fail with `WEB_PROVIDER_CREDENTIAL_MISSING`.
 
+The model key exchange and each of the four tool requests send the build version or `unknown` in `X-QingClaw-Client-Version` and advertise direct support in `X-QingClaw-Tools: direct-v1`. Only the key grant selects the route. An upgrade or a capability header alone does not establish that a request reached the gateway directly.
+
 <a id="document-and-audio-tools"></a>
 ## Document and audio tools
 

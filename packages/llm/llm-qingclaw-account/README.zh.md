@@ -68,6 +68,8 @@ kind: "package-reference"
 
 挂载 `ctx.web` 时，插件注册 `qingclaw-tools` 提供方。官网发放账号密钥时明确返回 `direct_tools: true`，搜索和网页读取才直连推理网关的 `/auth-api/v0/dsh/tools/search` 和 `/auth-api/v0/dsh/tools/fetch`。否则搜索、网页读取、云端 OCR 和云端转写仍由登录的官网转发。每次提交用 `X-QingClaw-Request-Id` 标识计费订单。插件统一整理来源和网页 Markdown，让各模型使用相同的工具卡片。未登录时返回 `WEB_PROVIDER_CREDENTIAL_MISSING`。
 
+账号密钥请求和四种工具请求通过 `X-QingClaw-Client-Version` 声明构建版本，无法识别的版本记为 `unknown`。`X-QingClaw-Tools: direct-v1` 表示支持直连。实际入口由密钥授权决定，不能单凭升级或能力声明判定已直连。
+
 <a id="document-and-audio-tools"></a>
 ## 文档识别与音频转写
 
