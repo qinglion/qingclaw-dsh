@@ -407,6 +407,17 @@ describe('QingclawWebTools failures', () => {
     })
   })
 
+  it.each(['search', 'fetch'] as const)('does not claim the entire batch was submitted on a %s conflict', async (operation) => {
+    const request = vi.fn(async () => respond({ error: { code: 'duplicate_request' } }, 409))
+    const tools = provider({ request })
+    const pending = operation === 'search' ? tools.search({ query: 'a' }) : tools.fetch({ url: 'https://a.test' })
+    await expect(pending).rejects.toMatchObject({
+      code: 'WEB_PROVIDER_ERROR', message: '检索请求发生冲突。请逐项核对处理进度和扣费记录，不要自动重试。',
+      cause: { code: 'HTTP_409' },
+    })
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
   it('surfaces the gateway error message and marks a quota refusal', async () => {
     const refused = provider({ request: async () => respond({ error: { message: '额度不足' } }, 402) })
     await expect(refused.search({ query: 'a' })).rejects.toMatchObject({ code: 'WEB_PROVIDER_QUOTA', message: '额度不足' })

@@ -112,7 +112,12 @@ export async function gatewayTool(
       if (pdfOrder && operation === 'ocr' && status === 502 && detail?.code === 'billing_pending') {
         return LlmError.fromFailure({ code: 'OCR_BILLING_PENDING', status, message: '该批次结算状态未明，请核对原订单。' })
       }
-      if (status === 409) return new LlmError('该批次已提交，请先检查处理进度，避免重复扣费。', 'HTTP_409', { status })
+      if (status === 409) {
+        const message = operation === 'search' || operation === 'fetch'
+          ? '检索请求发生冲突。请逐项核对处理进度和扣费记录，不要自动重试。'
+          : '该批次已提交，请先检查处理进度，避免重复扣费。'
+        return new LlmError(message, 'HTTP_409', { status })
+      }
       return new LlmError(detail?.message || 'QingClaw tool request failed: ' + String(status), 'UNKNOWN', { status })
     },
   }

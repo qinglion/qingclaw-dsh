@@ -46,6 +46,34 @@ describe('desktop tool routing', () => {
     } finally { await keys.dispose() }
   })
 
+  it.each(['signed out', 'key cleared'])('stops before posting when the website grant becomes stale (%s)', async (state) => {
+    const { keys, tokens, grant, seen, request } = setup()
+    try {
+      const resolveWithOrigin = async () => {
+        if (state === 'signed out') return undefined
+        keys.clear()
+        return grant
+      }
+      const pending = gatewayTool(keys, { ...tokens, resolveWithOrigin }, gateway, 'search')
+      await expect(pending.then(tool => tool?.post(request, '{}', headers))).rejects.toMatchObject({ code: 'ABORTED' })
+      expect(seen).toHaveLength(0)
+    } finally { await keys.dispose() }
+  })
+
+  it.each([
+    ['rate_limited', 'RATE_LIMIT', '工具服务繁忙，请稍后重试。'],
+    ['ACCOUNT_QUOTA_HELD', 'ACCOUNT_QUOTA_HELD', '额度暂被进行中的任务占用，请稍后重试。'],
+  ])('reports HTTP 429 %s without retiring the key', async (reason, code, message) => {
+    const { keys, tokens } = setup(true)
+    try {
+      const key = await keys.resolveBound()
+      const tool = await gatewayTool(keys, tokens, gateway, 'search')
+      const error = await tool?.failure(429, JSON.stringify({ error: { code: reason } }))
+      expect(error).toMatchObject({ code, message, failure: { status: 429 } })
+      expect(await keys.resolveBound()).toBe(key)
+    } finally { await keys.dispose() }
+  })
+
   it('never replays a rejected direct request on the website', async () => {
     const { keys, tokens, seen, request } = setup(true)
     const tool = await gatewayTool(keys, tokens, gateway, 'search')
