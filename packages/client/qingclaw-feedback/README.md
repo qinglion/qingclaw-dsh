@@ -31,6 +31,8 @@ The [QingClaw bundle](../../bundle/qingclaw/cordis.patch.yml) includes this plug
 
 Automatic diagnostics are on by default. While signed in, the app sends batches of up to 30 new failures to `https://qingclaw.com/auth-api/v0/dsh/feedback` under your account. Each batch has a random submission UUID, app version, platform and processor architecture. Entries include the time, category, phase and outcome. They can include a random operation ID, versions, duration, exit code and a known error code. They exclude conversation content, files, paths, credentials, raw exception text and feedback drafts.
 
+With automatic diagnostics enabled, [frequent searches](../../llm/llm-qingclaw-account/README.md#web-retrieval) can also produce a separate account-bound summary. It contains counters and a random request ID. It omits search text and stays out of failure batches and manual feedback.
+
 [Desktop](../../../apps/desktop/docs/diagnostics/README.md#automatic-diagnostics) retains up to ten pending batches in `diagnostic-uploads-v1.json` in its user data directory. A digest of the website origin and account ID separates account queues. Sign-out cancels delivery. Pending batches can resume with the same account after a restart. Desktop checks the seven-day age limit on launch, write and retry.
 
 The Web Host keeps pending plugin and network failures in memory. On both Web and Desktop, the renderer forwards offline and unhandled error codes to the Host, which queues them in memory. Signing out or stopping the Host clears these queues. Delivery retries reuse the original submission ID.

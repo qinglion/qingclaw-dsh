@@ -8,6 +8,7 @@ const interrupted = Buffer.from(prefix + '{"error":{"code":"incomplete_stream"}}
 type ReaderBoundary = 'terminal-cr' | 'trailing-bytes'
 
 /**
+ * Check for a terminal marker before deciding whether to repeat a request.
  * @param timing - request-scoped facts retained on an assistant attempt.
  * @returns whether an unusable reply may have reached settlement, including an unconfirmed SDK stop.
  */

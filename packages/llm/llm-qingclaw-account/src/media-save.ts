@@ -308,6 +308,7 @@ async function saveItem(
 }
 
 /**
+ * Check the identifier before using it as a file name or a request path segment.
  * @param id - Receipt or historical provider task ID.
  * @returns Whether this is a single path component suitable for polling and saving.
  */

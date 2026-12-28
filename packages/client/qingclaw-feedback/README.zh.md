@@ -31,6 +31,8 @@ kind: "package-reference"
 
 自动诊断默认开启。登录后，应用会将新发生的故障分批发到 `https://qingclaw.com/auth-api/v0/dsh/feedback`，关联当前账号。每批最多 30 条，包含随机生成的提交 UUID、应用版本、系统平台和处理器架构。每条故障记录包含时间、类别、阶段和结果，还可能包含随机操作编号、版本、耗时、退出码和已知错误码。记录不含对话内容、文件、路径、凭证、原始错误文本或反馈草稿。
 
+开启自动诊断时，[高频搜索](../../llm/llm-qingclaw-account/README.zh.md#web-retrieval)还可能触发单独的账号统计报告。报告包含计数和随机请求编号，省略搜索内容，独立于故障批次和手动反馈。
+
 [桌面端](../../../apps/desktop/docs/diagnostics/README.zh.md#automatic-diagnostics)在用户数据目录的 `diagnostic-uploads-v1.json` 中最多保存 10 批待传记录，使用官网来源地址和账号 ID 的摘要区分账号。退出登录会取消发送。重启后，原账号登录时可以续传。桌面端在启动、写入或重试时会检查记录是否超过 7 天。
 
 Web Host 在内存中暂存待上报的插件和网络故障。网页版和桌面端的渲染进程将离线和未处理异常的错误码交给 Host，Host 也只在内存中暂存这些记录。退出账号或停止 Host 会清空这些内存队列。重试时沿用原提交编号。

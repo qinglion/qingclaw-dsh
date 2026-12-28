@@ -79,7 +79,7 @@ export async function resumeScope(
  * @param capability - optional model and revision.
  * @returns The original cache key and the shared order key.
  */
-export function pdfProgressKeys(parts: readonly unknown[], capability?: string) {
+export function pdfProgressKeys(parts: readonly unknown[], capability?: string): { key: string; orderKey: string } {
   const orderKey = JSON.stringify(parts)
   return { key: capability ? JSON.stringify([...parts, capability]) : orderKey, orderKey }
 }

@@ -1,7 +1,10 @@
 /** Build metadata shared by the key exchange and the four paid tool routes. */
 const version = /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-(?:alpha|beta|rc|dev|nightly|preview)(?:\.\d{1,10}){0,6})?$/u
 
-/** @returns The launcher's build version or a fixed value for unrecognized builds. */
+/**
+ * Read the build version shared with the website.
+ * @returns The launcher's version or the literal unknown for unrecognized builds.
+ */
 export function toolClientVersion(): string {
   const value = process.env.DSH_CLIENT_VERSION
   return value && version.test(value) ? value : 'unknown'

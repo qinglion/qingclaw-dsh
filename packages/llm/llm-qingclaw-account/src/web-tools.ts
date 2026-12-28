@@ -1,4 +1,5 @@
 /** QingClaw web retrieval providers backed by the inference gateway. */
+import type { ObserveSearch } from './search-observations.ts'
 import type { BillingContext } from './billing-context.ts'
 import { gatewayTool, type ToolKeys, type ToolTokens } from './gateway-tools.ts'
 import { LlmError } from '@deepseek-ai/dsh-llm'
@@ -40,6 +41,7 @@ interface PendingSearch {
   readonly controller: AbortController
   readonly response: Promise<string>
   readers: number
+  readonly audience: { shared: number }
 }
 
 /** Replaceable effects of one provider instance; the defaults use the global transport and a random id. */
@@ -56,6 +58,8 @@ export interface QingclawWebToolsDependencies {
   readonly request?: typeof fetch
   /** Idempotency id sent with one call; defaults to a random UUID. */
   readonly requestId?: () => string
+  /** Optional per-login observation of paid search traffic. */
+  readonly observeSearch?: ObserveSearch
 }
 
 /**
@@ -127,7 +131,8 @@ export class QingclawWebTools implements WebSearchProvider, WebFetchProvider {
 
   // Each consumer keeps its own deadline and login checks. Never cache a finished response.
   private async shareSearch(
-    scope: object, grant: object, key: string, send: (signal: AbortSignal) => Promise<string>, signal?: AbortSignal,
+    scope: object, grant: object, key: string,
+    send: (signal: AbortSignal, audience: { shared: number }) => Promise<string>, signal?: AbortSignal,
   ): Promise<string> {
     signal?.throwIfAborted()
     const prior = this.searches.get(scope)
@@ -136,11 +141,14 @@ export class QingclawWebTools implements WebSearchProvider, WebFetchProvider {
     if (!entry) {
       this.searches.set(scope, { grant, active })
       const controller = new AbortController()
-      const response = send(controller.signal).finally(() => {
+      const audience = { shared: 0 }
+      const response = send(controller.signal, audience).finally(() => {
         if (active.get(key)?.controller === controller) active.delete(key)
       })
-      entry = { controller, response, readers: 0 }
+      entry = { controller, response, readers: 0, audience }
       active.set(key, entry)
+    } else {
+      entry.audience.shared++
     }
     entry.readers++
     try {
@@ -167,16 +175,36 @@ export class QingclawWebTools implements WebSearchProvider, WebFetchProvider {
           throw new WebError('The originating web retrieval step ended.', 'WEB_ABORTED')
         }
       }
-      await tool.checkOwner(check)
+      let owner: string | undefined
+      await tool.checkOwner((binding) => {
+        check(binding)
+        owner = binding
+      })
       checkStep()
       const payload = JSON.stringify(body)
-      const send = async (active?: AbortSignal): Promise<string> => {
-        const response = await tool.post(this.deps.request ?? fetch, payload, {
-          ...attribution,
-          'content-type': 'application/json',
-          accept: 'application/json',
-          'x-qingclaw-request-id': this.deps.requestId?.() ?? randomUUID(),
-        }, active)
+      const send = async (active?: AbortSignal, readers?: { shared: number }): Promise<string> => {
+        active?.throwIfAborted()
+        const requestId = this.deps.requestId?.() ?? randomUUID()
+        const observe = this.deps.observeSearch
+        const finish = path === 'search' && observe && owner && typeof body.query === 'string'
+          ? observe({
+            requestId, scope, readers, binding: owner, query: trimSearchText(body.query),
+            relayed: tool.relayed, subagent: this.deps.billing?.searchFromSubagent() ?? false,
+          })
+          : undefined
+        let response: Response
+        try {
+          response = await tool.post(this.deps.request ?? fetch, payload, {
+            ...attribution,
+            'content-type': 'application/json',
+            accept: 'application/json',
+            'x-qingclaw-request-id': requestId,
+          }, active)
+        } catch (error) {
+          finish?.(active?.aborted ? 'cancelled' : 'transport')
+          throw error
+        }
+        finish?.(response.ok ? 'ok' : 'rejected')
         if (!response.ok) throw await tool.failure(response.status, await response.text().catch(() => ''))
         return response.text()
       }

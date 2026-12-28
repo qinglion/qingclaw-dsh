@@ -70,6 +70,10 @@ With `ctx.web` mounted, the plugin registers the `qingclaw-tools` provider. Sear
 
 The model key exchange and each of the four tool requests send the build version or `unknown` in `X-QingClaw-Client-Version` and advertise direct support in `X-QingClaw-Tools: direct-v1`. Only the key grant selects the route. An upgrade or a capability header alone does not establish that a request reached the gateway directly.
 
+QingClaw observes search frequency under the [automatic diagnostics setting](../../client/qingclaw-feedback/README.md#automatic-diagnostics). It keeps up to 512 search dispatches in memory for a rolling ten-minute count per login. When a search returns or fails, 40 dispatches or five repeated queries trigger at most one report per ten minutes. Comparisons use the query after trimming surrounding whitespace. Readers sharing a pending request count separately from dispatches.
+
+The authenticated report contains the app version, platform, architecture, observation time and duration, the triggering request’s random ID and counts of repeats, shared readers, step attribution, child agents, relays and HTTP outcomes. The client never includes queries, query digests, URLs or conversation content in the report. An HTTP response does not establish a charge. The report has a five-second deadline and no retry. Failure leaves search results and billing unchanged.
+
 <a id="document-and-audio-tools"></a>
 ## Document and audio tools
 

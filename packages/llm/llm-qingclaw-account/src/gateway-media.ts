@@ -249,7 +249,7 @@ const oldVideo = z.object({
  * @param id - Task requested by the signed-in user.
  * @returns The status and an optional video URL.
  */
-export function legacyVideoStatus(text: string, id: string) {
+export function legacyVideoStatus(text: string, id: string): { status: string; url: string | undefined } {
   let value: unknown
   try {
     value = JSON.parse(text)

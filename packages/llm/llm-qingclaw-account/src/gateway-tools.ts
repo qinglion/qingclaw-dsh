@@ -33,6 +33,7 @@ function searchGrant(key: object, origin: string, relay?: { identity: symbol; to
 }
 
 interface GatewayTool {
+  readonly relayed: boolean
   readonly searchGrant?: object
   checkOwner(check: (binding: string) => void, use?: 'request' | 'login'): Promise<void>
   post(request: typeof fetch, body: string | FormData, headers: HeadersInit, signal?: AbortSignal, retry?: boolean): Promise<Response>
@@ -67,6 +68,7 @@ export async function gatewayTool(
   const url = new URL('/auth-api/v0/dsh/tools/' + operation, relay?.origin ?? new URL(baseURL).origin)
   let bearer = relay?.token ?? key.key
   return {
+    relayed: relay !== undefined,
     ...operation === 'search' && { searchGrant: searchGrant(key, url.origin, relay) },
     async checkOwner(check, use = 'request') {
       if (!await waitForRequest(keys.isCurrent(key, use, signal), signal)) {

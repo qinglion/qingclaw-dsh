@@ -47,6 +47,7 @@ import { installOcrPolicy } from './ocr-policy.ts'
 import { resumeScope } from './ocr-resume.ts'
 import { OcrTrace } from './ocr-run.ts'
 import { installOcrSettings } from './ocr-settings.ts'
+import { installSearchObservations } from './search-observations.ts'
 import { installOcrDiagnostics } from './ocr-diagnostics.ts'
 import { documentInput } from './pdf-batches.ts'
 import { DocumentReader, type DocumentArgs } from './document-reader.ts'
@@ -206,6 +207,7 @@ export function apply(ctx: Context, config: Config): void {
   } | undefined
   if (webRegistry !== undefined) {
     const webTools = new QingclawWebTools({
+      observeSearch: installSearchObservations(ctx),
       billing,
       keys,
       tokens,

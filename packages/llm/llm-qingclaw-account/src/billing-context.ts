@@ -327,7 +327,18 @@ export class BillingContext {
     return this.headers(purpose, session?.id, live, live && this.steps.get(live), live && this.turns.get(live), task)
   }
 
-  /** Return an opaque scope for a live account step, including while its login resolves. */
+  /**
+   * Identify the session that issued a search.
+   * @returns Whether a live child agent initiated the retrieval.
+   */
+  searchFromSubagent(): boolean {
+    return this.initiator()?.header.origin === 'subagent'
+  }
+
+  /**
+   * Group concurrent searches while the current login resolves.
+   * @returns An opaque object for this step, or undefined outside a live account step.
+   */
   searchScope(): object | undefined {
     const session = this.initiator()
     if (!session) return
