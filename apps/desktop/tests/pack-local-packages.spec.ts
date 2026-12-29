@@ -40,7 +40,7 @@ function fixture(profile: 'local' | 'official' = 'local'): string {
   return root
 }
 
-async function pack(root: string, release = false, extra: string[] = []) {
+async function pack(root: string, release = false, extra: string[] = [], environment: NodeJS.ProcessEnv = {}) {
   const script = release
     ? resolve(import.meta.dirname, '../../../scripts/release/pack.ts')
     : resolve(import.meta.dirname, '../scripts/pack-local-packages.ts')
@@ -52,7 +52,7 @@ async function pack(root: string, release = false, extra: string[] = []) {
       command: process.execPath,
       args: [pnpmEntry, '--dir', root, 'exec', process.execPath, '--import', tsxHook, script,
         ...(release ? ['--family', 'dsh'] : []), '--out', 'packed', '--concurrency', '2', ...extra],
-      env: { npm_execpath: pnpmEntry, DSH_CLIENT_COMMIT_HASH: metadata.DSH_CLIENT_COMMIT_HASH },
+      env: { ...environment, npm_execpath: pnpmEntry, DSH_CLIENT_COMMIT_HASH: metadata.DSH_CLIENT_COMMIT_HASH },
     }, controller.signal)
     activeRuns.set(controller, pending)
     const result = await pending
@@ -70,6 +70,19 @@ afterEach(async () => {
   for (const controller of activeRuns.keys()) controller.abort()
   await Promise.all(activeRuns.values())
   for (const root of roots.splice(0)) removeFixtureSafely(root)
+}, testTimeout)
+
+it.each(['local', 'official'] as const)('packs %s Desktop revisions with upstream npm identities', async (profile) => {
+  const root = fixture(profile)
+  const version = '1.2.3-test.1.2'
+  writeClientBuildRecord(root, resolveClientBuildEnvironment({ ...metadata, DSH_CLIENT_VERSION: version }, profile))
+  const result = await pack(root, profile === 'official', [], {
+    DSH_BUILD_DESKTOP_CLIENT: '1',
+    DSH_DESKTOP_BUILD_VERSION: version,
+  })
+  expect(result.code, result.output).toBe(0)
+  expect(packedIdentity(join(root, 'packed/deepseek-ai-dsh-probe-1.2.3.tgz')))
+    .toEqual({ name: '@deepseek-ai/dsh-probe', version: '1.2.3' })
 }, testTimeout)
 
 it('packs local client artifacts without a release publication record', async () => {

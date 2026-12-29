@@ -82,7 +82,8 @@ it.each([
   for (const mode of [undefined, '--unsigned', '--prepare-only']) {
     const { run, stages } = supervisor()
     const invocation = parseDesktopPackageInvocation([target, ...(mode === undefined ? [] : [mode])], platform, host)
-    await packageTarget(invocation, environment, run)
+    const version = '0.4.0-rc.1.2'
+    await packageTarget(invocation, { ...environment, DSH_DESKTOP_BUILD_VERSION: version }, run)
     const native = `run build:native --arch ${arch}`
     const workspace = mode === '--unsigned' ? 'run build --profile local' : 'run build:official'
     expect(stages.filter(stage => stage.startsWith('run build'))).toEqual([workspace, native])
@@ -90,6 +91,9 @@ it.each([
       .map(([stage]) => stage)).toEqual([workspace])
     const pack = mode === '--unsigned' ? 'exec tsx apps/desktop/scripts/pack-local-packages.ts' : 'run release:pack'
     const packIndex = stages.findIndex(stage => stage.startsWith(pack))
+    expect(run.run.mock.calls.filter(([, , , options]) => options.env.DSH_BUILD_DESKTOP_CLIENT === '1')
+      .map(([stage, , , options]) => [stage, options.env.DSH_DESKTOP_BUILD_VERSION]))
+      .toEqual([[workspace, version], [stages[packIndex], version]])
     expect(stages.indexOf(native)).toBeLessThan(packIndex)
     if (platform === 'win32') {
       const captureStage = buildCaptureHelper(arch)

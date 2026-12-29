@@ -81,6 +81,34 @@ function repositoryFixture(version = '1.2.3-rc.4'): string {
 }
 
 describe('client build environment', () => {
+  it.each(['local', 'official'] as const)('builds and checks the same Desktop version for %s packages', (profile) => {
+    const fixtureRoot = buildFixture({})
+    const base = '0.4.0-rc.1'
+    const version = '0.4.0-rc.1.2'
+    write(join(fixtureRoot, 'package.json'), JSON.stringify({ version: base }))
+    const parent = {
+      DSH_CLIENT_COMMIT_HASH: COMMIT_HASH,
+      DSH_CLIENT_VERSION: 'ignored',
+      DSH_DESKTOP_BUILD_VERSION: version,
+    }
+    const desktop = { ...parent, DSH_BUILD_DESKTOP_CLIENT: '1' }
+    const client = resolveClientBuildEnvironment(repositoryClientBuildEnvironment(fixtureRoot, desktop), profile)
+    const child = clientBuildProcessEnvironment(desktop, client)
+    expect(child.DSH_CLIENT_VERSION).toBe(version)
+    expect(child).not.toHaveProperty('DSH_BUILD_DESKTOP_CLIENT')
+    expect(clientBuildEnvironmentDefines(child)['process.env.DSH_CLIENT_VERSION']).toBe(JSON.stringify(version))
+    writeClientBuildRecord(fixtureRoot, client)
+    const packEnvironment = (environment: NodeJS.ProcessEnv) => profile === 'official'
+      ? officialClientBuildEnvironment(fixtureRoot, environment)
+      : resolveClientBuildEnvironment(repositoryClientBuildEnvironment(fixtureRoot, environment), 'local')
+    expect(readClientBuildRecord(fixtureRoot, packEnvironment(desktop)).environment).toEqual(client)
+    expect(packEnvironment(parent).DSH_CLIENT_VERSION).toBe(base)
+    expect(() => { readClientBuildRecord(fixtureRoot, packEnvironment(parent)) }).toThrow(/DSH_CLIENT_VERSION/)
+    expect(packEnvironment({ ...desktop, DSH_DESKTOP_BUILD_VERSION: '' }).DSH_CLIENT_VERSION).toBe(base)
+    expect(() => { packEnvironment({ ...desktop, DSH_DESKTOP_BUILD_VERSION: '0.4.0-rc.2' }) }).toThrow(/must extend/)
+    expect(repositoryVersion(fixtureRoot)).toBe(base)
+  })
+
   it('requires an exact public environment for a named artifact profile', () => {
     const expected = {
       DSH_CLIENT_BUILD_PROFILE: 'official',

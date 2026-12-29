@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, resolve } from 'node:path'
+import { resolveDesktopBuildVersion } from '../apps/desktop/scripts/desktop-build-version.mjs'
 import { QINGCLAW_DISTRIBUTION } from '../distribution/qingclaw.mjs'
 
 /** Prefix reserved for build-time values that may be embedded in browser artifacts. */
@@ -16,6 +17,9 @@ const CLIENT_BUILD_ENV_PREFIX = 'DSH_CLIENT_'
 
 /** Non-public selector used by build orchestration to request a named client profile. */
 export const CLIENT_BUILD_PROFILE_SELECTOR = 'DSH_BUILD_CLIENT_PROFILE'
+
+/** Private selector shared by the Desktop workspace build and its matching pack step. */
+export const DESKTOP_CLIENT_BUILD_SELECTOR = 'DSH_BUILD_DESKTOP_CLIENT'
 
 /** Public client environment required by this fork's official QingClaw artifacts. */
 const OFFICIAL_CLIENT_BUILD_ENVIRONMENT = {
@@ -26,7 +30,7 @@ const OFFICIAL_CLIENT_BUILD_ENVIRONMENT = {
 /** Public variable carrying the source commit embedded in client artifacts. */
 const CLIENT_COMMIT_HASH_VARIABLE = 'DSH_CLIENT_COMMIT_HASH'
 
-/** Public variable carrying the repository package version embedded in client artifacts. */
+/** Public variable carrying the version embedded in client artifacts. */
 const CLIENT_VERSION_VARIABLE = 'DSH_CLIENT_VERSION'
 
 /** Repository-relative path of the complete client build record. */
@@ -86,6 +90,18 @@ export function repositoryVersion(root: string): string {
 }
 
 /**
+ * Use the validated Desktop version only during packaging. An inherited Desktop
+ * version alone must never change a standalone Web build or an npm release.
+ * @param root - repository root with the upstream package version.
+ * @param environment - environment selected by the build or pack command.
+ * @returns version for public client metadata.
+ */
+function clientVersionForBuild(root: string, environment: NodeJS.ProcessEnv): string {
+  const version = repositoryVersion(root)
+  return environment[DESKTOP_CLIENT_BUILD_SELECTOR] === '1' ? resolveDesktopBuildVersion(environment, version) : version
+}
+
+/**
  * Read whether Git reports any staged, unstaged, untracked, or submodule change.
  * @param root - repository root whose worktree is inspected.
  * @returns true or false inside a Git worktree; undefined without Git metadata.
@@ -130,7 +146,7 @@ export function repositoryClientBuildEnvironment(
     ...inherited,
     DSH_CLIENT_COMMIT_HASH: repositoryCommitHash(root, environment),
     ...(dirty === true ? { DSH_CLIENT_GIT_DIRTY: 'true' } : {}),
-    DSH_CLIENT_VERSION: repositoryVersion(root),
+    DSH_CLIENT_VERSION: clientVersionForBuild(root, environment),
   }
 }
 
@@ -146,7 +162,7 @@ export function officialClientBuildEnvironment(
 ): Readonly<Record<`DSH_CLIENT_${string}`, string>> {
   return {
     DSH_CLIENT_COMMIT_HASH: repositoryCommitHash(root, environment),
-    DSH_CLIENT_VERSION: repositoryVersion(root),
+    DSH_CLIENT_VERSION: clientVersionForBuild(root, environment),
     ...OFFICIAL_CLIENT_BUILD_ENVIRONMENT,
   }
 }
@@ -235,7 +251,8 @@ export function clientBuildProcessEnvironment(
 ): NodeJS.ProcessEnv {
   const child: NodeJS.ProcessEnv = {}
   for (const [name, value] of Object.entries(environment)) {
-    if (name === CLIENT_BUILD_PROFILE_SELECTOR || name.startsWith(CLIENT_BUILD_ENV_PREFIX)) continue
+    if (name === CLIENT_BUILD_PROFILE_SELECTOR || name === DESKTOP_CLIENT_BUILD_SELECTOR
+      || name.startsWith(CLIENT_BUILD_ENV_PREFIX)) continue
     child[name] = value
   }
   return { ...child, ...clientEnvironment }

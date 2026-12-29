@@ -46,20 +46,22 @@ description: "在本地或 Windows、macOS 或 Linux 的 GitHub Actions 工作�
 
 每次 Desktop 打包前，第一步都要与当前用户确认完整版本号。检查所选部署环境、dsh 基础版本、保留的发布记录和已发布对象，再提出准确版本供用户确认。用户确认前不得启动打包；仅选择部署环境不代表用户已认可版本号。
 
-记录当前 dsh 版本作为基础版本。production Desktop 使用完全相同的版本，包括其中的 `alpha`、`beta` 或 `rc` 标识。test 发布保留完整的预发布基础版本并追加 `.YYYYMMDD.index`；稳定基础版本则追加 `-test.YYYYMMDD.index`。
+记录完整的上游 dsh 版本作为基础版本，保留其中的 `alpha`、`beta` 或 `rc` 标识。青狮龙虾桌面端首版沿用该版本。同一预发布基础版本上的后续更新依次追加一段递增的修订号。例如，`0.1.6-rc.3` 后面依次为 `0.1.6-rc.3.1` 和 `0.1.6-rc.3.2`。上游升到 `0.1.6-rc.4` 时，直接使用新基础版本。
 
-| dsh 基础版本 | production Desktop | test Desktop 示例 |
+单独按日期编号的测试包在预发布基础版本后追加 `.YYYYMMDD.index`，在稳定基础版本后追加 `-test.YYYYMMDD.index`。
+
+| dsh 基础版本 | 桌面端首版 | 日期测试包示例 |
 |---|---|---|
 | `0.1.6-alpha.1` | `0.1.6-alpha.1` | `0.1.6-alpha.1.20260916.1` |
 | `0.1.6-beta.2` | `0.1.6-beta.2` | `0.1.6-beta.2.20260916.1` |
 | `0.1.6-rc.3` | `0.1.6-rc.3` | `0.1.6-rc.3.20260916.1` |
 | `0.1.6` | `0.1.6` | `0.1.6-test.20260916.1` |
 
-日期使用实际创建时的 Asia/Shanghai 日期。每个基础版本、每天的序号从 1 开始，检查保留的发布记录与已发布对象后递增；绝不复用已发布版本。test 分发不发布对应的无后缀基础版本。
+日期测试包使用实际创建时的 Asia/Shanghai 日期。每个基础版本、每天的序号从 1 开始，检查保留的发布记录与已发布对象后递增。请勿复用已发布版本。同一预发布基础版本下，日期编号的优先级高于后续的小修订号，日期测试包应使用独立的更新源。
 
 版本模式 `build-number` 追加 UTC 日期、工作流运行编号和尝试次数（`.YYYYMMDD.run.attempt`，稳定基础版本使用 `-test`）。例如 `0.2.1-alpha.1.20261008.42.2`。这些编号不是预留的发布序号。
 
-把确认后的版本通过 `--build-version` 传给打包命令，该值同时决定产物文件名、更新 feed 与上传校验。清单保留产品版本，因此 test 打包不再改写发布家族，也不留下需要还原的改动：
+通过 `--build-version` 将确认后的版本传给打包命令。应用、产物文件名、更新 feed 和上传校验使用同一版本。
 
 ```sh
 pnpm --dir apps/desktop run package:win:x64 --build-version 0.1.6-alpha.1.20260916.1
@@ -67,7 +69,7 @@ pnpm --dir apps/desktop run package:win:x64 --build-version 0.1.6-alpha.1.202609
 
 `--build-version auto` 会给出当天的下一个序号：读取目标 bucket 中已发布的对象，未配置 bucket 或列举未能在期限内完成时回退到本目标的本地输出目录。上传前请确认它打印的版本号；run script 会自行透传 `--`，打包入口两种写法都接受。
 
-production 发布使用产品版本本身，不传 `--build-version`。上传完成后，可通过产物清单中的 `dshBuildCommit` 和 `dshBuildDirty` 追溯源码及工作区状态。
+省略 `--build-version` 时使用基础版本。桌面端打包会把选定版本写入 `DSH_CLIENT_VERSION`，供设置、账号请求和用户反馈使用。独立 Web 构建、npm 清单和内置 dsh 运行时保留上游版本。可通过产物清单中的 `dshBuildCommit` 和 `dshBuildDirty` 追溯源码及工作区状态。
 
 安装包内置所选的 `DSH_DESKTOP_UPDATE_CHANNEL`。Windows 在准备供后续签名的未签名应用目录时写入标记。青狮龙虾正式包使用 `stable`。包内标记和已保存设置如何决定使用中的渠道，见[桌面设置](../README.zh.md#local-desktop-settings)。所有渠道均接受正式版和预发布版。`-test.<date>.<sequence>` 构建低于对应的稳定版本。保持自动降级关闭，发布稳定修复版时提升产品版本。版本选择与发布见 [CI 发布](../publishing/ci/README.zh.md#package-and-publish)。
 

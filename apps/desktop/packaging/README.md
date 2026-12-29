@@ -46,20 +46,22 @@ Set `DSH_DESKTOP_PACKAGE_CACHE_DIR` to an absolute build-cache directory for reu
 
 Before each Desktop packaging run, first confirm the complete version string with the current user. Check the selected deployment, dsh base version, retained release records, and published objects, then propose the exact version for approval. Do not start packaging until the user confirms that version; the deployment setting alone does not authorize a version choice.
 
-Record the current dsh version as the base. A production Desktop release uses that exact version, including any `alpha`, `beta`, or `rc` identifiers. A test release preserves the complete prerelease base and appends `.YYYYMMDD.index`; a stable base uses `-test.YYYYMMDD.index` instead.
+Record the complete upstream dsh version as the base, including any `alpha`, `beta`, or `rc` identifiers. The first QingClaw Desktop release uses that version. For further releases on the same prerelease base, append one increasing revision number. For example, `0.1.6-rc.3` is followed by `0.1.6-rc.3.1` and `0.1.6-rc.3.2`. When upstream advances to `0.1.6-rc.4`, use that new base without a revision.
 
-| dsh base | Production Desktop | Test Desktop example |
+For separate date-based test builds, append `.YYYYMMDD.index` to a prerelease base or `-test.YYYYMMDD.index` to a stable base.
+
+| dsh base | First Desktop release | Date-based test example |
 |---|---|---|
 | `0.1.6-alpha.1` | `0.1.6-alpha.1` | `0.1.6-alpha.1.20260916.1` |
 | `0.1.6-beta.2` | `0.1.6-beta.2` | `0.1.6-beta.2.20260916.1` |
 | `0.1.6-rc.3` | `0.1.6-rc.3` | `0.1.6-rc.3.20260916.1` |
 | `0.1.6` | `0.1.6` | `0.1.6-test.20260916.1` |
 
-Use the actual creation date in Asia/Shanghai. For each base and date, start the index at 1 and increment after checking retained release records and published objects; never reuse a published version. Test distribution does not publish the corresponding unsuffixed base.
+For date-based test builds, use the actual creation date in Asia/Shanghai. For each base and date, start the index at 1 and increment after checking retained release records and published objects. Never reuse a published version. Keep date-based builds on their own feed because they outrank later small revisions on the same prerelease base.
 
 Version mode `build-number` appends the UTC date, workflow run number and attempt (`.YYYYMMDD.run.attempt`, with `-test` for a stable base). For example, `0.2.1-alpha.1.20261008.42.2`. These numbers are not reserved release sequence numbers.
 
-Pass the confirmed version to the packaging command as `--build-version`, which reaches the artifact names, the update feed, and the upload validation as one value. The manifests keep the product version, so a test build no longer rewrites the release family and leaves nothing to revert:
+Pass the confirmed version to the packaging command as `--build-version`. The app, artifact names, update feed and upload validation all use this version.
 
 ```sh
 pnpm --dir apps/desktop run package:win:x64 --build-version 0.1.6-alpha.1.20260916.1
@@ -67,7 +69,7 @@ pnpm --dir apps/desktop run package:win:x64 --build-version 0.1.6-alpha.1.202609
 
 `--build-version auto` proposes the next index for today, reading the published objects in the destination bucket and falling back to this target's local output directory when no bucket is configured or the listing cannot finish within its deadline. Confirm the proposal it prints before an upload; a run script forwards `--` on its own, and the packaging entry accepts it either way.
 
-A production release uses the product version and takes no `--build-version`. Use `dshBuildCommit` and `dshBuildDirty` in each artifact manifest to trace the source commit and working tree state.
+Omit `--build-version` to use the base version. Desktop packaging embeds the selected version as `DSH_CLIENT_VERSION` for Settings, account requests and feedback. Standalone Web builds, npm manifests and the bundled dsh runtime retain the upstream version. Use `dshBuildCommit` and `dshBuildDirty` in each artifact manifest to trace the source commit and working tree state.
 
 The installer embeds the selected `DSH_DESKTOP_UPDATE_CHANNEL`. Windows writes the marker while preparing the unsigned application directory for signing. QingClaw production packages use `stable`. See [Desktop settings](../README.md#local-desktop-settings) for how the marker and saved settings determine the active channel. All channels accept release and prerelease versions. A `-test.<date>.<sequence>` build ranks below the stable base version. Keep automatic downgrade disabled and bump the product version for stable corrective releases. See [CI publication](../publishing/ci/README.md#package-and-publish) for version selection and publication.
 
