@@ -27,7 +27,7 @@ export const zh = {
   enlarge: '放大查看{name}的截图',
   close: '关闭',
   title: '青狮插件',
-  experimentalPlugins: '试验性插件',
+  experimentalPlugins: '实验性插件',
   market: '市场',
   favorites: '我的收藏',
   installed: '已安装',

@@ -159,6 +159,8 @@ The add control reuses `Button`, `Menu`, and `MenuItemButton`. Both installation
 
 While the Plugins page has access, other Client plugins can read `pluginNavigation` and call `openList()` to select the Plugins main list, including when a detail page is already open. This browsing action preserves the current Session and opens no installation dialog. Installation remains an explicit action on the Plugins page.
 
+Call `openExperimental(onBack)` to show the full list of visible official extensions and built-in items with controls. This view has its own search and back button. It omits contributed tabs, custom sections, third-party packages, and installation actions. Back invokes the caller’s callback or opens the Plugins main list if no callback was supplied.
+
 Contributed section header actions can supply localized `items` to show a menu instead of selecting `entryId`. Each choice invokes its own `onSelect`; opening or dismissing the menu preserves the selected detail. `pluginNavigation.openSection(sectionId, entryId)` selects an existing contributed entry without changing the current Session.
 
 ### The store

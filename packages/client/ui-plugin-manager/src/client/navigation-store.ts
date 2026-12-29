@@ -76,7 +76,6 @@ export function createNavigationStore(savedSidebarWidth?: number | null): Engine
         draft.tab = 'installed'
         draft.detailScrollTop = 0
         draft.navScrollTop = 0
-        if (experimental && !draft.expandedGroups.includes('experimental')) draft.expandedGroups.push('experimental')
       },
       setView: (draft, view: View) => {
         draft.view = view
@@ -93,6 +92,7 @@ export function createNavigationStore(savedSidebarWidth?: number | null): Engine
       setDetailScrollTop: (draft, top: number) => { draft.detailScrollTop = top },
       setSidebarWidth: (draft, width: number) => { draft.sidebarWidth = clampSidebarWidth(width) },
       openUpgradedPackage: (draft, name: string) => {
+        if (draft.experimental) return
         draft.tab = 'installed'
         if (draft.view.kind !== 'package' || draft.view.name !== name || draft.view.returnTab !== undefined) {
           draft.view = { kind: 'package', name }

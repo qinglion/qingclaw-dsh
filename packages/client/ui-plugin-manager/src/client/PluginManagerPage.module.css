@@ -1,5 +1,5 @@
 /* Plugin manager page: the main header and content share one scroller; the header bar retains its flow height.
-   The More list has a separate fixed head, and detail views scroll with their content.
+   The experimental view shares the sticky title row and has its own return action.
 
    Hover affordances sit under @media (hover: hover): a tap latches :hover, which
    would strand a card, row, or control in its pointer-only state. Text fields take
@@ -144,13 +144,16 @@
 }
 
 .pageBarWorkspace .pageHeading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   grid-column: 1;
   grid-row: 1;
 }
 
 .pageBarWorkspace .pageTitle {
   min-height: 36px;
-  height: 36px;
+  overflow-wrap: anywhere;
   font-size: 16px;
   line-height: 24px;
 }

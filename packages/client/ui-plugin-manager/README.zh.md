@@ -160,6 +160,8 @@ Host 入口通过生成的 Remote 接口暴露 `pluginRegistryProbe.fastest()`�
 
 插件页有权限时，其他 Client 插件可读取 `pluginNavigation` 并调用 `openList()`，选中插件主列表，已打开详情页时也如此。此浏览操作保留当前 Session，不打开安装对话框。安装仍需在插件页显式发起。
 
+调用 `openExperimental(onBack)` 可展开所有可见的官方扩展和带控制项的内置功能。此视图提供独立搜索和返回按钮，隐藏扩展标签页、自定义分区、第三方包和安装入口。点击返回按钮会执行传入的回调，未传回调时打开插件主列表。
+
 扩展分组的标题动作可以提供本地化的 `items`，以显示菜单而非选择 `entryId`。每个选项调用自己的 `onSelect`；打开或关闭菜单保留所选详情。`pluginNavigation.openSection(sectionId, entryId)` 选中已有扩展条目，不改变当前 Session。
 
 ### store

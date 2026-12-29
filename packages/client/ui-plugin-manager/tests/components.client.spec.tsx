@@ -277,14 +277,46 @@ function uninstallMenu(detail: HTMLElement, dict = en): HTMLElement {
 }
 
 describe('PluginManagerPage', () => {
-  it('returns from the experimental group without removing the installed plugin list', () => {
-    const { navigation } = renderTab({ packages: [pkg()] })
+  it('keeps experimental navigation separate from installed packages, tabs and installation actions', () => {
+    const name = '@deepseek-ai/dsh-experimental-inspector-profile'
+    const { navigation, setTabs, setSections, actions } = renderTab({
+      packages: [pkg(), pkg({ name, optional: true, installed: false, enabled: false })],
+    }, { items: [{ id: 'tool', label: 'Tool', hasControl: true }, { id: 'other', label: 'Other' }] })
     act(() => { navigation.actions.openList(true) })
+    setTabs([{ id: 'discover', label: 'Discover' }])
+    setSections([{ id: 'custom', snapshot: { label: 'Custom section', entries: [{ id: 'entry', label: 'Custom entry' }] } }])
     expect(screen.getByRole('heading', { name: en.moreTitle })).toBeTruthy()
-    expect(navigation.getSnapshot().expandedGroups).toContain('experimental')
+    expect(screen.queryByRole('tab')).toBeNull()
+    expect(screen.queryByRole('button', { name: en.addPlugin })).toBeNull()
+    expect(screen.queryByRole('button', { name: en.chooseAddMethod })).toBeNull()
+    expect(screen.queryByText(en.mineSelectHint)).toBeNull()
+    expect(screen.getByText(en.experimentalHint)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Tool' })).toBeTruthy()
+    for (const label of ['Custom entry', 'Other', 'dsh-better-sidebar']) {
+      expect(screen.queryByRole('button', { name: label })).toBeNull()
+    }
+    expect(actions.ensureVersions).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name }))
+    expect(document.querySelector('[data-plugin-detail]')?.getAttribute('data-plugin-detail')).toBe(name)
     fireEvent.click(screen.getByRole('button', { name: en.backToList }))
-    expect(navigation.getSnapshot()).toMatchObject({ experimental: false, tab: 'installed', view: { kind: 'list' } })
-    expect(screen.getByRole('heading', { name: en.title })).toBeTruthy()
+    expect(navigation.getSnapshot()).toMatchObject({ experimental: false, tab: 'installed', view: { kind: 'list' }, expandedGroups: [] })
+    expect(screen.getByRole('tab', { name: 'Discover' })).toBeTruthy()
+    for (const label of ['Custom entry', 'Other', 'dsh-better-sidebar', en.addPlugin]) {
+      expect(screen.getByRole('button', { name: label })).toBeTruthy()
+    }
+  })
+
+  it('does not advertise installation when the experimental list is empty or loading', () => {
+    const { navigation, set, setMineCompact } = renderTab({ status: 'loading' })
+    act(() => { navigation.actions.openList(true) })
+    expect(screen.getByText(en.experimentalHint)).toBeTruthy()
+    setMineCompact(true)
+    set({ status: 'ready', packages: [pkg()] })
+    expect(screen.getByText(en.experimentalEmpty).closest('[hidden]')).toBeNull()
+    expect(screen.getAllByRole('button', { name: en.backToList })).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: en.addPlugin })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: en.backToList }))
+    expect(screen.getByRole('button', { name: en.addPlugin })).toBeTruthy()
   })
 
   for (const dictionary of [en, zh]) {

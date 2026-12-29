@@ -269,8 +269,7 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<PluginManagerCon
           instance.actions.setView({ kind: 'item', id })
         },
         openSection: (sectionId: string, entryId: string) => {
-          ctx.layout.selectPanel(PANEL_ID)
-          instance.actions.setTab('installed')
+          openList()
           instance.actions.setView({ kind: 'section', sectionId, entryId })
         },
         openBundle: (packageName: string) => {
