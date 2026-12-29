@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Open **QingClaw plugins** in the sidebar to browse the catalog. Search by name, package name, author, or category on the Market, My favorites, and Installed tabs. Select **Experimental plugins** beside search to open the experimental plugin list. Its back button returns to the QingClaw catalog.
+Open **QingClaw plugins** in the sidebar to browse the catalog. Search by name, package name, author, or category on the Market, My favorites, and Installed tabs. Select **Experimental plugins** beside search to open the experimental plugin list. Its back button returns to the QingClaw catalog. Use **Settings → Plugin management** to manage other installed plugins or add a plugin.
 
 Select a card to see the plugin summary and screenshots. Select a screenshot to see it full size. Returning from a plugin detail preserves the tab, search, and category filter.
 

@@ -1693,8 +1693,11 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   const sidebarWidth = props.useStore(storeState => storeState.sidebarWidth)
   const detailScrollRef = useRef(detailScrollTop)
   const detailScrollRestored = useRef(false)
-  const tabs = props.usePluginTabs(snapshot => snapshot)
-  const sections = props.useSections(snapshot => snapshot)
+  const registeredTabs = props.usePluginTabs(snapshot => snapshot)
+  const registeredSections = props.useSections(snapshot => snapshot)
+  const tabs = experimental ? [] : registeredTabs
+  const sections = experimental ? [] : registeredSections
+  const items = experimental ? ledger.items.filter(item => item.hasControl) : ledger.items
   const bundleDetails = props.useBundleDetails(snapshot => snapshot)
   const language = props.useLocale(snapshot => snapshot.active)
   const colorScheme = props.useTheme(snapshot => snapshot.active.colorScheme)
@@ -1764,8 +1767,11 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   const noticeLine = state.notice === null || state.notice.kind === 'refresh-failed' ? null : noticeText(state.notice, t)
 
   const desktop = 'dshDesktop' in globalThis
-  const listed = useMemo(() => state.packages.filter(pkg =>
-    listedInPlugins({ ...pkg, enabled: pkg.enabled || rowsRunning(pkg) }, desktop)), [state.packages, desktop])
+  const listed = useMemo(
+    () => state.packages.filter(pkg => (!experimental || pkg.official)
+      && listedInPlugins({ ...pkg, enabled: pkg.enabled || rowsRunning(pkg) }, desktop)),
+    [state.packages, desktop, experimental],
+  )
   const listedByName = useMemo(() => new Map(listed.map(pkg => [pkg.name, pkg])), [listed])
   const ownedBySections = useMemo(
     () => new Set(sections.flatMap(section => section.snapshot.ownedPackages ?? [])),
@@ -1819,7 +1825,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   const openPkg = view.kind === 'package' || view.kind === 'row'
     ? listedByName.get(view.name)
     : activeSectionPkg
-  const openItem = view.kind === 'item' ? ledger.items.find(item => item.id === view.id) : undefined
+  const openItem = view.kind === 'item' ? items.find(item => item.id === view.id) : undefined
   const openRow = view.kind === 'row' && openPkg !== undefined ? openPkg.rows.find(row => row.rowId === view.rowId) : undefined
   const openSection = view.kind === 'section' && activeSection !== undefined && activeSectionPkg === undefined
     ? { sectionId: activeSection.id, entryId: view.entryId }
@@ -1917,7 +1923,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
     }
   }
 
-  const mineGroups = [
+  const mineGroups: MyPluginGroup[] = [
     {
       id: 'installed',
       label: t('bundlesTitle'),
@@ -1927,7 +1933,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
     {
       id: 'builtin',
       label: t('basicTitle'),
-      entries: ledger.items.map(item => ({
+      entries: items.map(item => ({
         id: `item:${item.id}`,
         label: item.label,
         itemId: item.id,
@@ -1974,7 +1980,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
     {
       id: 'experimental',
       label: t('extensionsTitle'),
-      initiallyVisibleIds: ordered.filter(pinnedToMainList).map(pkg => `experimental:${pkg.name}`),
+      ...experimental ? {} : { initiallyVisibleIds: ordered.filter(pinnedToMainList).map(pkg => `experimental:${pkg.name}`) },
       entries: ordered.map(pkg => packageEntry(pkg, 'experimental')),
     },
   ]
@@ -2009,10 +2015,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
     setView({ kind: 'package', name })
   }, [selectSectionEntry, mineCompact, props.actions, setTab, setView])
 
-  const hasAnyEntries = installedMine.length > 0
-    || ledger.items.length > 0
-    || ordered.length > 0
-    || sections.some(section => section.snapshot.entries.length > 0 || section.snapshot.action !== undefined)
+  const hasAnyEntries = mineGroups.some(group => group.entries.length > 0 || group.keepWhenEmpty)
   const sync = props.useClientSync(snapshot => snapshot)
   const showEmptyNotice = loaded && !hasAnyEntries && state.status !== 'error' && sync.failures.length === 0
   const leaveDetail = useCallback((): void => {
@@ -2061,8 +2064,9 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   }, [state.install.installed, props.enableInstalled])
 
   let workspaceDetail: ReactNode = null
+  const selectionHint = t(experimental ? 'experimentalHint' : 'mineSelectHint')
   if (showPendingLanding) {
-    workspaceDetail = <WorkspaceEmptyState title={t('mineSelectTitle')} hint={t('mineSelectHint')} colorScheme={colorScheme} />
+    workspaceDetail = <WorkspaceEmptyState title={t('mineSelectTitle')} hint={selectionHint} colorScheme={colorScheme} />
   } else if (!loaded) {
     if (state.status === 'loading') {
       workspaceDetail = <PluginDetailSkeleton label={t('loading')} />
@@ -2145,12 +2149,12 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
       </div>
     )
   } else if (showEmptyNotice) {
-    workspaceDetail = <p className={css.empty}>{t('empty')}</p>
+    workspaceDetail = <p className={css.empty}>{t(experimental ? 'experimentalEmpty' : 'empty')}</p>
   } else {
     workspaceDetail = (
       <WorkspaceEmptyState
-        title={t(hasAnyEntries ? 'mineSelectTitle' : 'mineEmptyTitle')}
-        hint={t(hasAnyEntries ? 'mineSelectHint' : 'mineEmptyHint')}
+        title={t(experimental || hasAnyEntries ? 'mineSelectTitle' : 'mineEmptyTitle')}
+        hint={experimental || hasAnyEntries ? selectionHint : t('mineEmptyHint')}
         colorScheme={colorScheme}
       />
     )
@@ -2173,7 +2177,11 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
           >
             <header className={css.pageHead} data-window-drag>
               <div className={css.pageHeading}>
-                {experimental && <Button variant="ghost" size="sm" onClick={props.closeExperimental}>{t('backToList')}</Button>}
+                {experimental && (
+                  <Button variant="ghost" size="sm" aria-label={t('backToList')} onClick={props.closeExperimental}>
+                    <IconChevronLeftOutlineMedium size={18} aria-hidden="true" />
+                  </Button>
+                )}
                 <h1 className={css.pageTitle} data-plugin-header-part="title">{experimental ? t('moreTitle') : t('title')}</h1>
               </div>
               <div className={css.toolbar} data-plugin-toolbar data-plugin-header-part="toolbar" hidden={!onInstalled}>
@@ -2187,7 +2195,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
                       : <span className={css.toolbarLabel}>{t('refresh')}</span>}
                   </Button>
                 </Tooltip>
-                {state.install.requestId === undefined
+                {!experimental && (state.install.requestId === undefined
                   ? <AddPluginMenu t={t} disabled={!loaded} openInstall={props.openInstall} renderSlot={renderSlot} />
                   : (
                     <Tooltip label={t('installViewTask')} side="bottom" delayMs={500} focusDelayMs={500} portal disabled={!loaded}>
@@ -2196,7 +2204,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
                         <span className={css.toolbarLabel}>{t('installViewTask')}</span>
                       </Button>
                     </Tooltip>
-                  )}
+                  ))}
               </div>
               {tabs.length > 0 && (
                 <div className={css.pageTabs} data-plugin-header-part="tabs">
@@ -2250,6 +2258,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
           >
             {!showEmptyNotice && (
               <MyPluginsWorkspace
+                key={experimental ? 'experimental' : 'installed'}
                 loading={state.status === 'loading' && state.packages.length === 0}
                 notices={(
                   <>
@@ -2275,8 +2284,8 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
                 t={t}
               />
             )}
-            <div className={my.detailPane} hidden={mineCompact && !mineMobileDetail}>
-              {mineCompact && (
+            <div className={my.detailPane} hidden={mineCompact && !mineMobileDetail && !showEmptyNotice}>
+              {mineCompact && !showEmptyNotice && (
                 <div className={my.mobileBar}>
                   <button
                     ref={mineBack}

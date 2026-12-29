@@ -34,12 +34,10 @@ export const TERMS: TermOverrides = {
       'chat.deepDivingFor': 'Thinking for {duration} ···',
     },
   },
-  pluginManager: {
-    zh: { moreTitle: '试验性插件' },
-  },
   'settings.account': {
     zh: {
       nav: '青狮账号',
+      greetingDeepDive: '今天想先处理什么？',
       signedIn: '已登录青狮',
       backToHarness: '返回青狮',
       loginDescription: '登录青狮账号即可开始使用。你的项目和文件保存在本地。',

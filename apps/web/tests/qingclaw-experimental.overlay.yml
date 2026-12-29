@@ -1,0 +1,12 @@
+# The QingClaw catalog and the alternate Plugins entry share one plugin manager.
+- id: ui-plugin-manager
+  config:
+    showOfficialEntry: false
+- insert:
+    - id: ui-qingclaw-platform
+      name: '@qinglion/dsh-client-ui-qingclaw-platform'
+    - id: qingclaw-workbench
+      name: '@qinglion/dsh-qingclaw-workbench'
+      config:
+        feedUrl: https://platform.example/api/workbench-feed
+        cacheFile: !!js dshPath('cache', 'qingclaw-workbench', 'feed.json')

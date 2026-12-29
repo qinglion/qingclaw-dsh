@@ -272,7 +272,7 @@ describe('ui-plugin-manager browser plugin', () => {
 
     b.ctx.pluginNavigation.openExperimental(onBack)
     expect(b.panelInfo.getSnapshot().activePanelId).toBe(PANEL_ID)
-    expect(navigation.getSnapshot()).toMatchObject({ tab: 'installed', view: { kind: 'list' }, experimental: true, expandedGroups: ['experimental'] })
+    expect(navigation.getSnapshot()).toMatchObject({ tab: 'installed', view: { kind: 'list' }, experimental: true, expandedGroups: [] })
     b.ctx.pluginNavigation.openItem('ui-cua')
     expect(navigation.getSnapshot().view).toEqual({ kind: 'item', id: 'ui-cua' })
     navigation.actions.openList(true)
@@ -333,7 +333,9 @@ describe('ui-plugin-manager browser plugin', () => {
     })
     expect(face.hooks.pluginManager.getSnapshot().install.open).toBe(false)
     expect(b.listBundles).not.toHaveBeenCalled()
+    b.ctx.pluginNavigation.openExperimental()
     b.ctx.pluginNavigation.openSection('connectors', 'server:mcp-server-docs')
+    expect(navigation.getSnapshot().experimental).toBe(false)
     expect(navigation.getSnapshot().view).toEqual({ kind: 'section', sectionId: 'connectors', entryId: 'server:mcp-server-docs' })
     expect(navigation.getSnapshot().tab).toBe('installed')
     expect(face.hooks.pluginManager.getSnapshot().install.open).toBe(false)

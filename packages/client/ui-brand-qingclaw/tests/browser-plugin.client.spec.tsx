@@ -65,6 +65,17 @@ describe('QingClaw browser-brand plugin', () => {
     expect(t('provider.account')).toBe('provider.account')
   })
 
+  it('uses the QingClaw daytime greeting on the Chinese New Session page', async () => {
+    const { ctx } = await bench()
+    ctx.locale.setLocale('zh')
+    const t = ctx.locale.bind('settings.account')
+    const fiber = ctx.plugin({ inject: [...inject], apply })
+    await fiber.await()
+    expect(t('greetingDeepDive')).toBe('今天想先处理什么？')
+    await fiber.dispose()
+    expect(t('greetingDeepDive')).toBe('greetingDeepDive')
+  })
+
   it('explains which tools use QingClaw account credits in the top-up prompt', async () => {
     const { ctx } = await bench()
     ctx.locale.setLocale('zh')

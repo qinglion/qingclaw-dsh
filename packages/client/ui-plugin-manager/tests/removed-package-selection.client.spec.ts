@@ -127,6 +127,13 @@ it('opens the upgraded package after registry, Git, or catalog upgrades and igno
   expect(navigation.getSnapshot().detailTabs['selected']).toBe('overview')
   expect(navigation.getSnapshot().detailScrollTop).toBe(180)
 
+  // A background upgrade must not open an installed package in the experimental list.
+  navigation.actions.openList(true)
+  source.set({ ...source.getSnapshot(), update: runningUpdate })
+  source.set({ ...source.getSnapshot(), update: { ...runningUpdate, phase: 'done', result: INSTALLED_RESULT } })
+  expect(navigation.getSnapshot().view).toEqual({ kind: 'list' })
+  navigation.actions.openList(false)
+
   // Plain install (without catalog selection) does not jump away from the active view.
   navigation.actions.setView({ kind: 'empty' })
   source.set({ ...source.getSnapshot(), update: null, install: { phase: 'running', installed: null, subject: null } })
