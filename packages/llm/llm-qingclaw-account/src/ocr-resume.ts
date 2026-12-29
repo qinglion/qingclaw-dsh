@@ -13,6 +13,14 @@ import type { PendingBatch } from './pdf-batches.ts'
 export interface ResumeScope {
   /** Document and read settings before appending the gateway capability. */
   readonly orderKey?: string
+  /** Exact keys reconstructed only from configured historical OCR declarations. */
+  readonly previousKeys?: readonly string[]
+  /** Same original file and login even when the caller switches between automatic and cloud reads. */
+  readonly legacyFileKey?: string
+  /** Earlier profile entries cannot belong to a newly created conversation. */
+  readonly sessionCreatedAt?: number
+  /** Local reads register their own checkpoints but never request paid recognition. */
+  readonly localOnly?: boolean
   readonly dir: string
   readonly secret: Buffer
   readonly isCurrent?: () => Promise<boolean>
@@ -120,10 +128,57 @@ export class PdfProgress {
   /** Original PDF page count, or zero before the first checkpoint. */
   total = 0
   private lastHeader: Uint8Array | undefined
+  private reviewSince: number | undefined
+  private approved = new Set<number>()
+  private savedOrders = new Map<string, string>()
+  /** Historical page indexes requiring confirmation, or all uncached pages when an older record cannot be matched. */
+  legacyReview: ReadonlySet<number> | 'unknown' | undefined
+
+  private reviewPages(): ReadonlySet<number> | 'unknown' | undefined {
+    if (this.reviewSince === undefined || !this.legacyFile) return
+    const unknown = this.db.prepare('SELECT 1 FROM progress p LEFT JOIN pdf_verified v ON v.owner=p.doc'
+      + ' WHERE p.slot=-1 AND p.updated>=? AND (v.header IS NULL OR v.header<>p.data OR (v.family IS NOT NULL'
+      + ' AND NOT EXISTS (SELECT 1 FROM pdf_orders o WHERE o.family=v.family AND o.owner=p.doc)))'
+      + ' UNION ALL SELECT 1 FROM progress p WHERE p.slot>=0 AND p.updated>=? AND NOT EXISTS'
+      + ' (SELECT 1 FROM progress h WHERE h.doc=p.doc AND h.slot=-1) LIMIT 1')
+      .get(this.reviewSince, this.reviewSince)
+    if (unknown) return 'unknown'
+    // Previously completed pages may be billable again. Never reuse their text across versions.
+    const pages = new Set<number>()
+    const prior = this.db.prepare('SELECT p.slot FROM pdf_verified v JOIN progress p ON p.doc=v.owner'
+      + ' WHERE v.legacy=? AND v.owner<>? AND p.slot>=0')
+    for (const { slot } of prior.iterate(this.legacyFile.id, this.id)) {
+      if (typeof slot !== 'number') throw new HarnessError('Invalid PDF page index.', 'OCR_PROGRESS')
+      pages.add(slot)
+    }
+    return pages.size ? pages : undefined
+  }
+
+  /** Authorize only the selected pages for this live read.
+   * @param indexes - Zero-based original pages explicitly approved by the user.
+   */
+  approveLegacyRead(indexes: readonly number[]): void {
+    this.approved = new Set(indexes)
+  }
+
+  private checkNewOrders(total: number, orders: ReadonlyMap<string, PendingBatch>) {
+    const fresh = [...orders].filter(([name, order]) => this.savedOrders.get(name) !== order.id)
+    if (!fresh.length) return
+    const review = this.reviewPages()
+    if (!review) return
+    const held = (index: number) => !this.approved.has(index) && (review === 'unknown' || review.has(index))
+    for (const [, { indexes }] of fresh) {
+      const covered = indexes.length ? indexes : Array.from({ length: total }, (_, index) => index)
+      if (!covered.length || covered.some(held)) {
+        throw new HarnessError('Check previous PDF orders before starting a new upload.', 'OCR_PROGRESS')
+      }
+    }
+  }
 
   private constructor(
     private readonly db: DatabaseSync, private readonly id: string, private readonly secret: Buffer,
     private readonly base: ReturnType<typeof documentIdentity>,
+    private readonly legacyFile: ReturnType<typeof documentIdentity> | undefined,
   ) {}
 
   /**
@@ -186,14 +241,17 @@ export class PdfProgress {
       db.exec('PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS progress ('
         + 'doc TEXT NOT NULL, slot INTEGER NOT NULL, updated INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(doc, slot));'
         + 'CREATE TABLE IF NOT EXISTS pdf_orders (family TEXT NOT NULL, owner TEXT NOT NULL, data BLOB NOT NULL,'
-        + ' PRIMARY KEY(family, owner))')
+        + ' PRIMARY KEY(family, owner));'
+        + 'CREATE TABLE IF NOT EXISTS pdf_verified (owner TEXT PRIMARY KEY, header BLOB NOT NULL, family TEXT, legacy TEXT, pending BLOB)')
       const exact = documentIdentity(scope, key)
-      const handle = new PdfProgress(db, exact.id, exact.secret, documentIdentity(scope, scope.orderKey ?? key))
+      const handle = new PdfProgress(db, exact.id, exact.secret, documentIdentity(scope, scope.orderKey ?? key),
+        scope.orderKey !== undefined ? documentIdentity(scope, scope.legacyFileKey ?? scope.orderKey) : undefined)
       // Evict each document and its order ranges together. Backfilling a legacy order must not extend retention.
       const expired = ' IN (SELECT doc FROM progress GROUP BY doc HAVING max(updated) < ?)'
       const cutoff = Date.now() - RETENTION
       db.exec('BEGIN IMMEDIATE')
       db.prepare('DELETE FROM pdf_orders WHERE owner' + expired).run(cutoff)
+      db.prepare('DELETE FROM pdf_verified WHERE owner' + expired).run(cutoff)
       db.prepare('DELETE FROM progress WHERE doc' + expired).run(cutoff)
       db.exec('COMMIT')
       let expected: number | undefined
@@ -208,6 +266,7 @@ export class PdfProgress {
           for (const [name, batch] of saved.orders) {
             // Before retryable was recorded, a timeout and an in-flight upload had identical journals.
             const legacy = !batch.retryable && !batch.blocked && !batch.interrupted
+            handle.savedOrders.set(name, batch.id)
             handle.pending.set(name, legacy ? { ...batch, blocked: true, interrupted: true } : batch)
           }
         } else {
@@ -223,8 +282,17 @@ export class PdfProgress {
       // Keep potentially large page decryption outside the write transaction.
       db.exec('BEGIN IMMEDIATE')
       handle.verifyHeader()
+      if (scope.orderKey !== undefined && !scope.localOnly) {
+        const created = scope.sessionCreatedAt
+        handle.reviewSince = created !== undefined && Number.isSafeInteger(created) && created > 0 && created <= Date.now()
+          ? created : 0
+        for (const previous of new Set(scope.previousKeys)) {
+          if (previous !== key && previous !== scope.orderKey) handle.registerPrevious(scope, previous)
+        }
+      }
       if (handle.lastHeader) handle.indexOrders(handle.pending, handle.lastHeader)
       handle.otherOrders.push(...handle.readOrders())
+      handle.legacyReview = handle.reviewPages()
       db.exec('COMMIT')
       return handle
     } catch (cause) {
@@ -240,34 +308,72 @@ export class PdfProgress {
     }
   }
 
-  private indexOrders(orders: ReadonlyMap<string, PendingBatch>, header: Uint8Array) {
-    // The unversioned journal is always directly addressable, including on upgrade.
-    if (this.base.id === this.id) return
-    if (!orders.size) {
-      this.db.prepare('DELETE FROM pdf_orders WHERE family=? AND owner=?').run(this.base.id, this.id)
+  // Keep the exact sealed header as a change detector. An older client can write
+  // a new header without updating either table, even after the initial upgrade.
+  private markVerified(
+    owner: string, header: Uint8Array, ranges: Pick<PendingBatch, 'indexes'>[], writing = false,
+  ) {
+    if (!this.legacyFile) return
+    const old = this.db.prepare('SELECT header, legacy FROM pdf_verified WHERE owner=?').get(owner)
+    if (old?.header instanceof Uint8Array && Buffer.from(old.header).equals(header)) return
+    // A header first seen on read predates the guard. Remember only page ranges
+    // across changes of read mode. Never share results or order IDs between modes.
+    const legacy = !writing || !!old?.legacy
+    const pending = legacy && ranges.length ? seal(this.legacyFile.secret, orderTag(owner, header), ranges) : null
+    const family = this.base.id !== owner && ranges.length ? this.base.id : null
+    this.db.prepare('INSERT OR REPLACE INTO pdf_verified (owner, header, family, legacy, pending) VALUES (?, ?, ?, ?, ?)')
+      .run(owner, header, family, legacy ? this.legacyFile.id : null, pending)
+  }
+
+  private indexOrders(orders: ReadonlyMap<string, PendingBatch>, header: Uint8Array, owner = this.id, writing = false) {
+    const ranges = [...orders.values()].map(({ indexes }) => ({ indexes }))
+    this.markVerified(owner, header, ranges, writing)
+    if (this.base.id === owner) return
+    if (!ranges.length) {
+      this.db.prepare('DELETE FROM pdf_orders WHERE family=? AND owner=?').run(this.base.id, owner)
       return
     }
-    const ranges = [...orders.values()].map(({ indexes }) => ({ indexes }))
-    const data = seal(this.base.secret, orderTag(this.id, header), ranges)
+    const data = seal(this.base.secret, orderTag(owner, header), ranges)
     this.db.prepare('INSERT OR REPLACE INTO pdf_orders (family, owner, data) VALUES (?, ?, ?)')
-      .run(this.base.id, this.id, data)
+      .run(this.base.id, owner, data)
+  }
+
+  // Read just the authenticated order header, never another capability's text.
+  private headerFor({ id, secret }: ReturnType<typeof documentIdentity>) {
+    const row = this.db.prepare('SELECT slot, data FROM progress WHERE doc=? ORDER BY slot LIMIT 1').get(id)
+    if (!row) return
+    if (row.slot !== -1 || !(row.data instanceof Uint8Array)) throw new HarnessError('Missing PDF header.', 'OCR_PROGRESS')
+    const plain = decode(secret, Buffer.from('-1'), row.data)
+    const saved = JSON.parse(plain) as { orders: [string, PendingBatch][]; storedPages?: number }
+    const count = this.db.prepare('SELECT COUNT(*) AS n FROM progress WHERE doc=? AND slot>=0').get(id)?.n
+    if (saved.storedPages !== undefined && saved.storedPages !== count) {
+      throw new HarnessError('Missing PDF checkpoint records.', 'OCR_PROGRESS')
+    }
+    return { data: row.data, orders: new Map(saved.orders) }
+  }
+
+  private registerPrevious(scope: ResumeScope, key: string) {
+    const previous = documentIdentity(scope, key)
+    try {
+      const row = this.headerFor(previous)
+      if (!row) return
+      // An existing index must pass its normal integrity check in readOrders.
+      if (this.db.prepare('SELECT 1 FROM pdf_orders WHERE family=? AND owner=?').get(this.base.id, previous.id)) return
+      this.indexOrders(row.orders, row.data, previous.id)
+    } finally {
+      previous.secret.fill(0)
+    }
   }
 
   private readOrders() {
     const { id, secret } = this.base
     const ranges: Pick<PendingBatch, 'indexes'>[] = []
     if (id !== this.id) {
-      // Consult only the authenticated header of old unversioned checkpoints. Never load their text.
-      const row = this.db.prepare('SELECT slot, data FROM progress WHERE doc=? ORDER BY slot LIMIT 1').get(id)
+      const row = this.headerFor(this.base)
       if (row) {
-        if (row.slot !== -1 || !(row.data instanceof Uint8Array)) throw new HarnessError('Missing PDF header.', 'OCR_PROGRESS')
-        const plain = decode(secret, Buffer.from('-1'), row.data)
-        const saved = JSON.parse(plain) as { orders: [string, PendingBatch][]; storedPages?: number }
-        const count = this.db.prepare('SELECT COUNT(*) AS n FROM progress WHERE doc=? AND slot>=0').get(id)?.n
-        if (saved.storedPages !== undefined && saved.storedPages !== count) {
-          throw new HarnessError('Missing PDF checkpoint records.', 'OCR_PROGRESS')
-        }
-        for (const [, { indexes }] of saved.orders) ranges.push({ indexes })
+        const held = [...row.orders.values()].map(({ indexes }) => ({ indexes }))
+        this.markVerified(id, row.data, held)
+        ranges.push(...held)
       }
     }
     const rows = this.db.prepare('SELECT owner, o.data, p.data AS header FROM pdf_orders o'
@@ -277,7 +383,21 @@ export class PdfProgress {
         throw new HarnessError('Missing PDF order journal.', 'OCR_PROGRESS')
       }
       const plain = decode(secret, orderTag(row.owner, row.header), row.data)
-      for (const range of JSON.parse(plain) as Pick<PendingBatch, 'indexes'>[]) ranges.push(range)
+      const held = JSON.parse(plain) as Pick<PendingBatch, 'indexes'>[]
+      this.markVerified(row.owner, row.header, held)
+      ranges.push(...held)
+    }
+    if (this.legacyFile && this.reviewSince !== undefined) {
+      const prior = this.db.prepare('SELECT v.owner, v.pending, p.data FROM pdf_verified v'
+        + ' LEFT JOIN progress p ON p.doc=v.owner AND p.slot=-1'
+        + ' WHERE v.legacy=? AND v.pending IS NOT NULL AND v.owner<>? AND v.family IS NOT ?')
+      for (const row of prior.iterate(this.legacyFile.id, id, id)) {
+        if (typeof row.owner !== 'string' || !(row.pending instanceof Uint8Array) || !(row.data instanceof Uint8Array)) {
+          throw new HarnessError('Missing historical PDF order journal.', 'OCR_PROGRESS')
+        }
+        const plain = decode(this.legacyFile.secret, orderTag(row.owner, row.data), row.pending)
+        ranges.push(...JSON.parse(plain) as Pick<PendingBatch, 'indexes'>[])
+      }
     }
     return ranges
   }
@@ -303,6 +423,7 @@ export class PdfProgress {
     try {
       this.verifyHeader()
       if (orders.size) {
+        this.checkNewOrders(total, orders)
         for (const other of this.readOrders()) {
           const protectedPages = new Set(other.indexes)
           for (const { indexes } of orders.values()) {
@@ -316,9 +437,10 @@ export class PdfProgress {
       for (const page of pages) if (page.finish_reason === 'stop' || settled.includes(page.index)) put(page.index, page)
       const storedPages = this.db.prepare('SELECT COUNT(*) AS n FROM progress WHERE doc=? AND slot>=0').get(this.id)?.n
       const header = put(-1, { total, orders: [...orders], storedPages })
-      this.indexOrders(orders, header)
+      this.indexOrders(orders, header, this.id, true)
       this.db.exec('COMMIT')
       this.lastHeader = header
+      this.savedOrders = new Map([...orders].map(([name, order]) => [name, order.id]))
     } catch (cause) {
       this.db.exec('ROLLBACK')
       throw new HarnessError('Failed to save PDF progress. Verify disk space and previous orders.', 'OCR_PROGRESS', { cause })
@@ -330,5 +452,6 @@ export class PdfProgress {
     this.db.close()
     this.secret.fill(0)
     this.base.secret.fill(0)
+    this.legacyFile?.secret.fill(0)
   }
 }

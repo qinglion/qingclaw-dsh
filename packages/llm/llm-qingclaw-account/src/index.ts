@@ -45,6 +45,7 @@ import { ModelTokenCache } from './model-token.ts'
 import { recoverRequest, waitForRequest } from './network-recovery.ts'
 import { installOcrPolicy } from './ocr-policy.ts'
 import { resumeScope } from './ocr-resume.ts'
+import { approveLegacyUpload } from './ocr-upgrade.ts'
 import { OcrTrace } from './ocr-run.ts'
 import { installOcrSettings } from './ocr-settings.ts'
 import { installSearchObservations } from './search-observations.ts'
@@ -178,6 +179,7 @@ export function apply(ctx: Context, config: Config): void {
   const enabled = installOcrSettings(ctx, ctx.fiber.entry?.options.id ?? name, () => config.ocrDiagnostics.get())
   const beginOcr = installOcrDiagnostics(ctx, enabled)
   const resolvePolicy = installOcrPolicy(ctx, config.ocrCloudTimeoutMs)
+  const previousCapabilities = (config.ocrPreviousCapabilities ?? []).map(({ model, version }) => JSON.stringify([model, version]))
   const runtime = environment.getFrom('DSH_PRIMARY_RUNTIME', ['process'])?.value
   ctx.effect(() => () => Promise.all([tokens.dispose(), keys.dispose(), documents.dispose()]), 'llm-qingclaw-account: credential caches')
   let readEpoch = 0
@@ -650,7 +652,9 @@ export function apply(ctx: Context, config: Config): void {
                   throw error
                 }
               }, exec?.signal, {
-                trace, policy, checkUpload, ...(runtime ? { runtime } : {}), ...(resume ? { resume } : {}),
+                trace, policy, checkUpload, ...(runtime ? { runtime } : {}), previousCapabilities,
+                ...(resume && { resume: { ...resume, sessionCreatedAt: exec?.agent?.session.header?.createdAt ?? 0 } }),
+                approveLegacyUpload: (pages, signal) => approveLegacyUpload(ctx, exec?.agent, fileNameOf(args.path), pages, signal),
               }, !binding || resume ? limits.identity : JSON.stringify([limits.identity, binding.identity]), binding?.identity)
               await binding?.check(exec?.signal)
               options.signal?.throwIfAborted()

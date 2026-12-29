@@ -111,6 +111,8 @@ The desktop checks for updated rendering limits, timeouts and advisory number pa
 
 `ocrCloudTimeoutMs` defaults to 90,000 ms per cloud batch (maximum 180,000).
 
+Hosts can set `ocrPreviousCapabilities` to a list of up to 64 known OCR declarations, each with a `model` and `version` string. The default is an empty list. The client uses these declarations to locate earlier PDF orders locally.
+
 QingClaw enables `ocrDiagnostics` by default only on Desktop, including on upgrade. To opt out, turn off **Settings → General → Data management → Share OCR diagnostics**. The profile keeps the saved choice. A nonempty `DSH_TELEMETRY_DISABLED` forces reporting off without changing that choice. Turning off diagnostics does not affect recognition.
 
 For automatic and cloud PDF reads, the client sends a report to the signed-in account site (`https://qingclaw.com` in production) only if the same login is still active. Each report has a randomly generated event ID, platform, recognition and quality modes, policy revision, large-file flag, page and warning counts, elapsed time and processing status. It excludes file names, paths, document text, raw errors and page images. Local-only mode sends no reports.
@@ -127,7 +129,7 @@ The tool rechecks file access and keys progress by source version, session, logi
 
 If only the OCR model or version changes, the client checks new pending orders for overlapping pages in the same session and login. It can show local text for those pages while keeping other pages eligible for upload. It does not reuse text from another model or version. Recognizing completed pages under a different version can incur another charge.
 
-Older records tied to a specific OCR model and version may remain undiscoverable until you open the PDF with the original settings and version. Check previous charges before resuming after a change. A process exit just before dispatch can also leave an order marked for review even if no upload reached the gateway.
+When you resume after an upgrade, the client checks matching older records before uploading. Pending pages stay local. Previously completed pages from a different legacy version require confirmation before a new paid read. If a record cannot be matched, even another file in an older conversation may need this check. Review your usage first. Only an explicit cloud read can ask for approval, which applies once to the indicated pages. Automatic reads and unanswered prompts keep local results and report the affected pages in `pdf_order_check_pages`. A process exit just before dispatch may leave a review marker even if nothing was uploaded.
 
 Without persistent storage, each live session caches up to 32 files and 8 MiB in total, including paid pages that need review. It can separately retain up to 32 unconfirmed orders. At this limit it stops new orders. If a confirmed page exceeds cache capacity, the first result warns you. While the file stays in memory, retries that include that page return `OCR_CACHE_LIMIT` before upload. You can still select other pages. Check previous orders after closing the session, restarting, changing accounts or evicting the file.
 

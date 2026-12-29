@@ -39,6 +39,13 @@ export interface Config extends Omit<ProtocolConfig, 'models'>, ModelListingConf
   maxConcurrentImages: number
   /** Deadline for a single cloud OCR batch, including credentials and retransmission. */
   ocrCloudTimeoutMs: number
+  /** Previously issued OCR declarations used exclusively to recover older PDF orders. */
+  ocrPreviousCapabilities?: {
+    /** Model identifier used by the earlier OCR declaration. */
+    model: string
+    /** Exact capability revision paired with that model. */
+    version: string
+  }[]
   /** Enable content-free OCR counters for cloud-enabled document reads. */
   ocrDiagnostics: Volatile<boolean>
   /** Website-managed model catalog URL; empty derives it from the inference origin. */
@@ -60,6 +67,9 @@ export const Config = z.object({
   imageReadBatchSize: z.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_IMAGE_READ_BATCH_SIZE),
   maxConcurrentImages: z.number().step(1).min(1).max(4).default(DEFAULT_IMAGE_CONCURRENCY),
   ocrCloudTimeoutMs: z.number().step(1).min(1).max(180_000).default(90_000),
+  ocrPreviousCapabilities: z.array(z.object({
+    model: z.string().min(1).max(256).required(), version: z.string().min(1).max(256).required(),
+  })).max(64).default([]),
   ocrDiagnostics: z.boolean().default(false).volatile(),
   catalogURL: z.string().default('').volatile(),
   imageModel: z.string().default('').volatile(),
@@ -76,6 +86,7 @@ export type Options = Omit<ProtocolOptions, 'models'> & ModelListingOptions & {
   imageReadPreviewBytes?: number
   maxConcurrentImages?: number
   ocrCloudTimeoutMs?: number
+  ocrPreviousCapabilities?: Config['ocrPreviousCapabilities']
   ocrDiagnostics?: boolean
   catalogURL?: string
   imageModel?: string
@@ -132,7 +143,7 @@ export function resolveOptions(options: Options, environment?: LaunchEnvironment
   const {
     modelsTimeoutMs: _timeout, modelsMaxAgeMs: _maxAge, modelOverrides = {},
     modelTokenTimeoutMs = DEFAULT_MODEL_TOKEN_TIMEOUT_MS, catalogURL = '',
-    ocrCloudTimeoutMs: _ocrDeadline, ocrDiagnostics: _ocrDiagnostics,
+    ocrCloudTimeoutMs: _ocrDeadline, ocrDiagnostics: _ocrDiagnostics, ocrPreviousCapabilities: _previousOcr,
     imageReadBatchSize = DEFAULT_IMAGE_READ_BATCH_SIZE, imageReadPreviewBytes = DEFAULT_IMAGE_READ_PREVIEW_BYTES,
     maxSubagentStreams = DEFAULT_SUBAGENT_STREAMS, maxConcurrentImages = DEFAULT_IMAGE_CONCURRENCY,
     imageModel = '', videoModel = '', audioModel = '', ...protocolOptions

@@ -9,6 +9,10 @@ export interface OcrRun {
   /** A waiting reader may consume the previous result without retrying its unconfirmed orders. */
   readonly deferPendingRetry?: boolean
   readonly resume?: ResumeScope
+  /** Past declarations supplied by the Host, never by document arguments. */
+  readonly previousCapabilities?: readonly string[]
+  /** Offer one human decision for this request, excluding known pending pages. */
+  readonly approveLegacyUpload?: (pages: readonly number[], signal: AbortSignal) => Promise<boolean>
   readonly trace?: OcrTrace
   /** Check the serialized upload against the current provider before recording a pending order. */
   readonly checkUpload?: (size: number) => void

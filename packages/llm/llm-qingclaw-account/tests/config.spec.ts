@@ -75,3 +75,13 @@ it('uses the launch gateway after explicit settings and before the production de
   expect(resolveOptions({}, environment).protocol.baseURL).toBe('https://gateway.test/deployment/v1')
   expect(resolveOptions({ baseURL: 'https://profile.test/v1' }, environment).protocol.baseURL).toBe('https://profile.test/v1')
 })
+
+it('accepts only bounded historical OCR declarations and keeps them out of protocol options', () => {
+  const history = [{ model: 'reader', version: 'v1' }]
+  const options = plainOptions(Config({ ocrPreviousCapabilities: history }))
+  expect(options.ocrPreviousCapabilities).toEqual(history)
+  expect(resolveOptions(options).protocol).not.toHaveProperty('ocrPreviousCapabilities')
+  for (const entries of [[{ version: 'v1' }], [{ model: 'reader', version: '' }], Array(65).fill(history[0])]) {
+    expect(() => Config({ ocrPreviousCapabilities: entries })).toThrow()
+  }
+})

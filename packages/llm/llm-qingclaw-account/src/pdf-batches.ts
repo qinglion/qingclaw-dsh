@@ -123,7 +123,9 @@ interface BatchRead {
   cached: ReadonlyMap<number, OcrPage> | undefined
   cachedReceipt?: PdfReceipt | undefined
   pending: Map<string, PendingBatch>
-  otherOrders?: readonly Pick<PendingBatch, 'indexes'>[] | undefined
+  otherOrders?: Pick<PendingBatch, 'indexes'>[]
+  legacyReview?: ReadonlySet<number> | 'unknown'
+  confirmLegacyRead?: (indexes: readonly number[]) => void
   upload: CloudUpload
   signal: AbortSignal
   checkpoint(total: number, pages: OcrPage[], settled?: readonly number[], receipt?: PdfReceipt): void
@@ -209,6 +211,23 @@ export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
       order.blocked || order.interrupted || request.run.deferPendingRetry
       || (order.indexes.length ? !order.indexes.every(index => free.has(index)) : !wholeRead || hits.length > 0))
     const otherOrders = request.otherOrders ?? []
+    let legacyHeld = false
+    const prior = request.legacyReview
+    if (prior && remaining.length) {
+      const known = new Set(pendingPages([...request.pending.values(), ...otherOrders], remaining))
+      const uncertain = remaining.filter(index => !known.has(index + 1) && (prior === 'unknown' || prior.has(index)))
+      if (uncertain.length) {
+        const approved = args.source === 'cloud'
+          && await request.run.approveLegacyUpload?.(uncertain.map(index => index + 1), signal)
+        signal.throwIfAborted()
+        if (approved) request.confirmLegacyRead?.(uncertain)
+        else {
+          legacyHeld = true
+          otherOrders.push({ indexes: uncertain })
+          notices.add('These pages may have been recognized before. Check prior charges before requesting cloud OCR. Local results are shown.')
+        }
+      }
+    }
     const review = pendingPages([...paused, ...otherOrders], remaining)
     const held = new Set(review)
     const first = requested[0]
@@ -365,7 +384,7 @@ export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
     if ([...request.pending.values()].some(order => order.blocked)) {
       notices.add('An earlier cloud OCR order cannot be replayed. Check the order before requesting another paid pass.')
     }
-    if ((request.pending.size || unconfirmed.length) && !cloud.interrupted) notices.add('A previous OCR order remains unconfirmed. Check its status before retrying.')
+    if (!legacyHeld && (request.pending.size || unconfirmed.length) && !cloud.interrupted) notices.add('A previous OCR order remains unconfirmed. Check its status before retrying.')
     if (blocked.length) {
       blocked.sort((a, b) => a.page - b.page)
       processing.oversized_or_unsplittable_pages = blocked.map(entry => entry.page)

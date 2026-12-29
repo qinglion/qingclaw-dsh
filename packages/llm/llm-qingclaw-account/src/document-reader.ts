@@ -268,10 +268,16 @@ export class DocumentReader {
     if (owner) this.sessions.set(owner, scope)
     const identity = bytes instanceof Uint8Array ? createHash('sha256').update(bytes).digest('hex') : bytes.key
     const format = extname(args.path).toLowerCase()
-    const { key: version, orderKey } = pdfProgressKeys([identity, format, run.resume && createHash('sha256').update(run.resume.secret).digest('hex'),
+    const parts = [identity, format, run.resume && createHash('sha256').update(run.resume.secret).digest('hex'),
       args.source ?? 'auto', args.purpose ?? 'text_recognition', args.inspect_images ?? false, args.quality ?? 'fast',
-    ], capability)
-    if (run.resume) run = { ...run, resume: { ...run.resume, orderKey } }
+    ]
+    const { key: version, orderKey } = pdfProgressKeys(parts, capability)
+    if (run.resume) {
+      const previousKeys = (run.previousCapabilities ?? []).map(previous => pdfProgressKeys(parts, previous).key)
+      const localOnly = args.source === 'local'
+      const legacyFileKey = localOnly ? orderKey : JSON.stringify(['legacy-pdf', identity, format])
+      run = { ...run, resume: { ...run.resume, orderKey, previousKeys, legacyFileKey, localOnly } }
+    }
     const memoryOrderKey = !run.resume && format === '.pdf' ? JSON.stringify([memoryAccount, orderKey]) : undefined
     const key = memoryOrderKey ? JSON.stringify([memoryAccount, version]) : version
     const resumeDir = run.resume?.dir
@@ -361,11 +367,16 @@ export class DocumentReader {
     upload: Parameters<typeof readDocument>[3], signal: AbortSignal, run: OcrRun,
     disk: PdfProgress | undefined, pending: Map<string, PendingBatch>,
   ): Promise<OcrDocument> {
-    const otherOrders = disk?.otherOrders ?? scope.otherOrders
+    // Both the scheduler and the checkpoint filter must see any pages held for this read.
+    const otherOrders = [...(disk?.otherOrders ?? scope.otherOrders ?? [])]
     const cached = cachedFile(scope, key)
     return readPdfBatches({
       input, args, indexes, cached: disk?.pages ?? cached?.pages, pending, upload, signal, run,
       otherOrders,
+      ...(disk?.legacyReview && {
+        legacyReview: disk.legacyReview,
+        confirmLegacyRead: (indexes) => { disk.approveLegacyRead(indexes) },
+      }),
       cachedReceipt: cached?.receipt,
       checkpoint: (total, pages, settled, receipt) => {
         if (pages.length && !settled) signal.throwIfAborted()
@@ -431,7 +442,7 @@ export class DocumentReader {
         return this.large(scope, key, memoryPdf(key, bytes, count), args, indexes, upload, signal, run)
       }
       return this.withOrders(scope, key, signal, run, async (disk, pending) => {
-        if (disk?.otherOrders.length || scope.otherOrders?.length) {
+        if (disk?.legacyReview || disk?.otherOrders.length || scope.otherOrders?.length) {
           const total = count || await checkedCount(bytes, indexes ?? [0], signal)
           return this.batches(scope, key, memoryPdf(key, bytes, total), args, indexes, upload, signal, run, disk, pending)
         }

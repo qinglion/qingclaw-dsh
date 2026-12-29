@@ -6928,6 +6928,13 @@ export interface Config extends Omit<ProtocolConfig, 'models'>, ModelListingConf
   maxConcurrentImages: number
   /** Deadline for a single cloud OCR batch, including credentials and retransmission. */
   ocrCloudTimeoutMs: number
+  /** Previously issued OCR declarations used exclusively to recover older PDF orders. */
+  ocrPreviousCapabilities?: {
+    /** Model identifier used by the earlier OCR declaration. */
+    model: string
+    /** Exact capability revision paired with that model. */
+    version: string
+  }[]
   /** Enable content-free OCR counters for cloud-enabled document reads. */
   ocrDiagnostics: Volatile<boolean>
   /** Website-managed model catalog URL; empty derives it from the inference origin. */
