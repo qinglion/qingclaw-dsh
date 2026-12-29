@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { Welcome } from '../src/client/WelcomePage.tsx'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { resolveDesktopLocale } from '../src/locale.ts'
+import { SHIPPED_LOCALE_IDS } from '../../../scripts/shipped-locales.ts'
 import type { AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
 import type { WelcomeSaveResult, WelcomeNotice } from '../src/welcome-api.ts'
 
@@ -326,6 +327,18 @@ it.each(['zh-CN', 'en'])('says once that a startup recovery reset the credential
   mount(language, takeNotice)
   await act(async () => {})
   expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it.each(SHIPPED_LOCALE_IDS)('offers only account sign-in after reset when API-key login is hidden: %s', async (language) => {
+  const takeNotice = vi.fn<() => Promise<WelcomeNotice | undefined>>().mockResolvedValueOnce('credentials-reset')
+  const view = mount(language, takeNotice, false)
+  await act(async () => {})
+  const message = screen.getByRole('alert').textContent
+  expect(message).not.toMatch(/api/iu)
+  expect(message).toBe(view.api.messages.welcomeCredentialsResetSignIn)
+  expect(view.button('#sign-in').closest('[hidden]')).toBeNull()
+  expect(view.button('#api-key').hidden).toBe(true)
+  expect(view.button('#auth-api-key').hidden).toBe(true)
 })
 
 it('does not infer a notification from a retained expired account snapshot', async () => {

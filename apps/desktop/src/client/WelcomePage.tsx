@@ -176,9 +176,10 @@ export function Welcome({ api, allowApiKeyLogin = QINGCLAW_DESKTOP_DISTRIBUTION.
       : phase === 'failed' ? m.welcomeAuthFailed : m.welcomeAuthExchanging
   const heading = page === 'entry' ? 'welcome-heading' : page === 'key' ? 'key-title' : 'auth-status'
   const dismissNotice = useCallback((): void => { setNotice(undefined) }, [])
+  const resetMessage = allowApiKeyLogin ? m.welcomeCredentialsReset : m.welcomeCredentialsResetSignIn
 
   return <>
-    {notice !== undefined && <Toast text={notice === 'session-expired' ? m.welcomeSessionExpired : m.welcomeCredentialsReset} onDone={dismissNotice} />}
+    {notice !== undefined && <Toast text={notice === 'session-expired' ? m.welcomeSessionExpired : resetMessage} onDone={dismissNotice} />}
     <div className="titlebar" aria-hidden="true" />
     <main className="welcome" aria-labelledby={heading}>
       <img className="brand" src="assets/welcome-brand.svg" alt={m.welcomeBrand} width="472" height="40" />
