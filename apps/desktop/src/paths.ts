@@ -6,6 +6,7 @@ import { QINGCLAW_DESKTOP_PROFILE_NAME } from './qingclaw-data-isolation.ts'
 
 /** Stable QingClaw Desktop installation paths under its isolated Harness home. */
 export interface DesktopPaths {
+  readonly dshHome: string
   readonly profile: string
   readonly lock: string
 }
@@ -18,6 +19,7 @@ export interface DesktopPaths {
 export function resolveDesktopPaths(dshHome: string = resolveDshHome()): DesktopPaths {
   const profile = join(dshHome, 'profiles', QINGCLAW_DESKTOP_PROFILE_NAME)
   return {
+    dshHome,
     profile,
     lock: join(profile, 'lock'),
   }

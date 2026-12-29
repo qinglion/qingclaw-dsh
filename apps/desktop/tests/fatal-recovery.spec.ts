@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { MessageBoxOptions } from 'electron'
 import { CRASH_REPORT_WAIT_MS, CREDENTIALS_RESET_ARGUMENT, DesktopFatalRecovery, relaunchArguments } from '../src/fatal-recovery.ts'
 import type { CrashReportSource } from '../src/crash-report.ts'
+import { MigrationBackupError } from '../src/pre-migration-backup.ts'
 import { DesktopHostFatalError } from '../src/host-process.ts'
 import { resolveDesktopLocale, type DesktopMessages } from '../src/locale.ts'
 import { invalidCredentialsDocument, type CredentialsDocumentIssue } from '@deepseek-ai/dsh-credentials-local/document-recovery'
@@ -603,4 +604,19 @@ it('carries the reset notice into the restart that follows a reset and into no o
   expect(relaunchArguments(afterReset)).toEqual(['--updated'])
   expect(relaunchArguments(afterReset, 'credentials-reset')).toEqual(['--updated', CREDENTIALS_RESET_ARGUMENT])
   expect(relaunchArguments([launched[0]!])).toEqual([])
+})
+
+it.each(['en', 'zh-CN'])('offers a safe retry for a blocked migration in %s', async (locale) => {
+  const { operations, choice, stopped, recovery } = fixture(locale)
+  const pending = recovery.report(new MigrationBackupError(), 'main')
+  await shown(operations)
+  const dialog = operations.show.mock.calls[0]![0]
+  expect(dialog.detail).toContain(operations.messages().migrationBackupFailed)
+  expect(dialog.detail).not.toContain(operations.messages().startupReinstallAdvice)
+  expect(dialog.buttons).toEqual([operations.messages().exitApplication, operations.messages().restartApplication])
+  choice.resolve({ response: 1, checkboxChecked: false })
+  stopped.resolve(undefined)
+  await pending
+  expect(operations.restart).toHaveBeenCalledOnce()
+  expect(operations.disablePlugins).not.toHaveBeenCalled()
 })

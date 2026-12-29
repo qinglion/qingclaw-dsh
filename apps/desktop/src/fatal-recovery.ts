@@ -6,6 +6,7 @@ import { credentialsDocumentFailureOf, type CredentialsDocumentFailure, type Cre
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import type { CrashReportSource } from './crash-report.ts'
 import { formatDesktopMessage, type DesktopMessages } from './locale.ts'
+import { MigrationBackupError } from './pre-migration-backup.ts'
 import { desktopErrorState } from './startup-error.ts'
 
 /** Told to the next process so its welcome entry can say why no credential is stored. */
@@ -126,8 +127,8 @@ interface RecoveryChoices {
   readonly cancelId: number
 }
 
-/** The recovery a dialog offers: general, listener conflict, or a rejected credentials document before and after a failed reset. */
-type RecoveryKind = 'general' | 'address-in-use' | 'credentials' | 'credentials-reset-failed'
+/** Select actions for startup, migration, listener, or credentials failures. */
+type RecoveryKind = 'general' | 'migration-backup' | 'address-in-use' | 'credentials' | 'credentials-reset-failed'
 
 /**
  * Order for `dialog.showMessageBox` of buttons listed as they appear on screen from the leading edge.
@@ -154,7 +155,7 @@ function recoveryChoices(kind: RecoveryKind, report: boolean, exportAvailable: b
     const actions = messageBoxOrder(onScreen)
     return { actions, defaultId: actions.indexOf(primary), cancelId: actions.indexOf('exit') }
   }
-  const actions: RecoveryAction[] = kind === 'address-in-use' ? ['exit', 'restart'] : ['exit', 'restart', 'disable-plugins']
+  const actions: RecoveryAction[] = kind === 'address-in-use' || kind === 'migration-backup' ? ['exit', 'restart'] : ['exit', 'restart', 'disable-plugins']
   if (report) actions.push('report')
   if (exportAvailable) actions.push('export')
   return { actions, defaultId: 1, cancelId: 0 }
@@ -209,11 +210,13 @@ export class DesktopFatalRecovery {
     for (;;) {
       const addressInUse = credentials === undefined && /\blisten EADDRINUSE\b/u.test(detail)
       let kind: RecoveryKind = 'general'
-      if (addressInUse) kind = 'address-in-use'
+      if (error instanceof MigrationBackupError) kind = 'migration-backup'
+      else if (addressInUse) kind = 'address-in-use'
       else if (credentials !== undefined) kind = operationFailed ? 'credentials-reset-failed' : 'credentials'
       const { actions, defaultId, cancelId } = recoveryChoices(kind, this.reportState.kind !== 'failed', this.operations.exportDiagnostics !== undefined)
       let body: string
-      if (addressInUse) body = `${messages.startupAddressInUse}${reportLine(messages, this.reportState)}`
+      if (kind === 'migration-backup') body = messages.migrationBackupFailed + reportLine(messages, this.reportState)
+      else if (addressInUse) body = `${messages.startupAddressInUse}${reportLine(messages, this.reportState)}`
       else if (credentials === undefined) body = dialogDetail(detail, messages, this.reportState, messages.startupReinstallAdvice)
       else if (operationFailed) body = dialogDetail(detail, messages, this.reportState, undefined)
       else body = credentialsDetail(credentials, messages, this.reportState)

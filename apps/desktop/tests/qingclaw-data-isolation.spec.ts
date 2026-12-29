@@ -154,6 +154,7 @@ describe('QingClaw Desktop data isolation', () => {
 
   it('uses a QingClaw-specific profile name', () => {
     expect(resolveDesktopPaths('/qingclaw/dsh-home')).toEqual({
+      dshHome: '/qingclaw/dsh-home',
       profile: join('/qingclaw/dsh-home', 'profiles', 'qingclaw-desktop'),
       lock: join('/qingclaw/dsh-home', 'profiles', 'qingclaw-desktop', 'lock'),
     })

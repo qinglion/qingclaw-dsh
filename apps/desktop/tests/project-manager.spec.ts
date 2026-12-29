@@ -365,3 +365,110 @@ it('adds the Desktop bundle to an existing profile before third-party overrides 
     '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-qingclaw-bundle', '@deepseek-ai/dsh-desktop-host', 'third-party',
   ])
 })
+
+describe('storage migration before Host startup', () => {
+  function fixture() {
+    const { manager } = setup()
+    const source = join(manager.paths.dshHome, 'storages')
+    const backups = join(manager.paths.dshHome, 'pre-v3-backups')
+    mkdirSync(source, { recursive: true })
+    function put(name: string, version: number, entry = '任务') {
+      const raw = JSON.stringify({ unit: { name, version }, global: { entry }, tables: {} }, null, 2) + '\n'
+      writeFileSync(join(source, name + '.json'), raw)
+      return raw
+    }
+    return { manager, source, backups, put }
+  }
+
+  it('keeps exact original versions across subsequent starts and a partially migrated upgrade', async () => {
+    const { manager, source, backups, put } = fixture()
+    const workspace = put('workspace', 2)
+    const schedule = put('schedule', 2)
+    put('settings', 2)
+    await manager.applyRelease()
+    const copies = readdirSync(backups).sort()
+    expect(copies).toHaveLength(2)
+    expect(copies.map(name => readFileSync(join(backups, name), 'utf8'))).toEqual([schedule, workspace])
+    expect(readFileSync(join(source, 'workspace.json'), 'utf8')).toBe(workspace)
+    if (process.platform !== 'win32') {
+      expect(lstatSync(backups).mode & 0o077).toBe(0)
+      for (const name of copies) expect(lstatSync(join(backups, name)).mode & 0o077).toBe(0)
+    }
+    put('workspace', 3)
+    await manager.applyRelease()
+    expect(readdirSync(backups).sort()).toEqual(copies)
+    const changed = put('schedule', 2, 'new task')
+    await manager.applyRelease()
+    expect(readdirSync(backups).map(name => readFileSync(join(backups, name), 'utf8')).sort())
+      .toEqual([workspace, schedule, changed].sort())
+  })
+
+  it('protects a v1 schedule even without a workspace and refuses to replace a damaged copy', async () => {
+    const { manager, source, backups, put } = fixture()
+    const raw = put('schedule', 1)
+    await manager.applyRelease()
+    const [file] = readdirSync(backups)
+    const path = join(backups, file!)
+    expect(readFileSync(path, 'utf8')).toBe(raw)
+    writeFileSync(path, 'incomplete')
+    await expect(manager.applyRelease()).rejects.toMatchObject({ code: 'DESKTOP_MIGRATION_BACKUP_FAILED' })
+    expect(readFileSync(path, 'utf8')).toBe('incomplete')
+    expect(readFileSync(join(source, 'schedule.json'), 'utf8')).toBe(raw)
+    expect(existsSync(manager.paths.lock)).toBe(false)
+  })
+
+  it('stops before profile initialization when backup storage is unavailable and allows retry', async () => {
+    const { manager, source, backups, put } = fixture()
+    const raw = put('workspace', 2)
+    writeFileSync(backups, 'occupied')
+    await expect(manager.applyRelease()).rejects.toMatchObject({ code: 'DESKTOP_MIGRATION_BACKUP_FAILED' })
+    expect(existsSync(join(manager.paths.profile, 'package.json'))).toBe(false)
+    expect(readFileSync(join(source, 'workspace.json'), 'utf8')).toBe(raw)
+    unlinkSync(backups)
+    await manager.applyRelease()
+    expect(readdirSync(backups)).toHaveLength(1)
+  })
+
+  it('does not follow a redirected backup directory', async () => {
+    const { manager, backups, put } = fixture()
+    put('workspace', 2)
+    const other = temporaryRoot()
+    symlinkSync(other, backups, process.platform === 'win32' ? 'junction' : 'dir')
+    await expect(manager.applyRelease()).rejects.toMatchObject({ code: 'DESKTOP_MIGRATION_BACKUP_FAILED' })
+    expect(readdirSync(other)).toEqual([])
+  })
+
+  it('keeps a separate first snapshot if v3 still contains directory records', async () => {
+    const { manager, source, backups } = fixture()
+    function interrupted(name: string, tables: object) {
+      const raw = JSON.stringify({ unit: { name, version: 3 }, global: {}, tables })
+      writeFileSync(join(source, name + '.json'), raw)
+      return raw
+    }
+    const workspace = interrupted('workspace', { workspaces: { a: { defaultEnvironmentId: 'env' }, b: { path: '/old' } } })
+    const schedule = interrupted('schedule', { tasks: { a: { target: { create: { cwd: '/old' } } } } })
+    await manager.applyRelease()
+    interrupted('schedule', { tasks: { a: { target: { create: { cwd: '/other' } } } } })
+    await manager.applyRelease()
+    expect(readdirSync(backups).sort()).toEqual(['schedule-partial-v3.json', 'workspace-partial-v3.json'])
+    expect(readFileSync(join(backups, 'workspace-partial-v3.json'), 'utf8')).toBe(workspace)
+    const partial = join(backups, 'schedule-partial-v3.json')
+    expect(readFileSync(partial, 'utf8')).toBe(schedule)
+    writeFileSync(partial, 'incomplete')
+    await expect(manager.applyRelease()).rejects.toMatchObject({ code: 'DESKTOP_MIGRATION_BACKUP_FAILED' })
+    expect(readFileSync(partial, 'utf8')).toBe('incomplete')
+  })
+
+  it('leaves current and foreign formats to the storage owner', async () => {
+    const { manager, source, backups, put } = fixture()
+    put('workspace', 3)
+    put('schedule', 3)
+    await manager.applyRelease()
+    expect(existsSync(backups)).toBe(false)
+    writeFileSync(join(source, 'workspace.json'), '{')
+    writeFileSync(join(source, 'schedule.json'), '{"unit":{"name":"other","version":2}}')
+    await manager.applyRelease()
+    expect(existsSync(backups)).toBe(false)
+    expect(readFileSync(join(source, 'workspace.json'), 'utf8')).toBe('{')
+  })
+})
