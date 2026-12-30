@@ -2131,3 +2131,38 @@ describe('read-only PDF receipt recovery', () => {
     expect(submissions).toHaveLength(1)
   })
 })
+
+it('looks up the original order after closing a read during upload', async () => {
+  const profileDir = await mkdtemp(join(tmpdir(), 'qc-closed-ocr-'))
+  profiles.push(profileDir)
+  const controller = new AbortController()
+  const grant = serve(() => { throw new Error('Unexpected request') })
+  const methods: string[] = []
+  let id = ''
+  vi.stubGlobal('fetch', async (input: string | URL, init?: RequestInit) => {
+    if (init?.body instanceof FormData) {
+      methods.push('POST')
+      id = new Headers(init.headers).get('x-qingclaw-request-id')!
+      controller.abort()
+      throw controller.signal.reason
+    }
+    if (!String(input).endsWith('/tools/ocr/result')) return grant(input, init)
+    methods.push(String(init?.method))
+    return Response.json({ page_count: 1, pages: [{ index: 0, text: 'Original OCR', finish_reason: 'stop' }] },
+      { headers: { 'X-QingClaw-Request-ID': id } })
+  })
+  const read = async (signal: AbortSignal) => {
+    const { registered, ctx } = await mount({ profileDir, sourceText: textPdf(['Local copy']) })
+    try {
+      return await tool(registered, 'parse_document').execute({ path: 'report.pdf', source: 'cloud' }, {
+        agent: { session: { id: 'pdf-close-test' } }, signal, callId: 'original',
+      })
+    } finally {
+      contexts.splice(contexts.indexOf(ctx), 1)
+      await ctx.fiber.dispose()
+    }
+  }
+  await expect(read(controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+  await expect(read(new AbortController().signal)).resolves.toContain('Original OCR')
+  expect(methods).toEqual(['POST', 'GET'])
+})

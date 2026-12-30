@@ -51,7 +51,7 @@ import { OcrTrace } from './ocr-run.ts'
 import { installOcrSettings } from './ocr-settings.ts'
 import { installSearchObservations } from './search-observations.ts'
 import { installOcrDiagnostics } from './ocr-diagnostics.ts'
-import { documentInput, type PendingBatch } from './pdf-batches.ts'
+import { documentInput, type PdfDispatch } from './pdf-batches.ts'
 import { DocumentReader, type DocumentArgs } from './document-reader.ts'
 import { formatOcrPreview, prepareOcrOutput } from './ocr-output.ts'
 import { installQueuedLogin } from './queued-login.ts'
@@ -377,7 +377,7 @@ export function apply(ctx: Context, config: Config): void {
       signal: AbortSignal | undefined,
       binding: Awaited<ReturnType<typeof bindRead>> | undefined,
       upload?: { index: number; credential: NonNullable<Awaited<ReturnType<typeof gatewayTool>>> }
-        | { order: string | undefined; recovery: PendingBatch['recovery']; timeoutMs: number },
+        | { order: string | undefined; recovery: PdfDispatch | undefined; timeoutMs: number },
     ): Promise<Record<string, unknown>> => {
       signal?.throwIfAborted()
       if (binding) billing.checkTurnLogin(exec?.agent?.session, binding.original)
@@ -411,7 +411,11 @@ export function apply(ctx: Context, config: Config): void {
       const { response, text } = await recoverRequest(kind, end - Date.now(), signal, async (attemptSignal, attempt) => {
         try {
           await binding?.check(attemptSignal)
-          const result = await credential.post(fetch, form, headers, attemptSignal, segment !== undefined || attempt > 0)
+          const dispatch: typeof fetch = (input, init) => {
+            if (batch?.recovery) batch.recovery.sent = true
+            return fetch(input, init)
+          }
+          const result = await credential.post(dispatch, form, headers, attemptSignal, segment !== undefined || attempt > 0)
           // Do not turn a known rejection into a resend when its error body is truncated.
           const text = result.ok ? await result.text() : await result.text().catch(() => '')
           return { response: result, text }

@@ -60,6 +60,13 @@ export interface PendingBatch {
   retryable?: true
 }
 
+/** Receipt metadata and the point at which the transport may have sent the request. */
+export interface PdfDispatch {
+  readonly origin: string
+  readonly key: string
+  sent: boolean
+}
+
 /**
  * List selected pages whose orders still lack verified receipts, including locally readable pages.
  * @param orders - outstanding orders for this document and configuration.
@@ -87,7 +94,7 @@ export function pendingPages(orders: Iterable<Pick<PendingBatch, 'indexes'>>, re
  */
 export async function submitPdfOrder(
   orders: Map<string, PendingBatch>, indexes: readonly number[], checkpoint: () => void,
-  submit: (id: string, recovery?: PendingBatch['recovery']) => Promise<Record<string, unknown>>, origin?: string,
+  submit: (id: string, recovery?: PdfDispatch) => Promise<Record<string, unknown>>, origin?: string,
 ): Promise<Record<string, unknown>> {
   const key = JSON.stringify(indexes)
   const previous = orders.get(key)
@@ -106,12 +113,17 @@ export async function submitPdfOrder(
     else orders.delete(key)
     throw error
   }
+  const attempt = recovery && { ...recovery, sent: false }
   try {
-    return recovery ? await submit(id, recovery) : await submit(id)
+    return attempt ? await submit(id, attempt) : await submit(id)
   } catch (error) {
-    // Keep the pre-dispatch stop for an unreadable receipt or an explicit pending settlement.
-    if (error instanceof LlmError && error.code === 'HTTP_409') orders.set(key, { ...batch, blocked: true })
-    else if (recovery && error instanceof LlmError && ['TRANSPORT', 'TIMEOUT', 'ABORTED'].includes(error.code)) {
+    // Only the live process knows that cancellation preceded the first fetch.
+    if (attempt && !attempt.sent) {
+      if (previous) orders.set(key, previous)
+      else orders.delete(key)
+    } else if (error instanceof LlmError && error.code === 'HTTP_409') {
+      orders.set(key, { ...batch, blocked: true })
+    } else if (attempt && (!(error instanceof LlmError) || ['TRANSPORT', 'TIMEOUT', 'ABORTED'].includes(error.code))) {
       orders.set(key, { ...batch, blocked: true, interrupted: true })
     } else if (!(error instanceof LlmError) || (error.code !== 'INVALID_RESPONSE' && error.code !== 'OCR_BILLING_PENDING')) {
       orders.set(key, { ...batch, retryable: true })

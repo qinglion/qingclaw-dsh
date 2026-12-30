@@ -283,3 +283,23 @@ it('rejects an order range whose original journal disappeared', async () => {
   await expect(read('B', [2])).rejects.toMatchObject({ code: 'OCR_PROGRESS' })
   expect(upload).toHaveBeenCalledOnce()
 })
+
+it('rolls back a cancelled order before dispatch but keeps a durable stop once a PDF may have been sent', async () => {
+  const orders = new Map<string, PendingBatch>()
+  const origin = 'https://gateway.test'
+  const checkpoint = vi.fn(() => JSON.stringify([...orders]))
+  const cancelled = new DOMException('Closed', 'AbortError')
+  await expect(submitPdfOrder(orders, [2], checkpoint, async () => { throw cancelled }, origin)).rejects.toBe(cancelled)
+  expect(orders.size).toBe(0)
+  expect(checkpoint.mock.results.at(-1)?.value).toBe('[]')
+  await expect(submitPdfOrder(orders, [2], checkpoint, async (_id, attempt) => {
+    if (!attempt) throw new Error('Missing receipt context')
+    attempt.sent = true
+    throw cancelled
+  }, origin)).rejects.toBe(cancelled)
+  expect(orders.get('[2]')).toMatchObject({ recovery: { origin }, interrupted: true, blocked: true })
+  expect(orders.get('[2]')?.recovery).not.toHaveProperty('sent')
+  const retry = vi.fn()
+  await expect(submitPdfOrder(orders, [2], checkpoint, retry, origin)).rejects.toMatchObject({ code: 'HTTP_409' })
+  expect(retry).not.toHaveBeenCalled()
+})
