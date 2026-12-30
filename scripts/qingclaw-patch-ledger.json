@@ -131,8 +131,8 @@
     {
       "glob": "packages/client/ui-conversation/**",
       "kind": "feature",
-      "intent": "输入草稿预填与会话视图扩展",
-      "exit": "上游接受 stageDraft 后删除"
+      "intent": "输入草稿预填与会话视图扩展，任务面板按轮次结束原因停止动画并展示额度暂停状态",
+      "exit": "上游接受 stageDraft 并支持任务面板跟随轮次结束状态后分别移除"
     },
     {
       "glob": "packages/client/ui-agent-preset/**",

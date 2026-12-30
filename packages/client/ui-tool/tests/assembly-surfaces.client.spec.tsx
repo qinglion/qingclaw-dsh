@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, waitFor } from '@testing-library/react'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import type { ISession } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import type { TodoItem } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import {
@@ -146,8 +146,34 @@ describe('Host home in Tool rows', () => {
 })
 
 describe('todo_write assembly (product registrations, no outlet twins)', () => {
+  it.each([
+    { kind: 'aborted', reason: { kind: 'user' } },
+    { kind: 'completed' },
+    { kind: 'interrupted' },
+    { kind: 'error', error: { code: 'TRANSPORT', message: 'offline' } },
+  ] as const)('stops the task spinner without blaming credits on $kind', async (reason) => {
+    const runtime = await bench([todoResult(3)])
+    await runtime.sessions.updateSessionSnapshot(SID, (state) => { state.running = true })
+    runtime.sessions.behavior(SID).projections.set('todos', TODOS)
+    const view = runtime.renderRoot()
+    const panel = view.getByTestId('todo-panel')
+    fireEvent.click(panel.querySelector('button')!)
+    expect(panel.querySelector('[data-state="ongoing"]')).not.toBeNull()
+    await runtime.sessions.appendEvent(SID, { type: 'event', event: {
+      type: 'step/end', seq: SessionSeq(5), time: 3100, data: { turn: 1, step: 1 },
+    } })
+    await runtime.sessions.appendEvent(SID, { type: 'event', event: {
+      type: 'turn/end', seq: SessionSeq(6), time: 3200, data: { turn: 1, reason },
+    } })
+    await waitFor(() => { expect(panel.textContent).toContain('2 未完成') })
+    expect(panel.textContent).not.toMatch(/进行中|额度/)
+    expect(panel.querySelector('[data-state="ongoing"]')).toBeNull()
+    await runtime.dispose()
+  })
+
   it('reaches the keyed toolview row and the dock plan strip, and the strip follows projection retirement', async () => {
     const runtime = await bench([todoResult(3)])
+    await runtime.sessions.updateSessionSnapshot(SID, (state) => { state.running = true })
     // The dock strip reads the host-computed 'todos' projection.
     runtime.sessions.behavior(SID).projections.set('todos', TODOS)
     const view = runtime.renderRoot()
@@ -166,6 +192,18 @@ describe('todo_write assembly (product registrations, no outlet twins)', () => {
     expect([...panel!.querySelectorAll('li')].map(li => li.getAttribute('data-status')))
       .toEqual(['completed', 'in_progress', 'pending'])
 
+    // The terminal event can arrive before the session becomes idle or another todo is written.
+    await runtime.sessions.appendEvent(SID, { type: 'event', event: {
+      type: 'step/end', seq: SessionSeq(5), time: 3100, data: { turn: 1, step: 1 },
+    } })
+    await runtime.sessions.appendEvent(SID, { type: 'event', event: {
+      type: 'turn/end', seq: SessionSeq(6), time: 3200,
+      data: { turn: 1, reason: { kind: 'error', error: { code: 'ACCOUNT_QUOTA_HELD', message: 'held' } } },
+    } })
+    await waitFor(() => { expect(panel!.textContent).toContain('额度暂被占用，任务已暂停') })
+    expect(panel!.querySelector('[data-state="ongoing"]')).toBeNull()
+    expect(panel!.textContent).not.toContain('额度不足')
+
     // Next turn retires the standing plan (host pushes null): the strip
     // clears while the historical row stays in the flow.
     await runtime.flush()
@@ -174,6 +212,13 @@ describe('todo_write assembly (product registrations, no outlet twins)', () => {
       expect(view.container.querySelector('[data-testid="todo-panel"]')).toBeNull()
     })
     expect(view.container.querySelector('[data-tool="todo_write"]')).not.toBeNull()
+    await runtime.sessions.appendEvent(SID, { type: 'event', event: {
+      type: 'turn/start', seq: SessionSeq(7), time: 3300, data: { turn: 2 },
+    } })
+    runtime.sessions.behavior(SID).projections.set('todos', TODOS)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-testid="todo-panel"]')?.textContent).toContain('1 进行中')
+    })
     await runtime.dispose()
   })
 })

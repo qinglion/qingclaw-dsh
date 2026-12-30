@@ -80,6 +80,22 @@
   white-space: nowrap;
 }
 
+.pause,
+.pausedItem {
+  color: var(--dsw-alias-state-warn-label);
+  font-weight: 500;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.pause {
+  display: block;
+}
+
+.pausedItem {
+  flex: none;
+}
+
 .chevron {
   display: grid;
   flex: none;
