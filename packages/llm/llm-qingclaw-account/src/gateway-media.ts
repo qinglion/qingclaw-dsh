@@ -1,5 +1,5 @@
 /** Account-bound media submissions and delivery receipts on the inference gateway. */
-import { Buffer } from 'node:buffer'
+import { readBody } from './gateway-response.ts'
 import { randomBytes } from 'node:crypto'
 import { parseCapabilities, type MediaCatalog } from './media-capabilities.ts'
 import { LlmError } from '@deepseek-ai/dsh-llm'
@@ -52,31 +52,6 @@ export interface GatewayMedia {
 
 function unconfirmed(id: string, cause?: unknown) {
   return new LlmError('暂时无法确认生成结果，请用 media_get 查询 ' + id + '，请勿重新生成。', 'INVALID_RESPONSE', { cause })
-}
-
-async function readBody(response: Response, max: number): Promise<unknown> {
-  if (!response.body) return
-  const reader = response.body.getReader()
-  const chunks: Uint8Array[] = []
-  let size = 0
-  try {
-    if (Number(response.headers.get('content-length')) > max) return
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-      size += value.byteLength
-      if (size > max) return
-      chunks.push(value)
-    }
-  } finally {
-    await reader.cancel().catch(() => { /* No further reads are needed after a terminal response. */ })
-  }
-  // A parse exception can include fragments of the private response.
-  try {
-    return JSON.parse(Buffer.concat(chunks, size).toString())
-  } catch {
-    return undefined
-  }
 }
 
 /**

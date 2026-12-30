@@ -1,11 +1,12 @@
 /** Bounded PDF reads and ordered assembly of local and DeepSeek results. @module */
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import type { FileSystem, FsTarget } from '@deepseek-ai/dsh-fs'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import type { DocumentArgs } from './document-reader.ts'
 import { readDocument, type CloudUpload, type PdfBatchAttempt } from './document-routing.ts'
 import type { OcrRun } from './ocr-run.ts'
 import { assertPdfSize, BATCH_PAGES, withLargePdf, type LargePdf, type PdfExportFailure } from './large-pdf.ts'
+import { restorePdfPages } from './ocr-receipt.ts'
 import { refreshAmountHint } from './ocr-quality.ts'
 import { MediaArgumentError } from './media.ts'
 import { checkCachedPreviewOffset, processingTotals, type OcrDocument, type OcrPage } from './ocr-output.ts'
@@ -50,6 +51,8 @@ export async function documentInput(
 export interface PendingBatch {
   id: string
   indexes: readonly number[]
+  /** Secret stored only inside the encrypted, session-scoped progress record. */
+  recovery?: { key: string; origin: string }
   blocked?: true
   /** The process might have stopped between submission and saving its receipt. */
   interrupted?: true
@@ -79,19 +82,22 @@ export function pendingPages(orders: Iterable<Pick<PendingBatch, 'indexes'>>, re
  * @param indexes - ordered original pages, or an empty array for the whole short PDF.
  * @param checkpoint - commits the journal before the next external action.
  * @param submit - invokes the authenticated transport once.
+ * @param origin - HTTPS gateway for a new durable order with receipt recovery.
  * @returns the original provider response.
  */
 export async function submitPdfOrder(
   orders: Map<string, PendingBatch>, indexes: readonly number[], checkpoint: () => void,
-  submit: (id: string) => Promise<Record<string, unknown>>,
+  submit: (id: string, recovery?: PendingBatch['recovery']) => Promise<Record<string, unknown>>, origin?: string,
 ): Promise<Record<string, unknown>> {
   const key = JSON.stringify(indexes)
   const previous = orders.get(key)
   if (previous?.blocked) throw new LlmError('OCR order already submitted. Check its status before retrying.', 'HTTP_409')
   const id = previous?.id ?? randomUUID()
+  const recovery = !previous && origin ? { key: randomBytes(32).toString('base64url'), origin } : previous?.recovery
+  const batch = { id, indexes, ...(recovery && { recovery }) }
   // Persist the stop before dispatch so that even an older client cannot
   // resubmit after an unclean exit. Verified pages replace it atomically.
-  orders.set(key, { id, indexes, blocked: true, interrupted: true })
+  orders.set(key, { ...batch, blocked: true, interrupted: true })
   try {
     checkpoint()
   } catch (error) {
@@ -101,12 +107,14 @@ export async function submitPdfOrder(
     throw error
   }
   try {
-    return await submit(id)
+    return recovery ? await submit(id, recovery) : await submit(id)
   } catch (error) {
     // Keep the pre-dispatch stop for an unreadable receipt or an explicit pending settlement.
-    if (error instanceof LlmError && error.code === 'HTTP_409') orders.set(key, { id, indexes, blocked: true })
-    else if (!(error instanceof LlmError) || (error.code !== 'INVALID_RESPONSE' && error.code !== 'OCR_BILLING_PENDING')) {
-      orders.set(key, { id, indexes, retryable: true })
+    if (error instanceof LlmError && error.code === 'HTTP_409') orders.set(key, { ...batch, blocked: true })
+    else if (recovery && error instanceof LlmError && ['TRANSPORT', 'TIMEOUT', 'ABORTED'].includes(error.code)) {
+      orders.set(key, { ...batch, blocked: true, interrupted: true })
+    } else if (!(error instanceof LlmError) || (error.code !== 'INVALID_RESPONSE' && error.code !== 'OCR_BILLING_PENDING')) {
+      orders.set(key, { ...batch, retryable: true })
     }
     checkpoint()
     throw error
@@ -115,7 +123,8 @@ export async function submitPdfOrder(
 
 type PdfReceipt = Omit<OcrDocument, 'pages' | 'page_count' | 'processing'>
 
-interface BatchRead {
+/** One locked read and its durable checkpoint operation. */
+export interface BatchRead {
   input: PdfInput
   run: OcrRun
   args: DocumentArgs
@@ -162,7 +171,8 @@ function batchUpload(
     }
     submittedOrder.key = key
     return submitPdfOrder(request.pending, submitted, () => { request.checkpoint(total, []) },
-      id => request.upload(payload, signal, undefined, id))
+      (id, recovery) => request.upload(payload, signal, undefined, id, recovery),
+      request.run.resume && request.run.recoverPdf?.origin)
   }
 }
 
@@ -183,7 +193,7 @@ function unavailable(index: number): OcrPage {
  * @returns per-page results in original file order with separate cloud and cache counts.
  */
 export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
-  const { input, signal, args, indexes, cached } = request
+  const { input, signal, args, indexes } = request
   const collect = async (pdf: LargePdf | { count: number; data: Uint8Array }): Promise<OcrDocument> => {
     await input.verify(signal)
     const start = (args.start_page ?? 1) - 1
@@ -191,6 +201,7 @@ export async function readPdfBatches(request: BatchRead): Promise<OcrDocument> {
       throw new MediaArgumentError('The PDF has only ' + String(pdf.count) + ' pages.')
     }
     const requested = indexes ?? Array.from({ length: pdf.count - start }, (_, i) => i + start)
+    const cached = await restorePdfPages(request, pdf.count, requested)
     const hits = requested.flatMap(index => cached?.get(index) ?? [])
       .map(page => refreshAmountHint(page, request.run.policy?.amountPatterns))
     const remaining = requested.filter(index => !cached?.has(index))

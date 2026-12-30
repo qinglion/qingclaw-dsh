@@ -2031,3 +2031,103 @@ it('stops before the next PDF upload when a different login replaces the origina
   await expect(parse.execute({ path: 'case.pdf', source: 'cloud' }, exec)).rejects.toMatchObject({ code: 'ABORTED' })
   expect(batches).toBe(1)
 }, 45_000)
+
+describe('read-only PDF receipt recovery', () => {
+  async function interrupted(count: number, pages?: number[]) {
+    const profileDir = await mkdtemp(join(tmpdir(), 'qc-ocr-receipt-'))
+    profiles.push(profileDir)
+    const sourceText = textPdf(Array.from({ length: count }, (_, i) => 'Local ' + (i + 1)))
+    const originals = pages ?? Array.from({ length: count }, (_, i) => i + 1)
+    const receipt = {
+      page_count: originals.length,
+      pages: originals.map((page, index) => ({ index, text: 'Restored ' + page, finish_reason: 'stop' })),
+    }
+    const submissions: Headers[] = []
+    const lookups: Request[] = []
+    const grant = serve(() => { throw new Error('unexpected request') })
+    const id = 'x-qingclaw-request-id'
+    const secret = 'x-qingclaw-ocr-recovery-key'
+    let reply: () => Response = () => Response.json(receipt, { headers: { [id]: submissions[0]!.get(id)! } })
+    vi.stubGlobal('fetch', async (input: string | URL, init?: RequestInit) => {
+      if (init?.body instanceof FormData) {
+        submissions.push(new Headers(init.headers))
+        // The gateway settled this order but the transport lost the response body.
+        return Response.json(null)
+      }
+      if (String(input).endsWith('/tools/ocr/result')) {
+        lookups.push(new Request(input, init))
+        return reply()
+      }
+      return grant(input, init)
+    })
+    async function read(selection = pages, source = 'cloud') {
+      const { registered, ctx } = await mount({ profileDir, sourceText })
+      try {
+        return String(await tool(registered, 'parse_document').execute({ path: 'book.pdf', source, pages: selection }, {
+          agent: { session: { id: 'pdf-receipt-test' } }, callId: 'original',
+        }))
+      } finally {
+        contexts.splice(contexts.indexOf(ctx), 1)
+        await ctx.fiber.dispose()
+      }
+    }
+    expect(await read()).toContain('pdf_order_check_pages')
+    expect(submissions).toHaveLength(1)
+    const key = submissions[0]!.get(secret)!
+    expect(key).toMatch(/^[a-zA-Z0-9_-]{43}$/u)
+    expect((await readFile(join(profileDir, 'qingclaw-pdf-progress', 'resume-v1.sqlite'))).includes(key)).toBe(false)
+    return { read, submissions, lookups, key, id, secret, receipt, respond: (fn: () => Response) => { reply = fn } }
+  }
+
+  it.each([
+    { count: 2, pages: undefined, selected: 2 },
+    { count: 3, pages: [1, 3], selected: 3 },
+    { count: 255, pages: [237, 238], selected: 238 },
+  ])('restores a paid group when reopening a subset of a $count-page file', async ({ count, pages, selected }) => {
+    const { read, submissions, lookups, key, id, secret } = await interrupted(count, pages)
+    const first = await read([selected])
+    expect(first).toContain('Restored ' + selected)
+    expect(first).not.toContain('Restored ' + (pages?.[0] ?? 1))
+    expect(first).not.toContain(key)
+    const second = await read()
+    expect(second).toContain('Restored ' + (pages?.[0] ?? 1))
+    expect(second).not.toContain('pdf_order_check_pages')
+    expect(JSON.parse(second.split('\n')[0]!)).toMatchObject({ cached_pages: pages ?? [1, 2], cloud_ocr_pages: 0 })
+    expect(submissions).toHaveLength(1)
+    expect(lookups).toHaveLength(1)
+    const lookup = lookups[0]!
+    expect(lookup).toMatchObject({
+      url: 'https://gateway.test/auth-api/v0/dsh/tools/ocr/result', method: 'GET', body: null,
+      credentials: 'omit', redirect: 'error', cache: 'no-store',
+    })
+    expect(lookup.headers.get(id)).toBe(submissions[0]!.get(id))
+    expect(lookup.headers.get(secret)).toBe(key)
+    expect(lookup.headers.get('authorization')).toBe('Bearer gateway-key')
+    expect(lookup.headers.has('x-dsh-auth-token')).toBe(false)
+  })
+
+  it('keeps waiting through missing, mismatched and malformed results without creating another order', async () => {
+    const { read, submissions, lookups, id, receipt, respond } = await interrupted(3, [1, 3])
+    const headers = { [id]: submissions[0]!.get(id)! }
+    const replies = [
+      () => new Response(null, { status: 404 }),
+      () => Response.json(receipt, { headers: { [id]: 'another-order' } }),
+      () => Response.json({ ...receipt, page_count: 1 }, { headers }),
+      () => Response.json({ ...receipt, pages: [...receipt.pages].reverse() }, { headers }),
+      () => Response.json(receipt, { headers: { ...headers, 'content-length': '60000000' } }),
+      () => { throw new TypeError('network unavailable') },
+    ]
+    await read([1], 'local')
+    expect(lookups).toHaveLength(0)
+    for (const fail of replies) {
+      respond(fail)
+      const result = await read()
+      expect(result).not.toContain('Restored')
+      expect(result).toContain('pdf_order_check_pages')
+    }
+    respond(() => Response.json(receipt, { headers }))
+    expect(await read()).toContain('Restored 3')
+    expect(lookups).toHaveLength(replies.length + 1)
+    expect(submissions).toHaveLength(1)
+  })
+})

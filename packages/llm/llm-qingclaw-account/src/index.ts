@@ -31,6 +31,7 @@ import { recognitionOptions } from './recognition-capabilities.ts'
 import { readSpeechWindow } from './local-wave.ts'
 import { segmentedSpeech, speechWindow, type SpeechFileArgs } from './segmented-speech.ts'
 import { gatewayTool } from './gateway-tools.ts'
+import { fetchPdfReceipt, recoveryHeader } from './ocr-receipt.ts'
 import { AccountRequestQueue } from './account-request-queue.ts'
 import { imageResults } from './image-batch.ts'
 import { withMediaLogin, type MediaLogin } from './media-login.ts'
@@ -50,7 +51,7 @@ import { OcrTrace } from './ocr-run.ts'
 import { installOcrSettings } from './ocr-settings.ts'
 import { installSearchObservations } from './search-observations.ts'
 import { installOcrDiagnostics } from './ocr-diagnostics.ts'
-import { documentInput } from './pdf-batches.ts'
+import { documentInput, type PendingBatch } from './pdf-batches.ts'
 import { DocumentReader, type DocumentArgs } from './document-reader.ts'
 import { formatOcrPreview, prepareOcrOutput } from './ocr-output.ts'
 import { installQueuedLogin } from './queued-login.ts'
@@ -376,7 +377,7 @@ export function apply(ctx: Context, config: Config): void {
       signal: AbortSignal | undefined,
       binding: Awaited<ReturnType<typeof bindRead>> | undefined,
       upload?: { index: number; credential: NonNullable<Awaited<ReturnType<typeof gatewayTool>>> }
-        | { order: string | undefined; timeoutMs: number },
+        | { order: string | undefined; recovery: PendingBatch['recovery']; timeoutMs: number },
     ): Promise<Record<string, unknown>> => {
       signal?.throwIfAborted()
       if (binding) billing.checkTurnLogin(exec?.agent?.session, binding.original)
@@ -384,8 +385,12 @@ export function apply(ctx: Context, config: Config): void {
       const batch = upload && 'order' in upload ? upload : undefined
       const end = Date.now() + (batch?.timeoutMs ?? 180_000)
       await binding?.check(signal)
+      const endpoint = settings().protocol.baseURL
+      if (batch?.recovery && new URL(endpoint).origin !== batch.recovery.origin) {
+        throw new LlmError('OCR gateway changed before upload.', 'ABORTED')
+      }
       const credential = segment?.credential
-        ?? await gatewayTool(keys, tokens, settings().protocol.baseURL, path, signal, binding?.original)
+        ?? await gatewayTool(keys, tokens, endpoint, path, signal, binding?.original)
       if (credential === undefined) throw new LlmError('Sign in to QingClaw to use this tool.', 'ACCOUNT_SIGN_IN_REQUIRED')
       // Never mint a new order ID after an ambiguous upload.
       const attribution = billing.tool('tool', exec?.agent?.session, path)
@@ -400,7 +405,8 @@ export function apply(ctx: Context, config: Config): void {
       } else {
         requestId = randomUUID()
       }
-      const headers = { ...attribution, 'x-qingclaw-request-id': batch?.order ?? requestId }
+      const headers: Record<string, string> = { ...attribution, 'x-qingclaw-request-id': batch?.order ?? requestId }
+      if (batch?.recovery && !credential.relayed) headers[recoveryHeader] = batch.recovery.key
       const kind = batch?.order !== undefined ? 'pdf' : 'upload'
       const { response, text } = await recoverRequest(kind, end - Date.now(), signal, async (attemptSignal, attempt) => {
         try {
@@ -634,7 +640,9 @@ export function apply(ctx: Context, config: Config): void {
                 ? await resumeScope(ctx, exec.agent.session.id, binding?.login) : undefined
               await binding?.check(exec?.signal)
               const checkUpload = (size: number) => { limits.check(args.path, size, purpose) }
-              const result = await documents.read(owner, bytes, args, async (payload, signal, _indexes, order) => {
+              const baseURL = settings().protocol.baseURL
+              const grant = binding?.original
+              const result = await documents.read(owner, bytes, args, async (payload, signal, _indexes, order, recovery) => {
                 const form = new FormData()
                 form.append('file', new Blob([new Uint8Array(payload)]), fileNameOf(args.path))
                 form.append('purpose', purpose)
@@ -642,7 +650,7 @@ export function apply(ctx: Context, config: Config): void {
                 const network = signal ? AbortSignal.any([signal, limit]) : limit
                 try {
                   return await toolRequest('ocr', form, exec, network, binding, {
-                    order, timeoutMs: policy.cloudTimeoutMs,
+                    order, recovery, timeoutMs: policy.cloudTimeoutMs,
                   })
                 } catch (error) {
                   signal?.throwIfAborted()
@@ -653,6 +661,17 @@ export function apply(ctx: Context, config: Config): void {
                 }
               }, exec?.signal, {
                 trace, policy, checkUpload, ...(runtime ? { runtime } : {}), previousCapabilities,
+                ...(resume && binding && grant && args.source !== 'local' && new URL(baseURL).protocol === 'https:' && {
+                  recoverPdf: {
+                    origin: new URL(baseURL).origin,
+                    async read(id: string, key: string, signal: AbortSignal) {
+                      await binding.check(signal)
+                      const receipt = await fetchPdfReceipt(keys, baseURL, grant, id, key, signal, settings().modelTokenTimeoutMs)
+                      await binding.check(signal)
+                      return receipt
+                    },
+                  },
+                }),
                 ...(resume && { resume: { ...resume, sessionCreatedAt: exec?.agent?.session.header?.createdAt ?? 0 } }),
                 approveLegacyUpload: (pages, signal) => approveLegacyUpload(ctx, exec?.agent, fileNameOf(args.path), pages, signal),
               }, !binding || resume ? limits.identity : JSON.stringify([limits.identity, binding.identity]), binding?.identity)

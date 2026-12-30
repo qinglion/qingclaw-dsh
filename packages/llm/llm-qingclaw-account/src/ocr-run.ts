@@ -13,6 +13,11 @@ export interface OcrRun {
   readonly previousCapabilities?: readonly string[]
   /** Offer one human decision for this request, excluding known pending pages. */
   readonly approveLegacyUpload?: (pages: readonly number[], signal: AbortSignal) => Promise<boolean>
+  /** Read an existing settled PDF receipt without ever submitting a file. */
+  readonly recoverPdf?: {
+    origin: string
+    read(id: string, key: string, signal: AbortSignal): Promise<unknown>
+  }
   readonly trace?: OcrTrace
   /** Check the serialized upload against the current provider before recording a pending order. */
   readonly checkUpload?: (size: number) => void

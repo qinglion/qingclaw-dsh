@@ -442,7 +442,8 @@ export class DocumentReader {
         return this.large(scope, key, memoryPdf(key, bytes, count), args, indexes, upload, signal, run)
       }
       return this.withOrders(scope, key, signal, run, async (disk, pending) => {
-        if (disk?.legacyReview || disk?.otherOrders.length || scope.otherOrders?.length) {
+        const recovering = run.recoverPdf && [...pending.values()].some(batch => batch.recovery)
+        if (recovering || disk?.legacyReview || disk?.otherOrders.length || scope.otherOrders?.length) {
           const total = count || await checkedCount(bytes, indexes ?? [0], signal)
           return this.batches(scope, key, memoryPdf(key, bytes, total), args, indexes, upload, signal, run, disk, pending)
         }
@@ -498,7 +499,7 @@ export class DocumentReader {
       if (!prior && pending.size) throw new MediaArgumentError('Check the previous OCR order before changing page ranges.')
       signal.throwIfAborted()
       return submitPdfOrder(pending, group, () => { disk?.save(count ?? 0, pending) },
-        id => upload(payload, current, subset, id))
+        (id, recovery) => upload(payload, current, subset, id, recovery), disk && run.recoverPdf?.origin)
     }
     if (missing?.length !== 0) {
       fresh = await readDocument(bytes, args.path, localOnly ? 'local' : args.source, send, signal, {

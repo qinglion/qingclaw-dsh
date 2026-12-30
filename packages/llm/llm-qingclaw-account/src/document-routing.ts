@@ -8,11 +8,12 @@ import { inspectPdfUpload } from './large-pdf.ts'
 import { PdfUploadRefusal } from './pdf-range-python.ts'
 import { MediaArgumentError } from './media.ts'
 import { cloudOcrDocument, processingTotals } from './ocr-output.ts'
+import type { PendingBatch } from './pdf-batches.ts'
 import type { OcrDocument } from './ocr-output.ts'
 
 /** Optional page offsets identify a sub-selection within a batch. Retransmissions keep its order. */
 export type CloudUpload = (
-  bytes: Uint8Array, signal?: AbortSignal, indexes?: readonly number[], order?: string,
+  bytes: Uint8Array, signal?: AbortSignal, indexes?: readonly number[], order?: string, recovery?: PendingBatch['recovery'],
 ) => Promise<Record<string, unknown>>
 
 /** One range-batch attempt. Offsets always refer to the same exported PDF. */
