@@ -2,6 +2,7 @@
 import { Buffer } from 'node:buffer'
 
 /**
+ * Read and decode one bounded JSON response without including private fragments in errors.
  * @param response - response to consume or cancel.
  * @param max - maximum decoded body size in bytes.
  * @returns parsed JSON or undefined for a missing, invalid or oversized result.

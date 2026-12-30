@@ -17,6 +17,7 @@ const receipt = z.object({
 })
 
 /**
+ * Look up a settled receipt directly on the authenticated gateway.
  * @param keys - current desktop gateway credentials.
  * @param baseURL - inference endpoint used by the uploading client.
  * @param login - login captured before resolving the file.
@@ -64,6 +65,7 @@ export async function fetchPdfReceipt(
 }
 
 /**
+ * Restore overlapping paid batches before deciding which pages still need recognition.
  * @param request - locked PDF read with the exact source, account and recognition settings.
  * @param total - verified original page count.
  * @param requested - original pages visible to this read.
