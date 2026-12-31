@@ -57,6 +57,16 @@ const qingclawOverlay = {
     fileURLToPath(new URL(`../../../packages/client/${name}/package.json`, import.meta.url))),
 }
 
+const continuationOverlay = {
+  extraOverlayPath: [qingclawOverlay.extraOverlayPath, fileURLToPath(new URL('./qingclaw-continuation.overlay.yml', import.meta.url))],
+  extraInstallAnchors: [...qingclawOverlay.extraInstallAnchors,
+    fileURLToPath(new URL('../../../packages/bundle/qingclaw/package.json', import.meta.url))],
+  replayProviders: [{
+    id: 'deepseek-account', name: 'QingClaw',
+    models: [{ id: 'deepseek-v4-flash', name: 'DeepSeek-V4-Flash', contextWindow: 128_000 }],
+  }],
+}
+
 function mockCredits(world: WebScaffold, credits: { quotaRemaining: number; quotaHeld: number; quotaTotal?: number }) {
   const account = world.ctx.deepseekAccount
   const state: AccountView = {
@@ -77,6 +87,14 @@ function mockCredits(world: WebScaffold, credits: { quotaRemaining: number; quot
   ]
   onTestFinished(() => { mocks.forEach((mock) => { mock.mockRestore() }) })
   return readProfile
+}
+
+function mockGrant(world: WebScaffold) {
+  const account = world.ctx.deepseekAccount
+  const grant = vi.spyOn(account, 'getPlatformSession').mockResolvedValue({
+    origin: 'https://qingclaw.com', token: 'fixture', userId: null, requestHeaders: {},
+  })
+  onTestFinished(() => { grant.mockRestore() })
 }
 
 function watchContinuations(page: Page) {
@@ -612,23 +630,11 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
       toolStep('read', { file_path: file }),
       toolStep('todo_write', { todos: [{ content: '核对证据目录', status: 'completed' }] }),
     ]
-    await launch(() => [...evidence, reply(part, 'max-tokens'), reply(answer, 'stop')], undefined, {
-      extraOverlayPath: [qingclawOverlay.extraOverlayPath, fileURLToPath(new URL('./qingclaw-continuation.overlay.yml', import.meta.url))],
-      extraInstallAnchors: [...qingclawOverlay.extraInstallAnchors,
-        fileURLToPath(new URL('../../../packages/bundle/qingclaw/package.json', import.meta.url))],
-      replayProviders: [{
-        id: 'deepseek-account', name: 'QingClaw',
-        models: [{ id: 'deepseek-v4-flash', name: 'DeepSeek-V4-Flash', contextWindow: 128_000 }],
-      }],
-    })
+    await launch(() => [...evidence, reply(part, 'max-tokens'), reply(answer, 'stop')], undefined, continuationOverlay)
     if (!automatic) await writeFile(join(scaffold!.workspaceCwd, 'workspace', file), '材料签收页，日期待核实。\n'.repeat(250))
     const submissions = watchContinuations(page)
     mockCredits(scaffold!, { quotaRemaining: balance, quotaTotal: 100, quotaHeld: 0 })
-    const account = scaffold!.ctx.deepseekAccount
-    const grant = vi.spyOn(account, 'getPlatformSession').mockResolvedValue({
-      origin: 'https://qingclaw.com', token: 'fixture', userId: null, requestHeaders: {},
-    })
-    onTestFinished(() => { grant.mockRestore() })
+    mockGrant(scaffold!)
     await scaffold!.ctx.settings.update('locale', { preference: 'zh' })
     await page.reload({ waitUntil: 'load' })
     await page.getByRole('button', { name: /^账户余额 · /u }).waitFor({ timeout: 15_000 })
@@ -782,16 +788,27 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
         { content: '核对证据目录，按材料编号检查附件与清单是否一一对应', status: 'in_progress' },
       ] }),
       { kind: 'throw', chunks: [], message: 'ACCOUNT_QUOTA', code: 'ACCOUNT_QUOTA' },
-    ], undefined, qingclawOverlay)
+      step(textChunks('已继续核对。'), 'stop'),
+    ], undefined, continuationOverlay)
     await scaffold!.ctx.settings.update('locale', { preference: 'zh' })
     const { settled } = await sendPrompt(30_000, '请先整理模拟案件摘要，再核对证据目录。')
-    await settled
+    const session = await settled
     expect(await readFile(join(scaffold!.workspaceCwd, 'workspace', file), 'utf8')).toBe(content)
     const pause = page.getByRole('status').filter({ hasText: /本次工作已暂停|进度已保存/u })
     await pause.waitFor({ timeout: 5_000 })
     expect(await page.getByText('处理失败', { exact: true }).count()).toBe(0)
     expect(await pause.locator('details, summary, button').count()).toBe(0)
     expect(await pause.textContent()).not.toMatch(/查看进度|已写入|任务进度|整理案件摘要|核对证据目录|ACCOUNT_QUOTA/u)
+    const tasks = page.getByTestId('todo-panel')
+    const notice = tasks.getByText('额度不足，任务已暂停', { exact: true })
+    await notice.waitFor({ timeout: 5_000 })
+    expect(await tasks.getByRole('button').getAttribute('aria-expanded')).toBe('false')
+    expect(await tasks.innerText()).not.toContain('进行中')
+    await tasks.getByRole('button').click()
+    await tasks.getByRole('img', { name: '已暂停' }).waitFor({ timeout: 5_000 })
+    expect(await tasks.locator('[data-state="ongoing"]').count()).toBe(0)
+    await creditScreenshot(page, 'todo-paused')
+    await tasks.getByRole('button').click()
     // The change summary can arrive after the failed turn closes, before any reload or sidebar navigation.
     const reviewFile = page.locator('[data-changed-files]').getByRole('button', { name: `查看 ${file} 的改动`, exact: true })
     await reviewFile.waitFor({ timeout: 10_000 })
@@ -802,12 +819,16 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     await sidebar.getByText(content, { exact: true }).waitFor({ timeout: 8_000 })
     await page.getByRole('button', { name: '收起右侧边栏', exact: true }).click({ timeout: 8_000 })
     await page.locator('[data-sidebar-right-expand]').waitFor({ timeout: 8_000 })
-    mockCredits(scaffold!, { quotaRemaining: 0, quotaHeld: 0 })
+    const readProfile = mockCredits(scaffold!, { quotaRemaining: 0, quotaHeld: 0 })
+    mockGrant(scaffold!)
     await scaffold!.ctx.settings.update('ui-theme', { preference: 'dark' })
     await page.setViewportSize({ width: 390, height: 844 })
     await page.reload({ waitUntil: 'load' })
     await pause.filter({ hasText: '额度已用完，充值后可继续。' }).waitFor({ timeout: 15_000 })
     await checkRecoveryCard(pause, '额度已用完，充值后可继续。', ['去充值', '已充值，查额度'])
+    await notice.waitFor({ timeout: 5_000 })
+    expect(await notice.evaluate(label => label.scrollWidth <= label.clientWidth)).toBe(true)
+    expect(await tasks.innerText()).not.toContain('进行中')
     const results = page.locator('[data-stopped-work]')
     await results.getByRole('button', { name: file }).waitFor({ timeout: 10_000 })
     expect(await results.textContent()).toContain('核对证据目录，按材料编号')
@@ -823,6 +844,22 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     await review.locator('[data-review-tool="open-file"]').click({ timeout: 10_000 })
     await review.waitFor({ state: 'hidden', timeout: 6_000 })
     await page.getByText(content, { exact: true }).waitFor({ timeout: 6_000 })
+    await page.setViewportSize({ width: 1440, height: 900 })
+    // Rechecking credits does not restart work. Only the next accepted turn retires the paused list.
+    readProfile.mockResolvedValue({
+      status: 'ready', value: { id: null, name: '演示账号', contact: null, quotaRemaining: 50, quotaHeld: 0, quotaTotal: 100 },
+    })
+    await page.route('**/api/qingclaw/quota-status', route => route.fulfill({ json: { status: 'ready' } }))
+    await pause.getByRole('button', { name: '已充值，查额度' }).click({ timeout: 8_000 })
+    const resume = pause.getByRole('button', { name: '继续处理', exact: true })
+    await resume.waitFor({ timeout: 8_000 })
+    expect(await notice.isVisible()).toBe(true)
+    expect(turnEndReasons(sessionEvents)).toEqual(['error'])
+    const resumed = scaffold!.whenTurnSettled(30_000)
+    await resume.click()
+    expect(await resumed).toBe(session)
+    await tasks.waitFor({ state: 'detached', timeout: 8_000 })
+    expect(turnEndReasons(sessionEvents)).toEqual(['error', 'completed'])
     expect(tripwire.pageErrors).toEqual([])
   }, 120_000)
 

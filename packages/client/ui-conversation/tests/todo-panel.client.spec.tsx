@@ -6,11 +6,12 @@
  */
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { bindSnapshotSelector, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
+import { SessionId } from '@deepseek-ai/dsh-session/types'
+import { bindSnapshotSelector, makeTranslate, sessionSnapshot } from '@deepseek-ai/dsh-client-test-runtime'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { TodoItem } from '@deepseek-ai/dsh-tool-todo/client'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
-import type { TodoDockProps } from '../src/client/skeleton/TodoPanel.tsx'
+import type { TodoDockProps, TodoPanelProps } from '../src/client/skeleton/TodoPanel.tsx'
 import { TodoDock, TodoPanel, todoDockEntry } from '../src/client/skeleton/TodoPanel.tsx'
 import { NS, zh } from '../src/client/locales.ts'
 
@@ -35,12 +36,12 @@ const PARALLEL: TodoItem[] = [
 
 describe('TodoPanel', () => {
   it('renders nothing while the list is empty', () => {
-    const { container } = render(<TodoPanel todos={[]} t={t} />)
+    const { container } = render(<TodoPanel phase="running" todos={[]} t={t} />)
     expect(container.innerHTML).toBe('')
   })
 
   it('starts collapsed with the per-status count summary visible', () => {
-    render(<TodoPanel todos={LIST} t={t} />)
+    render(<TodoPanel phase="running" todos={LIST} t={t} />)
     expect(screen.getByTestId('todo-panel')).toBeTruthy()
     expect(screen.getByText('任务')).toBeTruthy()
     expect(screen.getByText('1 已完成 · 1 进行中 · 1 待处理')).toBeTruthy()
@@ -49,7 +50,7 @@ describe('TodoPanel', () => {
   })
 
   it('omits the completed segment while nothing is done yet', () => {
-    render(<TodoPanel todos={[
+    render(<TodoPanel phase="running" todos={[
       { content: '写组件', status: 'in_progress' },
       { content: '补测试', status: 'pending' },
     ]} t={t} />)
@@ -58,7 +59,7 @@ describe('TodoPanel', () => {
   })
 
   it('expands to show one row per item with its status glyph', () => {
-    render(<TodoPanel todos={LIST} t={t} />)
+    render(<TodoPanel phase="running" todos={LIST} t={t} />)
     fireEvent.click(screen.getByRole('button', { expanded: false }))
     const items = screen.getAllByRole('listitem')
     expect(items.map(li => li.getAttribute('data-status'))).toEqual(['completed', 'in_progress', 'pending'])
@@ -71,7 +72,7 @@ describe('TodoPanel', () => {
   })
 
   it('collapse hides an expanded list; expand restores; header keeps the count summary', () => {
-    render(<TodoPanel todos={LIST} t={t} />)
+    render(<TodoPanel phase="running" todos={LIST} t={t} />)
     fireEvent.click(screen.getByRole('button', { expanded: false }))
     const header = screen.getByRole('button', { expanded: true })
     fireEvent.click(header)
@@ -84,7 +85,7 @@ describe('TodoPanel', () => {
   })
 
   it('marks every parallel active item, and counts them all in the header', () => {
-    render(<TodoPanel todos={PARALLEL} t={t} />)
+    render(<TodoPanel phase="running" todos={PARALLEL} t={t} />)
     fireEvent.click(screen.getByRole('button', { expanded: false }))
     // An unconditional in-progress cap would make this list unreachable: three
     // items carry the in-progress glyph at once, and the header counts all three.
@@ -96,7 +97,7 @@ describe('TodoPanel', () => {
   })
 
   it('an all-completed list collapses the summary to the done count alone', () => {
-    render(<TodoPanel todos={[{ content: '都完了', status: 'completed' }]} t={t} />)
+    render(<TodoPanel phase="running" todos={[{ content: '都完了', status: 'completed' }]} t={t} />)
     expect(screen.getByRole('button', { expanded: false })).toBeTruthy()
     expect(screen.queryByText('都完了')).toBeNull()
     expect(screen.getByText('1 已完成')).toBeTruthy()
@@ -104,33 +105,80 @@ describe('TodoPanel', () => {
   })
 })
 
-/** Dock props stub: the adapter reads the 'todos' projection only; the rest of the owner share is unused. */
-function dockProps(store: ReturnType<typeof createSnapshotStore<{ value: readonly TodoItem[] | null | undefined }>>): TodoDockProps {
-  const useProjection = (_key: string, selector?: (v: unknown) => unknown) =>
-    bindSnapshotSelector(store)(s => (selector ?? (v => v))(s.value))
-  return { useProjection, t } as unknown as TodoDockProps
+interface DockState {
+  value: readonly TodoItem[] | null | undefined
+  running: boolean
+  stop?: Exclude<TodoPanelProps['phase'], 'running'>
+}
+
+function dockProps(store: ReturnType<typeof createSnapshotStore<DockState>>): TodoDockProps {
+  const useDock = bindSnapshotSelector(store)
+  const base = sessionSnapshot(SessionId('test-todo'))
+  const useProjection = ((_key: string) => useDock(state => state.value)) as TodoDockProps['useProjection']
+  const useSession: TodoDockProps['useSession'] = select => useDock(state => select({ ...base, running: state.running }))
+  const useTodoTurn: TodoDockProps['useTodoTurn'] = select => useDock(state => select(state.stop))
+  return { useProjection, useSession, useTodoTurn, t } as TodoDockProps
 }
 
 describe('TodoDock', () => {
   it('reads the host-computed todos projection and follows pushed updates', () => {
-    const store = createSnapshotStore<{ value: readonly TodoItem[] | null | undefined }>({ value: undefined })
+    const store = createSnapshotStore<DockState>({ value: undefined, running: true })
     render(<TodoDock {...dockProps(store)} />)
     // Capability absent (no baseline/frame yet) renders nothing.
     expect(screen.queryByTestId('todo-panel')).toBeNull()
-    act(() => { store.set({ value: LIST }) })
+    act(() => { store.set({ value: LIST, running: true }) })
     expect(screen.getByText('1 已完成 · 1 进行中 · 1 待处理')).toBeTruthy()
     // The pre-first-write whole value (null) retires the strip (the panel owns no data).
-    act(() => { store.set({ value: null }) })
+    act(() => { store.set({ value: null, running: true }) })
     expect(screen.queryByTestId('todo-panel')).toBeNull()
+  })
+
+  it.each([
+    ['quota', '额度不足，任务已暂停'],
+    ['held', '额度暂被占用，任务已暂停'],
+  ] as const)('stops every active marker on %s, even before the session becomes idle', (stop, notice) => {
+    const live = { value: PARALLEL, running: true }
+    const store = createSnapshotStore<DockState>(live)
+    const props = dockProps(store)
+    const view = render(<TodoDock {...props} />)
+    expect(screen.getByText(/3 进行中/)).toBeTruthy()
+    act(() => { store.set({ ...live, stop }) })
+    expect(screen.getByRole('button', { expanded: false }).textContent).toContain(notice)
+    expect(screen.queryByText(/进行中/)).toBeNull()
+    fireEvent.click(screen.getByRole('button'))
+    expect(screen.getAllByRole('img').map(icon => icon.getAttribute('aria-label')))
+      .toEqual(['已完成', '已暂停', '已暂停', '已暂停', '待处理'])
+    expect(view.container.querySelector('[data-state="ongoing"]')).toBeNull()
+    act(() => { store.set({ ...live, running: false, stop }) })
+    expect(screen.getByText(notice)).toBeTruthy()
+    act(() => { store.set({ running: true, value: null }) })
+    expect(screen.queryByTestId('todo-panel')).toBeNull()
+    act(() => { store.set(live) })
+    expect(screen.getByText(/3 进行中/)).toBeTruthy()
+    expect(screen.queryByText(notice)).toBeNull()
+  })
+
+  it('preserves completed items and does not show active work in an idle session', () => {
+    const store = createSnapshotStore<DockState>({ value: LIST, running: false })
+    const view = render(<TodoDock {...dockProps(store)} />)
+    expect(screen.getByText('1 已完成 · 2 未完成')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button'))
+    expect(view.container.querySelector('[data-state="ongoing"]')).toBeNull()
+    expect(screen.getByRole('img', { name: '未完成' })).toBeTruthy()
+    act(() => { store.set({ running: false, value: LIST.slice(0, 1), stop: 'quota' }) })
+    expect(screen.getByText('1 已完成')).toBeTruthy()
+    expect(screen.queryByText(/暂停/)).toBeNull()
   })
 
   it('registers before the goal and queue entries', () => {
     expect(todoDockEntry.name).toBe('conversation-todo-dock')
-    expect(todoDockEntry.inject).toEqual(['slots'])
+    expect(todoDockEntry.inject).toEqual(['slots', 'uiConversation'])
     const register = vi.fn(() => () => undefined)
     const inject = vi.fn((_name: string, callback: () => () => void) => callback())
-    todoDockEntry.apply({ slots: { inject, register } } as never)
+    todoDockEntry.apply({ slots: { inject, register }, uiConversation: { views: { register: vi.fn() } } } as never)
     expect(inject).toHaveBeenCalledWith('conversation.input.dock', expect.any(Function))
-    expect(register).toHaveBeenCalledWith({ name: 'conversation.input.dock', id: 'todo', order: 0, locale: NS }, TodoDock)
+    expect(register).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'conversation.input.dock', id: 'todo', order: 0, locale: NS,
+    }), TodoDock)
   })
 })

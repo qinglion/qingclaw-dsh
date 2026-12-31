@@ -178,6 +178,8 @@ Two independent Escape presses in the focused Chat or Composer stop its current 
 
 The attachment and send controls share a 32px diameter and the toolbar center line in both the initial composer and the docked composer.
 
+The task panel shows active markers only while the Session is running and the latest Turn has no recorded end. If credits run out or are on hold, the collapsed header shows the pause reason and the expanded list marks active items as paused. Other ended Turns show outstanding work as unfinished. Reopening the Session restores the same display from the Turn boundary and the saved checklist.
+
 The task panel keeps its heading and task text on one column, using equal leading slots without changing the icon artwork.
 
 <a id="temporary-composer-entries"></a>
