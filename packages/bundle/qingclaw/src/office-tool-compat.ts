@@ -19,6 +19,16 @@ export function isOfficeTool(name: unknown): boolean {
   return typeof name === 'string' && OFFICE_TOOLS.has(name)
 }
 
+/**
+ * Resolve an Office name for discovery hints only, including optional Word tools.
+ * @param name - exact tool name or shell lookup operand.
+ * @returns the current spelling, without granting access or inferring activation.
+ */
+export function currentOfficeName(name: string): string | undefined {
+  if (!isOfficeTool(name) && name !== 'word_format' && name !== 'word_layout_review') return
+  return OFFICE_RENAMES.find(([legacy]) => legacy === name)?.[1] ?? name
+}
+
 function renameChunk(chunk: StreamChunk, names: ReadonlyMap<string, string>): StreamChunk {
   if (chunk.type === 'tool-call-delta' && chunk.name !== undefined) {
     const name = names.get(chunk.name)
