@@ -3,7 +3,8 @@ import { type ChangeEvent, type MouseEvent, useCallback, useEffect, useId, useRe
 import { Button, Checkbox, IconRefreshOutlineRegular, Input, Pill, SegmentedControl, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { PluginAudience, PluginPublication, PluginTester, RegistryPackage, RegistryPackageClaim, QingClawUser, QingClawUserRole } from '../types.ts'
-import { marketRequest, MAX_TESTERS } from '../market-request.ts'
+import { MAX_TESTERS } from '../types.ts'
+import { marketRequest } from '../market-request.ts'
 import type { QingClawAdminLocaleKey } from './locales.ts'
 import css from './AdminSection.module.css'
 

@@ -1,8 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-deepseek-account'
-import { MAX_TESTERS } from './market-request.ts'
-import { CONTROL_PATH } from './types.ts'
+import { CONTROL_PATH, MAX_TESTERS } from './types.ts'
 
 export const inject = ['connection', 'deepseekAccount']
 const PUBLICATIONS = '/auth-api/v0/dsh/plugin-publications'

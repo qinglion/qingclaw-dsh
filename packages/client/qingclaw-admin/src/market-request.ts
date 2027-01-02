@@ -1,9 +1,6 @@
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { CONTROL_PATH, type PluginAudience } from './types.ts'
 
-/** Maximum number of accounts the website accepts per private listing. */
-export const MAX_TESTERS = 500
-
 type ShellTransport = { __DSH_TRANSPORT__?: { fetch?: (url: URL, init: RequestInit) => Promise<Response> } }
 
 /**
