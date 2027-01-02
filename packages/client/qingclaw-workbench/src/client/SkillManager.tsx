@@ -3,12 +3,13 @@ import { useCallback, useId, useMemo, useState, type ChangeEvent, type KeyboardE
 import {
   Button, IconRefreshOutlineRegular, IconSearchOutlineRegular, IconSkillOutlineRegular,
   IconCodeOutlineRegular, IconListPenOutlineRegular, IconPackageAddOutlineRegular, IconSparkleRegular,
-  IconDownloadOutlineRegular, Input, Modal, SegmentedControl, Switch,
+  IconPlusOutlineRegular, IconTrashOutlineRegular, Input, Modal, Switch,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SkillChange } from '../types.ts'
 import type { NS, WorkbenchLocaleKey } from './locales.ts'
 import { aliasKey, saveAlias, skillIndex, useSkills, type SkillDirectory, type SkillRow } from './skill-directory.ts'
+import { WorkbenchTabs } from './WorkbenchTabs.tsx'
 import css from './WorkbenchPage.module.css'
 
 type Props = PropsLocale<typeof NS> & { directory: SkillDirectory }
@@ -29,32 +30,39 @@ function SkillIcon({ skill }: { skill: SkillRow }) {
 
 type FileAction = Exclude<SkillChange['action'], 'import'>
 
-function SkillCard({ row, t, busy, edit, changeFile, invoke }: PropsLocale<typeof NS> & {
+function SkillCard({ row, t, busy, edit, askDelete, changeFile, invoke }: PropsLocale<typeof NS> & {
   row: SkillRow
   busy: boolean
   edit: (skill: SkillRow) => void
+  askDelete: (skill: SkillRow) => void
   changeFile: (skill: SkillRow, action: FileAction) => void
   invoke: ((skill: SkillRow) => void) | undefined
 }) {
   const open = useCallback(() => { edit(row) }, [edit, row])
+  const requestDelete = useCallback(() => { askDelete(row) }, [askDelete, row])
   const toggle = useCallback((enabled: boolean) => {
     changeFile(row, enabled ? 'enable' : 'disable')
   }, [changeFile, row])
   const choose = useCallback(() => { invoke?.(row) }, [invoke, row])
   return <article className={css.skillCard} aria-label={row.title}>
     <div className={css.skillHeader}>
-      <span className={css.skillIcon}><SkillIcon skill={row} /></span>
+      <span className={css.skillIcon} data-skill={row.builtin ? row.name : undefined}><SkillIcon skill={row} /></span>
       <button type="button" className={css.skillName} title={row.title} disabled={busy} onClick={open}>
-        <strong>{row.title}</strong>{row.title !== row.name && <span>/{row.name}</span>}
+        <strong>{row.title}</strong>
       </button>
       {row.managed && <Switch checked={row.enabled} label={t('enableToggle', { name: row.title })}
         disabled={busy} onChange={toggle} />}
     </div>
     <p className={css.skillSummary}>{row.summary}</p>
     <div className={css.skillFooter}>
-      <Button size="sm" variant="ghost" disabled={busy} onClick={open}>
-        {row.builtin ? t('skillDetails') : t('aliasAction')}
-      </Button>
+      <div className={css.cardTools}>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={open}>
+          {row.builtin ? t('skillDetails') : t('aliasAction')}
+        </Button>
+        {row.managed && <Button size="sm" variant="ghost" disabled={busy} onClick={requestDelete}
+          className={css.deleteSkill} title={t('skillRemove')} aria-label={t('skillRemove')}
+          icon={<IconTrashOutlineRegular size={15} />} />}
+      </div>
       {!row.enabled && <span>{t('disabled')}</span>}
       {row.enabled && invoke && <Button size="sm" variant="outline" disabled={busy} onClick={choose}>
         {t('skillUse')}</Button>}
@@ -107,7 +115,7 @@ export function SkillManager({ directory, t }: Props): ReactNode {
       if (change.action === 'import') { search(''); select('mine') }
       if (change.action === 'remove' && dialog?.kind === 'remove') {
         try { saveAlias(dialog.skill, '') } catch {
-          // The file has already been archived. Only local preferences need attention.
+          // The file has already been deleted. Only local preferences need attention.
           close()
           refresh()
           report('preferenceError')
@@ -150,34 +158,40 @@ export function SkillManager({ directory, t }: Props): ReactNode {
   const aliasKeyDown = useCallback((event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter' && !event.nativeEvent.isComposing) save()
   }, [save])
-  const confirm = useCallback(() => {
-    if (dialog?.kind !== 'details') return
+  const askDelete = useCallback((skill: SkillRow) => {
+    if (!skill.managed) return
     report(undefined)
-    show({ kind: 'remove', skill: dialog.skill })
-  }, [dialog])
+    show({ kind: 'remove', skill })
+  }, [])
+  const confirm = useCallback(() => {
+    if (dialog?.kind === 'details') askDelete(dialog.skill)
+  }, [dialog, askDelete])
   const remove = useCallback(() => {
-    if (dialog?.kind === 'remove') changeFile(dialog.skill, 'remove')
-  }, [dialog, changeFile])
+    if (!busy && dialog?.kind === 'remove') changeFile(dialog.skill, 'remove')
+  }, [busy, dialog, changeFile])
   const failure = error && <p role="alert" className={css.error}>{t(error)}</p>
   const cancel = <Button variant="outline" disabled={busy} onClick={close}>{t('cancel')}</Button>
   const dismiss = useCallback(() => { if (!busy) close() }, [busy, close])
   const empty = category === 'mine' ? t('noPersonal') : t('noBuiltin')
   return <>
     <div className={css.toolbar}>
-      <SegmentedControl id={tabs} value={category} label={t('skills')} disabled={busy}
-        options={categories.map(value => ({ value, label: t(value) }))}
-        onChange={changeCategory} />
+      <p>{t('skillHint')}</p>
       <div className={css.skillActions}>
         <Input type="search" icon={<IconSearchOutlineRegular size={16} />} className={css.skillSearch as string}
           value={query} onChange={changeQuery}
           aria-label={t('skillSearch')} placeholder={t('skillSearch')} />
-        {category === 'mine' && <Button size="sm" variant="primary" disabled={busy}
-          icon={<IconDownloadOutlineRegular size={14} />}
-          onClick={openImport}>{t('skillImport')}</Button>}
+        <Button variant="primary" disabled={busy} icon={<IconPlusOutlineRegular size={16} />}
+          onClick={openImport}>{t('skillImport')}</Button>
         <Button size="sm" variant="ghost" icon={<IconRefreshOutlineRegular size={15} />} disabled={busy || !result}
           aria-label={t('skillRefresh')} title={t('skillRefresh')} onClick={reload} />
       </div>
     </div>
+    <WorkbenchTabs id={tabs} value={category} label={t('skills')} disabled={busy}
+      options={categories.map(value => ({
+        value, label: t(value),
+        count: result && result !== 'failed' ? result.filter(row => row.builtin === (value === 'builtin')).length : 0,
+      }))}
+      onChange={changeCategory} />
     <section role="tabpanel" id={`${tabs}-${category}-panel`} aria-labelledby={`${tabs}-${category}`}
       aria-busy={busy || !result}>
       {!dialog && failure}
@@ -189,7 +203,7 @@ export function SkillManager({ directory, t }: Props): ReactNode {
       </div>}
       <div className={css.grid}>
         {rows.map(row => <SkillCard key={aliasKey(row) + row.enabled} row={row} t={t} busy={busy}
-          edit={edit} changeFile={changeFile} invoke={directory.insert ? invoke : undefined} />)}
+          edit={edit} askDelete={askDelete} changeFile={changeFile} invoke={directory.insert ? invoke : undefined} />)}
       </div>
     </section>
     {dialog?.kind === 'details' && <Modal open className={css.skillModal as string} title={dialog.skill.title} closeLabel={t('close')} onClose={dismiss}
@@ -216,10 +230,14 @@ export function SkillManager({ directory, t }: Props): ReactNode {
         {failure}
       </div>
     </Modal>}
-    {dialog?.kind === 'remove' && <Modal open className={css.skillModal as string} title={t('skillRemove')} closeLabel={t('close')} onClose={dismiss}
-      description={t('removeMessage', { name: dialog.skill.name })} footer={<>{cancel}
+    {dialog?.kind === 'remove' && <Modal open tone="warning" className={css.skillModal as string}
+      title={t('skillRemove')} closeLabel={t('close')} onClose={dismiss}
+      description={t('removeMessage', { name: dialog.skill.alias ? `${dialog.skill.alias} (/${dialog.skill.name})` : `/${dialog.skill.name}` })}
+      footer={<>
+        <Button data-modal-autofocus variant="outline" disabled={busy} onClick={close}>{t('cancel')}</Button>
         <Button variant="primary" className={css.dangerButton} disabled={busy}
-          onClick={remove}>{t('skillRemove')}</Button></>}>{failure}</Modal>}
+          onClick={remove}>{t('confirmDelete')}</Button>
+      </>}>{failure}</Modal>}
     {dialog?.kind === 'import' && <Modal open className={css.skillModal as string} title={t('skillImport')} closeLabel={t('close')} onClose={dismiss}
       description={t('skillGuide')} footer={<>{cancel}<Button variant="primary" disabled={busy || !content.trim()}
         onClick={submit}>{t('skillImport')}</Button></>}>

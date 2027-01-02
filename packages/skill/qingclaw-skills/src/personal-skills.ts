@@ -107,7 +107,7 @@ export class PersonalSkills {
 
   /**
    * Apply one edit after matching its target against a fresh Host listing. File links use exclusive
-   * creation, so a concurrently installed file is never replaced. Removed instructions remain on disk.
+   * creation, so a concurrently installed file is never replaced. Deletion targets only the matched instruction file.
    * @param sessionId - active Session used for name collisions and provider ownership.
    * @param change - requested file import or state change.
    * @param signal - Workbench lifetime.
@@ -142,9 +142,12 @@ export class PersonalSkills {
           && row.path === change.path && row.enabled === change.enabled)
         if (!match?.path) return 'unavailable'
         const from = match.enabled ? match.path : match.path + disabledSuffix
+        if (change.action === 'remove') {
+          await unlink(from)
+          return 'done'
+        }
         let to: string
-        if (change.action === 'remove') to = match.path + '.removed-' + randomUUID()
-        else if (change.action === 'disable' && match.enabled) to = match.path + disabledSuffix
+        if (change.action === 'disable' && match.enabled) to = match.path + disabledSuffix
         else if (change.action === 'enable' && !match.enabled) {
           // Disabling a personal override can reveal a lower-priority fallback with the same name.
           // Restoring the original file must still work. Never overwrite a new same-name personal file.

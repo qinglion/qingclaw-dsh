@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { NS, zh } from '../src/client/locales.ts'
@@ -70,4 +70,31 @@ it('allows an alias on a shared skill without granting file operations and repor
   fireEvent.keyDown(input, { key: 'Enter' })
   await screen.findByRole('article', { name: '核对合同' })
   expect(change).not.toHaveBeenCalled()
+})
+
+it('requires confirmation to delete, keeps the alias on cancellation or failure and clears it on success', async () => {
+  saveAlias(personal, '核对条款')
+  const list = vi.fn<SkillDirectory['list']>().mockResolvedValueOnce([personal]).mockResolvedValue([])
+  const change = vi.fn<SkillDirectory['change']>().mockResolvedValueOnce('unavailable').mockResolvedValueOnce('done')
+  render(<SkillManager t={t} directory={{ list, change }} />)
+  fireEvent.click(screen.getByRole('tab', { name: zh.mine }))
+  const trash = await screen.findByRole('button', { name: zh.skillRemove })
+  fireEvent.click(trash)
+  expect(screen.getByRole('dialog').textContent).toContain('核对条款 (/review)')
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: zh.cancel }))
+  fireEvent.click(screen.getByRole('button', { name: zh.cancel }))
+  expect(change).not.toHaveBeenCalled()
+  expect(localStorage.getItem(aliasKey(personal))).toBe('核对条款')
+
+  fireEvent.click(screen.getByRole('button', { name: zh.aliasAction }))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: zh.skillRemove }))
+  expect(change).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: zh.confirmDelete }))
+  expect((await screen.findByRole('alert')).textContent).toBe(zh.skillFailed)
+  expect(localStorage.getItem(aliasKey(personal))).toBe('核对条款')
+  fireEvent.click(screen.getByRole('button', { name: zh.confirmDelete }))
+  await screen.findByText(zh.noPersonal)
+  expect(change).toHaveBeenCalledTimes(2)
+  expect(change).toHaveBeenLastCalledWith({ action: 'remove', name: 'review', path: personal.path, enabled: true })
+  expect(localStorage.getItem(aliasKey(personal))).toBeNull()
 })

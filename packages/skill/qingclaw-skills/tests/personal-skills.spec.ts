@@ -26,7 +26,7 @@ async function setup() {
   return { ctx, manager, home, root, summaries }
 }
 
-it('keeps import, activation, archive and subsequent invocations consistent without a filesystem watcher', async () => {
+it('keeps import, activation, deletion and subsequent invocations consistent without a filesystem watcher', async () => {
   const { ctx, manager, root } = await setup()
   const path = join(root, 'check-review.md')
   const row = { path, name: 'check-review', enabled: true }
@@ -42,9 +42,20 @@ it('keeps import, activation, archive and subsequent invocations consistent with
   expect(await manager.change(null, { ...row, enabled: false, action: 'enable' }, signal)).toBe('done')
   expect(await readFile(path, 'utf8')).toBe(content)
   expect(await manager.change(null, { ...row, action: 'remove' }, signal)).toBe('done')
-  const archived = (await readdir(root)).find(file => file.startsWith('check-review.md.removed-'))
-  expect(await readFile(join(root, archived!), 'utf8')).toBe(content)
+  expect(await readdir(root)).toEqual([])
+  expect(await manager.change(null, { ...row, action: 'remove' }, signal)).toBe('unavailable')
   expect(await ctx.skills.get(row.name)).toBeUndefined()
+})
+
+it('deletes only the selected disabled skill', async () => {
+  const { manager, root } = await setup()
+  const row = { name: 'check-review', path: join(root, 'check-review.md') }
+  expect(await manager.change(null, { action: 'import', content }, signal)).toBe('done')
+  expect(await manager.change(null, { ...row, enabled: true, action: 'disable' }, signal)).toBe('done')
+  await writeFile(row.path, content.replace('check-review', 'new-skill'))
+  expect(await manager.change(null, { ...row, enabled: false, action: 'remove' }, signal)).toBe('done')
+  expect(await readdir(root)).toEqual(['check-review.md'])
+  expect(await readFile(row.path, 'utf8')).toContain('new-skill')
 })
 
 it('restores a folder skill over a lower-priority fallback and leaves companion files in place', async () => {

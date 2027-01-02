@@ -25,7 +25,7 @@ Select a card to see the plugin summary and screenshots. Select a screenshot to 
 <a id="use-this-package"></a>
 ## Use this package
 
-Under **Skills**, browse **Built-in** and **My skills**. In **My skills**, select or paste a standalone `SKILL.md` and enable, disable or remove imported skills. Aliases are local to this client. Save a blank alias to restore the original name. Manage shared files in their source directory.
+Under **Skills**, browse **Built-in** and **My skills**. In **My skills**, select or paste a standalone `SKILL.md` and enable or disable imported skills. To delete a local instruction file and its alias, select the trash icon on its card, check the name and command, then choose **Confirm deletion**. Aliases are local to this client. Save a blank alias to restore the original name. Manage shared files in their source directory.
 
 In the composer, open **Skills** and search by display name, alias, command or description. Select a result or choose **Use** on a skill card to append the original `/name` command to the current draft. Review it before sending.
 

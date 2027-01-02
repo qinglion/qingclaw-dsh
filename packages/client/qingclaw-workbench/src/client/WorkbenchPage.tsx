@@ -3,7 +3,8 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import {
   Button, IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconCloseOutlineRegular, IconDownloadOutlineRegular,
   IconRightUpOutlineRegular, IconTrashOutlineRegular,
-  Modal, PluginArtworkDefault, StateDot, Switch, Tag, IconRefreshOutlineRegular, IconSearchOutlineRegular, Input, SegmentedControl,
+  Modal, PluginArtworkDefault, StateDot, Switch, Tag, IconRefreshOutlineRegular, IconSearchOutlineRegular, Input,
+  IconPluginPinwheelOutlineRegular, IconSkillOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, TranslateNS, HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -11,6 +12,7 @@ import type { LocaleSnapshot } from '@deepseek-ai/dsh-client-locale/client'
 import type { NS, WorkbenchLocaleKey } from './locales.ts'
 import type { WorkbenchPendingOperation } from '../types.ts'
 import { compatibilityNoticeKey, workbenchFailureNotice, type WorkbenchPluginItem, type WorkbenchPluginStore } from './workbench-plugin-store.ts'
+import { WorkbenchTabs } from './WorkbenchTabs.tsx'
 import { SkillManager } from './SkillManager.tsx'
 import type { SkillDirectory } from './skill-directory.ts'
 import css from './WorkbenchPage.module.css'
@@ -462,7 +464,10 @@ export function WorkbenchPage({ pluginStore, directory, openSubscriptionPage, op
   const [category, setCategory] = useState('')
   const [detailId, setDetailId] = useState<string>()
   const page = useRef<HTMLElement>(null)
-  const listHeading = useRef<HTMLHeadingElement>(null)
+  const changeSection = useCallback((next: 'plugins' | 'skills') => {
+    if (page.current) page.current.scrollTop = 0
+    setSection(next)
+  }, [])
   const returnTo = useRef<{ button: HTMLButtonElement; scroll: number } | undefined>(undefined)
   const generation = useRef(0)
   const tabsId = useId()
@@ -517,7 +522,7 @@ export function WorkbenchPage({ pluginStore, directory, openSubscriptionPage, op
     } else if (returnTo.current) {
       const { button, scroll } = returnTo.current
       if (page.current) page.current.scrollTop = scroll
-      const target = button.isConnected ? button : listHeading.current
+      const target = button.isConnected ? button : page.current?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')
       target?.focus({ preventScroll: true })
       returnTo.current = undefined
       setDetailId(undefined)
@@ -550,8 +555,10 @@ export function WorkbenchPage({ pluginStore, directory, openSubscriptionPage, op
   const selectedCategory = categories.includes(category) ? category : ''
   const needle = query.trim().toLocaleLowerCase()
   const matches = (value: unknown): boolean => typeof value === 'string' && value.toLocaleLowerCase().includes(needle)
+  const inTab = (item: WorkbenchPluginItem, key: Tab) => (key !== 'favorites' || item.favorite)
+    && (key !== 'installed' || item.installed || item.pending?.kind === 'uninstall')
   const visible = all.filter(item =>
-    (tab !== 'favorites' || item.favorite) && (tab !== 'installed' || item.installed || item.pending?.kind === 'uninstall')
+    inTab(item, tab)
     && (!selectedCategory || item.category === selectedCategory)
     && (!needle || [item.title, item.author, item.category, item.packageName].some(matches)),
   )
@@ -561,17 +568,18 @@ export function WorkbenchPage({ pluginStore, directory, openSubscriptionPage, op
   return <main className={css.page} ref={page}>
     {detail && <div className={css.content}><WorkbenchDetail item={detail} t={t} actions={actions(detail)}
       onBack={backToList} /></div>}
-    <div className={css.content} hidden={Boolean(detail)}>
-      <header className={css.header}>
-        <h1 ref={listHeading} tabIndex={-1}>{t('title')}</h1>
-        <SegmentedControl id={sections} value={section} onChange={setSection} label={t('title')}
-          options={[{ value: 'plugins', label: t('plugins') }, { value: 'skills', label: t('skills') }]} />
+    <div hidden={Boolean(detail)}>
+      <header className={css.header} data-window-drag>
+        <WorkbenchTabs primary id={sections} value={section} onChange={changeSection} label={t('title')}
+          options={[
+            { value: 'plugins', label: t('plugins'), icon: <IconPluginPinwheelOutlineRegular size={17} aria-hidden="true" /> },
+            { value: 'skills', label: t('skills'), icon: <IconSkillOutlineRegular size={17} aria-hidden="true" /> },
+          ]} />
       </header>
-      <section role="tabpanel" id={`${sections}-${section}-panel`} aria-labelledby={`${sections}-${section}`}>
+      <section className={css.content} role="tabpanel" id={`${sections}-${section}-panel`} aria-labelledby={`${sections}-${section}`}>
         {section === 'skills' ? <SkillManager directory={directory} t={t} /> : <>
           <div className={css.toolbar}>
-            <SegmentedControl id={tabsId} value={tab} onChange={setTab} label={t('plugins')}
-              options={tabIds.map(value => ({ value, label: t(value) }))} />
+            <p>{t('pluginHint')}</p>
             <div className={css.filters}>
               <div className={css.headerActions}>
                 <Input type="search" className={css.search as string} icon={<IconSearchOutlineRegular size={16} />}
@@ -588,6 +596,8 @@ export function WorkbenchPage({ pluginStore, directory, openSubscriptionPage, op
                 icon={<IconRefreshOutlineRegular size={15} />} />
             </div>
           </div>
+          <WorkbenchTabs id={tabsId} value={tab} onChange={setTab} label={t('plugins')}
+            options={tabIds.map(value => ({ value, label: t(value), count: all.filter(item => inTab(item, value)).length }))} />
           <WorkbenchUpdates pluginStore={pluginStore} items={all} busy={loading || loadFailed || profileBusy} t={t} />
           {loadFailed && <p className={css.error} role="alert">{t('loadError')}</p>}
           <section className={css.results} id={`${tabsId}-${tab}-panel`} role="tabpanel"
