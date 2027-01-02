@@ -107,9 +107,10 @@ export interface SessionInput extends InputTarget {
    * Append text and attachments to the editable composer draft.
    * @param text - plain text to append.
    * @param ids - browser-owned attachment ids in source order.
+   * @param leadingReference - optional inline reference before the appended text.
    * @returns whether the draft accepted the content.
    */
-  stageDraft(text: string, ids: readonly DraftAttachmentId[]): boolean
+  stageDraft(text: string, ids: readonly DraftAttachmentId[], leadingReference?: ReferenceInsert): boolean
 
   addAttachments(ids: readonly DraftAttachmentId[]): boolean
   /**

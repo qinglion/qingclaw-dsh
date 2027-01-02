@@ -50,7 +50,7 @@ it('registers one transactional sidebar/main pair and removes both with its owne
   const sidebar = subject.ctx.slots.entries('sidebar.panellist').find(entry => entry.options.id === PANEL_ID)
   expect(main).toMatchObject({ locale: NS })
   expect(sidebar).toMatchObject({ locale: NS, options: { order: -20 } })
-  expect(subject.ctx.locale.bind(NS)('panel')).toBe('青狮插件')
+  expect(subject.ctx.locale.bind(NS)('panel')).toBe('青狮插件·技能')
   const injected = (main?.inject as () => {
     pluginStore: typeof pluginStore
     openSubscriptionPage: (onReturned?: () => void) => void

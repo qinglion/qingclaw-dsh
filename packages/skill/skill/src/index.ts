@@ -653,7 +653,8 @@ export class SkillRegistry extends Service {
     return { entries: candidates, cacheable }
   }
 
-  private invalidateCache(): void {
+  /** Drop all catalog views after a local skill edit, before the provider watcher reports the change. */
+  invalidateCache(): void {
     this.revision += 1
     this.collectCache.clear()
     this.notifyChange()

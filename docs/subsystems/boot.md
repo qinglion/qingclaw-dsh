@@ -725,6 +725,23 @@ Host-cached public learning feed exposed through the generated `qingclawWorkbenc
 
 ```ts cordis-catalog
 /**
+ * Load the user-invocable skills offered by the Host.
+ * @param sessionId - selected Session, or null for the default preset.
+ * @param manage - include inactive personal files in the manager.
+ * @param signal - lifetime of the picker or management view.
+ * @returns the visible skill directory.
+ */
+@Remote async listSkills(sessionId: SessionId | null, manage: boolean, signal: AbortSignal): Promise<WorkbenchSkill[]>
+
+/**
+ * Request a validated edit to the personal skill directory.
+ * @param sessionId - Session whose skill sources the user is managing.
+ * @param change - personal file change requested by the user.
+ * @returns the file operation outcome.
+ */
+@Remote async changeSkill(sessionId: SessionId | null, change: SkillChange): Promise<SkillChangeResult>
+
+/**
  * Fetch the directory of desktop-compatible workbenches visible to the current account.
  * @param refresh - bypass the cached catalog when true.
  * @returns the listed workbenches with catalog freshness metadata.
@@ -847,6 +864,8 @@ registryAuthorization(registry: string): Promise<RegistryAuthorization>
  */
 @Remote async getEntitlement(): Promise<ProEntitlement>
 ```
+
+Types: [SessionId](core.md)
 
 Source: [`packages/client/qingclaw-workbench/src/index.ts`](../../packages/client/qingclaw-workbench/src/index.ts)
 

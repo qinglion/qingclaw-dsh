@@ -63,7 +63,7 @@ function setup(initial = [media, notes]) {
   } satisfies WorkbenchPluginStore
   const openClientUpdate = vi.fn(async () => {})
   const openSubscriptionPage = vi.fn<(onReturned?: () => void) => void>()
-  const page = () => render(<WorkbenchPage t={t} pluginStore={store} openSubscriptionPage={openSubscriptionPage}
+  const page = () => render(<WorkbenchPage directory={{ list: async () => [], change: async () => 'done' }} t={t} pluginStore={store} openSubscriptionPage={openSubscriptionPage}
     openClientUpdate={openClientUpdate} renderSlot={() => null} />)
   return { store, page, update, publish, openSubscriptionPage, openClientUpdate }
 }
@@ -399,7 +399,7 @@ it('guides a newer runtime to the compatible plugin update from the card and det
 it('revalidates the catalog when returning to the panel and shows cached cards while it loads', async () => {
   const { store, page } = setup([media])
   const first = page()
-  await waitFor(() => { expect(screen.getByRole('tabpanel').getAttribute('aria-busy')).toBe('false') })
+  await waitFor(() => { expect(screen.getByRole('tabpanel', { name: zh.market }).getAttribute('aria-busy')).toBe('false') })
   first.unmount()
 
   let finish!: (items: WorkbenchPluginItem[]) => void
@@ -407,7 +407,7 @@ it('revalidates the catalog when returning to the panel and shows cached cards w
   store.load.mockImplementationOnce(async refresh => refresh ? updated : [media])
   page()
   expect(screen.getByRole('article', { name: media.title })).toBeTruthy()
-  expect(screen.getByRole('tabpanel').getAttribute('aria-busy')).toBe('true')
+  expect(screen.getByRole('tabpanel', { name: zh.market }).getAttribute('aria-busy')).toBe('true')
   finish([notes])
   expect(await screen.findByRole('article', { name: notes.title })).toBeTruthy()
   expect(screen.queryByRole('article', { name: media.title })).toBeNull()

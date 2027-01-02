@@ -217,6 +217,7 @@ export const SERVICE_PAGE: Record<string, string> = {
  */
 export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
   qingclawPlatform: 'client-side platform pages — packages/client/qingclaw-platform/README.md owns the API',
+  qingclawPersonalSkills: 'internal Host file operations for the QingClaw workbench, owned by packages/skill/qingclaw-skills/README.md',
   qingclawPluginHub: 'client-side plugin actions — packages/client/qingclaw-plugin-hub/README.md owns the API',
   cuaEnabled: 'profile activation for native providers and preview services — packages/computer-use/cua/README.md',
   cuaInputPreference: 'profile setting for native Computer Use — packages/computer-use/cua/README.md owns its storage and precedence',
@@ -1374,6 +1375,9 @@ export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
 /** Project types deliberately documented outside the subsystems catalog. */
 export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   WorkbenchCatalogResult: 'packages/client/qingclaw-workbench/README.md',
+  WorkbenchSkill: 'packages/client/qingclaw-workbench/README.md',
+  SkillChange: 'packages/client/qingclaw-workbench/README.md',
+  SkillChangeResult: 'packages/client/qingclaw-workbench/README.md',
   WorkbenchInstallResult: 'packages/client/qingclaw-workbench/README.md',
   WorkbenchActiveInstall: 'packages/client/qingclaw-workbench/README.md',
   RegistryAuthorization: 'packages/client/qingclaw-workbench/README.md',

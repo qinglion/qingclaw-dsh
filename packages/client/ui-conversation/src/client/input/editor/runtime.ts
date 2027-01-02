@@ -50,12 +50,15 @@ const REFERENCE_PLACEHOLDER_RE = /[\uE100-\uE11D\uFFFC]/gu
  * Append one paragraph per line of `text` to the editor root and move the caret
  * to the end. Must run inside an editor update.
  * @param text - sanitized plain text.
+ * @param leadingReference - optional reference on the first new line.
  */
-function $appendParagraphs(text: string): void {
+function $appendParagraphs(text: string, leadingReference?: ReferenceInsert): void {
   const root = $getRoot()
-  for (const line of text.split('\n')) {
+  for (const [index, line] of text.split('\n').entries()) {
     const paragraph = $createParagraphNode()
-    if (line !== '') paragraph.append($createTextNode(line))
+    if (index === 0 && leadingReference) {
+      paragraph.append($createReferenceChipNode(leadingReference), $createTextNode(' ' + line))
+    } else if (line !== '') paragraph.append($createTextNode(line))
     root.append(paragraph)
   }
   root.selectEnd()
@@ -249,9 +252,18 @@ export class DraftEditorRuntime {
    * Placeholder-sanitized; the caret lands at the end; merged into history
    * like {@link setDraft}.
    * @param text - plain text to add.
+   * @param leadingReference - optional chip and text staged together as one undoable edit.
    */
-  appendDraft(text: string): void {
+  appendDraft(text: string, leadingReference?: ReferenceInsert): void {
     const clean = text.replace(REFERENCE_PLACEHOLDER_RE, '')
+    if (leadingReference) {
+      this.keepUndoBaseline()
+      this.editor.update(() => {
+        if (this.projection.clipboardText === '' && this.projection.occurrences.length === 0) $getRoot().clear()
+        $appendParagraphs(clean, leadingReference)
+      }, { discrete: true, tag: HISTORY_PUSH_TAG })
+      return
+    }
     if (clean === '') return
     if (this.projection.clipboardText === '' && this.projection.occurrences.length === 0) {
       this.setDraft(clean)

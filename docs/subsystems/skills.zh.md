@@ -276,6 +276,14 @@ Host service backing `ctx.remote.skills` without activating a cold Agent.
  * @throws RemoteError when the Session cannot be inspected or no registry can serve it.
  */
 @Remote async list(request: SkillListRequest, signal: AbortSignal): Promise<SkillListValue>
+
+/**
+ * Retain provider and source metadata for Host-side skill management.
+ * @param request - Session selection, or undefined to inspect the default preset without a Session.
+ * @param signal - lifetime for working directory resolution.
+ * @returns user-invocable winners with their original source and invocation policy.
+ */
+async summaries(request: SkillListRequest | undefined, signal: AbortSignal): Promise<readonly SkillSummary[]>
 ```
 
 Source: [`packages/api/session-controller/src/skill-catalog.ts`](../../packages/api/session-controller/src/skill-catalog.ts)
@@ -345,6 +353,9 @@ async snapshot(options: SkillViewOptions = {}): Promise<SkillCatalogSnapshot>
  * @returns the full skill, including body content, or `undefined`.
  */
 async get(name: string, options: SkillViewOptions = {}): Promise<SkillDefinition | undefined>
+
+/** Drop all catalog views after a local skill edit, before the provider watcher reports the change. */
+invalidateCache(): void
 ```
 
 Source: [`packages/skill/skill/src/index.ts`](../../packages/skill/skill/src/index.ts)

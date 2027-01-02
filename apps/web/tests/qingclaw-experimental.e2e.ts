@@ -38,7 +38,7 @@ it('opens experimental plugins directly from the QingClaw catalog and returns af
   const tripwire = watchConsole(page)
   await page.goto(scaffold.authenticatedUrl)
   await page.locator('html').evaluate((node) => { node.setAttribute('data-platform', 'darwin') })
-  await page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '青狮插件', exact: true }).click()
+  await page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '青狮插件·技能', exact: true }).click()
   const entry = page.getByRole('button', { name: '实验性插件', exact: true })
   await entry.waitFor()
   await entry.click()

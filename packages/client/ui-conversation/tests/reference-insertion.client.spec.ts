@@ -36,6 +36,20 @@ const child = (mode: 'one-shot' | 'continuable'): SessionGate['subagent'] => ({
   address: { parentSessionId: 'parent' as SessionId, childSessionId: 'child' as SessionId, mode },
 })
 
+it('stages a display label and editable prompt together while retaining canonical command text', () => {
+  const { shell, sources } = bench()
+  const skill = { source: 'skill', ref: '/review', label: '合同 核对', clipboardText: '/review' }
+  expect(shell.stageDraft('Check terms', [], skill)).toBe(true)
+  expect(shell.snapshot.draft).toBe('/review Check terms')
+  expect(shell.snapshot.occurrences).toEqual([expect.objectContaining({ ...skill, offset: 0, length: 7 })])
+  expect(shell.stageDraft('', [], reference)).toBe(true)
+  expect(shell.snapshot.draft).toBe('/review Check terms\n' + reference.clipboardText + ' ')
+  expect(shell.snapshot.occurrences).toHaveLength(2)
+  sources.block = { reason: 'Unavailable' }
+  expect(shell.stageDraft('Skip', [], skill)).toBe(false)
+  expect(shell.snapshot.occurrences).toHaveLength(2)
+})
+
 it('inserts references without attachments and refuses while a submission owns the draft', async () => {
   const { shell, pending } = bench()
   expect(shell.canInsertReferences()).toBe(true)

@@ -98,6 +98,12 @@ const CHROME_ROWS: readonly ChromeRow[] = [
     inset: ['padding', '10px 6px 0 var(--dsh-dockkit-strip-inline-start, 10px)'],
   },
   {
+    file: 'client/qingclaw-workbench/src/client/WorkbenchPage.module.css',
+    selector: '.header',
+    markup: 'client/qingclaw-workbench/src/client/WorkbenchPage.tsx',
+    height: ['min-height', '50px'],
+  },
+  {
     file: PLUGIN_MANAGER,
     selector: '.pageHead',
     markup: 'client/ui-plugin-manager/src/client/PluginManagerPage.tsx',

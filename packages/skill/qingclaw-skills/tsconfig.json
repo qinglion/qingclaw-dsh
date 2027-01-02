@@ -22,6 +22,21 @@
     },
     {
       "path": "../skill-office"
+    },
+    {
+      "path": "../../core/session"
+    },
+    {
+      "path": "../../util/home-paths"
+    },
+    {
+      "path": "../../util/error"
+    },
+    {
+      "path": "../../api/session-controller/tsconfig.host.json"
+    },
+    {
+      "path": "../skill-filesystem"
     }
   ]
 }

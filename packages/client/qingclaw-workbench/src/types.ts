@@ -126,3 +126,5 @@ export interface WorkbenchCatalogResult {
   readonly entries: WorkbenchCatalogEntry[]
   readonly stale: boolean
 }
+
+export type { SkillChange, SkillChangeResult, WorkbenchSkill } from '@qinglion/dsh-qingclaw-skills/types'

@@ -401,6 +401,30 @@
       "exit": "上游支持按发行版关闭入口后删除"
     },
     {
+      "glob": "packages/skill/skill/src/index.ts",
+      "kind": "feature",
+      "intent": "编辑个人技能后立即刷新注册表，避免文件监视延迟",
+      "exit": "上游提供个人技能管理接口后改用上游实现"
+    },
+    {
+      "glob": "packages/skill/skill/README*",
+      "kind": "feature",
+      "intent": "说明如何编辑个人技能后立即刷新注册表，避免文件监视延迟",
+      "exit": "上游提供个人技能管理接口后改用上游实现"
+    },
+    {
+      "glob": "packages/skill/skill-filesystem/src/index.ts",
+      "kind": "feature",
+      "intent": "导入个人技能和读取停用项时复用文件系统提供方校验规则",
+      "exit": "上游提供个人技能管理接口后改用上游实现"
+    },
+    {
+      "glob": "packages/skill/skill-filesystem/README*",
+      "kind": "feature",
+      "intent": "说明如何导入个人技能和读取停用项时复用文件系统提供方校验规则",
+      "exit": "上游提供个人技能管理接口后改用上游实现"
+    },
+    {
       "glob": "packages/skill/README*",
       "kind": "distribution",
       "intent": "列出青狮内置 Office、前端设计和技能创建插件",
