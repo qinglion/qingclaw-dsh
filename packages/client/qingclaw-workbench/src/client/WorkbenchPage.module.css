@@ -637,18 +637,6 @@
 .skillDetails p { margin: 0; }
 .skillDetails code { white-space: pre-wrap; user-select: text; }
 .skillDetails input { min-width: 0; max-width: 100%; }
-.skillDetails textarea {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  padding: 10px;
-  border: 0.5px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-md);
-  background: var(--dsw-alias-bg-base);
-  color: var(--dsw-alias-label-primary);
-  font: inherit;
-  resize: vertical;
-}
 @container (max-width: 610px) {
   .skillActions { width: 100%; gap: 6px; }
   .skillSearch { flex: 1 1 140px; width: auto; }

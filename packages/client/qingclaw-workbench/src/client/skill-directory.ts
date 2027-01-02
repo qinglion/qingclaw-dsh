@@ -13,7 +13,7 @@ import { NS, zh, type WorkbenchLocaleKey } from './locales.ts'
 export interface SkillDirectory {
   list(manage: boolean, signal: AbortSignal): Promise<readonly WorkbenchSkill[]>
   change(change: SkillChange): Promise<SkillChangeResult>
-  insert?: (name: string) => boolean
+  insert?: (name: string, prompt?: string) => boolean
 }
 
 /**
@@ -36,10 +36,10 @@ export function skillDirectory(ctx: Context, sessionId?: SessionId): SkillDirect
       return result.ok ? result.value : 'unavailable'
     },
     ...selected && {
-      insert(name: string) {
+      insert(name: string, prompt = '') {
         const binding = ctx.get('sessions')?.binding(selected)
         const input = binding?.ctx.get('conversation')?.input.for(binding.ctx)
-        if (!input?.canInsertReferences() || !input.stageDraft(`/${name} `, [])) return false
+        if (!input?.canInsertReferences() || !input.stageDraft(`/${name} ${prompt}`, [])) return false
         if (!sessionId) ctx.layout.selectPanel(null)
         input.focus()
         return true

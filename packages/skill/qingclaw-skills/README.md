@@ -25,7 +25,9 @@ The QingClaw distribution mounts one [DSH Office provider](../skill-office/READM
 <a id="use-this-package"></a>
 ## Use this package
 
-QingClaw lists skills that the current Session allows users to invoke. When importing a standalone `SKILL.md`, the Host checks the name, description, instructions and invocation policy, enforces a 1 MiB limit and saves the file to `$DSH_HOME/skills/<name>.md`. Keep skills with companion scripts and resources together in their original folders. Disabling adds a `.qingclaw-disabled` suffix and enabling restores the filename. After a user requests deletion in **My skills** and confirms, the Host deletes only the selected instruction file. Companion files remain in place.
+QingClaw lists skills that the current Session allows users to invoke. Choosing **Create skill** appends the built-in creator command and a prompt to the current draft. Send the message for help creating a skill under `.dsh/skills/` in the current project.
+
+Personal skills on this device live under `$DSH_HOME/skills/`. Keep skills with companion scripts and resources together in their original folders. Disabling adds a `.qingclaw-disabled` suffix and enabling restores the filename. After a user requests deletion in **My skills** and confirms, the Host deletes only the selected instruction file. Companion files remain in place.
 
 In a working session, describe the task or invoke a skill directly.
 

@@ -72,6 +72,42 @@ it('allows an alias on a shared skill without granting file operations and repor
   expect(change).not.toHaveBeenCalled()
 })
 
+it('uses the built-in creator from either category without opening a file dialog or changing any file', async () => {
+  const creator = { ...builtin, name: 'qingclaw-skill-creator' }
+  const insert = vi.fn().mockReturnValueOnce(false).mockReturnValue(true)
+  const change = vi.fn<SkillDirectory['change']>()
+  render(<SkillManager t={t} directory={{ list: async () => [creator], change, insert }} />)
+  await screen.findByRole('article', { name: '技能创建助手' })
+  const create = screen.getByRole('button', { name: zh.createSkill })
+  fireEvent.click(create)
+  expect(screen.getByRole('alert').textContent).toBe(zh.skillBlocked)
+  fireEvent.click(screen.getByRole('tab', { name: zh.mine }))
+  expect(screen.getByText(zh.skillGuide)).toBeTruthy()
+  fireEvent.click(create)
+  expect(insert).toHaveBeenCalledTimes(2)
+  expect(insert).toHaveBeenCalledWith(creator.name, zh.createSkillPrompt)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(change).not.toHaveBeenCalled()
+})
+
+it('never substitutes a personal skill with the same name for the built-in creator', async () => {
+  const insert = vi.fn()
+  const shadow = { ...personal, name: 'qingclaw-skill-creator' }
+  render(<SkillManager t={t} directory={{ list: async () => [shadow], change: async () => 'unavailable', insert }} />)
+  await screen.findByText(zh.noBuiltin)
+  fireEvent.click(screen.getByRole('button', { name: zh.createSkill }))
+  expect(screen.getByRole('alert').textContent).toBe(zh.creatorUnavailable)
+  expect(insert).not.toHaveBeenCalled()
+})
+
+it('explains how to start creating a skill without an active conversation', async () => {
+  const creator = { ...builtin, name: 'qingclaw-skill-creator' }
+  render(<SkillManager t={t} directory={{ list: async () => [creator], change: async () => 'unavailable' }} />)
+  await screen.findByRole('article', { name: '技能创建助手' })
+  fireEvent.click(screen.getByRole('button', { name: zh.createSkill }))
+  expect(screen.getByRole('alert').textContent).toBe(zh.createNeedsChat)
+})
+
 it('requires confirmation to delete, keeps the alias on cancellation or failure and clears it on success', async () => {
   saveAlias(personal, '核对条款')
   const list = vi.fn<SkillDirectory['list']>().mockResolvedValueOnce([personal]).mockResolvedValue([])

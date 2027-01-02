@@ -1,5 +1,5 @@
 /** Real Host, isolated personal skill files, QingClaw navigation and composer. */
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,7 +9,7 @@ import type { ReplayOverrideDoc } from '@deepseek-ai/dsh-llm-replay'
 import { launchWebScaffold, watchConsole, webSnapshotMode } from './scaffold.ts'
 import { connectFreshWorkspaceZh, startWithSessionPanelHidden, startWithComposerPresetNoticeDismissed } from './support.ts'
 
-it.skipIf(webSnapshotMode() === 'record')('preserves the draft and invokes a personal skill by its Chinese alias', async () => {
+it.skipIf(webSnapshotMode() === 'record')('stages the built-in creator, then manages and invokes a personal skill by its Chinese alias', async () => {
   const origin = 'https://platform.example'
   vi.stubEnv('QINGCLAW_PLATFORM_ORIGIN', origin)
   onTestFinished(() => { vi.unstubAllEnvs() })
@@ -24,16 +24,17 @@ it.skipIf(webSnapshotMode() === 'record')('preserves the draft and invokes a per
   onTestFinished(() => rm(replayDir, { recursive: true, force: true }))
   const replayOverride = join(replayDir, 'replay.override.json')
   const reply = '已核对合同。'
-  const replay: ReplayOverrideDoc = [{
+  const question = '你希望这个技能帮你完成什么任务？'
+  const replay: ReplayOverrideDoc = [question, reply].map(text => ({
     kind: 'chunks',
     chunks: [
       { type: 'block-start', index: 0, blockType: 'text' },
-      { type: 'text-delta', index: 0, text: reply },
-      { type: 'block-end', index: 0, block: { type: 'text', text: reply } },
+      { type: 'text-delta', index: 0, text },
+      { type: 'block-end', index: 0, block: { type: 'text', text } },
       { type: 'usage', usage: { inputTokens: 256, outputTokens: 16 } },
       { type: 'finish', reason: { kind: 'stop' } },
     ],
-  }]
+  }))
   await writeFile(replayOverride, JSON.stringify(replay))
   const scaffold = await launchWebScaffold({
     replayFixture: join(replayDir, 'override-only.jsonl'),
@@ -81,11 +82,33 @@ it.skipIf(webSnapshotMode() === 'record')('preserves the draft and invokes a per
   await checkFit()
   await page.setViewportSize({ width: 1280, height: 820 })
   await tab('我的').click()
-  await button('导入技能').click()
+  expect(await button('导入技能').count()).toBe(0)
+  await button('创建技能').click()
   const modal = page.getByRole('dialog')
+  await composer.waitFor()
+  expect(await modal.count()).toBe(0)
+  await expect.poll(() => composer.innerText()).toContain('/qingclaw-skill-creator ')
+  const draft = await composer.innerText()
+  expect(draft).toContain('请核对这份合同')
+  expect(draft).toContain('每次只问一个关键问题')
+  expect(draft).toContain('直接创建技能')
+  const creating = scaffold.whenTurnSettled()
+  await composer.press('Enter')
+  const creation = scaffold.ctx.sessions.get(await creating)
+  expect(creation?.snapshotEvents().some(event => event.type === 'user/message'
+    && event.data.source.kind === 'skill-invocation' && event.data.source.name === 'qingclaw-skill-creator'
+    && event.data.content.some(block => block.type === 'text' && block.text.includes('create_skill.py')))).toBe(true)
+  await page.getByText(question, { exact: false }).first().waitFor()
+
+  // Seed an independent personal skill for alias, activation and removal coverage.
   const source = '---\nname: contract-check\ndescription: 核对合同条款，列出需要确认的期限与金额。\n---\n\n核对条款。'
-  await modal.getByLabel('选择文件').setInputFiles({ name: 'SKILL.md', mimeType: 'text/markdown', buffer: Buffer.from(source) })
-  await modal.getByRole('button', { name: '导入技能' }).click()
+  await mkdir(join(scaffold.harnessHome, 'skills'), { recursive: true })
+  await writeFile(join(scaffold.harnessHome, 'skills/contract-check.md'), source)
+  scaffold.ctx.skills.invalidateCache()
+  await composer.fill('请核对这份合同')
+  await button('青狮插件·技能').click()
+  await tab('技能').click()
+  await tab('我的').click()
   await page.getByRole('article', { name: 'contract-check' }).getByRole('button', { name: '设置别名' }).click()
   await modal.getByRole('textbox', { name: '中文别名' }).fill('合同核对')
   await modal.getByRole('button', { name: '保存' }).click()

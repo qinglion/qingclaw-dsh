@@ -13,7 +13,8 @@ import { WorkbenchTabs } from './WorkbenchTabs.tsx'
 import css from './WorkbenchPage.module.css'
 
 type Props = PropsLocale<typeof NS> & { directory: SkillDirectory }
-type Dialog = { kind: 'import' } | { kind: 'details' | 'remove'; skill: SkillRow }
+type Dialog = { kind: 'details' | 'remove'; skill: SkillRow }
+const creatorName = 'qingclaw-skill-creator'
 const categories = ['builtin', 'mine'] as const
 
 function SkillIcon({ skill }: { skill: SkillRow }) {
@@ -22,20 +23,20 @@ function SkillIcon({ skill }: { skill: SkillRow }) {
       case 'office': return <IconListPenOutlineRegular size={20} />
       case 'dsh-upgrade-plugin': return <IconPackageAddOutlineRegular size={20} />
       case 'qingclaw-frontend-design': return <IconCodeOutlineRegular size={20} />
-      case 'qingclaw-skill-creator': return <IconSparkleRegular size={20} />
+      case creatorName: return <IconSparkleRegular size={20} />
     }
   }
   return <IconSkillOutlineRegular size={20} />
 }
 
-type FileAction = Exclude<SkillChange['action'], 'import'>
+type FileChange = Exclude<SkillChange, { action: 'import' }>
 
 function SkillCard({ row, t, busy, edit, askDelete, changeFile, invoke }: PropsLocale<typeof NS> & {
   row: SkillRow
   busy: boolean
   edit: (skill: SkillRow) => void
   askDelete: (skill: SkillRow) => void
-  changeFile: (skill: SkillRow, action: FileAction) => void
+  changeFile: (skill: SkillRow, action: FileChange['action']) => void
   invoke: ((skill: SkillRow) => void) | undefined
 }) {
   const open = useCallback(() => { edit(row) }, [edit, row])
@@ -79,7 +80,6 @@ export function SkillManager({ directory, t }: Props): ReactNode {
   const [error, report] = useState<WorkbenchLocaleKey>()
   const [busy, setBusy] = useState(false)
   const [alias, setAlias] = useState('')
-  const [content, setContent] = useState('')
   const [version, rename] = useState(0)
   const { result, refresh } = useSkills(directory, 'manager')
   const index = useMemo(() => {
@@ -104,15 +104,13 @@ export function SkillManager({ directory, t }: Props): ReactNode {
       report('preferenceError')
     }
   }, [alias, close, dialog])
-  const apply = useCallback(async (change: SkillChange) => {
+  const apply = useCallback(async (change: FileChange) => {
     setBusy(true)
     report(undefined)
     try {
       const outcome = await directory.change(change)
-      if (outcome === 'invalid') return report('skillInvalid')
       if (outcome === 'conflict') return report('skillConflict')
       if (outcome !== 'done') return report('skillFailed')
-      if (change.action === 'import') { search(''); select('mine') }
       if (change.action === 'remove' && dialog?.kind === 'remove') {
         try { saveAlias(dialog.skill, '') } catch {
           // The file has already been deleted. Only local preferences need attention.
@@ -130,17 +128,9 @@ export function SkillManager({ directory, t }: Props): ReactNode {
       setBusy(false)
     }
   }, [directory, dialog, close, refresh])
-  const changeFile = useCallback((row: SkillRow, action: FileAction) => {
+  const changeFile = useCallback((row: SkillRow, action: FileChange['action']) => {
     if (row.managed && row.path) void apply({ action, name: row.name, path: row.path, enabled: row.enabled })
   }, [apply])
-  const load = async (file: File) => {
-    report(undefined)
-    setContent('')
-    if (file.size > 1024 * 1024) { report('skillInvalid'); return }
-    setBusy(true)
-    try { setContent(await file.text()) } catch { report('skillInvalid') }
-    finally { setBusy(false) }
-  }
   const invoke = useCallback((skill: SkillRow) => {
     if (!directory.insert?.(skill.name)) report('skillBlocked')
   }, [directory])
@@ -152,8 +142,15 @@ export function SkillManager({ directory, t }: Props): ReactNode {
   const changeQuery = useCallback((event: ChangeEvent<HTMLInputElement>) => { search(event.currentTarget.value) }, [])
   const clear = useCallback(() => { search('') }, [])
   const reload = useCallback(() => { report(undefined); refresh() }, [refresh])
-  const openImport = useCallback(() => { setContent(''); report(undefined); show({ kind: 'import' }) }, [])
-  const submit = useCallback(() => { void apply({ action: 'import', content }) }, [apply, content])
+  const create = useCallback(() => {
+    if (!result || result === 'failed') return
+    if (!result.some(skill => skill.name === creatorName && skill.builtin && skill.enabled)) {
+      report('creatorUnavailable')
+      return
+    }
+    if (!directory.insert) { report('createNeedsChat'); return }
+    if (!directory.insert(creatorName, t('createSkillPrompt'))) report('skillBlocked')
+  }, [directory, result, t])
   const changeAlias = useCallback((event: ChangeEvent<HTMLInputElement>) => { setAlias(event.currentTarget.value) }, [])
   const aliasKeyDown = useCallback((event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter' && !event.nativeEvent.isComposing) save()
@@ -180,8 +177,8 @@ export function SkillManager({ directory, t }: Props): ReactNode {
         <Input type="search" icon={<IconSearchOutlineRegular size={16} />} className={css.skillSearch as string}
           value={query} onChange={changeQuery}
           aria-label={t('skillSearch')} placeholder={t('skillSearch')} />
-        <Button variant="primary" disabled={busy} icon={<IconPlusOutlineRegular size={16} />}
-          onClick={openImport}>{t('skillImport')}</Button>
+        <Button variant="primary" disabled={busy || !result || result === 'failed'} icon={<IconPlusOutlineRegular size={16} />}
+          onClick={create}>{t('createSkill')}</Button>
         <Button size="sm" variant="ghost" icon={<IconRefreshOutlineRegular size={15} />} disabled={busy || !result}
           aria-label={t('skillRefresh')} title={t('skillRefresh')} onClick={reload} />
       </div>
@@ -238,16 +235,5 @@ export function SkillManager({ directory, t }: Props): ReactNode {
         <Button variant="primary" className={css.dangerButton} disabled={busy}
           onClick={remove}>{t('confirmDelete')}</Button>
       </>}>{failure}</Modal>}
-    {dialog?.kind === 'import' && <Modal open className={css.skillModal as string} title={t('skillImport')} closeLabel={t('close')} onClose={dismiss}
-      description={t('skillGuide')} footer={<>{cancel}<Button variant="primary" disabled={busy || !content.trim()}
-        onClick={submit}>{t('skillImport')}</Button></>}>
-      <div className={css.skillDetails}>
-        <input type="file" accept=".md,text/markdown" disabled={busy} aria-label={t('chooseFile')}
-          onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void load(file) }} />
-        <textarea rows={9} disabled={busy} value={content} aria-label={t('skillPaste')} placeholder={t('skillPaste')}
-          onChange={(event) => { setContent(event.currentTarget.value) }} />
-        {failure}
-      </div>
-    </Modal>}
   </>
 }
