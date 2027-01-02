@@ -47,6 +47,7 @@ async function buildModelCatalog(ctx: Context, refresh = false): Promise<ModelCa
         return {
           id: model.id,
           name: model.name,
+          ...(resolved.inputModalities === undefined ? {} : { inputModalities: resolved.inputModalities }),
           ...(model.description === undefined ? {} : { description: model.description }),
           ...(reasoning === undefined ? {} : { reasoning }),
           ...(model.badge === undefined ? {} : { badge: model.badge }),

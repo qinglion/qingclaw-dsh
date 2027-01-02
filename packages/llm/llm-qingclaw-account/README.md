@@ -13,6 +13,8 @@ Register QingClaw account models under the existing `deepseek-account` provider 
 
 The desktop client sends text, images, tool calls and tool results to the OpenAI-compatible `POST /v1/chat/completions` endpoint. The QingClaw website supplies the signed-in model catalog. While the same account remains active, each completed step also reports its token accounting to the website ledger, which records the call and refreshes the gateway balance without charging it twice.
 
+The website catalog carries the gateway’s input capabilities. Only models declaring both image and video accept native clips. The adapter verifies the submitted MP4 attachments and encodes them as inline `video_url` parts. The session keeps references to the clips. Paths or URLs in plain text never trigger uploads.
+
 ## Table of Contents
 
 - [Use this package](#use-this-package)

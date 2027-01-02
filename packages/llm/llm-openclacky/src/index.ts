@@ -77,14 +77,14 @@ function toRouteModel(model: (typeof MODELS)[number]): {
   name: string
   contextWindow: number
   maxTokens: number
-  input: ModelModality[]
+  input: Exclude<ModelModality, 'video'>[]
 } {
   return {
     id: model.id,
     name: model.name,
     contextWindow: model.contextWindow,
     maxTokens: model.maxTokens,
-    input: [...model.input],
+    input: model.input.filter(input => input !== 'video'),
   }
 }
 

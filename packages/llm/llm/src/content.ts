@@ -81,6 +81,8 @@ export function textOnlyImageText(ref: ImageAttachmentRef): string {
   return `[image omitted because this model accepts text only; attachment sha256:${digest}]`
 }
 
+const VIDEO_NAME = /\.(?:mp4|mov|webm|m4v|mkv|avi|mpeg|mpg|3gp|video)$/iu
+
 /**
  * Stable model-facing handle for one exact request image. Identity comes from
  * the occurrence's own durable reference: request versions are prepared per
@@ -151,7 +153,7 @@ export function contentHasFile(content: readonly ContentBlock[]): boolean {
 /**
  * Stable model-facing handle for one durable file reference: the address of
  * the verbatim stored copy and the instruction to read it on demand. This is
- * the only representation a provider ever receives for a file.
+ * the default representation for a file without native input support.
  * @param ref - durable verbatim file reference.
  * @param readonlyPath - execution-world path of the stored copy, when resolvable.
  * @returns deterministic handle text naming the file, its size, and its address.
@@ -159,22 +161,38 @@ export function contentHasFile(content: readonly ContentBlock[]): boolean {
 export function fileHandleText(ref: FileAttachmentRef, readonlyPath: string | undefined): string {
   const digest = String(ref.attachmentId).slice('sha256:'.length, 'sha256:'.length + 8)
   const identity = `File ${quoted(ref.name)} (${ref.bytes} bytes, sha256:${digest})`
+  if (VIDEO_NAME.test(ref.name)) {
+    const copy = readonlyPath === undefined ? '' : ' Read-only file: ' + quoted(readonlyPath) + '.'
+    return '[' + identity + '.' + copy + ' For visual analysis use video_frames with clip=' + ref.attachmentId
+      + '. Choose count and time range for the task. Sampled frames have no audio.]'
+  }
   if (readonlyPath === undefined) {
     return `[${identity} was uploaded, but the current execution environment cannot access a readable path. Report that limitation if its contents are needed; do not claim to have read it.]`
   }
   return `[${identity}: verbatim read-only copy saved at ${quoted(readonlyPath)}. Read that path with your file tools when its contents are needed; copy it to a writable location before modifying it. When delegating file work, include this saved path in the delegation prompt; only subagents sharing this execution environment can read it.]`
 }
 
-/** Replace every file occurrence with handle text. */
+/** Retain only native video attachments from the selected user input. */
 function replaceFilesWithHandles(
   blocks: readonly ContentBlock[],
   resolvePath: (ref: FileAttachmentRef) => string | undefined,
+  nativeVideo: boolean,
 ): ContentBlock[] {
   let next: ContentBlock[] | undefined
+  const videos = blocks.flatMap(block => block.type === 'file' && VIDEO_NAME.test(block.attachment.name)
+    ? [block.attachment] : [])
+  const sendClips = nativeVideo && videos.length <= 4 && videos.every(ref => /\.mp4$/iu.test(ref.name))
+    && videos.reduce((sum, ref) => sum + ref.bytes, 0) <= 16 * 1024 * 1024
   for (const [index, block] of blocks.entries()) {
     if (block.type === 'file') {
+      const ref = block.attachment
+      const video = videos.includes(ref)
+      if (video && sendClips) {
+        next?.push(block)
+        continue
+      }
       next ??= blocks.slice(0, index)
-      next.push({ type: 'text', text: fileHandleText(block.attachment, resolvePath(block.attachment)) })
+      next.push({ type: 'text', text: fileHandleText(ref, resolvePath(ref)) })
       continue
     }
     next?.push(block)
@@ -184,8 +202,7 @@ function replaceFilesWithHandles(
 
 /**
  * Project request file content into deterministic handle text for every model
- * route. Unlike images, no provider receives file blocks natively, so this
- * projection is unconditional in request assembly.
+ * route unless it explicitly accepts the current user video.
  * @param messages - complete request history.
  * @param resolvePath - resolve one reference's current execution-world read path.
  * @returns the original list without files, otherwise shallow message copies with handle text.
@@ -198,19 +215,22 @@ export function projectFilesToText(
  * Project file content in mixed durable and request-only inputs.
  * @param messages - complete request inputs.
  * @param resolvePath - resolve a reference's execution-world read path.
+ * @param videoInput - current user input eligible for native video dispatch.
  * @returns original inputs without files, otherwise copies with handle text.
  */
 export function projectFilesToText(
   messages: readonly RequestMessage[],
   resolvePath: (ref: FileAttachmentRef) => string | undefined,
+  videoInput?: RequestMessage,
 ): readonly RequestMessage[]
 export function projectFilesToText(
   messages: readonly RequestMessage[],
   resolvePath: (ref: FileAttachmentRef) => string | undefined,
+  videoInput?: RequestMessage,
 ): readonly RequestMessage[] {
   if (!messages.some(message => contentHasFile(message.content))) return messages
   return messages.map((message) => {
-    const content = replaceFilesWithHandles(message.content, resolvePath)
+    const content = replaceFilesWithHandles(message.content, resolvePath, message === videoInput && message.role === 'user')
     return content === message.content ? message : { ...message, content }
   })
 }

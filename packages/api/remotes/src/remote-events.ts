@@ -69,5 +69,6 @@ export const API_REMOTE_FORWARDED_EVENTS = [
   { event: 'settings/document-updated', mode: 'emit' },
   { event: 'schedule/changed', mode: 'emit' },
   { event: 'user-questions/request', mode: 'waterfall' },
+  { event: 'video-frames/request', mode: 'waterfall' },
   { event: 'web/providers-changed', mode: 'emit' },
 ] as const satisfies readonly TypertForwardableEventEntry[]

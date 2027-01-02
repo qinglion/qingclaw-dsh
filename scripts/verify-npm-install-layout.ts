@@ -42,12 +42,12 @@ const SHARED_EXTERNAL_PACKAGE = 'zod'
 export const MAX_RESOLUTION_WORK_UNITS = 1_762_475
 
 /**
- * Each release includes the personal skill manager's home, filesystem and
- * error peers. The dual-release check measured 396 packages per release and
- * 3950 internal edges in 132 s elapsed on macOS arm64 with Node 24.24.0.
+ * Each release includes the filesystem tool's scope peer for video sampling.
+ * The dual-release check measured 396 packages per release and 3952 internal
+ * edges in 125 s elapsed on macOS arm64 with Node 24.24.0.
  * Keep the distribution at its measured size, subject to the upstream ceiling.
  */
-export const QINGCLAW_RESOLUTION_WORK_UNITS = Math.min(396 * 3950, MAX_RESOLUTION_WORK_UNITS)
+export const QINGCLAW_RESOLUTION_WORK_UNITS = Math.min(396 * 3952, MAX_RESOLUTION_WORK_UNITS)
 
 /**
  * Measured npm seconds per resolution work unit on the reference host: 180.66 s

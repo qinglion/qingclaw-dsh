@@ -11,6 +11,8 @@ English | [中文](README.zh.md)
 
 Use `dsh-tool-fs` to let a model read UTF-8 files with line numbers, read supported images, create or atomically replace files, apply targeted literal edits, and apply multi-file patches. Results are capped, and failures provide stable error codes and recovery instructions. Add `dsh-fs-observation-policy` when writes and edits must follow a successful read; without it, mutations remain atomic but are unconditional. Image reads require durable attachment storage and an image-capable routed model. Choose the sibling discovery package for glob or grep searches.
 
+`video_frames` reads a submitted video by attachment ID from the client that owns the conversation. The model chooses the total sample count and can specify a time interval in seconds. Each call returns one timestamped JPEG with up to 30 frames and a continuation offset when more samples remain. Repeat the request with that offset, or use a single sample at an exact time for detail. The tool accepts no paths or URLs and returns no audio. Reattach the clip if the original client session has closed.
+
 ## Table of Contents
 
 - [Use this package](#use-this-package)

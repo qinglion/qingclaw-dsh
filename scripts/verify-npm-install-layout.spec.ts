@@ -331,11 +331,11 @@ describe('resolution work budget', () => {
       .toBe(887_600)
   })
 
-  it('rejects one extra internal edge above the measured QingClaw skills layout', () => {
-    const layout = { dshPackagesPerVersion: 396, checkedDshEdges: 3950 }
-    expect(assertResolutionWorkBudget(layout, QINGCLAW_RESOLUTION_WORK_UNITS)).toBe(1_564_200)
-    expect(() => assertResolutionWorkBudget({ ...layout, checkedDshEdges: 3951 }, QINGCLAW_RESOLUTION_WORK_UNITS))
-      .toThrow('budget 1564200 unit(s)')
+  it('rejects one extra internal edge above the measured QingClaw video sampling layout', () => {
+    const layout = { dshPackagesPerVersion: 396, checkedDshEdges: 3952 }
+    expect(assertResolutionWorkBudget(layout, QINGCLAW_RESOLUTION_WORK_UNITS)).toBe(1_564_992)
+    expect(() => assertResolutionWorkBudget({ ...layout, checkedDshEdges: 3953 }, QINGCLAW_RESOLUTION_WORK_UNITS))
+      .toThrow('budget 1564992 unit(s)')
   })
 
   it('accepts a graph exactly at the budget and rejects one internal edge above it', () => {

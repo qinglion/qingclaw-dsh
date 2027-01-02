@@ -73,6 +73,7 @@ const IMAGE_BATCH_TIMEOUT_MS = 180_000
 /** Protocol settings plus the catalog resolved for the same operation. */
 interface AccountConnection extends ResolvedDeepSeekOptions {
   readonly catalog: ListedCatalog
+  readonly videoModels: ReadonlySet<string>
 }
 
 type FileToolExecution = Pick<ToolExecution, 'agent' | 'signal'> & Partial<Pick<ToolExecution, 'callId'>>
@@ -129,7 +130,8 @@ async function requestQingclawListing(
     const isDefault = Reflect.get(item, 'default') === true
     const rawModalities: unknown = Reflect.get(item, 'input_modalities')
     const inputModalities = Array.isArray(rawModalities)
-      ? [...new Set(rawModalities.filter((value): value is 'text' | 'image' => value === 'text' || value === 'image'))]
+      ? [...new Set(rawModalities.filter((value): value is 'text' | 'image' | 'video' =>
+        value === 'text' || value === 'image' || (value === 'video' && rawModalities.includes('image'))))]
       : []
     const quote = listedPricing(Reflect.get(item, 'pricing'), listedRate(Reflect.get(item, 'rate')), requestedAt)
     // The website passes each gateway card's capacity through, so a request's
@@ -282,6 +284,8 @@ export function apply(ctx: Context, config: Config): void {
   let pendingDefault: { owner: object; model: string } | undefined
   const connectionOf = (view: ListingView): AccountConnection => {
     const resolved = settings()
+    const videoModels = new Set(view.listing?.entries.filter(entry =>
+      entry.capabilities.usable && entry.capabilities.facts.inputModalities.includes('video')).map(entry => entry.id))
     const result = resolveListedCatalog({
       listing: view.listing?.entries,
       supported: supportedFor(view),
@@ -289,7 +293,7 @@ export function apply(ctx: Context, config: Config): void {
       routeMaxTokens: resolved.protocol.maxTokens,
       clientVersion: APP_IDENTITY.version,
     })
-    return { ...resolved.protocol, models: result.resolution, catalog: result }
+    return { ...resolved.protocol, models: result.resolution, catalog: result, videoModels }
   }
 
   // Synchronous token and image estimates read the catalog without choosing a model.
@@ -835,12 +839,13 @@ export function apply(ctx: Context, config: Config): void {
     discoverModels: async (provider) => {
       const view = await accountView()
       if (!view.authenticated) return []
-      const { offered, badges, overrideErrors } = activeConnection(view).catalog
+      const { catalog: { offered, badges, overrideErrors }, videoModels } = activeConnection(view)
       reportOverrides(overrideErrors)
       const entries = new Map(view.listing?.entries.map(entry => [entry.id, entry]))
       return offered.map((model) => {
         const info = catalogModelInfo(provider, model, badges.get(model.id))
         const entry = entries.get(model.id)
+        if (videoModels.has(model.id) && info.inputModalities?.includes('image')) info.inputModalities = [...info.inputModalities, 'video']
         if (entry?.pricing && entry.rate === info.rate) info.pricing = entry.pricing
         return info
       })

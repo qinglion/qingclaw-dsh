@@ -611,6 +611,23 @@ describe('Conversation inject API', () => {
     await b.runtime.dispose()
   })
 
+  it('keeps a dropped desktop video in attachments rather than pasting a path', async () => {
+    vi.stubGlobal('__DSH_HOST_PATHS__', { pathFor: () => '/proj/demo.mp4' })
+    const desktop = await bench()
+    try {
+      const composer = desktop.composerApi(ROOT)
+      const { state } = desktop.inputApi(ROOT)
+      const clip = new File([Uint8Array.of(1)], 'demo.mp4')
+      expect(composer.addFiles?.([clip])).toBeNull()
+      expect(state.getSnapshot().draft).toBe('')
+      expect(composer.resolveDraftAttachments?.(state.getSnapshot().attachmentIds)?.[0]?.file).toBe(clip)
+      await vi.waitFor(() => { expect(desktop.rootUpload).toHaveBeenCalledOnce() })
+    } finally {
+      await desktop.runtime.dispose()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('cites shell-named files and folders as @ references and refuses folders without the shell bridge', async () => {
     const browser = await bench()
     const folder = new File([], 'project')

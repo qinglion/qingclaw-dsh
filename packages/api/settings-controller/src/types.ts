@@ -55,6 +55,8 @@ export interface ModelReasoning {
 
 /** One model displayed inside its provider group. */
 export interface ModelCatalogModel {
+  /** Input kinds supported by the currently resolved provider route. */
+  readonly inputModalities?: LlmModelInfo['inputModalities']
   readonly id: string
   readonly name: string
   readonly description?: string

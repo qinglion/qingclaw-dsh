@@ -17,6 +17,10 @@ import type {
   ISessions, PendingSubmissionRetirement, SessionFace,
 } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-file-upload/client'
+import type {} from '@deepseek-ai/dsh-api-remotes/client'
+import type { ModelSelectionProjection } from '@deepseek-ai/dsh-agent/types'
+import { checkVideo, isVideoFile, uploadName, videoFrames, videoRoute } from './video-input.ts'
+import { NS } from './locales.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { FileAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment/types'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -179,6 +183,8 @@ export class ConversationController extends Service implements IConversation {
     readonly controller: AbortController
     readonly done: Promise<void>
   }>()
+  // Only the live session can answer a frame request. Its File handles expire with it.
+  private readonly videoClips = new WeakMap<SessionFace, Map<string, File>>()
   private readonly pendingFileUploads = new Set<Promise<void>>()
   private readonly fileUploadQueue: Array<{
     readonly run: () => Promise<void>
@@ -204,6 +210,15 @@ export class ConversationController extends Service implements IConversation {
     this.input = config.input
     this.blocks = config.blocks
     this.maxConcurrentFileUploads = config.maxConcurrentFileUploads
+    const clips = this.videoClips
+    ctx.inject(['remote', 'sessions'], (scope) => {
+      scope.remote.$on('video-frames/request', function (request, next) {
+        const id = scope.sessions.scopeOf(this)
+        const session = id === undefined ? undefined : scope.sessions.binding(id)?.session
+        const file = session === undefined ? undefined : clips.get(session)?.get(request.clip)
+        return file ? videoFrames(file, request, request.signal) : next()
+      })
+    })
     ctx.effect(() => config.maxConcurrentFileUploads.subscribe(() => { this.pumpFileUploads() }), 'conversation: upload concurrency')
     ctx.effect(() => async () => {
       const operations = [...this.fileUploadOperations.values()]
@@ -298,13 +313,22 @@ export class ConversationController extends Service implements IConversation {
     )
     // The composer owns the attachments until the Host accepts the prompt.
     const ownership = { accepted: false, retiredUnobserved: false }
+    const submittedVideos = new Map<string, File>()
+    const markAccepted = () => {
+      if (ownership.accepted) return
+      ownership.accepted = true
+      if (!submittedVideos.size) return
+      const clips = this.videoClips.get(session) ?? new Map<string, File>()
+      for (const [id, file] of submittedVideos) clips.set(id, file)
+      this.videoClips.set(session, clips)
+    }
     const acceptance = Promise.withResolvers<undefined>()
     const submission = session.beginSubmission({
       mode,
       text,
       attachments: pendingAttachments,
       onAccept: () => {
-        ownership.accepted = true
+        markAccepted()
         accept?.()
         acceptance.resolve(undefined)
       },
@@ -318,6 +342,29 @@ export class ConversationController extends Service implements IConversation {
     try {
       await nextPaint()
       const uploaded = await serializeAttachments()
+      const videos = attachments.filter((draft): draft is ComposerFileAttachment => draft.kind === 'file' && isVideoFile(draft.file))
+      if (videos.length > 0) {
+        const t = this.ctx.locale.bind(NS)
+        if (videos.length > 4) throw new Error(t('video.count'))
+        const response = await this.ctx.get('remote')?.models.catalog(false)
+        signal?.throwIfAborted()
+        if (!response?.ok) throw new Error(t('video.catalog'))
+        const selected = session.projections.faceOf('modelSelection').getSnapshot() as ModelSelectionProjection | undefined
+        const route = selected?.next ?? selected?.lastUsed ?? response.value.default
+        const model = response.value.groups.find(group => group.id === route.provider)?.models.find(item => item.id === route.model)
+        if (!model?.inputModalities) throw new Error(t('video.catalog'))
+        const strategy = videoRoute(videos.map(video => video.file), model.inputModalities)
+        if (strategy === 'unsupported') throw new Error(t('video.unsupported'))
+        if (strategy === 'frames') {
+          try {
+            for (const draft of videos) await checkVideo(draft.file, signal)
+          } catch (error) {
+            signal?.throwIfAborted()
+            throw new Error(t('video.decode'), { cause: error })
+          }
+        }
+        for (const draft of videos) submittedVideos.set(storedFileOf(draft).attachmentId, draft.file)
+      }
       content = [...uploaded, ...(text === '' ? [] : [{ type: 'text' as const, text }])]
     } catch (error) {
       submission.abandon()
@@ -327,7 +374,7 @@ export class ConversationController extends Service implements IConversation {
     // nothing here because the Host already holds the message.
     const result = await Promise.race([session.prompt(content, mode, signal, submission.requestId), acceptance.promise])
     if (result !== undefined && !result.ok) return { kind: 'error' }
-    ownership.accepted = true
+    markAccepted()
     // An accepted prompt whose echo already retired unobserved, as when its queue entry was removed.
     if (ownership.retiredUnobserved) this.releaseDraftAttachments(attachments)
     return { kind: 'success' }
@@ -419,7 +466,7 @@ export class ConversationController extends Service implements IConversation {
     this.fileUploadOperations.set(attachment.id, { controller, done })
     this.pendingFileUploads.add(done)
     void done.then(() => { this.pendingFileUploads.delete(done) })
-    const name = attachment.file.name === '' ? undefined : attachment.file.name
+    const name = uploadName(attachment.file)
     const onProgress = (progress: { readonly loaded: number; readonly total?: number }): void => {
       if (this.fileUploadOperations.get(attachment.id)?.controller !== controller) return
       this.fileUploads.update((draft) => {

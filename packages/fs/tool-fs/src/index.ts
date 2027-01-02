@@ -1,5 +1,5 @@
 /**
- * Model-facing read, read_image, write, edit, and apply_patch tools over `ctx.fs`. This package owns schemas, validation,
+ * Model-facing read, read_image, video_frames, write, edit, and apply_patch tools over `ctx.fs`. This package owns schemas, validation,
  * read windows, formatting, and observation events, never a concrete provider. An optional
  * event policy supplies mutation guards; without one the tools use unconditional provider calls.
  * A call bound to a non-local execution host uses that host's files through the optional
@@ -16,6 +16,7 @@ import { applyReadTool, READ_LIMIT, STREAM_MIN_SIZE } from './read.ts'
 import { applyWriteTool } from './write.ts'
 import { applyApplyPatchTool } from './apply-patch.ts'
 import { applyEditTool } from './edit.ts'
+import { applyVideoFramesTool } from './video-frames.ts'
 import { applyReadImageTool } from './read-image.ts'
 import { READ_MAX_BYTES, READ_MAX_LINE_LENGTH } from './read-render.ts'
 import { FsSandboxController } from './sandbox.ts'
@@ -33,7 +34,7 @@ export interface Config {
   read?: boolean
   /** Advertise document reads from the distribution's document reader. Off by default. */
   documentPreviews?: boolean
-  /** Register `read_image` while an attachment store is mounted. Defaults to true. */
+  /** Register `read_image` and `video_frames` while an attachment store is mounted. Defaults to true. */
   readImage?: boolean
   /** Register `write` and its guidance. Defaults to true. */
   write?: boolean
@@ -82,7 +83,7 @@ function assertPositiveInteger(name: string, value: number): void {
   }
 }
 
-/** Register the selected filesystem tools; `read_image` additionally requires a mounted attachment store. */
+/** Register the selected filesystem tools; `read_image` and `video_frames` additionally require a mounted attachment store. */
 export function apply(ctx: Context, config: Config): void {
   // schemastery (Config) has already filled every defaulted field.
   const resolved = resolveConfig(config as ParsedConfig)
@@ -106,6 +107,7 @@ export function apply(ctx: Context, config: Config): void {
   if (resolved.readImage) {
     ctx.inject(['attachments'], (imageCtx) => {
       applyReadImageTool(imageCtx, selection)
+      applyVideoFramesTool(imageCtx)
     })
   }
   // One escalation API shared by the mutating tools: advertisement gating,
