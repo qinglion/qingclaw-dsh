@@ -48,6 +48,27 @@ async function mount() {
   return { ctx, plugin, connection, shared, handle, website, session, post }
 }
 
+it('binds the upstream session exporter to one login and refuses stale or foreign credentials', async () => {
+  const { ctx, session, plugin } = await mount()
+  const exporter = ctx.get('qingclawFeedbackExporter')!
+  expect(exporter).toMatchObject({ url: origin + '/auth-api/v0/dsh/feedback/v1/logs', compression: 'gzip' })
+  expect(session).not.toHaveBeenCalled()
+  session.mockResolvedValueOnce(null)
+  await expect(exporter.headers()).rejects.toMatchObject({ code: 'QINGCLAW_FEEDBACK_LOGIN_REQUIRED' })
+  session.mockResolvedValueOnce({ ...grant, origin: 'https://other.example' })
+  await expect(exporter.headers()).rejects.toMatchObject({ code: 'QINGCLAW_FEEDBACK_LOGIN_REQUIRED' })
+  await expect(exporter.headers()).resolves.toEqual({ 'X-DSH-Auth-Token': grant.token })
+  const pending = exporter.headers()
+  ctx.emit('deepseek-account/signed-out')
+  await expect(pending).rejects.toMatchObject({ code: 'QINGCLAW_FEEDBACK_LOGIN_REQUIRED' })
+  session.mockResolvedValue({ ...grant, token: 'replacement' })
+  ctx.emit('credentials/record-updated', 'deepseek-account-platform/default' as never)
+  await expect(exporter.headers()).rejects.toMatchObject({ code: 'QINGCLAW_FEEDBACK_LOGIN_REQUIRED' })
+  await expect(ctx.get('qingclawFeedbackExporter')!.headers()).resolves.toEqual({ 'X-DSH-Auth-Token': 'replacement' })
+  await plugin.dispose()
+  expect(ctx.get('qingclawFeedbackExporter')).toBeUndefined()
+})
+
 it('keeps preview local, blocks guests and unregisters the route on unload', async () => {
   const { plugin, connection, shared, handle, session, website } = await mount()
   const guest = connection.createPeer({ principal: { kind: 'feedback-guest' } })

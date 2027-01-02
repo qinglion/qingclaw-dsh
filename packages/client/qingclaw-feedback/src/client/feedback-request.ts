@@ -2,14 +2,14 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import {
-  diagnosticEventSchema, diagnosticsSchema, feedbackPath, archivePath, archiveView,
-  type ArchiveCommand, type ArchiveView, type DiagnosticEvent, type Diagnostics, type Submission,
+  diagnosticEventSchema, diagnosticsSchema, feedbackPath,
+  type DiagnosticEvent, type Diagnostics,
 } from '../feedback-protocol.ts'
 
 type Shell = { __DSH_TRANSPORT__?: { fetch?: (url: URL, init: RequestInit) => Promise<Response> } }
 
-function request(init: RequestInit, path = feedbackPath): Promise<Response> {
-  const url = new URL(path.slice(1), document.baseURI)
+function request(init: RequestInit): Promise<Response> {
+  const url = new URL(feedbackPath.slice(1), document.baseURI)
   const carrier = (globalThis as Shell).__DSH_TRANSPORT__?.fetch ?? globalThis.fetch
   return carrier(url, { ...init, cache: 'no-store', redirect: 'error' })
 }
@@ -141,51 +141,4 @@ export function createPreview(
       return undefined
     }
   }
-}
-
-/** A lost receipt is an unknown outcome. Keep the same draft for a safe retry.
- * @param submission - User-approved body including the original preview, if selected.
- * @param signal - Aborted when the dialog closes or the account changes.
- * @returns Localized status key for this attempt.
- */
-export async function sendFeedback(
-  submission: Submission,
-  signal: AbortSignal,
-): Promise<'sent' | 'signIn' | 'rateLimited' | 'invalid' | 'unconfirmed'> {
-  try {
-    const response = await request({
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(submission), signal,
-    })
-    if (response.status === 401) return 'signIn'
-    if (response.status === 429) return 'rateLimited'
-    if (response.status === 422 || response.status === 413) return 'invalid'
-    if (response.ok) {
-      const data: unknown = await response.json()
-      if (data && typeof data === 'object' && 'feedback_id' in data && data.feedback_id === submission.submission_id) {
-        return 'sent'
-      }
-    }
-  } catch {
-    return 'unconfirmed'
-  }
-  return 'unconfirmed'
-}
-
-/** Control a single Host share. The ZIP never crosses the renderer.
- * @param input - Status, explicit consent or revocation.
- * @param signal - The dialog lifetime.
- * @returns A status snapshot or a localized error key.
- */
-export async function archiveRequest(input: ArchiveCommand, signal: AbortSignal): Promise<ArchiveView | 'signIn' | 'archiveError'> {
-  try {
-    const response = await request({
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
-      signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-    }, archivePath)
-    if (response.status === 401) return 'signIn'
-    if (response.ok) return archiveView.parse(await response.json())
-  } catch {
-    return 'archiveError'
-  }
-  return 'archiveError'
 }

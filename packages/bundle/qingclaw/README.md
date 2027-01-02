@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This bundle is the QingClaw-owned distribution layer over the DSH Web application. It keeps upstream Web composition intact, routes account and model traffic to QingClaw-owned services, disables the upstream Platform notification and feedback controls, and replaces the official browser-brand row with the QingClaw brand plugin. Desktop and browser deployments can select the same layer.
+This bundle is the QingClaw-owned distribution layer over the DSH Web application. It keeps upstream Web composition intact, routes account and model traffic to QingClaw-owned services, disables upstream Platform notifications, and replaces the official browser-brand row with the QingClaw brand plugin. Desktop and browser deployments can select the same layer.
 
 ## Table of Contents
 
@@ -156,7 +156,7 @@ Loading the skill adds native tool declarations or PTC bindings on the next step
 - The inference gateway must authorize the desktop consumer group and account for usage on the OpenAI-compatible Chat Completions route.
 - The route's output cap is a client-side default and catalog bound, not a security boundary. The gateway must reject or account for modified-client requests independently.
 - The first release disables account notifications because QingClaw does not yet expose the optional notification endpoints.
-- QingClaw users can open feedback from the sidebar footer. The [distribution patch](cordis.patch.yml) turns off registration of the upstream `/feedback` command and disables its browser controls. This removes the entry from the composer’s `/` and `+` menus while keeping the host feedback services available.
+- The paper plane in the sidebar shows the WeChat QR code. The composer’s `/` and `+` menus keep the upstream `/feedback` command and dialog. The [distribution patch](cordis.patch.yml) routes explicitly submitted [session feedback](../../client/qingclaw-feedback/README.md#session-archives) to the QingClaw website.
 - The website bills successful searches and fetches per call, cloud OCR per page and audio transcription per second. [Document reading](../../llm/llm-qingclaw-account/README.md#document-and-audio-tools) defaults to local extraction and automatic cloud OCR for unread pages. Anonymous local HTTP fetch stays available when the paid provider is not registered.
 - The separate 1.0 conversation import plugin owns the import. The bundle does not transfer files or credentials, change the active workspace or start a new chat automatically.
 

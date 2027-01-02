@@ -35,7 +35,7 @@ Launch Desktop with `QINGCLAW_AUTO_DIAGNOSTICS=0` to disable automatic reporting
 
 ## Export a sanitized report
 
-Choose **Export app diagnostics** in Desktop feedback or the application menu. Check the time, category and version of the most recent failure. Use **Switch report** to review earlier failures. In an update failure or crash recovery dialog, **Export this report** opens only the current record.
+Choose **Export app diagnostics** in the Desktop application menu. Check the time, category and version of the most recent failure. Use **Switch report** to review earlier failures. In an update failure or crash recovery dialog, **Export this report** opens only the current record.
 
 Choose **Save report…** and select a new file name in the system dialog. The file manager reveals the saved UTF-8 TXT file. Review it and send it to support yourself. Desktop never uploads the report or overwrites an existing file. If saving fails, you can copy the report. If no record matches, you can copy the app version, platform and processor architecture.
 
@@ -43,7 +43,7 @@ A random identifier groups one operation’s versions, stages, outcomes, duratio
 
 Desktop records updates, startup, crashes, plugin changes, OCR and network failures in `client-diagnostics/history-v1.jsonl` under the application logs directory. It validates allowed fields and values on both read and write, excluding conversations, attachments, paths, credentials, command output and raw errors. History covers up to seven days and 5 MiB, dropping the oldest entries first. If writing fails, reports remain available in memory but may be incomplete after restart.
 
-The separate [QingClaw feedback form](../../../../packages/client/qingclaw-feedback/README.md) can attach a preview of up to 30 recent failures when you opt in. The main process returns only structured facts to the application window. The TXT file and raw crash log stay on the device.
+The paper plane in the sidebar shows the WeChat QR code. Use `/feedback` to submit [session feedback](../../../../packages/client/qingclaw-feedback/README.md#session-archives). The exported TXT file and raw crash log stay on the device.
 
 **Show raw crash log** reveals a separate [raw crash log](#report-contents) that can include paths and plugin output. Review it before sharing it if support needs those details.
 

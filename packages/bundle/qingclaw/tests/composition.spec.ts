@@ -295,21 +295,16 @@ describe('QingClaw distribution bundle', () => {
     expect(minimalConfig?.plugins?.some(row => row.id === 'tool-web')).toBe(false)
   })
 
-  it('disables the upstream feedback command and dialog while keeping QingClaw sidebar feedback enabled', () => {
+  it('keeps the upstream feedback command and dialog independent of the sidebar QR code', () => {
     const upstream = composeEntries([bundle('base'), bundle('web-app')])
     const qingclaw = composeEntries([bundle('base'), bundle('web-app'), bundle('qingclaw')])
 
-    const command = qingclaw.find(row => row.id === 'command-feedback')
-    expect(command).toMatchObject({
-      name: '@deepseek-ai/dsh-command-feedback',
-      config: { registerCommand: false },
-    })
-    expect(command?.disabled).not.toBe(true)
-
-    const upstreamUi = upstream.find(row => row.id === 'ui-message-feedback')
-    expect(upstreamUi).toMatchObject({ name: '@deepseek-ai/dsh-client-ui-message-feedback' })
-    expect(upstreamUi?.disabled).not.toBe(true)
-    expect(qingclaw.find(row => row.id === 'ui-message-feedback')?.disabled).toBe(true)
+    for (const id of ['command-feedback', 'ui-message-feedback']) {
+      const row = upstream.find(entry => entry.id === id)
+      expect(row).toBeDefined()
+      expect(row?.disabled).not.toBe(true)
+      expect(qingclaw.find(entry => entry.id === id)).toEqual(row)
+    }
 
     const sidebar = qingclaw.find(entry => entry.id === 'ui-qingclaw-feedback')
     expect(sidebar).toMatchObject({ name: '@qinglion/dsh-client-ui-qingclaw-feedback' })
@@ -413,11 +408,26 @@ describe('QingClaw distribution bundle', () => {
     expect(installed.find(row => row.id === 'ui-brand-qingclaw')).toMatchObject({ config: { minVisibleMs: 0 } })
   })
 
+  it('uses the QingClaw Host exporter only for explicit feedback in Web and Desktop', () => {
+    const layers = [bundle('base'), bundle('web-app'), bundle('qingclaw')]
+    const desktop = loadOverlayPatches('desktop', join(REPOSITORY_ROOT, 'apps/desktop-host/cordis.patch.yml'))
+    const policy = loadOverlayPatches('qingclaw', join(REPOSITORY_ROOT, 'packages/bundle/qingclaw/desktop.patch.yml'))
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    const exporter = { url: 'https://collector.example/v1/logs' }
+    ctx.provide('qingclawFeedbackExporter', exporter)
+    for (const profiles of [layers, [...layers, desktop, policy]]) {
+      const row = composeEntries(profiles).find(entry => entry.id === 'session-telemetry-otel')
+      expect(row?.disabled).not.toBe(true)
+      expect(row?.inject).toEqual(['qingclawFeedbackExporter'])
+      expect(interpolate(ctx, row?.config)).toEqual({ mode: 'FEEDBACK_ONLY', exporter })
+    }
+  })
+
   it('disables upstream DeepSeek telemetry and request metadata only in QingClaw', () => {
     const telemetryRows = [
       ['desktop-product-telemetry', '@deepseek-ai/dsh-host-product-telemetry-otel'],
       ['product-analytics', '@deepseek-ai/dsh-client-product-analytics'],
-      ['session-telemetry-otel', '@deepseek-ai/dsh-session-telemetry-otel'],
       ['ui-settings-session-log', '@deepseek-ai/dsh-client-ui-settings-session-log'],
       ['session-log-deepseek', '@deepseek-ai/dsh-session-log-deepseek'],
       ['plugin-package-inventory-deepseek', '@deepseek-ai/dsh-plugin-package-inventory-deepseek'],

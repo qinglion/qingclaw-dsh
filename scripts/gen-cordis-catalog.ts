@@ -216,6 +216,7 @@ export const SERVICE_PAGE: Record<string, string> = {
  * subsystems page nor the model-visible runtime catalog publishes it.
  */
 export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
+  qingclawFeedbackExporter: 'internal Host transport for the distribution — packages/client/qingclaw-feedback/README.md owns its credential lifetime',
   qingclawPlatform: 'client-side platform pages — packages/client/qingclaw-platform/README.md owns the API',
   qingclawPluginHub: 'client-side plugin actions — packages/client/qingclaw-plugin-hub/README.md owns the API',
   cuaEnabled: 'profile activation for native providers and preview services — packages/computer-use/cua/README.md',

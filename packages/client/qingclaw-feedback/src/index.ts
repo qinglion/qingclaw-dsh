@@ -6,11 +6,52 @@ import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account/types'
 import { z } from 'zod'
 import { createReporter, type AutomaticReport } from './reporter.ts'
 import { registerSessionArchive } from './session-archive.ts'
-import { createDiagnostics } from './diagnostics.ts'
+import { HarnessError } from '@deepseek-ai/dsh-error'
+import { createDiagnostics, onAccountReset } from './diagnostics.ts'
 import { diagnosticsSchema, feedbackPath, rendererFailure, submissionSchema, type Submission } from './feedback-protocol.ts'
 
 /** The renderer never receives the platform credential. */
 export const inject = ['connection', 'deepseekAccount']
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Host-only OTLP settings for this login. No credential is stored in the configuration. */
+    qingclawFeedbackExporter: {
+      url: string
+      compression: 'gzip'
+      timeoutMillis: number
+      headers(): Promise<Record<string, string>>
+    }
+  }
+}
+
+// The upstream exporter may still have queued records when a user signs out.
+// Retire its credential callback before Cordis drains that instance.
+function registerFeedbackExporter(ctx: Context): void {
+  let generation = 0
+  function register() {
+    const owner = generation
+    return ctx.provide('qingclawFeedbackExporter', {
+      url: 'https://qingclaw.com/auth-api/v0/dsh/feedback/v1/logs',
+      compression: 'gzip',
+      timeoutMillis: 15_000,
+      async headers() {
+        const session = await ctx.deepseekAccount.getPlatformSession()
+        if (owner !== generation || session?.origin !== 'https://qingclaw.com' || !session.token) {
+          throw new HarnessError('QingClaw feedback requires the original login', 'QINGCLAW_FEEDBACK_LOGIN_REQUIRED')
+        }
+        return { 'X-DSH-Auth-Token': session.token }
+      },
+    })
+  }
+  let withdraw = register()
+  onAccountReset(ctx, () => {
+    generation++
+    withdraw()
+    withdraw = register()
+  })
+  ctx.effect(() => () => { generation++ }, 'qingclaw-feedback: retire the session exporter')
+}
 
 const noStore = { 'cache-control': 'no-store' }
 const receipt = z.object({
@@ -63,6 +104,7 @@ async function send(session: PlatformSession | null, submission: Submission | Au
  * @param ctx - Host services and plugin lifetime.
  */
 export function apply(ctx: Context): void {
+  registerFeedbackExporter(ctx)
   registerSessionArchive(ctx, readReceipt)
   const report = createReporter(ctx, send)
   const preview = createDiagnostics(ctx, process.env.QINGCLAW_NATIVE_DIAGNOSTICS === '1' ? undefined : report)
