@@ -4187,7 +4187,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     methods: [
       {
         signature: '@Remote async getWorkbenchCatalog(refresh: boolean): Promise<WorkbenchCatalogResult>',
-        description: 'Fetch the public directory of desktop-compatible workbenches.',
+        description: 'Fetch the directory of desktop-compatible workbenches visible to the current account.',
         parameters: [{ name: 'refresh', description: 'bypass the cached catalog when true.' }],
         returns: 'the listed workbenches with catalog freshness metadata.',
       },

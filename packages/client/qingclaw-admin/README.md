@@ -15,11 +15,17 @@ Creators use their separate Creator center to request a listing for a version th
 
 ## Table of Contents
 
+- [Tester access](#tester-access)
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
 - [Dev Note](#dev-note)
 
 -----
+
+<a id="tester-access"></a>
+## Tester access
+
+Choose **List for testers** during review to restrict the package to 1–500 accounts. Search by name, email, phone number or account ID. The list applies to all versions. Only selected users can see and install the plugin, subject to the existing plan requirements. In **Audience**, edit the list or choose **Everyone** and confirm to clear it without publishing another version. Websites without audience support offer ordinary listing only.
 
 <a id="model-experience"></a>
 ## Model Experience

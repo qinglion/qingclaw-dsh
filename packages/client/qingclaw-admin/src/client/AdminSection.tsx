@@ -1,9 +1,9 @@
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { type ChangeEvent, type MouseEvent, useCallback, useEffect, useId, useRef, useState } from 'react'
-import { Button, IconRefreshOutlineRegular, Input, Pill, SegmentedControl, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, Checkbox, IconRefreshOutlineRegular, Input, Pill, SegmentedControl, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { PluginPublication, RegistryPackage, RegistryPackageClaim, QingClawUser, QingClawUserRole } from '../types.ts'
-import { marketRequest } from '../market-request.ts'
+import type { PluginAudience, PluginPublication, PluginTester, RegistryPackage, RegistryPackageClaim, QingClawUser, QingClawUserRole } from '../types.ts'
+import { marketRequest, MAX_TESTERS } from '../market-request.ts'
 import type { QingClawAdminLocaleKey } from './locales.ts'
 import css from './AdminSection.module.css'
 
@@ -17,11 +17,12 @@ function formValue(form: HTMLFormElement, field: string): string {
 }
 
 type Lists = { packages: RegistryPackage[]; publications: PluginPublication[]; users: QingClawUser[] }
-function useList<K extends keyof Lists>(action: K, query: string, revision: number) {
+function useList<K extends keyof Lists>(action: K, query: string | null, revision: number) {
   const [rows, setRows] = useState<Lists[K]>([])
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   useEffect(() => {
+    if (query === null) return
     const controller = new AbortController()
     setError(''); setLoading(true)
     marketRequest<Partial<Lists>>(action, controller.signal, { params: query ? { q: query } : {} })
@@ -68,7 +69,9 @@ export function AdminSection(props: AdminSectionProps) {
   return <Management key={JSON.stringify([props.userId, props.role])} {...props}/>
 }
 
-type MarketMutation = (action: string, params: Record<string, string>, done: QingClawAdminLocaleKey) => Promise<boolean>
+type MarketMutation = (
+  action: string, params: Record<string, string>, done: QingClawAdminLocaleKey, audience?: PluginAudience,
+) => Promise<boolean>
 type ListingFilter = 'toReview' | 'onShelf' | 'all'
 const reviewable = (item: PluginPublication) => item.state === 'pending' || item.state === 'failed'
 const stateTone = { superseded: 'neutral', delisted: 'neutral', pending: 'warning', publishing: 'info', published: 'success', failed: 'danger', rejected: 'neutral' } as const
@@ -78,6 +81,7 @@ function errorText(message: string, t: T) {
     case 'signed_out': case 'unauthorized': return t('signInAgain')
     case 'creator_role_required': case 'admin_role_required': return t('roleDenied')
     case 'artifact_required': return t('listingUpdateRequired')
+    case 'audience_unavailable': return t('audienceUnavailable')
     case 'listing_api_unavailable': return t('listingUnavailable')
     case 'registry_reference_required': return t('missingReference')
     case 'registry_unavailable': return t('registryUnavailable')
@@ -111,13 +115,13 @@ function Management({ t }: AdminSectionProps) {
     return () => { globalThis.clearTimeout(timer) }
   }, [publishing, list.loading, section, revision, refreshList])
   useEffect(() => () => active.current?.abort(), [])
-  const mutate = useCallback<MarketMutation>(async (action, params, done) => {
+  const mutate = useCallback<MarketMutation>(async (action, params, done, audience) => {
     if (active.current) return false
     const controller = new AbortController()
     active.current = controller
     setBusy(true); setMessage(''); setError('')
     try {
-      await marketRequest(action, controller.signal, { post: true, params })
+      await marketRequest(action, controller.signal, { post: true, params, audience })
       if (controller.signal.aborted) return false
       setMessage(t(done)); refreshList()
       return true
@@ -232,7 +236,7 @@ function PackageCard({ pkg, t, busy, loading, revision, mutate }: {
     {pkg.canAssign && <AssignOwner t={t} revision={revision} busy={busy}
       save={saveOwner}/>}
     {shown.map(({ version, submission, blocked }) => {
-      if (submission) return <PublicationRow key={version} item={submission} t={t} busy={busy || loading}
+      if (submission) return <PublicationRow key={submission.id} item={submission} t={t} busy={busy || loading}
         blocked={blocked} canReview={reviewable(submission)} mutate={mutate}/>
       return <p key={version} className={css.metadata}><code>{version}</code><Tag tone="neutral">{t(blocked ? 'versionBlocked' : 'unsubmitted')}</Tag></p>
     })}
@@ -318,6 +322,9 @@ function PublicationRow({ t, item, busy, canReview, blocked, mutate }: {
   blocked: boolean
   mutate: MarketMutation
 }) {
+  const [editing, setEditing] = useState(false)
+  const openAudience = useCallback(() => { setEditing(true) }, [])
+  const closeAudience = useCallback(() => { setEditing(false) }, [])
   const [confirmDelist, setConfirmDelist] = useState(false)
   const [returning, setReturning] = useState(false)
   const [reason, setReason] = useState('')
@@ -331,24 +338,38 @@ function PublicationRow({ t, item, busy, canReview, blocked, mutate }: {
   const askToReturn = useCallback(() => { setReturning(true) }, [])
   const cancelReturn = useCallback(() => { setReturning(false) }, [])
   const changeReason = useCallback((event: ChangeEvent<HTMLInputElement>) => { setReason(event.target.value) }, [])
+  const preview = item.audience === 'selected'
+  const editable = item.state === 'published' || (canReview && !blocked)
+  const showEditor = editing && editable && !!item.audience
+  const approveKey = item.state === 'failed' ? 'retryPublish' : 'publish'
   return <article className={css.publication}>
     <div className={css.rowHeader}>
-      <div className={css.identity}><h3>{item.version}</h3><Tag tone={stateTone[item.state]}>{t(item.state)}</Tag></div>
-      {item.state === 'published' && (confirmDelist
+      <div className={css.identity}><h3>{item.version}</h3><Tag tone={stateTone[item.state]}>{t(item.state)}</Tag>
+        {preview && editable && <Tag tone="info">{t('preview')} · {item.testers?.length ?? 0}</Tag>}
+      </div>
+      {item.state === 'published' && !showEditor && (confirmDelist
         ? <div className={css.actions}>
           <Button size="sm" disabled={busy} onClick={delist}>{t('confirmDelist')}</Button>
           <Button size="sm" variant="outline" onClick={cancelDelist}>{t('cancel')}</Button>
         </div>
-        : <Button size="sm" variant="outline" disabled={busy} onClick={askToDelist}>{t('delist')}</Button>)}
-      {canReview && !returning && <div className={css.actions}>
+        : <div className={css.actions}>
+          {item.audience && <Button size="sm" variant="outline" disabled={busy} onClick={openAudience}>{t('audience')}</Button>}
+          <Button size="sm" variant="outline" disabled={busy} onClick={askToDelist}>{t('delist')}</Button>
+        </div>)}
+      {canReview && !returning && !showEditor && <div className={css.actions}>
         <Button size="sm" variant="outline" disabled={busy} onClick={askToReturn}>{t('reject')}</Button>
-        {!blocked && <Button size="sm" variant="primary" disabled={busy} onClick={publish}>{t(item.state === 'failed' ? 'retryPublish' : 'publish')}</Button>}
+        {!blocked && item.audience && <Button size="sm" variant={preview ? 'primary' : 'outline'} disabled={busy} onClick={openAudience}>
+          {t('listPreview')}</Button>}
+        {!blocked && !preview && <Button size="sm" variant="primary" disabled={busy} onClick={publish}>
+          {t(item.audience ? 'listAll' : approveKey)}</Button>}
       </div>}
     </div>
     <p className={css.metadata}><span>{t(item.resource_type)}</span>
       {item.submitted_by?.name && <span>{item.submitted_by.name}</span>}</p>
     {blocked && item.state !== 'superseded' && <p className={css.feedback}>{t('versionBlocked')}</p>}
     {item.error && <p className={css.feedback}>{item.error}</p>}
+    {showEditor && <AudienceEditor key={JSON.stringify([item.state, item.audience, item.testers?.map(user => user.id)])}
+      t={t} item={item} busy={busy} mutate={mutate} cancel={closeAudience}/>}
     {canReview && returning && <form className={css.returnForm} onSubmit={(event) => {
       event.preventDefault()
       if (reason.trim()) void mutate('reject', { id, reason: reason.trim() }, 'returned').then((ok) => { if (ok) { setReason(''); setReturning(false) } })
@@ -360,6 +381,82 @@ function PublicationRow({ t, item, busy, canReview, blocked, mutate }: {
       </div>
     </form>}
   </article>
+}
+
+function AudienceEditor({ t, item, busy, mutate, cancel }: {
+  t: T
+  item: PluginPublication
+  busy: boolean
+  mutate: MarketMutation
+  cancel: () => void
+}) {
+  const id = useId()
+  const listed = item.state === 'published'
+  const [audience, setAudience] = useState<PluginAudience['audience']>(listed && item.audience === 'all' ? 'all' : 'selected')
+  const [testers, setTesters] = useState<readonly PluginTester[]>(item.testers ?? [])
+  const [query, setQuery] = useState<string | null>(null)
+  const [revision, refresh] = useState(0)
+  const users = useList('users', query, revision)
+  const searching = query !== null
+  const selected = new Set(testers.map(user => user.id))
+  const privateListing = audience === 'selected'
+  const resetSearch = useCallback(() => { setQuery(null) }, [])
+  const toggleTester = useCallback((user: PluginTester, add: boolean) => {
+    setTesters(rows => add ? [...rows, user] : rows.filter(row => row.id !== user.id))
+  }, [])
+  const save = useCallback(() => {
+    const payload = { audience, tester_ids: audience === 'selected' ? testers.map(user => user.id) : [] }
+    void mutate(listed ? 'audience' : 'list-with-audience', { id: String(item.id) },
+      listed ? 'audienceSaved' : 'queued', payload).then((ok) => { if (ok) cancel() })
+  }, [audience, testers, listed, mutate, item.id, cancel])
+  const saveKey = privateListing ? 'savePreview' : 'openToAll'
+  const listKey = privateListing ? 'listPreview' : 'listAll'
+  const invalid = privateListing ? !testers.length || testers.length > MAX_TESTERS : listed && item.audience === 'all'
+  return <section className={css.audience} aria-label={t('audience')}>
+    <div className={css.row}>
+      <span>{t('audience')}</span>
+      <SegmentedControl id={id} label={t('audience')} value={audience} disabled={busy} onChange={setAudience}
+        options={[{ value: 'all', label: t('everyone') }, { value: 'selected', label: t('preview') }]}/>
+    </div>
+    <div className={css.audienceBody} role="tabpanel" id={id + '-' + audience + '-panel'} aria-labelledby={id + '-' + audience}>
+      <p className={css.feedback}>{t(privateListing ? 'previewHint' : 'publicHint')}</p>
+      {privateListing && <>
+        <form className={css.row} onReset={resetSearch} onSubmit={(event) => {
+          event.preventDefault()
+          setQuery(formValue(event.currentTarget, 'q').trim())
+          refresh(value => value + 1)
+        }}>
+          <Input name="q" className={css.testerQuery ?? ''} aria-label={t('testerQuery')} placeholder={t('testerQuery')}
+            disabled={busy} onChange={resetSearch}/>
+          <Button size="sm" type="submit" variant="outline" disabled={busy}>{t('search')}</Button>
+          <Button size="sm" type="reset" disabled={!searching || busy}>{t('selectedUsers')} · {testers.length}/{MAX_TESTERS}</Button>
+        </form>
+        {searching && users.loading && <p className={css.feedback}>{t('loading')}</p>}
+        {searching && users.error && <p role="alert">{errorText(users.error, t)}</p>}
+        {searching && !users.loading && !users.error && users.rows.length === 0 && <p className={css.feedback}>{t('noUsers')}</p>}
+        {(!searching || !users.loading) && <div className={css.testers}>
+          {(searching ? users.rows : testers).map(user => <TesterChoice key={user.id} user={user}
+            checked={selected.has(user.id)} busy={busy} full={testers.length >= MAX_TESTERS} toggle={toggleTester}/>)}
+        </div>}
+      </>}
+    </div>
+    <div className={css.actions}>
+      <Button size="sm" variant="outline" disabled={busy} onClick={cancel}>{t('cancel')}</Button>
+      <Button size="sm" variant="primary" disabled={busy || invalid} onClick={save}>{t(listed ? saveKey : listKey)}</Button>
+    </div>
+  </section>
+}
+
+function TesterChoice({ user, checked, busy, full, toggle }: {
+  user: PluginTester
+  checked: boolean
+  busy: boolean
+  full: boolean
+  toggle: (user: PluginTester, add: boolean) => void
+}) {
+  const change = useCallback((add: boolean) => { toggle(user, add) }, [user, toggle])
+  return <Checkbox className={css.tester} checked={checked} disabled={busy || (!checked && full)} onChange={change}
+    label={[user.name, user.email, '#' + String(user.id)].filter(Boolean).join(' · ')}/>
 }
 
 function Users({ t, busy, revision, refresh, save }: {

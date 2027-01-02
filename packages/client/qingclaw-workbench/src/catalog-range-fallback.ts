@@ -4,21 +4,23 @@ import { readBoundedBody } from './feed.ts'
 import type { WorkbenchCatalogEntry } from './types.ts'
 
 /**
- * Fill missing requirements from the same site's public plugin index for the exact listed npm release.
+ * Fill missing requirements from the same site's plugin index for the exact listed npm release.
  * @param entries - validated workbenches, including any requirements supplied by the directory.
  * @param source - URL of the workbench directory.
  * @param timeout - time limit for the optional index request in milliseconds.
  * @param limit - maximum size of the optional response in bytes.
  * @param lifetime - aborts the catalog operation when the Host stops.
+ * @param headers - headers from the same directory request, anonymous by default.
  * @returns the original listings with any matching published requirements.
  */
 export async function withPublishedWorkbenchRanges(
   entries: WorkbenchCatalogEntry[], source: URL, timeout: number, limit: number, lifetime: AbortSignal,
+  headers: Readonly<Record<string, string>> = { Accept: 'application/json' },
 ): Promise<WorkbenchCatalogEntry[]> {
   if (entries.every(entry => entry.engines !== undefined)) return entries
   const url = new URL('/auth-api/v0/dsh/plugin-market/index.json', source)
   try {
-    const response = await fetch(url, { headers: { Accept: 'application/json' }, credentials: 'omit', redirect: 'error',
+    const response = await fetch(url, { headers, credentials: 'omit', redirect: 'error',
       signal: AbortSignal.any([lifetime, AbortSignal.timeout(timeout)]) })
     if (!response.ok) return entries
     const document: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await readBoundedBody(response, limit)))

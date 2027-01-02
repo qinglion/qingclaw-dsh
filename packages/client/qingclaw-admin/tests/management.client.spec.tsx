@@ -217,3 +217,98 @@ it('refreshes a stale review after the server refuses a listing on version prece
   expect(screen.getByRole('alert').textContent).toBe('A higher version is listed.')
   expect(screen.queryByRole('button', { name: en.publish })).toBeNull()
 })
+
+function audienceTransport(state: string, testers: { id: number; name: string; email: string }[]) {
+  const other = { ...user, id: 8, name: 'Alex', email: 'alex@example.test' }
+  const fetch = vi.fn(async (url: URL, init: RequestInit) => {
+    switch (url.searchParams.get('action')) {
+      case 'packages': return Response.json({ packages: [] })
+      case 'publications': return Response.json({
+        publications: [{ ...publication, state, audience: testers.length ? 'selected' : 'all', testers }],
+      })
+      case 'users': return Response.json({ users: url.searchParams.get('q') === 'Alex' ? [other] : [user] })
+      case 'list-with-audience':
+      case 'audience': {
+        const payload = JSON.parse(init.body as string) as { tester_ids: number[] }
+        testers = [user, other].filter(row => payload.tester_ids.includes(row.id))
+        state = 'published'
+        return Response.json({ state })
+      }
+      default: return Response.json({})
+    }
+  })
+  vi.stubGlobal('__DSH_TRANSPORT__', { fetch })
+  return fetch
+}
+
+it('builds a private listing from multiple searches and edits its tester list after publication', async () => {
+  const fetch = audienceTransport('pending', [])
+  render(<AdminSection role="admin" userId="1" t={t}/>)
+  fireEvent.click(await screen.findByRole('button', { name: en.listPreview }))
+  expect(screen.getByRole('button', { name: en.listPreview }).hasAttribute('disabled')).toBe(true)
+  for (const name of ['Creator', 'Alex']) {
+    fireEvent.change(screen.getByLabelText(en.testerQuery), { target: { value: name } })
+    fireEvent.click(screen.getByRole('button', { name: en.search }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: new RegExp(name) }))
+  }
+  fireEvent.click(screen.getByRole('button', { name: en.listPreview }))
+  await screen.findByText(en.queued)
+  const listing = fetch.mock.calls.find(([url]) => url.searchParams.get('action') === 'list-with-audience')
+  expect(JSON.parse(listing?.[1].body as string)).toEqual({ audience: 'selected', tester_ids: [7, 8] })
+  fireEvent.click(await screen.findByRole('button', { name: en.audience }))
+  expect(screen.getAllByRole('checkbox', { checked: true })).toHaveLength(2)
+  fireEvent.click(screen.getByRole('checkbox', { name: /Creator/ }))
+  fireEvent.click(screen.getByRole('button', { name: en.savePreview }))
+  await screen.findByText(en.audienceSaved)
+  const edit = fetch.mock.calls.find(([url]) => url.searchParams.get('action') === 'audience')
+  expect(JSON.parse(edit?.[1].body as string)).toEqual({ audience: 'selected', tester_ids: [8] })
+})
+
+it('keeps a private plugin restricted on resubmission unless an administrator selects everyone', async () => {
+  const fetch = audienceTransport('failed', [user])
+  render(<AdminSection role="admin" userId="1" t={t}/>)
+  fireEvent.click(await screen.findByRole('button', { name: en.listPreview }))
+  expect(screen.queryByRole('button', { name: en.listAll })).toBeNull()
+  expect(screen.getByRole('checkbox', { checked: true, name: /Creator/ })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: en.listPreview }))
+  fireEvent.click(await screen.findByRole('button', { name: en.audience }))
+  fireEvent.click(screen.getByRole('tab', { name: en.everyone }))
+  expect(screen.getByText(en.publicHint)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: en.openToAll }))
+  await screen.findByText(en.audienceSaved)
+  const writes = fetch.mock.calls.filter(([, init]) => init.method === 'POST')
+  expect(writes.map(([url, init]) => [url.searchParams.get('action'), init.body])).toEqual([
+    ['list-with-audience', JSON.stringify({ audience: 'selected', tester_ids: [7] })],
+    ['audience', JSON.stringify({ audience: 'all', tester_ids: [] })],
+  ])
+})
+
+it('keeps quick public approval separate from a canceled private review', async () => {
+  const fetch = audienceTransport('pending', [])
+  render(<AdminSection role="admin" userId="1" t={t}/>)
+  fireEvent.click(await screen.findByRole('button', { name: en.listPreview }))
+  fireEvent.click(screen.getByRole('button', { name: en.cancel }))
+  fireEvent.click(screen.getByRole('button', { name: en.listAll }))
+  await screen.findByText(en.queued)
+  const writes = fetch.mock.calls.filter(([, init]) => init.method === 'POST')
+  expect(writes.map(([url]) => url.searchParams.get('action'))).toEqual(['list'])
+  expect(writes[0]![1].body).toBeNull()
+})
+
+it('restricts an existing public plugin and retains selected testers when the website refuses an update', async () => {
+  const fetch = audienceTransport('published', [])
+  render(<AdminSection role="admin" userId="1" t={t}/>)
+  fireEvent.click(await screen.findByRole('button', { name: en.audience }))
+  fireEvent.click(screen.getByRole('tab', { name: en.preview }))
+  fireEvent.click(screen.getByRole('button', { name: en.search }))
+  fireEvent.click(await screen.findByRole('checkbox', { name: /Creator/ }))
+  fireEvent.click(screen.getByRole('button', { name: /Selected · 1/ }))
+  fetch.mockResolvedValueOnce(Response.json({ error: 'unexpected_website_response' }, { status: 404 }))
+  fireEvent.click(screen.getByRole('button', { name: en.savePreview }))
+  expect((await screen.findByRole('alert')).textContent).toBe(en.audienceUnavailable)
+  expect(screen.getByRole('checkbox', { checked: true, name: /Creator/ })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: en.savePreview }))
+  await screen.findByText(en.audienceSaved)
+  expect(fetch.mock.calls.filter(([, init]) => init.method === 'POST').map(([url]) => url.searchParams.get('action')))
+    .toEqual(['audience', 'audience'])
+})

@@ -68,7 +68,6 @@ interface FinishedInstall {
 
 interface QueuedSelection {
   readonly installed: Pick<BundleInfo, 'source' | 'version' | 'availability' | 'installed' | 'enabled'> | undefined
-  readonly session: AccountSession | null
 }
 
 /** Minimal account reader used for the professional entitlement gate. */
@@ -146,14 +145,17 @@ export default class QingClawWorkbench extends TypertRemoteService {
   private readonly installListeners = new Set<() => void>()
 
   /**
-   * Fetch the public directory of desktop-compatible workbenches.
+   * Fetch the directory of desktop-compatible workbenches visible to the current account.
    * @param refresh - bypass the cached catalog when true.
    * @returns the listed workbenches with catalog freshness metadata.
    */
   @Remote
   async getWorkbenchCatalog(refresh: boolean): Promise<WorkbenchCatalogResult> {
     this.assertOpen()
-    const result = await this.directory.get(refresh)
+    // The public catalog remains available when the credential store is unreadable.
+    const session = await this.registry.session().catch(() => null)
+    const result = await this.directory.get(refresh, session)
+    if (session) await this.registry.session(session)
     if (!result.entries.some(entry => entry.engines)) return result
     const manager = this.ctx.get('pluginManager') as BundleInstaller | undefined
     const exemptions = manager?.listVersionExemptions().exemptions ?? {}
@@ -175,8 +177,9 @@ export default class QingClawWorkbench extends TypertRemoteService {
   @Remote
   async getWorkbenchReadme(name: string, version: string, language: string): Promise<string | null> {
     this.assertOpen()
-    const { entry } = await this.listedEntry(name, version)
-    const { token } = await this.registry.authorization(entry.registry)
+    const session = await this.registry.session()
+    const { entry } = await this.listedEntry(name, version, session)
+    const { token } = await this.registry.authorization(entry.registry, session)
     return readRegistryReadme(entry, language, this.lifetime.signal, token)
   }
 
@@ -357,7 +360,7 @@ export default class QingClawWorkbench extends TypertRemoteService {
     if (manager === undefined) throw new HarnessError(`当前运行环境不支持${verb}工作台。`, 'WORKBENCH_UNSUPPORTED')
     // Account and source belong to the selection made at admission, even while another writer owns the profile.
     const waiting = this.executing !== undefined
-    const selection = waiting ? this.captureSelection(manager, name) : Promise.resolve(undefined)
+    const selection = Promise.all([this.registry.session(), waiting ? this.captureSelection(manager, name) : undefined])
     // A queued job may fail this read before the writer releases its turn.
     void selection.catch(() => undefined)
     const completion = Promise.withResolvers<WorkbenchInstallResult>()
@@ -368,11 +371,12 @@ export default class QingClawWorkbench extends TypertRemoteService {
       ...managedVersion === undefined ? {} : { bulk: { version: managedVersion, prefetched: false } },
       record: { name, version, kind, requestId, phase: waiting ? 'queued' : 'preparing' },
       run: async () => {
-        const observed = await selection
+        const [session, observed] = await selection
         preflight.signal.throwIfAborted()
-        const { entry, entries } = await this.listedEntry(name, version, preflight.signal)
+        if (observed) await this.registry.session(session)
+        const { entry, entries } = await this.listedEntry(name, version, session, preflight.signal)
         preflight.signal.throwIfAborted()
-        return this.installListed(entry, entries, job, observed)
+        return this.installListed(entry, entries, job, session, observed)
       },
     }
     this.finishedInstalls.delete(requestId)
@@ -410,10 +414,10 @@ export default class QingClawWorkbench extends TypertRemoteService {
   }
 
   private async captureSelection(manager: BundleInstaller, name: string): Promise<QueuedSelection> {
-    const [bundles, session] = await Promise.all([manager.listBundles({ names: [name] }), this.registry.session()])
+    const bundles = await manager.listBundles({ names: [name] })
     const selected = bundles.find(bundle => bundle.name === name)
-    if (!selected) return { installed: undefined, session }
-    return { installed: { ...selected }, session }
+    if (!selected) return { installed: undefined }
+    return { installed: { ...selected } }
   }
 
   /** Prime only queued, compatible market updates from this online directory. A cache hit grants no install rights. */
@@ -435,7 +439,8 @@ export default class QingClawWorkbench extends TypertRemoteService {
 
   /** Install one listed release for the signed-in account and report the outcome. */
   private async installListed(
-    entry: WorkbenchCatalogEntry, entries: readonly WorkbenchCatalogEntry[], job: InstallJob, observed?: QueuedSelection,
+    entry: WorkbenchCatalogEntry, entries: readonly WorkbenchCatalogEntry[], job: InstallJob,
+    session: AccountSession | null, observed?: QueuedSelection,
   ): Promise<WorkbenchInstallResult> {
     const { manager, preflight, record: { kind, requestId } } = job
     if (entry.engines) {
@@ -467,12 +472,13 @@ export default class QingClawWorkbench extends TypertRemoteService {
     // Sign-in is checked first so a signed-out visitor is asked to sign in
     // rather than told to upgrade; the free plan can browse but cannot install.
     preflight.signal.throwIfAborted()
-    const { token } = await this.registry.authorization(entry.registry, observed?.session)
+    const { token } = await this.registry.authorization(entry.registry, session)
     preflight.signal.throwIfAborted()
     const entitlement = await this.getEntitlement()
     if (!entitlement.active) {
       throw new RemoteError('qingclaw-workbench/pro-required', 'Installing a workbench requires the professional licence.', {})
     }
+    await this.registry.session(session)
     const archive = workbenchArchive(entry.registry, entry.packageName, entry.version)
     // Managed updates keep the profile selection, even if the old version failed to load.
     const enabled = kind === 'install' || source === undefined || installed?.enabled === true
@@ -545,10 +551,10 @@ export default class QingClawWorkbench extends TypertRemoteService {
   }
 
   /** The catalog entry that names one exact listed version. */
-  private async listedEntry(name: string, version: string, preflight?: AbortSignal) {
+  private async listedEntry(name: string, version: string, session: AccountSession | null, preflight?: AbortSignal) {
     const entries = preflight
-      ? await this.directory.forInstall(preflight).catch((cause: unknown) => { throw unavailable('network', cause) })
-      : (await this.directory.get(false)).entries
+      ? await this.directory.forInstall(preflight, session).catch((cause: unknown) => { throw unavailable('network', cause) })
+      : (await this.directory.get(false, session)).entries
     const entry = entries.find(item => item.packageName === name && item.version === version)
     if (!entry) throw new HarnessError('Unknown workbench version', 'WORKBENCH_UNKNOWN_VERSION')
     return { entry, entries }

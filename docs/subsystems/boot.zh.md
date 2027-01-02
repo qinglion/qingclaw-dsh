@@ -725,7 +725,7 @@ Host-cached public learning feed exposed through the generated `qingclawWorkbenc
 
 ```ts cordis-catalog
 /**
- * Fetch the public directory of desktop-compatible workbenches.
+ * Fetch the directory of desktop-compatible workbenches visible to the current account.
  * @param refresh - bypass the cached catalog when true.
  * @returns the listed workbenches with catalog freshness metadata.
  */

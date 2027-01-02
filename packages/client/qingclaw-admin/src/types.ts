@@ -10,6 +10,15 @@ export interface QingClawUser {
   readonly created_at: string
 }
 
+/** Account identity the website shows to administrators reviewing a private listing. */
+export type PluginTester = Pick<QingClawUser, 'id' | 'name' | 'email'>
+
+/** A complete replacement for the package audience. Public releases clear the tester list. */
+export interface PluginAudience {
+  readonly audience: 'all' | 'selected'
+  readonly tester_ids: readonly number[]
+}
+
 /** Listing review and publication state for one package version. */
 export interface PluginPublication {
   readonly id: number
@@ -18,6 +27,9 @@ export interface PluginPublication {
   readonly version: string
   readonly resource_type: 'plugin' | 'skill'
   readonly state: 'pending' | 'publishing' | 'published' | 'failed' | 'rejected' | 'delisted' | 'superseded'
+  /** Older websites omit the package audience and support ordinary listing approval only. */
+  readonly audience?: PluginAudience['audience']
+  readonly testers?: readonly PluginTester[]
   readonly submitted_by?: { readonly id: number; readonly name: string | null; readonly role: QingClawUserRole }
   readonly listing_blocked_by_version?: boolean
   readonly current?: boolean

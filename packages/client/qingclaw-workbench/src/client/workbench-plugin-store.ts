@@ -457,12 +457,12 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     const snapshot = await localReply(Promise.all([
       ctx.remote.qingclawWorkbench.getWorkbenchCatalog(refresh), ctx.remote.pluginManager.listBundles(), readEntitlement(),
     ]), 30_000)
-    if (disposed) return
+    if (disposed || account !== accountRevision) return
     if (!snapshot) throw unknownOutcome()
     const [catalog, bundles, entitlement] = snapshot
     if (!catalog.ok) throw remoteFailure(catalog.error)
     if (!bundles.ok) throw remoteFailure(bundles.error)
-    if (account === accountRevision) licence = entitlement
+    licence = entitlement
     entries = catalog.value.entries
     for (const entry of entries) {
       if (entry.engines) rejectedCandidates.delete(entry.packageName)
@@ -474,7 +474,7 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     applyInventory(fresh ? bundles.value : inventory)
     const revision = queueRevision
     const active = await localReply(ctx.remote.qingclawWorkbench.getActiveInstalls())
-    if (isDisposed() || revision !== queueRevision) return
+    if (isDisposed() || account !== accountRevision || revision !== queueRevision) return
     if (!active?.ok) throw unknownOutcome()
     observeQueue(active.value)
   }
@@ -937,22 +937,17 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     ctx.on('account-ui/change', (state, reset) => {
       if (reset || state.failed) {
         accountRevision++
+        reading = undefined
+        entries = []
         licence = undefined
-        dismissUpdateBatch()
-      }
-      // A broken account stream also signals Host shutdown. The next live
-      // account frame refreshes the directory once the connection returns.
-      if (state.failed) {
+        rejectedCandidates.clear()
+        clearSidebars()
+        batch = undefined
+        notices.length = 0
         notify()
-        return
       }
-      if (reset && reading) {
-        // A read already in flight belongs to the previous account.
-        const current = accountRevision
-        const afterRead = (): void => { if (!disposed && accountRevision === current) changed() }
-        void reading.then(afterRead, afterRead)
-        return
-      }
+      // A broken account stream can signal Host shutdown. Wait for a live frame.
+      if (state.failed) return
       changed()
     }),
     ctx.slots.subscribe('main', () => { syncSidebars(); notify() }),

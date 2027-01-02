@@ -63,3 +63,24 @@ it('reads, requests and approves a listing through the owner HTTP bridge', async
   expect((await httpFetch(obsoleteUpload, { method: 'POST' })).status).toBe(404)
   expect(website).toHaveBeenCalledTimes(3)
 })
+
+it('keeps tester IDs in the request body and never falls back to public listing approval', async () => {
+  const { carrier } = await serve()
+  const website = vi.fn(async (url: URL, init: RequestInit) => {
+    expect(url.origin).toBe('https://website.example')
+    expect(new Headers(init.headers).get('X-DSH-Auth-Token')).toBe('host-token')
+    if (url.pathname.endsWith('/7/list-with-audience')) return Response.json({}, { status: 404 })
+    expect(url.pathname).toBe('/auth-api/v0/dsh/plugin-publications/7/audience')
+    return Response.json({ state: 'published' })
+  })
+  vi.stubGlobal('fetch', website)
+  const signal = new AbortController().signal
+  const audience = { audience: 'selected', tester_ids: Array.from({ length: 500 }, (_, index) => index + 4000) } as const
+  const options = { post: true, params: { id: '7' } }
+  await expect(marketRequest('list-with-audience', signal, { ...options, audience })).rejects.toThrow('audience_unavailable')
+  await marketRequest('audience', signal, { ...options, audience: { audience: 'all', tester_ids: [] } })
+  expect(website).toHaveBeenCalledTimes(2)
+  expect(JSON.parse(website.mock.calls[0]![1].body as string)).toEqual(audience)
+  expect(JSON.parse(website.mock.calls[1]![1].body as string)).toEqual({ audience: 'all', tester_ids: [] })
+  expect(carrier.mock.calls[0]![0].search).toBe('?action=list-with-audience&id=7')
+})

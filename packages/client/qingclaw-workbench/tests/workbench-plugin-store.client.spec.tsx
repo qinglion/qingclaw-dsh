@@ -510,8 +510,8 @@ it('refreshes after an old catalogue read settles across a disconnect and reconn
     ctx.emit('account-ui/change', { view: undefined, failed: true }, true)
     ctx.emit('account-ui/change', { view: undefined, failed: false }, true)
     prior.resolve(licensed.entitlement())
-    await vi.waitFor(() => { expect(entitlement).toHaveBeenCalledTimes(2) })
-    expect(store.availableUpdates()).toHaveLength(1)
+    await vi.waitFor(() => { expect(store.availableUpdates()).toHaveLength(1) })
+    expect(entitlement).toHaveBeenCalledTimes(2)
   } finally { store.dispose(); root(); await ctx.fiber.dispose() }
 })
 
@@ -1592,3 +1592,22 @@ it.each(['admission', 'older empty frame'] as const)(
     }
   },
 )
+
+it('drops the previous account’s market cards immediately and ignores its slow refresh', async () => {
+  const preview = updateEntry('preview')
+  const old = { ok: true, value: { entries: [preview], stale: false } }
+  const next = { ok: true, value: { entries: [progressEntry], stale: false } }
+  const pending = Promise.withResolvers<typeof old>()
+  const catalog = vi.fn().mockResolvedValueOnce(old).mockReturnValueOnce(pending.promise).mockResolvedValue(next)
+  const { ctx, store, root } = await mountProgress({ catalog })
+  try {
+    expect((await store.load())[0]?.packageName).toBe(preview.packageName)
+    const previous = store.load(true)
+    ctx.emit('account-ui/change', { view: undefined, failed: false }, true)
+    expect(store.snapshot()).toEqual([])
+    expect((await store.load())[0]?.packageName).toBe(progressEntry.packageName)
+    pending.resolve(old)
+    expect((await previous)[0]?.packageName).toBe(progressEntry.packageName)
+    await expect(store.install(preview.packageName)).rejects.toThrow('工作台目录中找不到')
+  } finally { pending.resolve(old); store.dispose(); root(); await ctx.fiber.dispose() }
+})

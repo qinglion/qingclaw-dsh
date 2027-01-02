@@ -1,5 +1,12 @@
 /** Simplified Chinese marketplace administration messages. */
 export const zh = {
+  audience: '上架范围', everyone: '全量', preview: '指定内测',
+  listPreview: '内测上架', listAll: '全量上架',
+  savePreview: '保存名单', openToAll: '确认转全量', audienceSaved: '已更新上架范围',
+  selectedUsers: '已选用户', testerQuery: '昵称、邮箱、手机号或用户 ID',
+  previewHint: '只有名单内的用户能看到和安装此插件，仍需满足原有安装条件。名单适用于该插件的所有版本。',
+  publicHint: '全量上架后所有用户都能看到此插件，原有安装条件不变。此操作会清空该插件的内测名单。',
+  audienceUnavailable: '当前官网暂不支持设置上架范围，请刷新列表后重试',
   connectPhone: '连接手机', pairingFailed: '连接窗口未能打开，请重试。',
   admin: '青狮管理', publications: '插件管理',
   review: '上架审核', empty: '私服中暂无插件',
@@ -28,6 +35,13 @@ export const zh = {
 export type QingClawAdminLocaleKey = keyof typeof zh
 /** English marketplace administration messages. */
 export const en: Record<QingClawAdminLocaleKey, string> = {
+  audience: 'Audience', everyone: 'Everyone', preview: 'Private beta',
+  listPreview: 'List for testers', listAll: 'List for everyone',
+  savePreview: 'Save testers', openToAll: 'Open to everyone', audienceSaved: 'Audience updated',
+  selectedUsers: 'Selected', testerQuery: 'Name, email, phone or user ID',
+  previewHint: 'Only selected users can see and install this plugin. The list covers all versions. Standard install requirements still apply.',
+  publicHint: 'Everyone can see this plugin. This clears its tester list and keeps the standard install requirements.',
+  audienceUnavailable: 'Audience settings are unavailable. Refresh the list and try again.',
   connectPhone: 'Connect phone', pairingFailed: 'Could not open phone pairing. Try again.',
   admin: 'QingClaw management', publications: 'Plugin management',
   review: 'Listing review', empty: 'No registry packages yet',
@@ -56,6 +70,13 @@ export const en: Record<QingClawAdminLocaleKey, string> = {
 
 /** Japanese marketplace administration messages. */
 export const ja: Record<QingClawAdminLocaleKey, string> = {
+  audience: '公開範囲', everyone: '全員', preview: '限定テスト',
+  listPreview: '限定公開', listAll: '全員に公開',
+  savePreview: 'リストを保存', openToAll: '全員に公開', audienceSaved: '公開範囲を更新しました',
+  selectedUsers: '選択済み', testerQuery: '名前、メール、電話番号、ユーザー ID',
+  previewHint: '選択したユーザーだけが閲覧とインストールを行えます。リストは全バージョンに適用され、通常のインストール条件も有効です。',
+  publicHint: '全員に公開し、テスト参加者リストを消去します。通常のインストール条件は変わりません。',
+  audienceUnavailable: '公開範囲を設定できません。一覧を更新して再試行してください。',
   connectPhone: 'スマートフォンを接続',
   pairingFailed: 'スマートフォンのペアリング画面を開けませんでした。もう一度お試しください。',
   admin: 'QingClaw 管理',
@@ -132,6 +153,13 @@ export const ja: Record<QingClawAdminLocaleKey, string> = {
 
 /** Spanish marketplace administration messages. */
 export const es: Record<QingClawAdminLocaleKey, string> = {
+  audience: 'Visibilidad', everyone: 'Todos', preview: 'Beta privada',
+  listPreview: 'Publicar en beta', listAll: 'Publicar para todos',
+  savePreview: 'Guardar lista', openToAll: 'Abrir a todos', audienceSaved: 'Visibilidad actualizada',
+  selectedUsers: 'Selección', testerQuery: 'Nombre, correo, teléfono o ID',
+  previewHint: 'Solo las personas seleccionadas pueden ver e instalar el complemento. La lista rige para todas las versiones. Se mantienen los requisitos de instalación.',
+  publicHint: 'El complemento será visible para todos. Se borrará la lista de pruebas y se mantendrán los requisitos de instalación.',
+  audienceUnavailable: 'Visibilidad no disponible. Actualiza la lista e inténtalo de nuevo.',
   connectPhone: 'Conectar teléfono',
   pairingFailed: 'No se pudo abrir el enlace con el teléfono. Vuelve a intentarlo.',
   admin: 'Administración de QingClaw',
@@ -208,6 +236,13 @@ export const es: Record<QingClawAdminLocaleKey, string> = {
 
 /** French marketplace administration messages. */
 export const fr: Record<QingClawAdminLocaleKey, string> = {
+  audience: 'Visibilité', everyone: 'Tout le monde', preview: 'Bêta privée',
+  listPreview: 'Publier en bêta', listAll: 'Publier pour tous',
+  savePreview: 'Enregistrer la liste', openToAll: 'Ouvrir à tous', audienceSaved: 'Visibilité mise à jour',
+  selectedUsers: 'Sélection', testerQuery: 'Nom, e-mail, téléphone ou ID',
+  previewHint: 'Seuls les utilisateurs sélectionnés peuvent voir et installer cette extension. La liste vaut pour toutes les versions. Les conditions d’installation habituelles restent en vigueur.',
+  publicHint: 'Cette extension sera visible par tous. La liste des testeurs sera effacée. Les conditions d’installation restent inchangées.',
+  audienceUnavailable: 'Visibilité indisponible. Actualisez la liste et réessayez.',
   connectPhone: 'Connecter un téléphone',
   pairingFailed: 'Impossible d’ouvrir la fenêtre d’association du téléphone. Réessayez.',
   admin: 'Administration de QingClaw',
@@ -284,6 +319,13 @@ export const fr: Record<QingClawAdminLocaleKey, string> = {
 
 /** German marketplace administration messages. */
 export const de: Record<QingClawAdminLocaleKey, string> = {
+  audience: 'Sichtbarkeit', everyone: 'Alle', preview: 'Private Beta',
+  listPreview: 'Beta freigeben', listAll: 'Für alle freigeben',
+  savePreview: 'Liste speichern', openToAll: 'Für alle öffnen', audienceSaved: 'Sichtbarkeit aktualisiert',
+  selectedUsers: 'Auswahl', testerQuery: 'Name, E-Mail, Telefon oder ID',
+  previewHint: 'Nur ausgewählte Nutzer können das Plugin sehen und installieren. Die Liste gilt für alle Versionen. Die üblichen Installationsbedingungen gelten weiterhin.',
+  publicHint: 'Das Plugin wird für alle sichtbar. Die Testerliste wird geleert. Die Installationsbedingungen bleiben gleich.',
+  audienceUnavailable: 'Sichtbarkeit nicht verfügbar. Aktualisiere die Liste und versuche es erneut.',
   connectPhone: 'Smartphone verbinden',
   pairingFailed: 'Die Kopplung mit dem Smartphone konnte nicht geöffnet werden. Versuchen Sie es erneut.',
   admin: 'QingClaw-Verwaltung',
@@ -360,6 +402,13 @@ export const de: Record<QingClawAdminLocaleKey, string> = {
 
 /** Russian marketplace administration messages. */
 export const ru: Record<QingClawAdminLocaleKey, string> = {
+  audience: 'Доступ', everyone: 'Все', preview: 'Бета-тест',
+  listPreview: 'Открыть бета-тест', listAll: 'Открыть для всех',
+  savePreview: 'Сохранить список', openToAll: 'Открыть для всех', audienceSaved: 'Доступ обновлён',
+  selectedUsers: 'Выбрано', testerQuery: 'Имя, почта, телефон или ID',
+  previewHint: 'Только выбранные пользователи могут видеть и устанавливать плагин. Список действует для всех версий. Обычные условия установки сохраняются.',
+  publicHint: 'Плагин будет виден всем. Список тестировщиков очистится. Условия установки не изменятся.',
+  audienceUnavailable: 'Настройка доступа недоступна. Обновите список и повторите попытку.',
   connectPhone: 'Подключить телефон',
   pairingFailed: 'Не удалось открыть окно сопряжения с телефоном. Попробуйте ещё раз.',
   admin: 'Управление QingClaw',
@@ -436,6 +485,13 @@ export const ru: Record<QingClawAdminLocaleKey, string> = {
 
 /** Portuguese marketplace administration messages. */
 export const pt: Record<QingClawAdminLocaleKey, string> = {
+  audience: 'Visibilidade', everyone: 'Todos', preview: 'Beta privado',
+  listPreview: 'Publicar em beta', listAll: 'Publicar para todos',
+  savePreview: 'Salvar lista', openToAll: 'Abrir para todos', audienceSaved: 'Visibilidade atualizada',
+  selectedUsers: 'Seleção', testerQuery: 'Nome, e-mail, telefone ou ID',
+  previewHint: 'Apenas usuários selecionados podem ver e instalar o plugin. A lista vale para todas as versões. Os requisitos de instalação continuam os mesmos.',
+  publicHint: 'Todos poderão ver o plugin. A lista de testes será apagada e os requisitos de instalação permanecerão os mesmos.',
+  audienceUnavailable: 'Visibilidade indisponível. Atualize a lista e tente novamente.',
   connectPhone: 'Conectar telefone',
   pairingFailed: 'Não foi possível abrir a janela de pareamento do telefone. Tente novamente.',
   admin: 'Administração do QingClaw',

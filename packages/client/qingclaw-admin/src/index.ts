@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-deepseek-account'
+import { MAX_TESTERS } from './market-request.ts'
 import { CONTROL_PATH } from './types.ts'
 
 export const inject = ['connection', 'deepseekAccount']
@@ -43,6 +44,19 @@ export function apply(ctx: Context): void {
       body = JSON.stringify(action === 'claimReject' ? { reason: params.get('reason') ?? '' } : {})
     } else if (method === 'GET' && action === 'users') {
       path = USERS + '?' + new URLSearchParams({ q: params.get('q') ?? '' }).toString()
+    } else if (method === 'POST' && /^\d+$/.test(id) && (action === 'list-with-audience' || action === 'audience')) {
+      if (request.headers.get('content-type') !== 'application/json') return new Response(null, { status: 415 })
+      const payload: unknown = await request.json().catch(() => null)
+      if (!payload || typeof payload !== 'object' || !('audience' in payload) || !('tester_ids' in payload)) {
+        return new Response(null, { status: 400 })
+      }
+      const { audience, tester_ids: ids } = payload
+      if ((audience !== 'all' && audience !== 'selected') || !Array.isArray(ids) || ids.length > MAX_TESTERS
+        || (audience === 'all') !== (ids.length === 0) || ids.some(value => !Number.isSafeInteger(value) || value <= 0)
+        || new Set(ids).size !== ids.length) return new Response(null, { status: 400 })
+      path = PUBLICATIONS + '/' + id + '/' + action
+      headers.set('content-type', 'application/json')
+      body = JSON.stringify({ audience, tester_ids: ids })
     } else if (method === 'POST' && action === 'submit') {
       if (request.headers.get('content-type') !== 'application/json') return new Response(null, { status: 415 })
       const packageName = params.get('package_name')?.trim()
