@@ -78,6 +78,9 @@
       "path": "../../compaction/compaction/tsconfig.host.json"
     },
     {
+      "path": "../../goal/goal"
+    },
+    {
       "path": "../../llm/token-meter"
     }
   ]

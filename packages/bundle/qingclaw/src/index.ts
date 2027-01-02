@@ -10,6 +10,7 @@ import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { RUN_CODE_NAME } from '@deepseek-ai/dsh-tools'
 import { installOutputContinuation } from './output-continuation.ts'
 import { installOfficeReader } from './office-read-tool.ts'
+import { guardGoalCapacity } from './goal-capacity.ts'
 import { installToolDiscovery } from './tool-discovery.ts'
 import { installOfficeToolCompat } from './office-tool-compat.ts'
 import { isPrimaryConversation } from './primary-conversation.ts'
@@ -111,6 +112,7 @@ export function apply(ctx: Context, config?: Config): void {
   }
   installOfficeToolCompat(ctx)
   installToolDiscovery(ctx)
+  ctx.tools.guard(guardGoalCapacity)
   installReadCoverage(ctx)
   installMigrationPolicy(ctx)
   installScriptOutcome(ctx)
