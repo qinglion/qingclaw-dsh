@@ -12,6 +12,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings-account/client'
 import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@qinglion/dsh-qingclaw-workbench/remote'
+import { skillDirectory } from './skill-directory.ts'
+import { SkillTrigger } from './SkillTrigger.tsx'
 import { ExperimentalPluginsButton } from './ExperimentalPluginsButton.tsx'
 import { WorkbenchPage, type WorkbenchPageInjected } from './WorkbenchPage.tsx'
 import { WorkbenchNoticeToast, type WorkbenchNoticeInjected } from './WorkbenchNoticeToast.tsx'
@@ -47,9 +49,17 @@ export function registerWorkbenchUi(ctx: Context): void {
   const injected = (): WorkbenchPageInjected => ({
     ...(updates && { openClientUpdate: () => updates.open() }),
     pluginStore,
+    directory: skillDirectory(ctx),
     hooks: { locale: ctx.locale },
     openSubscriptionPage: (onReturned) => { ctx.qingclawPlatform.open('pricing', onReturned) },
   })
+  ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+    name: 'conversation.input.left',
+    id: 'qingclaw-skills',
+    order: 31,
+    locale: NS,
+    inject: sessionId => ({ directory: skillDirectory(ctx, sessionId) }),
+  }, SkillTrigger))
   // Failures outlive the market panel, so the shell overlay owns their toast.
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({
     name: 'shell.overlay',

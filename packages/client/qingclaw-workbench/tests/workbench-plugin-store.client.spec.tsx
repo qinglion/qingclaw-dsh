@@ -339,7 +339,7 @@ it('offers and applies the next release on reopening the market without closing 
   const locale = new LocaleRuntime(ctx)
   locale.setLocale('zh')
   const unregister = locale.register(NS, 'zh', zh)
-  const open = () => render(<WorkbenchPage pluginStore={store} renderSlot={() => null} openSubscriptionPage={() => {}}
+  const open = () => render(<WorkbenchPage directory={{ list: async () => [], change: async () => 'done' }} pluginStore={store} renderSlot={() => null} openSubscriptionPage={() => {}}
     t={locale.bind(NS)} />)
   const clickUpdate = async () => {
     const button = await screen.findByRole<HTMLButtonElement>('button', { name: zh.updateAll })

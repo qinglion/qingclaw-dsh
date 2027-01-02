@@ -4186,6 +4186,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Host-cached public learning feed exposed through the generated `qingclawWorkbench` Remote.',
     methods: [
       {
+        signature: '@Remote async listSkills(sessionId: SessionId | null, manage: boolean, signal: AbortSignal): Promise<WorkbenchSkill[]>',
+        description: 'Load the user-invocable skills offered by the Host.',
+        parameters: [{ name: 'sessionId', description: 'selected Session, or null for the default preset.' }, { name: 'manage', description: 'include inactive personal files in the manager.' }, { name: 'signal', description: 'lifetime of the picker or management view.' }],
+        returns: 'the visible skill directory.',
+      },
+      {
+        signature: '@Remote async changeSkill(sessionId: SessionId | null, change: SkillChange): Promise<SkillChangeResult>',
+        description: 'Request a validated edit to the personal skill directory.',
+        parameters: [{ name: 'sessionId', description: 'Session whose skill sources the user is managing.' }, { name: 'change', description: 'personal file change requested by the user.' }],
+        returns: 'the file operation outcome.',
+      },
+      {
         signature: '@Remote async getWorkbenchCatalog(refresh: boolean): Promise<WorkbenchCatalogResult>',
         description: 'Fetch the directory of desktop-compatible workbenches visible to the current account.',
         parameters: [{ name: 'refresh', description: 'bypass the cached catalog when true.' }],
@@ -5196,6 +5208,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'user-invocable skill metadata without loading skill bodies.',
         throws: ['RemoteError when the Session cannot be inspected or no registry can serve it.'],
       },
+      {
+        signature: 'async summaries(request: SkillListRequest | undefined, signal: AbortSignal): Promise<readonly SkillSummary[]>',
+        description: 'Retain provider and source metadata for Host-side skill management.',
+        parameters: [{ name: 'request', description: 'Session selection, or undefined to inspect the default preset without a Session.' }, { name: 'signal', description: 'lifetime for working directory resolution.' }],
+        returns: 'user-invocable winners with their original source and invocation policy.',
+      },
     ],
   },
   {
@@ -5472,6 +5490,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Load and validate the winning candidate, passing its opaque discovery locator back to the provider. Cancellation is rechecked after selection, including cache hits, and raced against loading so an uncooperative provider cannot hang the caller.',
         parameters: [{ name: 'name', description: 'kebab-case skill name.' }, { name: 'options', description: 'view options; `scope` selects the viewing agent\'s layers, `cwd` and `host` select workspace-sensitive skills, `hostIsOnlyMachine` says that `host` is the Agent\'s only machine, and `signal` cancels work.' }],
         returns: 'the full skill, including body content, or `undefined`.',
+      },
+      {
+        signature: 'invalidateCache(): void',
+        description: 'Drop all catalog views after a local skill edit, before the provider watcher reports the change.',
+        parameters: [],
       },
     ],
   },
@@ -13764,6 +13787,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SkillCatalogSnapshot {\n    readonly skills: SkillSummary[];\n    readonly complete: boolean;\n}',
   },
   {
+    name: 'SkillChange',
+    declaration: 'export type SkillChange = {\n    readonly action: \'import\';\n    readonly content: string;\n} | {\n    readonly action: \'enable\' | \'disable\' | \'remove\';\n    readonly name: string;\n    readonly path: string;\n    readonly enabled: boolean;\n};',
+  },
+  {
+    name: 'SkillChangeResult',
+    declaration: 'export type SkillChangeResult = \'done\' | \'invalid\' | \'conflict\' | \'unavailable\';',
+  },
+  {
     name: 'SkillDefinition',
     declaration: 'export interface SkillDefinition extends SkillSummary {\n    readonly content: string;\n    readonly metadata?: Readonly<Record<string, unknown>>;\n}',
   },
@@ -15098,6 +15129,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkbenchPendingOperation',
     declaration: 'export interface WorkbenchPendingOperation {\n    readonly kind: \'install\' | \'update\' | \'uninstall\' | \'toggle\';\n    readonly phase: \'queued\' | \'preparing\' | \'running\' | \'applying\' | \'cancelling\';\n    readonly download?: NonNullable<PluginInstallProgress[\'download\']>;\n}',
+  },
+  {
+    name: 'WorkbenchSkill',
+    declaration: 'export interface WorkbenchSkill {\n    readonly name: string;\n    readonly description: string;\n    readonly path?: string;\n    readonly source: string;\n    readonly builtin: boolean;\n    readonly managed: boolean;\n    readonly enabled: boolean;\n}',
   },
   {
     name: 'WorkbenchVideo',

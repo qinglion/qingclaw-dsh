@@ -1,0 +1,5 @@
+- id: skill-office
+  disabled: true
+- insert:
+    - id: qingclaw-skills
+      name: '@qinglion/dsh-qingclaw-skills'

@@ -971,7 +971,14 @@ async function parseSkillFile(
   return parseSkillContent(raw, path, ctx)
 }
 
-function parseSkillContent(raw: SkillText, path: string, ctx: Context): ParsedSkill | undefined {
+/**
+ * Validate a skill before importing it with the same rules as discovery.
+ * @param raw - instruction text and its local path.
+ * @param path - display path for validation diagnostics.
+ * @param ctx - host logger for rejected metadata.
+ * @returns the parsed definition, or undefined when discovery would skip the file.
+ */
+export function parseSkillContent(raw: SkillText, path: string, ctx: Context): ParsedSkill | undefined {
   let parsed
   try {
     parsed = parseFrontmatter(raw.content)

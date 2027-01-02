@@ -1,5 +1,5 @@
 ---
-description: "Browse and install QingClaw plugins from the DSH sidebar."
+description: "Browse QingClaw plugins and manage skills from the DSH sidebar."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Open **QingClaw plugins** in the sidebar to browse the catalog. Search by name, package name, author, or category on the Market, My favorites, and Installed tabs. Select **Experimental plugins** beside search to open the experimental plugin list. Its back button returns to the QingClaw catalog. Use **Settings → Plugin management** to manage other installed plugins or add a plugin.
+Open **QingClaw plugins & skills** in the sidebar and choose **Plugins**. Search by name, package name, author, or category on the Market, My favorites, and Installed tabs. Select **Experimental plugins** beside search to open the experimental plugin list. Its back button returns to the QingClaw catalog. Use **Settings → Plugin management** to manage other installed plugins or add a plugin.
 
 Select a card to see the plugin summary and screenshots. Select a screenshot to see it full size. Returning from a plugin detail preserves the tab, search, and category filter.
 
@@ -24,6 +24,12 @@ Select a card to see the plugin summary and screenshots. Select a screenshot to 
 
 <a id="use-this-package"></a>
 ## Use this package
+
+Under **Skills**, browse **Built-in** and **My skills**. In **My skills**, select or paste a standalone `SKILL.md` and enable, disable or remove imported skills. Aliases are local to this client. Save a blank alias to restore the original name. Manage shared files in their source directory.
+
+In the composer, open **Skills** and search by display name, alias, command or description. Select a result or choose **Use** on a skill card to append the original `/name` command to the current draft. Review it before sending.
+
+Enabling or disabling a personal skill changes the available skills. Submitting a skill command loads instructions according to its invocation policy.
 
 Include the Host plugin and its Client contribution in the product bundle. The Host reads `/workbenches/index.json` from `QINGCLAW_PLATFORM_ORIGIN`, which defaults to `https://qingclaw.com`. Each catalog entry identifies an exact `@qinglion` package version at `https://npm.qingclaw.com/` and, when it opens a main panel, its `panelId`. That private registry answers only an account with an active professional licence (plan `pro`, unexpired, and still backed by its wallet subscription): the platform withholds the read grant from a free account, so the Host never obtains the short-lived registry token that reads a workbench's README or installs it through the native plugin manager. A free account still browses the catalog and sees its public preview images. A signed-in account without the licence sees Upgrade to Pro where Install would be; that action opens the Platform pricing section, which is separate from the account's credit top-up page, and the return re-reads the licence so the same card offers its installation or update once the licence is active. A refused README read or installation still reports that the professional plan is required. The token stays in the Host process. Once the plugin registers that `main` panel, users can open it directly. Installed panels appear in the sidebar automatically. The native sidebar provides the pin controls. With caching enabled, a previously verified directory from the same website can restore installed panels when the client is offline. Installing a new package requires the online directory.
 
@@ -54,7 +60,7 @@ Existing integrations can still call `getFeed(refresh)` for Feed v1 at `https://
 <a id="model-experience"></a>
 ## Model Experience
 
-None, as browsing and installing workbenches only updates the catalog and local plugin state.
+None, as browsing the catalog, setting aliases and inserting draft commands are local actions.
 
 #### KV Cache effect
 
@@ -72,6 +78,8 @@ None. Catalog and feed reads add no tokens to model requests.
 
 <a id="dev-note"></a>
 ### Dev Note
+
+`listSkills(sessionId, manage)` returns `WorkbenchSkill` entries with canonical names, sources and availability. Management listings also include disabled files and mark eligible files as managed. `changeSkill` accepts a `SkillChange` containing import text or the listed name, path and activation state. The Host rechecks the target and returns a `SkillChangeResult` of `done`, `invalid`, `conflict` or `unavailable`.
 
 The Host must provide `@deepseek-ai/dsh-app-boot` and `@deepseek-ai/dsh-plugin-market-index` as peers. The workbench reads the running client version and uses the same compatibility rules and index validation as the plugin manager and market.
 

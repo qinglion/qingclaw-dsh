@@ -107,6 +107,8 @@ The provider is built on two separations. First, catalog versus body: discovery 
 
 ### Discovery flow
 
+The Host can call `parseSkillContent(raw, path, ctx)` before writing a file to apply the same checks to its name, description and invocation policy. A parse failure returns `undefined`.
+
 Discovery resolves the root list for the lookup cwd, asks the watch manager to attach to each root, then scans each root's direct entries: directory bundles resolve `<name>/SKILL.md`, flat files resolve `<name>.md`. Each file is parsed for frontmatter — `name` must be kebab-case, `description` is required, and the invocation keys resolve through the strict boolean grammar — and candidates carry the root's source label and rank so the registry can merge them with other providers. Confirmed missing paths are valid empty state; malformed or non-text entries warn and skip.
 
 ### Watching and invalidation

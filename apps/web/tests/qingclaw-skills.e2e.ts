@@ -1,0 +1,132 @@
+/** Real Host, isolated personal skill files, QingClaw navigation and composer. */
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { chromium } from 'playwright'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import type { ReplayOverrideDoc } from '@deepseek-ai/dsh-llm-replay'
+import { launchWebScaffold, watchConsole, webSnapshotMode } from './scaffold.ts'
+import { connectFreshWorkspaceZh, startWithSessionPanelHidden, startWithComposerPresetNoticeDismissed } from './support.ts'
+
+it.skipIf(webSnapshotMode() === 'record')('preserves the draft and invokes a personal skill by its Chinese alias', async () => {
+  const origin = 'https://platform.example'
+  vi.stubEnv('QINGCLAW_PLATFORM_ORIGIN', origin)
+  onTestFinished(() => { vi.unstubAllEnvs() })
+  const fetch = globalThis.fetch
+  vi.stubGlobal('fetch', async (url: RequestInfo | URL, init?: RequestInit) => {
+    const href = url instanceof Request ? url.url : url.toString()
+    if (href === origin + '/workbenches/index.json') return Response.json({ schemaVersion: 1, workbenches: [] })
+    return fetch(url, init)
+  })
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  const replayDir = await mkdtemp(join(tmpdir(), 'qingclaw-skills-replay-'))
+  onTestFinished(() => rm(replayDir, { recursive: true, force: true }))
+  const replayOverride = join(replayDir, 'replay.override.json')
+  const reply = '已核对合同。'
+  const replay: ReplayOverrideDoc = [{
+    kind: 'chunks',
+    chunks: [
+      { type: 'block-start', index: 0, blockType: 'text' },
+      { type: 'text-delta', index: 0, text: reply },
+      { type: 'block-end', index: 0, block: { type: 'text', text: reply } },
+      { type: 'usage', usage: { inputTokens: 256, outputTokens: 16 } },
+      { type: 'finish', reason: { kind: 'stop' } },
+    ],
+  }]
+  await writeFile(replayOverride, JSON.stringify(replay))
+  const scaffold = await launchWebScaffold({
+    replayFixture: join(replayDir, 'override-only.jsonl'),
+    replayOverride,
+    extraOverlayPath: ['qingclaw-hero', 'qingclaw-experimental', 'qingclaw-plugin-hub', 'qingclaw-skills'].map(name =>
+      fileURLToPath(new URL(`./${name}.overlay.yml`, import.meta.url))),
+    extraInstallAnchors: ['client/ui-brand-qingclaw', 'client/qingclaw-platform', 'client/qingclaw-workbench', 'client/qingclaw-plugin-hub',
+      'skill/qingclaw-skills'].map(name => fileURLToPath(new URL(`../../../packages/${name}/package.json`, import.meta.url))),
+    profile: { packages: [{ dir: fileURLToPath(new URL('./fixtures/plugins/demo-plugin-hub', import.meta.url)), enabled: true }] },
+  })
+  onTestFinished(() => scaffold.close())
+  const browser = await chromium.launch()
+  onTestFinished(() => browser.close())
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1280, height: 820 } })
+  page.setDefaultTimeout(9000)
+  await startWithSessionPanelHidden(page)
+  await startWithComposerPresetNoticeDismissed(page)
+  const tripwire = watchConsole(page)
+  await page.goto(scaffold.authenticatedUrl)
+  await connectFreshWorkspaceZh(page, scaffold.workspaceCwd)
+  const trigger = page.locator('button[aria-label="技能"][aria-haspopup="menu"]')
+  const composer = page.locator('[data-composer-input][contenteditable="true"]').last()
+  await composer.fill('请核对这份合同')
+  await trigger.click()
+  await page.getByRole('menuitem', { name: /办公文档/ }).waitFor()
+  await page.keyboard.press('Escape')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const tab = (name: string) => page.getByRole('tab', { name, exact: true })
+  await button('青狮插件·技能').click()
+  await tab('技能').click()
+  await page.getByRole('article', { name: '办公文档' }).waitFor()
+  expect(await page.getByRole('tab').allTextContents()).toEqual(['插件', '技能', '内置', '我的'])
+  await page.getByRole('article', { name: '使用指南' }).waitFor()
+  const checkFit = async () => {
+    expect(await page.locator('html').evaluate(root => root.scrollWidth <= root.clientWidth)).toBe(true)
+  }
+  await page.setViewportSize({ width: 390, height: 660 })
+  await checkFit()
+  await page.setViewportSize({ width: 1280, height: 820 })
+  await tab('我的').click()
+  await button('导入技能').click()
+  const modal = page.getByRole('dialog')
+  const source = '---\nname: contract-check\ndescription: 核对合同条款，列出需要确认的期限与金额。\n---\n\n核对条款。'
+  await modal.getByLabel('选择文件').setInputFiles({ name: 'SKILL.md', mimeType: 'text/markdown', buffer: Buffer.from(source) })
+  await modal.getByRole('button', { name: '导入技能' }).click()
+  await page.getByRole('article', { name: 'contract-check' }).getByRole('button', { name: '设置别名' }).click()
+  await modal.getByRole('textbox', { name: '中文别名' }).fill('合同核对')
+  await modal.getByRole('button', { name: '保存' }).click()
+  const card = page.getByRole('article', { name: '合同核对' })
+  await card.waitFor()
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await card.getByRole('button', { name: '设置别名' }).click()
+  await modal.getByRole('button', { name: '取消' }).click()
+  await card.getByRole('switch').click()
+  await card.getByText('已停用').waitFor()
+  await card.getByRole('switch').click()
+  await card.getByRole('button', { name: '使用' }).click()
+  await composer.waitFor()
+  await expect.poll(() => composer.innerText()).toContain('/contract-check')
+  expect(await composer.innerText()).toContain('请核对这份合同')
+  await composer.fill('请列出付款期限')
+  await trigger.click()
+  const search = page.getByRole('searchbox', { name: /搜索技能/ })
+  await search.fill('合同核对')
+  await page.getByRole('menuitem', { name: /合同核对/ }).waitFor()
+  await search.press('Enter')
+  await expect.poll(() => composer.innerText()).toContain('/contract-check')
+  expect(await composer.innerText()).toContain('请列出付款期限')
+  expect(await composer.innerText()).not.toContain('合同核对')
+  expect(await readFile(join(scaffold.harnessHome, 'skills/contract-check.md'), 'utf8')).toBe(source)
+  await page.setViewportSize({ width: 390, height: 660 })
+  await trigger.click()
+  await search.fill('contract-check')
+  await page.getByRole('menuitem', { name: /合同核对/ }).waitFor()
+  await checkFit()
+  const bounds = await search.boundingBox()
+  expect(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390).toBe(true)
+  await search.press('Escape')
+  await page.setViewportSize({ width: 1280, height: 820 })
+  const settled = scaffold.whenTurnSettled()
+  await composer.press('Enter')
+  const session = scaffold.ctx.sessions.get(await settled)
+  const injected = session?.snapshotEvents().flatMap(event => event.type === 'user/message'
+    && event.data.source.kind === 'skill-invocation' && event.data.source.name === 'contract-check'
+    ? event.data.content.flatMap(block => block.type === 'text' ? [block.text] : []) : []).join('')
+  expect(injected).toContain('核对条款。')
+  await page.getByText(reply, { exact: false }).first().waitFor()
+  await button('青狮插件·技能').click()
+  await tab('技能').click()
+  await tab('我的').click()
+  await card.getByRole('button', { name: '设置别名' }).click()
+  await modal.getByRole('button', { name: '移除技能' }).click()
+  await modal.getByRole('button', { name: '移除技能' }).click()
+  await page.getByText('还没有个人技能').waitFor()
+  expect(tripwire.pageErrors).toEqual([])
+})

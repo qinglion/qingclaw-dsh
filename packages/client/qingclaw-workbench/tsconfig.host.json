@@ -17,6 +17,8 @@
     "src/types.ts"
   ],
   "references": [
+    { "path": "../../skill/qingclaw-skills" },
+    { "path": "../../core/session" },
     { "path": "../../util/error" },
     { "path": "../../../vendor/cordis" },
     { "path": "../../../vendor/schemastery" },

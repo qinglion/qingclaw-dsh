@@ -2178,6 +2178,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     declaredBy: 'an entry in \'conversation.composer.bar\' (client-ui-conversation), so it exists while that entry is mounted',
     occupants: [
       '@qinglion/dsh-client-ui-qingclaw-plugin-hub PluginHubTrigger id \'qingclaw-plugin-hub\'',
+      '@qinglion/dsh-qingclaw-workbench SkillTrigger id \'qingclaw-skills\'',
       'client-ui-agent-preset AgentPresetComposerSeat id \'agent-preset\'',
     ],
     replaceRisk: 'none',
@@ -5314,7 +5315,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'qingclaw.workbench.experimental\', () => ctx.slots.register(\n      { name: \'qingclaw.workbench.experimental\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/qingclaw-workbench/src/client/mount.ts:25',
+    source: 'packages/client/qingclaw-workbench/src/client/mount.ts:27',
   },
   {
     key: 'rightbar',

@@ -1,5 +1,8 @@
 /** Host owner of the QingClaw public learning feed and its last-good cache. */
 
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type {} from '@qinglion/dsh-qingclaw-skills'
+import type { SkillChange, SkillChangeResult, WorkbenchSkill } from './types.ts'
 import { isAbsolute } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { HarnessError } from '@deepseek-ai/dsh-error'
@@ -129,6 +132,37 @@ export default class QingClawWorkbench extends TypertRemoteService {
     downloadBatchSize: z.number().step(1).min(1).max(16).default(4),
     maxResponseBytes: z.number().step(1).min(1).max(16 * 1024 * 1024).default(1024 * 1024),
   })
+
+  private get personalSkills() {
+    const service = this.ctx.get('qingclawPersonalSkills')
+    if (!service) throw new HarnessError('QingClaw skills unavailable', 'WORKBENCH_SKILLS_UNAVAILABLE')
+    return service
+  }
+
+  /**
+   * Load the user-invocable skills offered by the Host.
+   * @param sessionId - selected Session, or null for the default preset.
+   * @param manage - include inactive personal files in the manager.
+   * @param signal - lifetime of the picker or management view.
+   * @returns the visible skill directory.
+   */
+  @Remote
+  async listSkills(sessionId: SessionId | null, manage: boolean, signal: AbortSignal): Promise<WorkbenchSkill[]> {
+    this.assertOpen()
+    return this.personalSkills.list(sessionId, manage, signal)
+  }
+
+  /**
+   * Request a validated edit to the personal skill directory.
+   * @param sessionId - Session whose skill sources the user is managing.
+   * @param change - personal file change requested by the user.
+   * @returns the file operation outcome.
+   */
+  @Remote
+  async changeSkill(sessionId: SessionId | null, change: SkillChange): Promise<SkillChangeResult> {
+    this.assertOpen()
+    return this.personalSkills.change(sessionId, change, this.lifetime.signal)
+  }
 
   private readonly feedUrl: URL
   private readonly lifetime = new AbortController()

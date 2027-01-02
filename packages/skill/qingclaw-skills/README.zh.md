@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+「青狮插件·技能」按当前会话列出用户可调用的技能。导入独立的 `SKILL.md` 时，宿主校验名称、描述、正文和调用策略，限制为 1 MiB，并将文件保存到 `$DSH_HOME/skills/<name>.md`。附属脚本和资源需随原目录一起放置。停用时文件名会加上 `.qingclaw-disabled`，启用时恢复。确认移除后原文件以 `.removed-<uuid>` 后缀留在原目录。
+
 在工作会话中直接描述任务，或手动调用技能。
 
 | 调用 | 示例 |

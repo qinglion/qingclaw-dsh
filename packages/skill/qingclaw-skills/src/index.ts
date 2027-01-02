@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import * as Office from '@deepseek-ai/dsh-skill-office'
 import z from '@deepseek-ai/schemastery'
+import { PersonalSkills } from './personal-skills.ts'
 import { mountSkills } from './provider.ts'
 
 export { name } from './provider.ts'
@@ -41,4 +42,5 @@ function packagedRoot(): string {
  */
 export async function apply(ctx: Context, config: ResolvedConfig): Promise<void> {
   await mountSkills(ctx, config, packagedRoot())
+  ctx.effect(() => ctx.reflect.provide('qingclawPersonalSkills', new PersonalSkills(ctx)), 'qingclaw-skills: personal files')
 }

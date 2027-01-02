@@ -11,10 +11,13 @@ import type { LocaleSnapshot } from '@deepseek-ai/dsh-client-locale/client'
 import type { NS, WorkbenchLocaleKey } from './locales.ts'
 import type { WorkbenchPendingOperation } from '../types.ts'
 import { compatibilityNoticeKey, workbenchFailureNotice, type WorkbenchPluginItem, type WorkbenchPluginStore } from './workbench-plugin-store.ts'
+import { SkillManager } from './SkillManager.tsx'
+import type { SkillDirectory } from './skill-directory.ts'
 import css from './WorkbenchPage.module.css'
 
 export interface WorkbenchPageInjected {
   readonly pluginStore: WorkbenchPluginStore
+  readonly directory: SkillDirectory
   /** Opens the native update prompt when running in the desktop application. */
   readonly openClientUpdate?: () => Promise<void>
   readonly hooks: { readonly locale: HostObservable<LocaleSnapshot> }
@@ -443,8 +446,8 @@ function WorkbenchUpdates({ pluginStore, items, busy, t }: {
 }
 
 /** Keep the current catalog visible during refresh and discard out-of-order responses. */
-export function WorkbenchPage({ pluginStore, openSubscriptionPage, openClientUpdate, renderSlot, t }: Pick<WorkbenchPageProps,
-  'pluginStore' | 'openSubscriptionPage' | 'openClientUpdate' | 'renderSlot' | 't'>): ReactNode {
+export function WorkbenchPage({ pluginStore, directory, openSubscriptionPage, openClientUpdate, renderSlot, t }: Pick<WorkbenchPageProps,
+  'pluginStore' | 'directory' | 'openSubscriptionPage' | 'openClientUpdate' | 'renderSlot' | 't'>): ReactNode {
   const [items, setItems] = useState<readonly WorkbenchPluginItem[] | undefined>(() => {
     const cached = pluginStore.snapshot()
     return cached.length > 0 ? cached : undefined
@@ -452,6 +455,8 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, openClientUpd
   const [loading, setLoading] = useState(true)
   /** The directory read failed; the market keeps its rows and offers a retry. */
   const [loadFailed, setLoadFailed] = useState(false)
+  const [section, setSection] = useState<'plugins' | 'skills'>('plugins')
+  const sections = useId()
   const [tab, setTab] = useState<Tab>('market')
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('')
@@ -559,38 +564,44 @@ export function WorkbenchPage({ pluginStore, openSubscriptionPage, openClientUpd
     <div className={css.content} hidden={Boolean(detail)}>
       <header className={css.header}>
         <h1 ref={listHeading} tabIndex={-1}>{t('title')}</h1>
-        <div className={css.headerActions}>
-          <Input type="search" className={css.search as string} icon={<IconSearchOutlineRegular size={16} />}
-            value={query} onChange={changeQuery} aria-label={t('search')} placeholder={t('search')} />
-          {renderSlot('qingclaw.workbench.experimental', {})}
-        </div>
+        <SegmentedControl id={sections} value={section} onChange={setSection} label={t('title')}
+          options={[{ value: 'plugins', label: t('plugins') }, { value: 'skills', label: t('skills') }]} />
       </header>
-      <div className={css.toolbar}>
-        <SegmentedControl id={tabsId} value={tab} onChange={setTab} label={t('title')}
-          options={tabIds.map(value => ({ value, label: t(value) }))} />
-        <div className={css.filters}>
-          {categories.length > 0 && <select value={selectedCategory} aria-label={t('category')}
-            onChange={(event) => { setCategory(event.target.value) }}>
-            <option value="">{t('allCategories')}</option>
-            {categories.map(name => <option key={name}>{name}</option>)}
-          </select>}
-          <Button variant="ghost" size="sm" aria-label={t('refresh')} title={t('refresh')}
-            disabled={loading || updating} onClick={manualRefresh}
-            icon={<IconRefreshOutlineRegular size={15} />} />
-        </div>
-      </div>
-      <WorkbenchUpdates pluginStore={pluginStore} items={all} busy={loading || loadFailed || profileBusy} t={t} />
-      {loadFailed && <p className={css.error} role="alert">{t('loadError')}</p>}
-      <section className={css.results} id={`${tabsId}-${tab}-panel`} role="tabpanel"
-        aria-labelledby={`${tabsId}-${tab}`} aria-busy={loading}>
-        {loading && items === undefined && <p className={css.empty} role="status">{t('loading')}</p>}
-        {items !== undefined && !visible.length && <div className={css.empty}>
-          <p>{t(emptyKey)}</p>
-          {filtered && <Button size="sm" variant="outline" onClick={clearFilters}>{t('resetFilters')}</Button>}
-        </div>}
-        <div className={css.grid}>
-          {visible.map(item => <WorkbenchCard key={item.id} {...actions(item)} onDetails={showDetails} />)}
-        </div>
+      <section role="tabpanel" id={`${sections}-${section}-panel`} aria-labelledby={`${sections}-${section}`}>
+        {section === 'skills' ? <SkillManager directory={directory} t={t} /> : <>
+          <div className={css.toolbar}>
+            <SegmentedControl id={tabsId} value={tab} onChange={setTab} label={t('plugins')}
+              options={tabIds.map(value => ({ value, label: t(value) }))} />
+            <div className={css.filters}>
+              <div className={css.headerActions}>
+                <Input type="search" className={css.search as string} icon={<IconSearchOutlineRegular size={16} />}
+                  value={query} onChange={changeQuery} aria-label={t('search')} placeholder={t('search')} />
+                {renderSlot('qingclaw.workbench.experimental', {})}
+              </div>
+              {categories.length > 0 && <select value={selectedCategory} aria-label={t('category')}
+                onChange={(event) => { setCategory(event.target.value) }}>
+                <option value="">{t('allCategories')}</option>
+                {categories.map(name => <option key={name}>{name}</option>)}
+              </select>}
+              <Button variant="ghost" size="sm" aria-label={t('refresh')} title={t('refresh')}
+                disabled={loading || updating} onClick={manualRefresh}
+                icon={<IconRefreshOutlineRegular size={15} />} />
+            </div>
+          </div>
+          <WorkbenchUpdates pluginStore={pluginStore} items={all} busy={loading || loadFailed || profileBusy} t={t} />
+          {loadFailed && <p className={css.error} role="alert">{t('loadError')}</p>}
+          <section className={css.results} id={`${tabsId}-${tab}-panel`} role="tabpanel"
+            aria-labelledby={`${tabsId}-${tab}`} aria-busy={loading}>
+            {loading && items === undefined && <p className={css.empty} role="status">{t('loading')}</p>}
+            {items !== undefined && !visible.length && <div className={css.empty}>
+              <p>{t(emptyKey)}</p>
+              {filtered && <Button size="sm" variant="outline" onClick={clearFilters}>{t('resetFilters')}</Button>}
+            </div>}
+            <div className={css.grid}>
+              {visible.map(item => <WorkbenchCard key={item.id} {...actions(item)} onDetails={showDetails} />)}
+            </div>
+          </section>
+        </>}
       </section>
     </div>
   </main>
