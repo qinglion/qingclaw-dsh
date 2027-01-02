@@ -190,20 +190,18 @@
 - id: web-deepseek-api
   disabled: true
 
-# QingClaw ships without DeepSeek-operated product analytics or session-log
-# reporting. Keep the generic OTel infrastructure available to other plugins,
-# but disable every upstream entry that can collect, export, or present upload
-# controls for DeepSeek telemetry. The DeepSeek session-log and active-plugin
-# inventory contributors are also disabled so QingClaw Messages requests do not
-# carry their provider-specific top-level fields. A future QingClaw-owned
-# telemetry service must be introduced as a separate, explicitly reviewed
-# distribution patch.
+# Keep product analytics and provider-specific request metadata disabled.
+# The QingClaw Host supplies the account-bound destination for the upstream
+# feedback exporter. Disabling the Host plugin also stops session delivery.
 - id: desktop-product-telemetry
   disabled: true
 - id: product-analytics
   disabled: true
 - id: session-telemetry-otel
-  disabled: true
+  inject: [qingclawFeedbackExporter]
+  config:
+    mode: FEEDBACK_ONLY
+    exporter: !!js "ctx.get('qingclawFeedbackExporter')"
 - id: ui-settings-session-log
   disabled: true
 - id: session-log-deepseek
@@ -214,14 +212,6 @@
 # QingClaw does not ship the DeepSeek Platform notification API. The account
 # service remains available; only its optional notification presentation is off.
 - id: ui-account-notifications
-  disabled: true
-
-# The composer builds both its / and + menus from the host command catalog.
-# QingClaw offers feedback through its own sidebar control.
-- id: command-feedback
-  config:
-    registerCommand: false
-- id: ui-message-feedback
   disabled: true
 
 - id: ui-brand-official

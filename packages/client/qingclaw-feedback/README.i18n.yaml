@@ -3,41 +3,41 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/qingclaw-feedback/README.md
 /:
-  en: 1181b202b6ade8df
-  zh: 50ee308b34956288
+  en: 2aba2d58c32ea72e
+  zh: 0a0dece5bde09973
 /qingclaw-feedback:
   en: 0c7453aa1f5e2707
   zh: 2eb5995764510605
 /qingclaw-feedback/summary:
-  en: 14b344e27f139db3
-  zh: cc471670bdce4f46
+  en: 5be543ce1caf081f
+  zh: cce50603bdfcd4ca
 /qingclaw-feedback/table-of-contents:
-  en: 6395e46615fe8a5f
-  zh: 8c47bd3ec98cfb93
+  en: bf6a6c20438bd7f0
+  zh: fa34c6550ff90db1
 /qingclaw-feedback/use-this-package:
-  en: b57e77f7cbdfa5e4
-  zh: 10effdbed873ce94
+  en: bf86995e76cf7418
+  zh: bf2b37fa26851284
 /qingclaw-feedback/use-this-package/automatic-diagnostics:
-  en: 205829b5f25db7f1
-  zh: 8f15d7b5d8d1506c
+  en: e98532917d489956
+  zh: 8ebdd5330eff7fcf
 /qingclaw-feedback/use-this-package/manual-feedback-and-local-export:
-  en: 10cc13dc31835106
-  zh: b3d084d0925371f6
-/qingclaw-feedback/use-this-package/full-session-logs:
-  en: 562cef4e6b75c354
-  zh: 5b001676334201da
+  en: 23fe02a03da1b88c
+  zh: 0bcf673f86f17811
+/qingclaw-feedback/use-this-package/session-feedback:
+  en: 2ac489c4ed925c08
+  zh: 429655bdddd9d33e
 /qingclaw-feedback/delivery-and-storage:
-  en: 0edc9d32d22ac5b9
-  zh: 2697919fe5ab8192
+  en: 4d7940caad92e6fe
+  zh: 1fbc8ff9161e7912
 /qingclaw-feedback/model-experience:
-  en: bd6b8f285093e780
-  zh: e256fcc5f933db2f
+  en: dcad6d5cdce03df2
+  zh: 4075372622593cdd
 /qingclaw-feedback/model-experience/kv-cache-effect:
   en: ca3015e252db0114
   zh: ebca9253cf15e8e9
 /qingclaw-feedback/known-limitations-and-deferred-work:
-  en: 996194a27e4d4d86
-  zh: 8493deeeb267b768
+  en: b792c4dea2a1d355
+  zh: 3cd6aaf19813abcf
 /qingclaw-feedback/known-limitations-and-deferred-work/dev-note:
   en: 6c38ea5b1fd0f524
   zh: b43abdd1ef0e983b

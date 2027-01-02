@@ -20,7 +20,7 @@ it('adds the footer feedback control and removes both registrations on unload', 
   expect(entry.options.order).toBe(40)
   expect(entry.locale).toBe('qingclaw.feedback')
   const overlay = c.ctx.slots.entries('shell.overlay').find(row => row.options.id === 'qingclaw-feedback')
-  expect(overlay?.inject?.()).not.toHaveProperty('exportDiagnostics')
+  expect(Object.keys(overlay?.inject?.() ?? {}).sort()).toEqual(['close', 'hooks'])
   await c.unload(manifest.name)
   expect(c.ctx.slots.entries('sidebar.footer.action').some(row => row.component === FeedbackAction)).toBe(false)
   expect(c.ctx.slots.entries('shell.overlay').some(row => row.options.id === 'qingclaw-feedback')).toBe(false)
@@ -38,6 +38,7 @@ it('exposes the native export action only through the feedback overlay on Deskto
   vi.stubGlobal('dshDesktop', { protocolVersion: 1, exportDiagnostics })
   const c = await start()
   const overlay = c.ctx.slots.entries('shell.overlay').find(row => row.options.id === 'qingclaw-feedback')
+  expect(Object.keys(overlay?.inject?.() ?? {}).sort()).toEqual(['close', 'exportDiagnostics', 'hooks'])
   const action = overlay?.inject?.().exportDiagnostics as (() => Promise<void>) | undefined
   expect(exportDiagnostics).not.toHaveBeenCalled()
   expect(action).toBe(exportDiagnostics)
