@@ -156,7 +156,7 @@ Word 文本按 `read` 的行数和字节限制分批返回。每批最多识别 
 - 推理网关需要在 OpenAI 兼容的 Chat Completions 路由上授权桌面消费者组，并按账号统计用量。
 - 路由的输出上限只是客户端默认值与目录上限，不是安全边界。网关必须独立拒绝修改版客户端的超限请求，或把它们计入额度。
 - 第一版停用账号通知，因为青狮尚未提供可选的通知端点。
-- 侧栏底部的纸飞机显示微信二维码。输入框的 `/` 和 `+` 菜单保留上游 `/feedback` 命令和弹窗。[发行配置](cordis.patch.yml)将用户主动提交的[会话反馈](../../client/qingclaw-feedback/README.zh.md#session-archives)发送到青狮官网。
+- 侧栏底部的纸飞机显示微信二维码，桌面端还提供本机诊断导出按钮。输入框的 `/` 和 `+` 菜单保留上游 `/feedback` 命令和弹窗。[发行配置](cordis.patch.yml)将用户主动提交的[会话反馈](../../client/qingclaw-feedback/README.zh.md#session-archives)发送到青狮官网。
 - 官网按成功调用次数收取搜索和抓取费用，按页收取云端 OCR 费用，按秒收取音频转写费用。[文档读取](../../llm/llm-qingclaw-account/README.zh.md#document-and-audio-tools)默认先在本机处理，再自动调用云端 OCR 识别未读页。付费提供方未注册时，匿名本地 HTTP 抓取仍然可用。
 - 旧对话由独立的“青狮龙虾 1.0 对话迁移”插件导入。发行层不会自行搬运文件、复制凭据、切换工作区或新建会话。
 

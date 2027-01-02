@@ -21,6 +21,11 @@ export function apply(ctx: Context): void {
   const dialog = createFeedbackStore()
   ctx.on('account-ui/change', (_, reset) => { if (reset) dialog.hide() })
   createPreview(ctx)
+  const desktop = (globalThis as typeof globalThis & {
+    dshDesktop?: { protocolVersion: number; exportDiagnostics?: () => Promise<void> }
+  }).dshDesktop
+  const exportDiagnostics = desktop?.protocolVersion === 1 && typeof desktop.exportDiagnostics === 'function'
+    ? desktop.exportDiagnostics : undefined
   ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
     name: 'sidebar.footer.action', id: 'qingclaw-feedback', order: 40, locale: NS,
     inject: (): FeedbackActionInjected => ({ showDialog: (restoreFocus) => { dialog.show(restoreFocus) } }),
@@ -31,6 +36,7 @@ export function apply(ctx: Context): void {
     inject: (): FeedbackDialogInjected => ({
       hooks: { dialog: { getSnapshot: () => dialog.getSnapshot(), subscribe: listener => dialog.subscribe(listener) } },
       close: () => { dialog.hide() },
+      ...(exportDiagnostics && { exportDiagnostics }),
     }),
   }, FeedbackDialogEntry))
 }

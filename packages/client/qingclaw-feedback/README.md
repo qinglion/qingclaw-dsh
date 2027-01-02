@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The paper plane in the sidebar opens the founder’s WeChat QR code. Use `/feedback` in the composer to send feedback about the current session to QingClaw. Automatic error reports contain no conversations or attachments.
+The paper plane in the sidebar opens the founder’s WeChat QR code. Desktop also offers local diagnostics export below the code. Use `/feedback` in the composer to send feedback about the current session to QingClaw. Automatic error reports contain no conversations or attachments.
 
 ## Table of Contents
 
@@ -46,7 +46,7 @@ To contact the founder, open **Feedback** in the sidebar and scan the code with 
 
 For session feedback, open the composer’s `/` or `+` menu and choose **Feedback**. Select a category or add details if you wish. Closing the dialog discards the draft. Submitting includes the current conversation log, even if the description is empty.
 
-Use **Export app diagnostics** in the Desktop application menu to save a local TXT report. Review the report before sharing it manually.
+On Desktop, choose **Export app diagnostics** below the QR code or in the application menu. Select a recent failure and save its report as a local TXT file. Review the report before sharing it manually.
 
 <a id="session-archives"></a>
 ### Session feedback
