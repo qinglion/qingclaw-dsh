@@ -95,3 +95,21 @@ it('rejects invalid audiences before forwarding a listing or change to the websi
   expect((await handle('action=audience&id=7', { method: 'POST' })).status).toBe(415)
   expect(website).not.toHaveBeenCalled()
 })
+
+it('rejects invalid publisher changes without contacting the website', async () => {
+  const website = vi.fn()
+  vi.stubGlobal('fetch', website)
+  const handle = route()
+  const change = { package_name: '@qinglion/notes', owner_id: 8, user_id: 12, operation: 'add' }
+  for (const patch of [
+    { owner_id: -1 }, { owner_id: '8' }, { user_id: Number.MAX_SAFE_INTEGER + 1 }, { user_id: 8 },
+    { user_id: 0 }, { operation: 'assign' }, { package_name: '@other/notes' },
+  ]) {
+    const result = await handle('action=collaborator', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...change, ...patch }),
+    })
+    expect(result.status).toBe(400)
+  }
+  expect((await handle('action=collaborator', { method: 'POST' })).status).toBe(415)
+  expect(website).not.toHaveBeenCalled()
+})

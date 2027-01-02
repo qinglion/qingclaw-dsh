@@ -53,3 +53,18 @@ it('preserves textual listing refusals and falls back to HTTP status for structu
   await expect(submit()).rejects.toMatchObject({ message: 'conflict', cause: 409 })
   await expect(submit()).rejects.toMatchObject({ message: 'HTTP 503', cause: 503 })
 })
+
+it('includes shared packages and separates both active versions without returning tester details', async () => {
+  const package_name = '@qinglion/desk'
+  respond([{ package_name, owner_id: 3, collaborator_ids: [4], versions: [
+    { version: '1.1.0' }, { version: '1.0.0', listing_blocked_by_version: true },
+  ] }], ['selected', 'all'].map((audience, i) => ({
+    package_name, id: i + 1, title: 'Desk', version: i ? '1.0.0' : '1.1.0', state: 'published',
+    current: true, audience, version_audience: true, testers: [{ id: 8 }],
+  })))
+  const [pkg] = await getMyPackages(new AbortController().signal)
+  expect(pkg?.versions).toEqual([
+    { version: '1.1.0', market_state: 'published', audience: 'selected', listing_blocked_by_version: false, review_note: null },
+    { version: '1.0.0', market_state: 'published', audience: 'all', listing_blocked_by_version: false, review_note: null },
+  ])
+})

@@ -20,7 +20,7 @@ import type {
 } from './types.ts'
 import { readRegistryReadme } from './readme.ts'
 import { OFFICIAL_REGISTRY, WorkbenchDirectory } from './catalog.ts'
-import { catalogManagedSource, isReplaceableWorkbench, updateBaseline, workbenchInstallOutcome, workbenchVersionIssue } from './catalog-installation.ts'
+import { catalogManagedSource, isReplaceableWorkbench, updateBaseline, workbenchInstallOutcome, workbenchVersionIssue, wouldDowngrade } from './catalog-installation.ts'
 import { isReservedWorkbenchPackage, WORKBENCH_PACKAGE, WORKBENCH_VERSION, workbenchArchive } from './market-source.ts'
 import { WorkbenchRegistryAccess, type AccountSession, type RegistryAuthorization } from './registry-auth.ts'
 
@@ -496,6 +496,9 @@ export default class QingClawWorkbench extends TypertRemoteService {
     const source = installed === undefined ? undefined : this.marketBundleSource(installed)
     if (managedVersion !== undefined && (kind !== 'update' || source === undefined || baseline(installed) !== managedVersion)) {
       return { application: 'failed', diagnostic: '插件来源或版本已变化，请刷新后重试。' }
+    }
+    if (source !== undefined && installed && wouldDowngrade(entry, installed)) {
+      return { application: 'failed', diagnostic: '已安装的插件版本更高，请刷新插件市场。' }
     }
     const replaceLocal = source === undefined && (installed === undefined
       ? observed === undefined && isReservedWorkbenchPackage(entry.packageName) : isReplaceableWorkbench(installed))

@@ -15,6 +15,7 @@ Creators use their separate Creator center to request a listing for a version th
 
 ## Table of Contents
 
+- [Collaborators](#collaborators)
 - [Tester access](#tester-access)
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
@@ -22,10 +23,15 @@ Creators use their separate Creator center to request a listing for a version th
 
 -----
 
+<a id="collaborators"></a>
+## Collaborators
+
+Open **Collaborators** to grant or revoke publishing access for a creator or administrator. Confirming sends the package name, maintainer ID, selected account ID and action to QingClaw. A collaborator can publish new versions and submit them for review. The original maintainer keeps ownership.
+
 <a id="tester-access"></a>
 ## Tester access
 
-Choose **List for testers** during review to restrict the package to 1–500 accounts. Search by name, email, phone number or account ID. The list applies to all versions. Only selected users can see and install the plugin, subject to the existing plan requirements. In **Audience**, edit the list or choose **Everyone** and confirm to clear it without publishing another version. Websites without audience support offer ordinary listing only.
+Choose **List for testers** when reviewing a new version. Search by name, email, phone number or account ID and select 1–500 accounts. Only testers see the new version. Other accounts keep the public release if one exists. Installation still requires an eligible plan. In **Audience**, edit the list or select **Everyone** and confirm to promote that same version. While both versions are listed, only the test version can be delisted. Older websites may warn that changing the audience affects all versions.
 
 <a id="model-experience"></a>
 ## Model Experience

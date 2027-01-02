@@ -86,13 +86,14 @@ function PackageList({ t }: { t: Translate }) {
     {status === 'ready' && selected && <>
       {selected.title !== selected.name && <p className={css.muted}><code>{selected.name}</code></p>}
       {selected.description && <p className={css.muted}>{selected.description}</p>}
-      {selected.current_market_version
+      {!selected.versions.some(item => item.audience) && (selected.current_market_version
         ? <p className={css.muted}>{t('marketVersion')} {selected.current_market_version}</p>
-        : selected.highest_market_version && <p className={css.muted}>{t('highestListed')} {selected.highest_market_version}</p>}
+        : selected.highest_market_version && <p className={css.muted}>{t('highestListed')} {selected.highest_market_version}</p>)}
       <h2>{t('history')}</h2>
       <ul className={css.list}>{selected.versions.map(item => <li key={item.version} className={css.row}>
         <div><code>{item.version}</code>{item.published_at && <p className={css.date}>{item.published_at.slice(0, 10)}</p>}</div>
         <div className={css.actions}><span>{t(labels[item.market_state ?? ''] ?? 'unlisted')}</span>
+          {item.audience && <span>{t(item.audience === 'selected' ? 'previewVersion' : 'publicVersion')}</span>}
           {item.listing_blocked_by_version && item.market_state !== 'superseded' && <span>{t('versionBlocked')}</span>}
           {!item.listing_blocked_by_version && (!item.market_state || item.market_state === 'rejected' || item.market_state === 'delisted') &&
             <Button disabled={pending} value={item.version} onClick={request}>{t('request')}</Button>}</div>

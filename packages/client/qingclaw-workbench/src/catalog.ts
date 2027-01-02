@@ -23,11 +23,6 @@ function url(value: unknown, source: URL, sameOrigin: boolean): string | undefin
     && (!sameOrigin || address.origin === source.origin)) return address.href
 }
 
-interface CatalogRow extends WorkbenchCatalogEntry {
-  /** Only the current account may see this release and its signed image URLs. */
-  readonly preview?: true
-}
-
 interface CatalogListings {
   entries: WorkbenchCatalogEntry[]
   publicEntries: WorkbenchCatalogEntry[]
@@ -40,7 +35,7 @@ interface CatalogListings {
  * @param registry - the private registry every entry must name; defaults to the official one.
  * @returns the validated entries, each carrying the registry.
  */
-export function parseWorkbenchCatalog(value: unknown, source: URL, registry = OFFICIAL_REGISTRY): CatalogRow[] {
+export function parseWorkbenchCatalog(value: unknown, source: URL, registry = OFFICIAL_REGISTRY): WorkbenchCatalogEntry[] {
   if (!record(value) || value.schemaVersion !== 1 || !Array.isArray(value.workbenches)
     || value.workbenches.length > 500) throw new HarnessError('Invalid QingClaw workbench catalog', 'WORKBENCH_INVALID_CATALOG')
   const names = new Set<string>()
@@ -100,17 +95,9 @@ async function fetchWorkbenchCatalog(
   if (!response.ok) throw new HarnessError(`Workbench catalog HTTP ${response.status}`, 'WORKBENCH_CATALOG_UNAVAILABLE')
   const bytes = await readBoundedBody(response, limit)
   const rows = parseWorkbenchCatalog(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)), source, registry)
-  const previews = new Set<string>()
-  const visible: WorkbenchCatalogEntry[] = []
-  for (const { preview, ...entry } of rows) {
-    if (preview) {
-      if (!session) continue
-      previews.add(entry.packageName)
-    }
-    visible.push(entry)
-  }
+  const visible = session ? rows : rows.filter(entry => !entry.preview)
   const entries = await withPublishedWorkbenchRanges(visible, source, timeout, limit, lifetime, headers)
-  return { entries, publicEntries: entries.filter(entry => !previews.has(entry.packageName)) }
+  return { entries, publicEntries: entries.filter(entry => !entry.preview) }
 }
 
 interface CatalogOptions {

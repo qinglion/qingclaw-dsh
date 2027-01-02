@@ -10,10 +10,12 @@ export interface CreatorVersion {
   published_at?: string | null
   listing_blocked_by_version?: boolean
   market_state?: string | null
+  /** Included for each active release when the server supports separate test and public versions. */
+  audience?: 'all' | 'selected'
   review_note?: string | null
 }
 
-/** One owned package with its registry history and current listing. */
+/** One package this account maintains with its registry history and current listing. */
 export interface CreatorPackage {
   name: string
   /** Market listing title for this package, resolved to the package name when no application carries one. */

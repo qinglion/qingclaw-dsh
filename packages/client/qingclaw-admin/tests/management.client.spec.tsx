@@ -312,3 +312,96 @@ it('restricts an existing public plugin and retains selected testers when the we
   expect(fetch.mock.calls.filter(([, init]) => init.method === 'POST').map(([url]) => url.searchParams.get('action')))
     .toEqual(['audience', 'audience'])
 })
+
+function versionTransport(state: 'pending' | 'failed' | 'published', audience: 'selected' | 'all') {
+  const stable = { ...publication, state: 'published', current: true, version_audience: true, audience: 'all',
+    listing_blocked_by_version: true, testers: [] }
+  const candidate = { ...publication, id: 2, version: '1.1.0', current: state === 'published', state, audience,
+    version_audience: true, testers: audience === 'selected' ? [user] : [] }
+  const inventory = { package_name: publication.package_name, latest_version: candidate.version, owner_id: 7,
+    current_market_version: candidate.version, versions: [{ version: candidate.version }, ...Array.from({ length: 5 }, (_, i) =>
+      ({ version: '1.0.' + String(i + 1) })), { version: stable.version }] }
+  let promoted = false
+  const fetch = vi.fn(async (url: URL, init: RequestInit) => {
+    switch (url.searchParams.get('action')) {
+      case 'packages': return Response.json({ packages: [inventory] })
+      case 'publications': return Response.json({ publications: promoted ? [
+        { ...candidate, current: true, state: 'published', audience: 'all', testers: [] },
+        { ...stable, current: false, state: 'superseded' },
+      ] : [candidate, stable] })
+      case 'users': return Response.json({ users: [user] })
+      case 'list-with-audience':
+      case 'audience':
+        promoted = (JSON.parse(init.body as string) as { audience: string }).audience === 'all'
+        return Response.json({})
+      default: return Response.json({})
+    }
+  })
+  vi.stubGlobal('__DSH_TRANSPORT__', { fetch })
+  return fetch
+}
+
+it('lists a new version for testers while keeping the public release visible in the collapsed history', async () => {
+  const fetch = versionTransport('pending', 'all')
+  render(<AdminSection role="admin" userId="1" t={t}/>)
+  fireEvent.click(await screen.findByRole('button', { name: en.listPreview }))
+  expect(screen.getByText(en.versionPreviewHint)).toBeTruthy()
+  expect(screen.getByText(en.publicVersion + ' 1.0.0')).toBeTruthy()
+  expect(screen.getByText('1.0.0')).toBeTruthy()
+  expect(screen.queryByText(en.versionBlocked)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: en.search }))
+  fireEvent.click(await screen.findByRole('checkbox', { name: /Creator/ }))
+  fireEvent.click(screen.getByRole('button', { name: en.listPreview }))
+  await screen.findByText(en.queued)
+  const writes = fetch.mock.calls.filter(([, init]) => init.method === 'POST')
+  expect(writes).toHaveLength(1)
+  expect(writes[0]?.[0].searchParams.get('action')).toBe('list-with-audience')
+  expect(writes[0]?.[0].searchParams.get('id')).toBe('2')
+  expect(JSON.parse(writes[0]?.[1].body as string)).toEqual({ audience: 'selected', tester_ids: [7] })
+})
+
+it('protects the public release and promotes only the current preview on confirmation', async () => {
+  const fetch = versionTransport('published', 'selected')
+  render(<AdminSection role="admin" userId="1" t={t}/>)
+  await screen.findByText(en.previewVersion + ' 1.1.0')
+  expect(screen.getByText(en.publicVersion + ' 1.0.0')).toBeTruthy()
+  expect(screen.getAllByRole('button', { name: en.delist })).toHaveLength(1)
+  expect(screen.queryByText(en.versionBlocked)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: en.audience }))
+  fireEvent.click(screen.getByRole('tab', { name: en.everyone }))
+  expect(screen.getByText(en.versionPublicHint)).toBeTruthy()
+  expect(fetch.mock.calls.filter(([, init]) => init.method === 'POST')).toHaveLength(0)
+  fireEvent.click(screen.getByRole('button', { name: en.openToAll }))
+  await screen.findByText(en.publicVersion + ' 1.1.0')
+  const writes = fetch.mock.calls.filter(([, init]) => init.method === 'POST')
+  expect(writes).toHaveLength(1)
+  expect(writes[0]?.[0].searchParams.get('action')).toBe('audience')
+  expect(writes[0]?.[0].searchParams.get('id')).toBe('2')
+  expect(JSON.parse(writes[0]?.[1].body as string)).toEqual({ audience: 'all', tester_ids: [] })
+  expect(screen.queryByRole('button', { name: en.audience })).toBeNull()
+})
+
+it('requests explicit public listing only after confirmation', async () => {
+  const fetch = versionTransport('pending', 'all')
+  render(<AdminSection role="admin" userId="1" t={t}/>)
+  fireEvent.click(await screen.findByRole('button', { name: en.listAll }))
+  expect(screen.getByText(en.versionPublicHint)).toBeTruthy()
+  expect(fetch.mock.calls.some(([, init]) => init.method === 'POST')).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: en.listAll }))
+  await screen.findByText(en.publicVersion + ' 1.1.0')
+  const [write] = fetch.mock.calls.filter(([, init]) => init.method === 'POST')
+  expect(write?.[0].searchParams.get('action')).toBe('list-with-audience')
+  expect(JSON.parse(write?.[1].body as string)).toEqual({ audience: 'all', tester_ids: [] })
+})
+
+it('retains the tester list after a failed private submission', async () => {
+  const fetch = versionTransport('failed', 'selected')
+  render(<AdminSection role="admin" userId="1" t={t}/>)
+  fireEvent.click(await screen.findByRole('button', { name: en.listPreview }))
+  expect(screen.getByRole('checkbox', { name: /Creator/ }).hasAttribute('checked')).toBe(true)
+  expect(screen.queryByRole('button', { name: en.listAll })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: en.listPreview }))
+  await screen.findByText(en.queued)
+  const [write] = fetch.mock.calls.filter(([, init]) => init.method === 'POST')
+  expect(JSON.parse(write?.[1].body as string)).toEqual({ audience: 'selected', tester_ids: [7] })
+})

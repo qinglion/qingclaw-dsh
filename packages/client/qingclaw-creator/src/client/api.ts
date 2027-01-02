@@ -36,6 +36,8 @@ interface Application {
   title?: string
   state: string
   current?: boolean
+  audience?: 'all' | 'selected'
+  version_audience?: boolean
   listing_blocked_by_version?: boolean
   error?: string
 }
@@ -58,7 +60,7 @@ function packageTitles(publications: Application[]): Map<string, string> {
 /**
  * Join registry history with the most recent application for each immutable package version.
  * @param signal - cancels the inventory and application reads.
- * @returns owned packages with the review state of each published version.
+ * @returns packages this account can publish with the review state of each published version.
  */
 export async function getMyPackages(signal: AbortSignal): Promise<CreatorPackage[]> {
   const [inventory, applications] = await Promise.all([
@@ -80,7 +82,9 @@ export async function getMyPackages(signal: AbortSignal): Promise<CreatorPackage
       if (!listing) return version
       return {
         ...version,
-        listing_blocked_by_version: !!(version.listing_blocked_by_version || listing.listing_blocked_by_version),
+        ...(listing.version_audience && listing.current && listing.state === 'published' && listing.audience
+          ? { audience: listing.audience } : {}),
+        listing_blocked_by_version: listing.state !== 'published' && !!(version.listing_blocked_by_version || listing.listing_blocked_by_version),
         market_state: listing.state === 'published' && listing.current === false ? 'superseded' : listing.state,
         review_note: listing.error ?? null,
       }

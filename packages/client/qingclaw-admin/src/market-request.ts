@@ -1,5 +1,5 @@
 import { HarnessError } from '@deepseek-ai/dsh-error'
-import { CONTROL_PATH, type PluginAudience } from './types.ts'
+import { CONTROL_PATH, type CollaboratorChange, type PluginAudience } from './types.ts'
 
 type ShellTransport = { __DSH_TRANSPORT__?: { fetch?: (url: URL, init: RequestInit) => Promise<Response> } }
 
@@ -7,20 +7,20 @@ type ShellTransport = { __DSH_TRANSPORT__?: { fetch?: (url: URL, init: RequestIn
  * The Host attaches the signed-in account to marketplace requests.
  * @param action - operation dispatched by the Host administration route.
  * @param signal - cancels the HTTP request.
- * @param options - query parameters, write mode and optional package audience for the JSON body.
+ * @param options - query parameters, write mode and optional change for the JSON body.
  * @returns JSON payload from the website.
  */
 export async function marketRequest<T>(action: string, signal: AbortSignal, options: {
   post?: boolean
   params?: Record<string, string>
-  audience?: PluginAudience | undefined
+  payload?: PluginAudience | CollaboratorChange | undefined
 } = {}): Promise<T> {
   const url = new URL(CONTROL_PATH.slice(1), document.baseURI)
   url.search = new URLSearchParams({ action, ...options.params }).toString()
   const carrier = (globalThis as ShellTransport).__DSH_TRANSPORT__?.fetch ?? globalThis.fetch
   const response = await carrier(url, {
     method: options.post ? 'POST' : 'GET', signal,
-    body: options.audience ? JSON.stringify(options.audience) : null,
+    body: options.payload ? JSON.stringify(options.payload) : null,
     headers: options.post ? { 'content-type': 'application/json' } : {},
   })
   const payload: unknown = await response.json().catch(() => undefined)

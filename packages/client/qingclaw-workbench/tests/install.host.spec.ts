@@ -732,12 +732,12 @@ it('primes the eligible batch once and keeps a repaired queued package eligible 
 })
 
 it('sends the account to both catalog endpoints and rechecks visibility before installing or updating a preview', async () => {
-  const preview = { ...entry, preview: true }
+  const preview = { ...entry, preview: true as const }
   const entries = [preview]
   const { ctx, installBundle } = await fixture({ entries })
   try {
     const market = ctx.qingclawWorkbench
-    expect((await market.getWorkbenchCatalog(false)).entries).toEqual([entry])
+    expect((await market.getWorkbenchCatalog(false)).entries).toEqual([preview])
     await expect(market.installWorkbench(entry.packageName, entry.version, requestId)).resolves.toEqual({ application: 'applied' })
     entries.pop()
     await expect(market.updateWorkbench(entry.packageName, entry.version, secondId)).rejects.toThrow('Unknown workbench version')
@@ -760,5 +760,41 @@ it('rejects an account change during the initial catalog check before a private 
     await expect(ctx.qingclawWorkbench.installWorkbench(entry.packageName, entry.version, requestId)).rejects.toThrow('青狮账号已切换')
     expect(installBundle).not.toHaveBeenCalled()
     expect(vi.mocked(fetch).mock.calls.every(([url]) => url instanceof URL && url.pathname.endsWith('/index.json'))).toBe(true)
+  } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
+})
+
+it.each([
+  ['1.1.0', '1.1.0'],
+  ['1.1.0', '0.9.0'],
+  ['0.9.0', '1.1.0'],
+])('keeps installed %s with pin %s when an invitation ends and the public release is older', async (version, pinned) => {
+  const source = entry.registry + entry.packageName + '/-/desk-' + pinned + '.tgz'
+  const bundles = [{ name: entry.packageName, version, source, installed: true, enabled: true, availability: 'profile' as const }]
+  const { ctx, installBundle } = await fixture({ bundles })
+  try {
+    const market = ctx.qingclawWorkbench
+    await expect(market.updateWorkbench(entry.packageName, entry.version, requestId)).resolves.toMatchObject({ application: 'failed' })
+    await expect(market.installWorkbench(entry.packageName, entry.version, 'next' as PluginInstallRequestId)).resolves.toMatchObject({ application: 'failed' })
+    expect(installBundle).not.toHaveBeenCalled()
+  } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
+})
+
+it('rechecks the exact preview version before writing and only installs its pinned tarball', async () => {
+  const preview = { ...entry, preview: true as const, version: '1.1.0' }
+  const entries: WorkbenchCatalogEntry[] = [preview]
+  const source = entry.registry + entry.packageName + '/-/desk-1.0.0.tgz'
+  const bundles = [{ name: entry.packageName, version: entry.version, source, installed: true, enabled: true, availability: 'profile' as const }]
+  const { ctx, installBundle } = await fixture({ bundles, entries })
+  try {
+    const market = ctx.qingclawWorkbench
+    expect((await market.getWorkbenchCatalog(true)).entries[0]).toMatchObject(preview)
+    entries[0] = entry
+    await expect(market.updateWorkbench(entry.packageName, preview.version, requestId)).rejects.toThrow('Unknown workbench version')
+    expect(installBundle).not.toHaveBeenCalled()
+    entries[0] = preview
+    await expect(market.updateWorkbench(entry.packageName, preview.version, 'again' as PluginInstallRequestId))
+      .resolves.toEqual({ application: 'applied' })
+    expect(installBundle).toHaveBeenCalledWith(entry.registry + entry.packageName + '/-/desk-1.1.0.tgz',
+      expect.objectContaining({ expected: { name: entry.packageName, version: preview.version } }), expect.objectContaining({ source }))
   } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
 })

@@ -1,8 +1,9 @@
-import { HarnessError } from '@deepseek-ai/dsh-error'
+import { Collaborators } from './Collaborators.tsx'
+import { useList } from './use-list.ts'
 import { type ChangeEvent, type MouseEvent, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Button, Checkbox, IconRefreshOutlineRegular, Input, Pill, SegmentedControl, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { PluginAudience, PluginPublication, PluginTester, RegistryPackage, RegistryPackageClaim, QingClawUser, QingClawUserRole } from '../types.ts'
+import type { CollaboratorChange, PluginAudience, PluginPublication, PluginTester, RegistryPackage, RegistryPackageClaim, QingClawUserRole } from '../types.ts'
 import { MAX_TESTERS } from '../types.ts'
 import { marketRequest } from '../market-request.ts'
 import type { QingClawAdminLocaleKey } from './locales.ts'
@@ -15,32 +16,6 @@ type T = AdminSectionProps['t']
 function formValue(form: HTMLFormElement, field: string): string {
   const value = new FormData(form).get(field)
   return typeof value === 'string' ? value : ''
-}
-
-type Lists = { packages: RegistryPackage[]; publications: PluginPublication[]; users: QingClawUser[] }
-function useList<K extends keyof Lists>(action: K, query: string | null, revision: number) {
-  const [rows, setRows] = useState<Lists[K]>([])
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
-  useEffect(() => {
-    if (query === null) return
-    const controller = new AbortController()
-    setError(''); setLoading(true)
-    marketRequest<Partial<Lists>>(action, controller.signal, { params: query ? { q: query } : {} })
-      .then((payload) => {
-        const entries = payload[action]
-        if (!entries || !Array.isArray(entries)) throw new HarnessError('Invalid response', 'QINGCLAW_MARKET_INVALID_RESPONSE')
-        if (!controller.signal.aborted) setRows(entries)
-      })
-      .catch((err: unknown) => {
-        if (!controller.signal.aborted) {
-          setRows([]); setError(err instanceof Error ? err.message : String(err))
-        }
-      })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false) })
-    return () => { controller.abort() }
-  }, [action, query, revision])
-  return { rows, error, loading }
 }
 
 /**
@@ -71,7 +46,7 @@ export function AdminSection(props: AdminSectionProps) {
 }
 
 type MarketMutation = (
-  action: string, params: Record<string, string>, done: QingClawAdminLocaleKey, audience?: PluginAudience,
+  action: string, params: Record<string, string>, done: QingClawAdminLocaleKey, payload?: PluginAudience | CollaboratorChange,
 ) => Promise<boolean>
 type ListingFilter = 'toReview' | 'onShelf' | 'all'
 const reviewable = (item: PluginPublication) => item.state === 'pending' || item.state === 'failed'
@@ -89,8 +64,10 @@ function errorText(message: string, t: T) {
     case 'publication_conflict': return t('existingListing')
     case 'package_owned_by_another_creator': return t('otherOwner')
     case 'package_claim_pending': return t('claimPending')
+    case 'invalid_collaborator': return t('invalidCollaborator')
+    case 'owner_changed': case 'package_not_found': return t('reloadPackage')
     case 'claim_conflict': case 'claim_not_found': return t('stateChanged')
-    case 'invalid_publication_state': return t('stateChanged')
+    case 'audience_conflict': case 'invalid_publication_state': return t('stateChanged')
     case 'publication_queue_unavailable': case 'website_unreachable': return t('unavailable')
     default: return message
   }
@@ -116,13 +93,13 @@ function Management({ t }: AdminSectionProps) {
     return () => { globalThis.clearTimeout(timer) }
   }, [publishing, list.loading, section, revision, refreshList])
   useEffect(() => () => active.current?.abort(), [])
-  const mutate = useCallback<MarketMutation>(async (action, params, done, audience) => {
+  const mutate = useCallback<MarketMutation>(async (action, params, done, payload) => {
     if (active.current) return false
     const controller = new AbortController()
     active.current = controller
     setBusy(true); setMessage(''); setError('')
     try {
-      await marketRequest(action, controller.signal, { post: true, params, audience })
+      await marketRequest(action, controller.signal, { post: true, params, payload })
       if (controller.signal.aborted) return false
       setMessage(t(done)); refreshList()
       return true
@@ -226,22 +203,29 @@ function PackageCard({ pkg, t, busy, loading, revision, mutate }: {
   const saveOwner = useCallback((owner: string) =>
     mutate('owner', { package_name: pkg.package_name, owner_id: owner }, 'ownerSaved'), [pkg.package_name, mutate])
   const toggleVersions = useCallback(() => { setExpanded(value => !value) }, [])
-  const shown = expanded ? pkg.versions : pkg.versions.slice(0, VERSIONS_SHOWN)
+  const shown = expanded ? pkg.versions : pkg.versions.filter(({ submission }, index) =>
+    index < VERSIONS_SHOWN || submission?.current)
+  const hidden = pkg.versions.length > shown.length
   return <section className={css.package}>
     <h2>{pkg.title}</h2>
     <p className={css.metadata}><code>{pkg.package_name}</code>{pkg.latest_version && <span>{t('latest')} {pkg.latest_version}</span>}
-      {pkg.currentVersion ? <span>{t('marketVersion')} {pkg.currentVersion}</span>
-        : pkg.highestVersion && <span>{t('highestListed')} {pkg.highestVersion}</span>}
+      {pkg.currentVersion && <span>{t(pkg.versionAudience ? 'publicVersion' : 'marketVersion')} {pkg.currentVersion}</span>}
+      {pkg.previewVersion && <span>{t('previewVersion')} {pkg.previewVersion}</span>}
+      {!pkg.currentVersion && !pkg.previewVersion && pkg.highestVersion && <span>{t('highestListed')} {pkg.highestVersion}</span>}
       <span>{pkg.owner_id ? t('owner') + ' #' + String(pkg.owner_id) : t('unowned')}</span></p>
     {pkg.description && <p className={css.metadata}>{pkg.description}</p>}
     {pkg.canAssign && <AssignOwner t={t} revision={revision} busy={busy}
       save={saveOwner}/>}
+    {pkg.owner_id && Array.isArray(pkg.collaborator_ids) && <Collaborators key={pkg.owner_id}
+      packageName={pkg.package_name} owner={pkg.owner_id} ids={pkg.collaborator_ids} users={pkg.collaborators}
+      t={t} busy={busy || loading} mutate={mutate}/>}
     {shown.map(({ version, submission, blocked }) => {
       if (submission) return <PublicationRow key={submission.id} item={submission} t={t} busy={busy || loading}
-        blocked={blocked} canReview={reviewable(submission)} mutate={mutate}/>
+        blocked={blocked} canReview={reviewable(submission)} mutate={mutate}
+        protectedPublic={!!pkg.previewVersion && submission.audience === 'all' && submission.state === 'published'}/>
       return <p key={version} className={css.metadata}><code>{version}</code><Tag tone="neutral">{t(blocked ? 'versionBlocked' : 'unsubmitted')}</Tag></p>
     })}
-    {pkg.versions.length > VERSIONS_SHOWN && <Button size="sm" variant="ghost" aria-expanded={expanded}
+    {(expanded || hidden) && <Button size="sm" variant="ghost" aria-expanded={expanded}
       onClick={toggleVersions}>
       {expanded ? t('collapseVersions') : t('showAllVersions') + ' · ' + String(pkg.versions.length)}</Button>}
   </section>
@@ -261,16 +245,22 @@ function groupPackages(packages: RegistryPackage[], publications: PluginPublicat
   return [...new Set([...registry.keys(), ...groups.keys()])].sort().map((package_name) => {
     const pkg = registry.get(package_name)
     const applications = groups.get(package_name)
-    const current = [...(applications?.values() ?? [])].find(row => row.current)
+    const active = [...(applications?.values() ?? [])].filter(row => row.current && row.state === 'published')
+    const versionAudience = active.some(row => row.version_audience === true)
+    const preview = active.find(row => row.version_audience && row.audience === 'selected')
+    const current = active.find(row => row !== preview)
+    // An inventory can still name the previous publication during a promotion.
+    const currentVersion = versionAudience ? current?.version : pkg?.current_market_version ?? current?.version
     const inventory = new Map(pkg?.versions.map(row => [row.version, row]))
     const versions = new Set([...inventory.keys(), ...(applications?.keys() ?? [])])
     return { package_name, latest_version: pkg?.latest_version, owner_id: pkg?.owner_id, canAssign: pkg?.owner_id === null,
-      description: pkg?.description,
-      currentVersion: pkg?.current_market_version === undefined ? current?.version : pkg.current_market_version,
-      highestVersion: pkg?.highest_market_version, title: current?.title ?? applications?.values().next().value?.title ?? package_name,
+      description: pkg?.description, collaborator_ids: pkg?.collaborator_ids, collaborators: pkg?.collaborators,
+      versionAudience, currentVersion, previewVersion: preview?.version,
+      highestVersion: pkg?.highest_market_version,
+      title: current?.title ?? preview?.title ?? applications?.values().next().value?.title ?? package_name,
       versions: [...versions].map((version) => {
         const submission = applications?.get(version)
-        const blocked = !!(submission?.listing_blocked_by_version || inventory.get(version)?.listing_blocked_by_version)
+        const blocked = submission?.state !== 'published' && !!(submission?.listing_blocked_by_version || inventory.get(version)?.listing_blocked_by_version)
         return { version, submission, blocked }
       }) }
   })
@@ -315,22 +305,27 @@ function OwnerSearch({ t, revision, busy, save, cancel }: {
   </form>
 }
 
-function PublicationRow({ t, item, busy, canReview, blocked, mutate }: {
+function PublicationRow({ t, item, busy, canReview, blocked, protectedPublic, mutate }: {
   t: T
   item: PluginPublication
   busy: boolean
   canReview: boolean
   blocked: boolean
+  protectedPublic: boolean
   mutate: MarketMutation
 }) {
-  const [editing, setEditing] = useState(false)
-  const openAudience = useCallback(() => { setEditing(true) }, [])
-  const closeAudience = useCallback(() => { setEditing(false) }, [])
+  const [editing, setEditing] = useState<PluginAudience['audience'] | null>(null)
+  const openPreview = useCallback(() => { setEditing('selected') }, [])
+  const openAudience = useCallback(() => { setEditing(item.audience ?? 'selected') }, [item.audience])
+  const closeAudience = useCallback(() => { setEditing(null) }, [])
   const [confirmDelist, setConfirmDelist] = useState(false)
   const [returning, setReturning] = useState(false)
   const [reason, setReason] = useState('')
   const id = String(item.id)
-  const publish = useCallback(() => { void mutate('list', { id }, 'queued') }, [mutate, id])
+  const publish = useCallback(() => {
+    if (item.version_audience) setEditing('all')
+    else void mutate('list', { id }, 'queued')
+  }, [mutate, id, item.version_audience])
   const delist = useCallback(() => {
     void mutate('delist', { id }, 'delisted').then((ok) => { if (ok) setConfirmDelist(false) })
   }, [mutate, id])
@@ -340,28 +335,29 @@ function PublicationRow({ t, item, busy, canReview, blocked, mutate }: {
   const cancelReturn = useCallback(() => { setReturning(false) }, [])
   const changeReason = useCallback((event: ChangeEvent<HTMLInputElement>) => { setReason(event.target.value) }, [])
   const preview = item.audience === 'selected'
-  const editable = item.state === 'published' || (canReview && !blocked)
-  const showEditor = editing && editable && !!item.audience
+  const editable = (item.state === 'published' && (!item.version_audience || preview)) || (canReview && !blocked)
+  const showEditor = editing && editable && item.audience
   const approveKey = item.state === 'failed' ? 'retryPublish' : 'publish'
   return <article className={css.publication}>
     <div className={css.rowHeader}>
       <div className={css.identity}><h3>{item.version}</h3><Tag tone={stateTone[item.state]}>{t(item.state)}</Tag>
+        {item.version_audience && item.state === 'published' && !preview && <Tag tone="neutral">{t('everyone')}</Tag>}
         {preview && editable && <Tag tone="info">{t('preview')} · {item.testers?.length ?? 0}</Tag>}
       </div>
-      {item.state === 'published' && !showEditor && (confirmDelist
+      {item.state === 'published' && !protectedPublic && !showEditor && (confirmDelist
         ? <div className={css.actions}>
           <Button size="sm" disabled={busy} onClick={delist}>{t('confirmDelist')}</Button>
           <Button size="sm" variant="outline" onClick={cancelDelist}>{t('cancel')}</Button>
         </div>
         : <div className={css.actions}>
-          {item.audience && <Button size="sm" variant="outline" disabled={busy} onClick={openAudience}>{t('audience')}</Button>}
+          {editable && item.audience && <Button size="sm" variant="outline" disabled={busy} onClick={openAudience}>{t('audience')}</Button>}
           <Button size="sm" variant="outline" disabled={busy} onClick={askToDelist}>{t('delist')}</Button>
         </div>)}
       {canReview && !returning && !showEditor && <div className={css.actions}>
         <Button size="sm" variant="outline" disabled={busy} onClick={askToReturn}>{t('reject')}</Button>
-        {!blocked && item.audience && <Button size="sm" variant={preview ? 'primary' : 'outline'} disabled={busy} onClick={openAudience}>
+        {!blocked && item.audience && <Button size="sm" variant={preview || item.version_audience ? 'primary' : 'outline'} disabled={busy} onClick={openPreview}>
           {t('listPreview')}</Button>}
-        {!blocked && !preview && <Button size="sm" variant="primary" disabled={busy} onClick={publish}>
+        {!blocked && !preview && <Button size="sm" variant={item.version_audience ? 'outline' : 'primary'} disabled={busy} onClick={publish}>
           {t(item.audience ? 'listAll' : approveKey)}</Button>}
       </div>}
     </div>
@@ -369,7 +365,7 @@ function PublicationRow({ t, item, busy, canReview, blocked, mutate }: {
       {item.submitted_by?.name && <span>{item.submitted_by.name}</span>}</p>
     {blocked && item.state !== 'superseded' && <p className={css.feedback}>{t('versionBlocked')}</p>}
     {item.error && <p className={css.feedback}>{item.error}</p>}
-    {showEditor && <AudienceEditor key={JSON.stringify([item.state, item.audience, item.testers?.map(user => user.id)])}
+    {showEditor && <AudienceEditor initial={editing} key={JSON.stringify([item.state, item.audience, item.testers?.map(user => user.id)])}
       t={t} item={item} busy={busy} mutate={mutate} cancel={closeAudience}/>}
     {canReview && returning && <form className={css.returnForm} onSubmit={(event) => {
       event.preventDefault()
@@ -384,7 +380,8 @@ function PublicationRow({ t, item, busy, canReview, blocked, mutate }: {
   </article>
 }
 
-function AudienceEditor({ t, item, busy, mutate, cancel }: {
+function AudienceEditor({ t, item, busy, mutate, cancel, initial }: {
+  initial: PluginAudience['audience']
   t: T
   item: PluginPublication
   busy: boolean
@@ -393,7 +390,7 @@ function AudienceEditor({ t, item, busy, mutate, cancel }: {
 }) {
   const id = useId()
   const listed = item.state === 'published'
-  const [audience, setAudience] = useState<PluginAudience['audience']>(listed && item.audience === 'all' ? 'all' : 'selected')
+  const [audience, setAudience] = useState(initial)
   const [testers, setTesters] = useState<readonly PluginTester[]>(item.testers ?? [])
   const [query, setQuery] = useState<string | null>(null)
   const [revision, refresh] = useState(0)
@@ -413,6 +410,8 @@ function AudienceEditor({ t, item, busy, mutate, cancel }: {
   const saveKey = privateListing ? 'savePreview' : 'openToAll'
   const listKey = privateListing ? 'listPreview' : 'listAll'
   const invalid = privateListing ? !testers.length || testers.length > MAX_TESTERS : listed && item.audience === 'all'
+  const previewHint = item.version_audience ? 'versionPreviewHint' : 'previewHint'
+  const publicHint = item.version_audience ? 'versionPublicHint' : 'publicHint'
   return <section className={css.audience} aria-label={t('audience')}>
     <div className={css.row}>
       <span>{t('audience')}</span>
@@ -420,7 +419,7 @@ function AudienceEditor({ t, item, busy, mutate, cancel }: {
         options={[{ value: 'all', label: t('everyone') }, { value: 'selected', label: t('preview') }]}/>
     </div>
     <div className={css.audienceBody} role="tabpanel" id={id + '-' + audience + '-panel'} aria-labelledby={id + '-' + audience}>
-      <p className={css.feedback}>{t(privateListing ? 'previewHint' : 'publicHint')}</p>
+      <p className={css.feedback}>{t(privateListing ? previewHint : publicHint)}</p>
       {privateListing && <>
         <form className={css.row} onReset={resetSearch} onSubmit={(event) => {
           event.preventDefault()

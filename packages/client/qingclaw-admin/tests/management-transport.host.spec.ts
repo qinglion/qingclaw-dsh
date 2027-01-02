@@ -77,10 +77,27 @@ it('keeps tester IDs in the request body and never falls back to public listing 
   const signal = new AbortController().signal
   const audience = { audience: 'selected', tester_ids: Array.from({ length: 500 }, (_, index) => index + 4000) } as const
   const options = { post: true, params: { id: '7' } }
-  await expect(marketRequest('list-with-audience', signal, { ...options, audience })).rejects.toThrow('audience_unavailable')
-  await marketRequest('audience', signal, { ...options, audience: { audience: 'all', tester_ids: [] } })
+  await expect(marketRequest('list-with-audience', signal, { ...options, payload: audience })).rejects.toThrow('audience_unavailable')
+  await marketRequest('audience', signal, { ...options, payload: { audience: 'all', tester_ids: [] } })
   expect(website).toHaveBeenCalledTimes(2)
   expect(JSON.parse(website.mock.calls[0]![1].body as string)).toEqual(audience)
   expect(JSON.parse(website.mock.calls[1]![1].body as string)).toEqual({ audience: 'all', tester_ids: [] })
   expect(carrier.mock.calls[0]![0].search).toBe('?action=list-with-audience&id=7')
+})
+
+it('targets one package and sends a single publisher change in the request body', async () => {
+  const { carrier } = await serve()
+  const website = vi.fn(async (_url: URL, _init: RequestInit) => Response.json({}))
+  vi.stubGlobal('fetch', website)
+  const signal = new AbortController().signal
+  const publisher = { package_name: '@qinglion/notes', owner_id: 8, user_id: 12 }
+  for (const operation of ['add', 'remove'] as const) {
+    const payload = { ...publisher, operation }
+    await marketRequest('collaborator', signal, { post: true, payload })
+    expect(carrier.mock.calls.at(-1)?.[0].search).toBe('?action=collaborator')
+    const [url, init] = website.mock.calls.at(-1)!
+    expect(url.href).toBe('https://website.example/auth-api/v0/dsh/registry/packages/collaborators')
+    expect(init.method).toBe('PATCH')
+    expect(JSON.parse(init.body as string)).toEqual(payload)
+  }
 })

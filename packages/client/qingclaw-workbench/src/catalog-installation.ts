@@ -69,6 +69,18 @@ export function isReplaceableWorkbench(bundle: CatalogBundle): boolean {
 }
 
 /**
+ * Protect both the unpacked version and the profile pin when the account loses access to a preview.
+ * @param entry - exact release currently visible to this account.
+ * @param installed - active managed installation.
+ * @returns whether either existing version is newer than the proposed replacement.
+ */
+export function wouldDowngrade(entry: { registry: string; packageName: string; version: string },
+  installed: { readonly version?: string; readonly source?: string }): boolean {
+  const saved = marketArchiveVersion(entry.registry, entry.packageName, installed.source)
+  return !!valid(entry.version) && [saved, installed.version].some(value => !!value && !!valid(value) && lt(entry.version, value))
+}
+
+/**
  * After an interrupted update, unpacked files can already match the listing while the profile still pins
  * the previous version. Keep that update eligible until the profile has committed it, even if another
  * operation first restores the old files. Never turn a newer installation into a downgrade.

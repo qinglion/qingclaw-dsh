@@ -1611,3 +1611,28 @@ it('drops the previous account’s market cards immediately and ignores its slow
     await expect(store.install(preview.packageName)).rejects.toThrow('工作台目录中找不到')
   } finally { pending.resolve(old); store.dispose(); root(); await ctx.fiber.dispose() }
 })
+
+it('does not offer or start a downgrade after switching from a tester to a public account', async () => {
+  const stable = updateEntry('desk')
+  const latest = { ...stable, preview: true as const, version: '1.1.0' }
+  let candidate: WorkbenchCatalogEntry = latest
+  let installed = stable.version
+  const { ctx, store, root, startWorkbenchInstall } = await mountProgress({
+    ...licensed,
+    catalog: async () => ({ ok: true, value: { entries: [candidate], stale: false } }),
+    bundles: async () => ({ ok: true, value: [updateBundle(stable, installed)] }),
+  })
+  try {
+    expect((await store.load())[0]).toMatchObject({ updateAvailable: true, preview: true, version: latest.version })
+    candidate = stable
+    installed = latest.version
+    ctx.emit('account-ui/change', { view: undefined, failed: false }, true)
+    expect(store.snapshot()).toEqual([])
+    const [item] = await store.load()
+    expect(item).toMatchObject({ version: stable.version, updateAvailable: false, installedVersion: latest.version })
+    expect(item?.preview).toBeUndefined()
+    expect(store.availableUpdates()).toEqual([])
+    await store.update(stable.packageName)
+    expect(startWorkbenchInstall).not.toHaveBeenCalled()
+  } finally { store.dispose(); root(); await ctx.fiber.dispose() }
+})

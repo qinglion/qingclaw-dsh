@@ -147,3 +147,16 @@ it('unlocks listing after a locale switch cancels an outstanding request', async
   expect(button.hasAttribute('disabled')).toBe(false)
   expect(screen.queryByText(zh.submitted)).toBeNull()
 })
+
+it('labels active test and public listings under one plugin', async () => {
+  vi.mocked(getMyPackages).mockResolvedValue([{ name: '@qinglion/review', title: 'Review', description: '',
+    latest_version: '1.1.0', current_market_version: '1.1.0', versions: [
+      { version: '1.1.0', market_state: 'published', audience: 'selected' },
+      { version: '1.0.0', market_state: 'published', audience: 'all' },
+    ] }])
+  mount()
+  fireEvent.click(await screen.findByRole('button', { name: 'Review' }))
+  expect(screen.getByText(zh.previewVersion)).toBeTruthy()
+  expect(screen.getByText(zh.publicVersion)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: zh.request })).toBeNull()
+})

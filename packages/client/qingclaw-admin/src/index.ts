@@ -34,6 +34,20 @@ export function apply(ctx: Context): void {
       path = '/auth-api/v0/dsh/registry/packages/owner'
       headers.set('content-type', 'application/json')
       body = JSON.stringify({ package_name: packageName, owner_id: owner })
+    } else if (method === 'POST' && action === 'collaborator') {
+      if (request.headers.get('content-type') !== 'application/json') return new Response(null, { status: 415 })
+      const payload: unknown = await request.json().catch(() => null)
+      if (!payload || typeof payload !== 'object' || !('package_name' in payload) || !('owner_id' in payload)
+        || !('user_id' in payload) || !('operation' in payload)) return new Response(null, { status: 400 })
+      const { package_name, owner_id, user_id, operation } = payload
+      if (typeof package_name !== 'string' || !/^@qinglion\/[a-z0-9][a-z0-9._~-]*$/.test(package_name)
+        || typeof owner_id !== 'number' || !Number.isSafeInteger(owner_id) || owner_id <= 0
+        || typeof user_id !== 'number' || !Number.isSafeInteger(user_id) || user_id <= 0 || user_id === owner_id
+        || (operation !== 'add' && operation !== 'remove')) return new Response(null, { status: 400 })
+      method = 'PATCH'
+      path = '/auth-api/v0/dsh/registry/packages/collaborators'
+      headers.set('content-type', 'application/json')
+      body = JSON.stringify({ package_name, owner_id, user_id, operation })
     } else if (method === 'GET' && action === 'claims') {
       path = CLAIMS
     } else if (method === 'POST' && /^\d+$/.test(id) && (action === 'claimApprove' || action === 'claimReject')) {

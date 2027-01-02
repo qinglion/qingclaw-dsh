@@ -817,3 +817,14 @@ it('keeps a removal spinner on its button until a rejected removal settles, then
   expect(restored.getByRole<HTMLButtonElement>('button', { name: buttonName }).disabled).toBe(false)
   expect(restored.getByRole<HTMLButtonElement>('switch').disabled).toBe(false)
 })
+
+it('labels the invited candidate version on the card and in details when an older release is installed', async () => {
+  const target = { ...notes, preview: true as const, marketManaged: true, installedVersion: '0.3.4', version: '0.3.13', updateAvailable: true }
+  const { page } = setup([target])
+  page()
+  const label = t('previewVersion', { version: target.version })
+  expect(await screen.findByText(label)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: t('viewDetails', { name: target.title }) }))
+  expect(await screen.findByRole('heading', { level: 1, name: target.title })).toBeTruthy()
+  expect(within(screen.getByRole('region', { name: target.title })).getByText(label)).toBeTruthy()
+})

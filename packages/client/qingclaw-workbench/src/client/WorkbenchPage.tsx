@@ -212,7 +212,8 @@ function WorkbenchPreview({ url, label, className }: { url: string; label: strin
   </div>
 }
 
-function displayedVersion(item: WorkbenchPluginItem): string {
+function displayedVersion(item: WorkbenchPluginItem, t: TranslateNS<typeof NS>): string {
+  if (item.preview) return t('previewVersion', { version: item.version })
   if (!item.installedVersion || !item.marketManaged || item.candidateIncompatible) return item.version
   if (item.pending?.kind === 'update' && item.updateAvailable) return `${item.installedVersion} → ${item.version}`
   return item.installedVersion
@@ -232,7 +233,7 @@ function WorkbenchCard({ onDetails, ...actions }: ItemActions & {
           referrerPolicy="no-referrer" onError={() => { setFailedIcon(item.iconUrl) }} />}
         <h2><button type="button" className={css.cardLink} aria-label={t('viewDetails', { name: item.title })}
           onClick={(event) => { onDetails(item.id, event.currentTarget) }}>{item.title}</button></h2>
-        {item.version && <span className={css.version}>{displayedVersion(item)}</span>}
+        {item.version && <span className={css.version}>{displayedVersion(item, t)}</span>}
       </div>
       {item.author && <span className={css.author}>{item.author}</span>}
       {item.description && <p className={css.description}>{item.description}</p>}
@@ -304,7 +305,7 @@ function WorkbenchDetail({ item, t, actions, onBack }: {
       </span>
       <div className={css.identity}>
         <div className={css.titleLine}>
-          <h1 id={titleId} ref={heading} tabIndex={-1}>{item.title}</h1><Tag tone="neutral">{displayedVersion(item)}</Tag>
+          <h1 id={titleId} ref={heading} tabIndex={-1}>{item.title}</h1><Tag tone="neutral">{displayedVersion(item, t)}</Tag>
         </div>
         <span className={css.packageName}>{item.packageName}</span>
       </div>

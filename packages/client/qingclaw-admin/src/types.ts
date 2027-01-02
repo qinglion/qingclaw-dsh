@@ -16,7 +16,7 @@ export interface QingClawUser {
 /** Account identity the website shows to administrators reviewing a private listing. */
 export type PluginTester = Pick<QingClawUser, 'id' | 'name' | 'email'>
 
-/** A complete replacement for the package audience. Public releases clear the tester list. */
+/** A complete replacement for the selected listing’s audience. Public releases clear the tester list. */
 export interface PluginAudience {
   readonly audience: 'all' | 'selected'
   readonly tester_ids: readonly number[]
@@ -30,7 +30,9 @@ export interface PluginPublication {
   readonly version: string
   readonly resource_type: 'plugin' | 'skill'
   readonly state: 'pending' | 'publishing' | 'published' | 'failed' | 'rejected' | 'delisted' | 'superseded'
-  /** Older websites omit the package audience and support ordinary listing approval only. */
+  /** True when a private update can be listed alongside the public version. */
+  readonly version_audience?: boolean
+  /** Older websites omit the audience and support ordinary listing approval only. */
   readonly audience?: PluginAudience['audience']
   readonly testers?: readonly PluginTester[]
   readonly submitted_by?: { readonly id: number; readonly name: string | null; readonly role: QingClawUserRole }
@@ -41,10 +43,21 @@ export interface PluginPublication {
   readonly error?: string
 }
 
+/** One publisher change scoped to the current package and owner. */
+export interface CollaboratorChange {
+  readonly package_name: string
+  readonly owner_id: number
+  readonly user_id: number
+  readonly operation: 'add' | 'remove'
+}
+
 /** Private registry inventory with its owner and listed versions. */
 export interface RegistryPackage {
   readonly package_name: string
   readonly owner_id: number | null
+  /** Older websites omit this list and do not support collaborator changes. */
+  readonly collaborator_ids?: readonly number[]
+  readonly collaborators?: ReadonlyArray<Pick<QingClawUser, 'id' | 'name'>>
   readonly current_market_version?: string | null
   readonly highest_market_version?: string | null
   readonly latest_version: string | null

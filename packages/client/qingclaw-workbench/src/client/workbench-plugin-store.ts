@@ -769,6 +769,8 @@ export function createWorkbenchPluginStore(ctx: Context, storage: Storage = wind
     const has = present(id)
     if (kind === 'install' && has && !replaceable.has(id)) return
     if (kind === 'update' && !(has && (managed.has(id) || replaceable.has(id)))) return
+    const current = installed.get(id)
+    if (managed.has(id) && current && compareVersions(current, entry.version) > 0) return
     if (offline) throw new HarnessError(kind === 'install' ? '请联网刷新工作台目录后安装' : '请联网刷新工作台目录后更新', 'WORKBENCH_OFFLINE')
     const incompatible = candidateIssue(entry)
     if (incompatible) throw new WorkbenchCompatibilityError(incompatible)

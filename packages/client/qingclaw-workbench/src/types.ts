@@ -61,6 +61,8 @@ export interface WorkbenchLink {
 export interface WorkbenchCatalogEntry {
   readonly packageName: string
   readonly version: string
+  /** True when only the invited account can see this exact version. */
+  readonly preview?: true
   /** Runtime range from the manifest of this exact catalog release. */
   readonly engines?: { readonly dsh: string }
   /** Present when the current profile cannot install the listed release on its running DSH version. */

@@ -15092,7 +15092,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkbenchCatalogEntry',
-    declaration: 'export interface WorkbenchCatalogEntry {\n    readonly packageName: string;\n    readonly version: string;\n    readonly engines?: {\n        readonly dsh: string;\n    };\n    readonly candidateIncompatible?: WorkbenchIncompatibleVersion;\n    readonly panelId?: string;\n    readonly title: string;\n    readonly description: string;\n    readonly author: string;\n    readonly category: string;\n    readonly registry: string;\n    readonly previewUrl?: string;\n    readonly iconUrl?: string;\n    readonly previews?: readonly string[];\n    readonly links?: readonly WorkbenchLink[];\n    readonly repositoryUrl?: string;\n}',
+    declaration: 'export interface WorkbenchCatalogEntry {\n    readonly packageName: string;\n    readonly version: string;\n    readonly preview?: true;\n    readonly engines?: {\n        readonly dsh: string;\n    };\n    readonly candidateIncompatible?: WorkbenchIncompatibleVersion;\n    readonly panelId?: string;\n    readonly title: string;\n    readonly description: string;\n    readonly author: string;\n    readonly category: string;\n    readonly registry: string;\n    readonly previewUrl?: string;\n    readonly iconUrl?: string;\n    readonly previews?: readonly string[];\n    readonly links?: readonly WorkbenchLink[];\n    readonly repositoryUrl?: string;\n}',
   },
   {
     name: 'WorkbenchCatalogResult',

@@ -182,3 +182,27 @@ it('keeps a late preview response out of the next account’s catalog', async ()
     expect(fetch).toHaveBeenCalledTimes(2)
   } finally { vi.unstubAllGlobals() }
 })
+
+it('resolves a private update and a public version of the same package separately', async () => {
+  const source = new URL('https://qingclaw.com/workbenches/index.json')
+  const dir = await privateFixtureDirectory('qingclaw-version-directory-')
+  const options = { cacheFile: join(dir, 'feed.json'), cacheTtlMs: 300_000, maxResponseBytes: 64_000, fetchTimeoutMs: 2000 }
+  const directory = new WorkbenchDirectory(source, options, new AbortController().signal)
+  const session = { origin: source.origin, token: 'invited' }
+  const current = { ...entry, engines: { dsh: '*' } }
+  const preview = { ...current, version: '2.7.3', preview: true, iconUrl: '/art.svg?ticket=invite' }
+  const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+    const invited = new Headers(init?.headers).get('X-DSH-Auth-Token') === session.token
+    return Response.json({ schemaVersion: 1, workbenches: [invited ? preview : current] })
+  })
+  vi.stubGlobal('fetch', fetch)
+  try {
+    expect((await directory.get(false)).entries).toEqual([current])
+    expect((await directory.get(false, session)).entries).toMatchObject([{ version: '2.7.3', preview: true }])
+    const file = await readFile(join(dir, 'workbench-catalog-v1.json'), 'utf8')
+    expect(file).not.toMatch(/2\.7\.3|ticket=|invite/)
+    expect((await directory.get(false, { ...session, token: 'ordinary' })).entries).toEqual([current])
+    expect((await directory.get(false)).entries).toEqual([current])
+    expect(fetch).toHaveBeenCalledTimes(4)
+  } finally { vi.unstubAllGlobals(); await rm(dir, { recursive: true, force: true }) }
+})
