@@ -16,18 +16,19 @@ export function SkillTrigger({ directory, t }: PropsLocale<typeof NS> & { direct
   const open = query !== null
   const { result, refresh } = useSkills(directory, open ? 'picker' : null)
   const index = useMemo(() => result && result !== 'failed' ? skillIndex(result, t) : undefined, [result, t])
-  const items = (index?.search(query ?? '') ?? []).map(skill => ({
+  const matches = index?.search(query ?? '') ?? []
+  const items = matches.map(skill => ({
     id: skill.name,
     icon: <IconSkillOutlineRegular size={14} />,
-    label: <span title={skill.summary}>{skill.title}{skill.title !== skill.name &&
-      <span className={css.command}> /{skill.name}</span>}</span>,
+    label: <span title={`/${skill.name} · ${skill.summary}`}>{skill.title}</span>,
   }))
   const close = useCallback(() => { setQuery(null); setBlocked(false) }, [])
   const choose = useCallback((name: string) => {
     if (result === 'failed') { refresh(); return }
-    if (directory.insert?.(name)) close()
+    const skill = matches.find(row => row.name === name)
+    if (skill && directory.insert?.(skill)) close()
     else setBlocked(true)
-  }, [close, directory, refresh, result])
+  }, [close, directory, matches, refresh, result])
   const empty = result === undefined ? t('skillsLoading') : t('skillEmpty')
   return <Menu className={css.root} listClassName={css.menu} portal side="top" selection="fill"
     autoFocus open={open} onClose={close} onSelect={choose} maxVisibleRows={8}

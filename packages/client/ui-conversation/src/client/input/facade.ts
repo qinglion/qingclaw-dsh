@@ -383,10 +383,10 @@ export class SessionInputShell implements SessionInput {
     return true
   }
 
-  stageDraft(text: string, ids: readonly DraftAttachmentId[]): boolean {
-    if (this.draftInitializationBlocked()) return false
+  stageDraft(text: string, ids: readonly DraftAttachmentId[], leadingReference?: ReferenceInsert): boolean {
+    if (this.draftInitializationBlocked() || (leadingReference && !this.sessionAcceptsInsertion())) return false
     this.attachmentIds = [...this.attachmentIds, ...ids]
-    this.draftEditor.appendDraft(text)
+    this.draftEditor.appendDraft(text, leadingReference)
     this.publish()
     return true
   }

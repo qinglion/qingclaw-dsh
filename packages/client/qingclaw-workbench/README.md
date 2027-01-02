@@ -25,11 +25,11 @@ Select a card to see the plugin summary and screenshots. Select a screenshot to 
 <a id="use-this-package"></a>
 ## Use this package
 
-Under **Skills**, browse **Built-in** and **My skills**. Choose **Create skill** to append `/qingclaw-skill-creator` and an editable prompt to the current draft. Add details and send the message. The built-in assistant guides you through creating a skill in the current project.
+Under **Skills**, browse **Built-in** and **My skills**. Choose **Create skill** to append a **Skill creator** chip and a short editable prompt to the current draft. Add details and send the message. The built-in assistant guides you through creating a skill in the current project.
 
 In **My skills**, enable or disable local personal skills. To delete a local instruction file and its alias, select the trash icon on its card, check the name and command, then choose **Confirm deletion**. Aliases are local to this client. Save a blank alias to restore the original name. Manage shared files in their source directory.
 
-In the composer, open **Skills** and search by display name, alias, command or description. Select a result or choose **Use** on a skill card to append the original `/name` command to the current draft. Review it before sending.
+In the composer, open **Skills** and search by display name, alias, command or description. Select a result or choose **Use** on a skill card. The composer and sent messages show the built-in display name or personal alias when available. Otherwise they show the original command. The Host always receives the original `/name` command.
 
 Enabling or disabling a personal skill changes the available skills. Submitting a skill command loads instructions according to its invocation policy.
 

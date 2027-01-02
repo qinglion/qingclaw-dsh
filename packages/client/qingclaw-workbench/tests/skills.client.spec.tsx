@@ -85,7 +85,7 @@ it('uses the built-in creator from either category without opening a file dialog
   expect(screen.getByText(zh.skillGuide)).toBeTruthy()
   fireEvent.click(create)
   expect(insert).toHaveBeenCalledTimes(2)
-  expect(insert).toHaveBeenCalledWith(creator.name, zh.createSkillPrompt)
+  expect(insert).toHaveBeenCalledWith({ name: creator.name, title: '技能创建助手' }, zh.createSkillPrompt)
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(change).not.toHaveBeenCalled()
 })

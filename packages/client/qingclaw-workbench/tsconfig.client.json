@@ -15,7 +15,9 @@
   "references": [
     { "path": "../../skill/qingclaw-skills" },
     { "path": "../../api/session-controller/tsconfig.client.json" },
+    { "path": "../input-trigger" },
     { "path": "../ui-conversation/tsconfig.client.json" },
+    { "path": "../ui-skill" },
     { "path": "../../util/text-search" },
     { "path": "../../core/session" },
     { "path": "../../util/error" },

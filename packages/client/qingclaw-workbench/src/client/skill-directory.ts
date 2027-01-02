@@ -9,26 +9,38 @@ import { useCallback, useEffect, useState } from 'react'
 import type { SkillChange, SkillChangeResult, WorkbenchSkill } from '../types.ts'
 import { NS, zh, type WorkbenchLocaleKey } from './locales.ts'
 
+/** Owner of QingClaw skill references in the composer. */
+export const skillSource = 'qingclaw-skill'
+
 /** A directory binds to one conversation, even when navigation changes during a read. */
 export interface SkillDirectory {
   list(manage: boolean, signal: AbortSignal): Promise<readonly WorkbenchSkill[]>
   change(change: SkillChange): Promise<SkillChangeResult>
-  insert?: (name: string, prompt?: string) => boolean
+  insert?: (skill: Pick<SkillRow, 'name' | 'title'>, prompt?: string) => boolean
+  refreshAliases?: () => void
 }
 
 /**
  * Bind both the file manager and draft actions to the selected conversation.
  * @param ctx - client context owning the workbench Remote.
+ * @param storeFor - Session label cache shared with the transcript.
  * @param sessionId - composer Session, or the main Session when the panel opens.
  * @returns narrow directory operations that never submit a message.
  */
-export function skillDirectory(ctx: Context, sessionId?: SessionId): SkillDirectory {
+export function skillDirectory(
+  ctx: Context,
+  storeFor: (id: SessionId) => { update(skills: readonly WorkbenchSkill[]): void; refreshAliases(): void },
+  sessionId?: SessionId,
+): SkillDirectory {
   const selected = sessionId ?? Object.values(ctx.get('sessions')?.list.getSnapshot().byId ?? {})
     .find(row => (row.retainedBy.mainView ?? 0) > 0)?.id
+  const labels = selected && storeFor(selected)
   return {
+    ...labels && { refreshAliases: labels.refreshAliases },
     async list(manage, signal) {
       const result = await ctx.remote.qingclawWorkbench.listSkills(selected ?? null, manage, signal)
       if (!result.ok) throw result.error
+      if (!signal.aborted) labels?.update(result.value)
       return result.value
     },
     async change(change) {
@@ -36,10 +48,16 @@ export function skillDirectory(ctx: Context, sessionId?: SessionId): SkillDirect
       return result.ok ? result.value : 'unavailable'
     },
     ...selected && {
-      insert(name: string, prompt = '') {
+      insert({ name, title }, prompt = '') {
         const binding = ctx.get('sessions')?.binding(selected)
         const input = binding?.ctx.get('conversation')?.input.for(binding.ctx)
-        if (!input?.canInsertReferences() || !input.stageDraft(`/${name} ${prompt}`, [])) return false
+        if (!input?.canInsertReferences()) return false
+        const ref = '/' + name
+        const labeled = title !== name && ctx.get('inputTriggers')
+        const inserted = labeled
+          ? input.stageDraft(prompt, [], { source: skillSource, ref, label: title, clipboardText: ref })
+          : input.stageDraft(`${ref} ${prompt}`, [])
+        if (!inserted) return false
         if (!sessionId) ctx.layout.selectPanel(null)
         input.focus()
         return true
@@ -77,6 +95,17 @@ function aliasOf(skill: WorkbenchSkill): string {
   }
 }
 
+/**
+ * @param skill - the selected Host entry, including the source used to scope aliases.
+ * @param t - active workbench dictionary.
+ * @param alias - an already resolved alias when building the search index.
+ * @returns the local display name or canonical name.
+ */
+export function skillTitle(skill: WorkbenchSkill, t: TranslateNS<typeof NS>, alias = skill.builtin ? '' : aliasOf(skill)): string {
+  const key = `builtin.${skill.name}` as WorkbenchLocaleKey
+  return skill.builtin && Object.hasOwn(zh, key) ? t(key) : alias || skill.name
+}
+
 /** A display name and its searchable backing row. */
 export interface SkillRow extends WorkbenchSkill {
   readonly title: string
@@ -92,10 +121,9 @@ export interface SkillRow extends WorkbenchSkill {
  */
 export function skillIndex(rows: readonly WorkbenchSkill[], t: TranslateNS<typeof NS>): TextSearchIndex<SkillRow> {
   const items = rows.map((skill) => {
-    const key = `builtin.${skill.name}` as WorkbenchLocaleKey
     const alias = skill.builtin ? '' : aliasOf(skill)
     const summaryKey = `summary.${skill.name}` as WorkbenchLocaleKey
-    const title = skill.builtin && Object.hasOwn(zh, key) ? t(key) : alias || skill.name
+    const title = skillTitle(skill, t, alias)
     const summary = skill.builtin && Object.hasOwn(zh, summaryKey) ? t(summaryKey) : skill.description
     return { ...skill, title, alias, summary }
   })

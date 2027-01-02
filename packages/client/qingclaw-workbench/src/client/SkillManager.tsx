@@ -98,12 +98,13 @@ export function SkillManager({ directory, t }: Props): ReactNode {
     if (dialog?.kind !== 'details') return
     try {
       saveAlias(dialog.skill, alias)
+      directory.refreshAliases?.()
       rename(n => n + 1)
       close()
     } catch {
       report('preferenceError')
     }
-  }, [alias, close, dialog])
+  }, [alias, close, dialog, directory])
   const apply = useCallback(async (change: FileChange) => {
     setBusy(true)
     report(undefined)
@@ -132,7 +133,7 @@ export function SkillManager({ directory, t }: Props): ReactNode {
     if (row.managed && row.path) void apply({ action, name: row.name, path: row.path, enabled: row.enabled })
   }, [apply])
   const invoke = useCallback((skill: SkillRow) => {
-    if (!directory.insert?.(skill.name)) report('skillBlocked')
+    if (!directory.insert?.(skill)) report('skillBlocked')
   }, [directory])
   const changeCategory = useCallback((value: typeof categories[number]) => {
     select(value)
@@ -144,12 +145,10 @@ export function SkillManager({ directory, t }: Props): ReactNode {
   const reload = useCallback(() => { report(undefined); refresh() }, [refresh])
   const create = useCallback(() => {
     if (!result || result === 'failed') return
-    if (!result.some(skill => skill.name === creatorName && skill.builtin && skill.enabled)) {
-      report('creatorUnavailable')
-      return
-    }
+    const creator = result.find(skill => skill.name === creatorName && skill.builtin && skill.enabled)
+    if (!creator) { report('creatorUnavailable'); return }
     if (!directory.insert) { report('createNeedsChat'); return }
-    if (!directory.insert(creatorName, t('createSkillPrompt'))) report('skillBlocked')
+    if (!directory.insert({ name: creator.name, title: t('builtin.qingclaw-skill-creator') }, t('createSkillPrompt'))) report('skillBlocked')
   }, [directory, result, t])
   const changeAlias = useCallback((event: ChangeEvent<HTMLInputElement>) => { setAlias(event.currentTarget.value) }, [])
   const aliasKeyDown = useCallback((event: KeyboardEvent<HTMLInputElement>) => {
