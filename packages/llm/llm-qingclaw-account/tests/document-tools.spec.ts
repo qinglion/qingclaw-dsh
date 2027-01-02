@@ -2036,11 +2036,11 @@ describe('read-only PDF receipt recovery', () => {
   async function interrupted(count: number, pages?: number[]) {
     const profileDir = await mkdtemp(join(tmpdir(), 'qc-ocr-receipt-'))
     profiles.push(profileDir)
-    const sourceText = textPdf(Array.from({ length: count }, (_, i) => 'Local ' + (i + 1)))
+    const sourceText = textPdf(Array.from({ length: count }, (_, i) => `Local ${i + 1}`))
     const originals = pages ?? Array.from({ length: count }, (_, i) => i + 1)
     const receipt = {
       page_count: originals.length,
-      pages: originals.map((page, index) => ({ index, text: 'Restored ' + page, finish_reason: 'stop' })),
+      pages: originals.map((page, index) => ({ index, text: `Restored ${page}`, finish_reason: 'stop' })),
     }
     const submissions: Headers[] = []
     const lookups: Request[] = []
@@ -2086,11 +2086,11 @@ describe('read-only PDF receipt recovery', () => {
   ])('restores a paid group when reopening a subset of a $count-page file', async ({ count, pages, selected }) => {
     const { read, submissions, lookups, key, id, secret } = await interrupted(count, pages)
     const first = await read([selected])
-    expect(first).toContain('Restored ' + selected)
-    expect(first).not.toContain('Restored ' + (pages?.[0] ?? 1))
+    expect(first).toContain(`Restored ${selected}`)
+    expect(first).not.toContain(`Restored ${pages?.[0] ?? 1}`)
     expect(first).not.toContain(key)
     const second = await read()
-    expect(second).toContain('Restored ' + (pages?.[0] ?? 1))
+    expect(second).toContain(`Restored ${pages?.[0] ?? 1}`)
     expect(second).not.toContain('pdf_order_check_pages')
     expect(JSON.parse(second.split('\n')[0]!)).toMatchObject({ cached_pages: pages ?? [1, 2], cloud_ocr_pages: 0 })
     expect(submissions).toHaveLength(1)
