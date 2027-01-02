@@ -1,3 +1,6 @@
+/** Maximum number of accounts the website accepts per private listing. */
+export const MAX_TESTERS = 500
+
 /** Website roles available to account administrators. */
 export type QingClawUserRole = 'user' | 'creator' | 'admin'
 
