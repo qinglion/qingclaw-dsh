@@ -6,6 +6,8 @@
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { UserMessage } from '@deepseek-ai/dsh-llm/types'
 import type { MessageId } from '@deepseek-ai/dsh-llm/types'
+import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
+import * as videoInput from '../src/client/video-input.ts'
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import { makeTranslate, RemoteError, SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
@@ -545,6 +547,46 @@ describe('ConversationController', () => {
     expect(uploadSignal?.aborted).toBe(true)
     expect(b.root.fileUploads.getSnapshot()[attachment.id]).toBeUndefined()
     await b.runtime.dispose()
+  })
+
+  it.each([true, false])('routes a dropped video using the pending selection (native=%s)', async (native) => {
+    const b = await bench()
+    const session = b.runtime.sessions.binding('s1')!.session
+    const frames = vi.spyOn(videoInput, 'videoFrames').mockResolvedValue([
+      { type: 'text', text: '[t=1.00s]' }, { type: 'image', mediaType: 'image/jpeg', data: 'YWJj' },
+    ])
+    try {
+      b.runtime.ctx.provide('locale', new LocaleRuntime(b.runtime.ctx))
+      b.runtime.remote.provideNamespaces({ models: {
+        catalog: async () => ({ ok: true, value: {
+          default: { provider: 'fixture', model: 'other' },
+          groups: [{ id: 'fixture', models: [
+            { id: 'selected', inputModalities: native ? ['text', 'image', 'video'] : ['text', 'image'] },
+          ] }],
+        } }),
+      } })
+      await b.runtime.sessions.setProjection('s1', 'modelSelection', {
+        next: { provider: 'fixture', model: 'selected' }, lastUsed: null,
+      })
+      Object.assign(session, {
+        beginSubmission: () => ({ requestId: 'clip-send', abandon: vi.fn() }),
+        uploadFile: async () => ({ ok: true, value: {
+          receiptId: 'clip-ref', file: { attachmentId: 'sample', name: 'sample.mp4', bytes: 1 },
+        } }),
+      })
+      const [clip] = b.root.createDrafts(session.sessionId, [new File(['a'], 'sample.mp4')], UPLOAD_IMAGES)
+      if (!clip) throw new Error('missing video')
+      await vi.waitFor(() => { expect(b.root.fileUploads.getSnapshot()[clip.id]?.status).toBe('ready') })
+      await b.root.sendSession(session, 'watch', [clip.id], 'queue')
+      expect(frames).toHaveBeenCalledTimes(native ? 0 : 1)
+      const expected = native ? [{ type: 'file', receiptId: 'clip-ref' }] : [
+        { type: 'text', text: '[t=1.00s]' }, { type: 'image', mediaType: 'image/jpeg', data: 'YWJj' },
+      ]
+      expect(b.prompt.mock.calls[0]?.[0]).toEqual([...expected, { type: 'text', text: 'watch' }])
+    } finally {
+      frames.mockRestore()
+      await b.runtime.dispose()
+    }
   })
 
   it('keeps the accepted file draft until its rpcId appears in the Host queue', async () => {

@@ -2062,6 +2062,51 @@ async function savedImage(ctx: Context, provider: string, model: string, data?: 
 }
 
 describe('QingClaw account provider', () => {
+  it('delivers a selected video through the account route but never upgrades historical handles', async () => {
+    const provider = 'deepseek-account'
+    const model = 'kimi-k3.2-flash'
+    const wires: string[] = []
+    const { ctx } = await mount(async (input, init) => {
+      const request = new Request(input, init)
+      switch (new URL(request.url).pathname) {
+        case '/auth-api/v0/dsh/model_token': return grant(jwt(1))
+        case '/auth-api/v0/dsh/model_key': return keyGrant(1)
+        case '/auth-api/v0/dsh/models': return Response.json({ data: [
+          { id: model, input_modalities: ['text', 'image', 'video'] },
+          { id: 'photo', input_modalities: ['text', 'image'] },
+        ] })
+        case '/v1/chat/completions':
+          wires.push(await request.text())
+          return completionStream(undefined, 'stop', model)
+        default: throw new Error('unexpected route')
+      }
+    }, 'https://api.qingclaw.com/v1', undefined, false, true)
+    await ctx.plugin(FsLocal)
+    await savedImage(ctx, provider, model)
+    const data = Buffer.from('000000146674797069736f6d0000000069736f6d', 'hex')
+    const attachment = await ctx.attachments.saveFile({ name: 'scene.mp4', data })
+    const video = createUserMessage({ source: { kind: 'user' }, content: [
+      { type: 'file', attachment }, { type: 'text', text: 'Read the scene' },
+    ] })
+    expect((await ctx.llm.listModels(provider))[0]?.inputModalities).toEqual(['text', 'image', 'video'])
+    expect((await ctx.llm.resolveModelInfo(provider, model)).inputModalities).toContain('video')
+    const result = await finishOf(ctx, { model, messages: [video] })
+    expect(result).toMatchObject({ kind: 'stop' })
+    expect(JSON.parse(wires[0]!).messages.at(-1).content).toEqual([
+      { type: 'video_url', video_url: { url: 'data:video/mp4;base64,' + data.toString('base64') } },
+      { type: 'text', text: 'Read the scene' },
+    ])
+    expect(wires[0]).not.toContain('scene.mp4')
+    const next = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Next task' }] })
+    await finishOf(ctx, { model, messages: [video, next] })
+    await finishOf(ctx, { model: 'photo', messages: [video] })
+    expect(wires).toHaveLength(3)
+    for (const wire of wires.slice(1)) {
+      expect(wire).toContain('scene.mp4')
+      expect(wire).not.toContain('video_url')
+    }
+  })
+
   it.each([true, false])('enforces stream completion only on the official gateway (%s)', async (official) => {
     const send = globalThis.fetch
     const body = await completionStream().text()

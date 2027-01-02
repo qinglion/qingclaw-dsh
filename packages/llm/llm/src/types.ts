@@ -102,11 +102,9 @@ export interface ImageBlock {
 }
 
 /**
- * A durable verbatim file reference, valid in user content. Files never reach
- * a provider natively: request assembly projects every occurrence to
- * deterministic handle text (name, byte size, and the read-only saved path),
- * so adapters and providers see text in its place while the durable log keeps
- * the structured reference for presentation and authorization.
+ * A durable verbatim file reference, valid in user content. Only a model
+ * declaring native video receives current user MP4 references. All other
+ * files are projected to deterministic read-only handles before dispatch.
  */
 export interface FileBlock {
   type: 'file'
@@ -248,6 +246,7 @@ export interface LlmProviderInfo {
 export interface ModelModalityMap {
   text: 'text'
   image: 'image'
+  video: 'video'
 }
 
 /** Any declared provider model modality. */

@@ -17,6 +17,10 @@ import type {
   ISessions, PendingSubmissionRetirement, SessionFace,
 } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-file-upload/client'
+import type {} from '@deepseek-ai/dsh-api-remotes/client'
+import type { ModelSelectionProjection } from '@deepseek-ai/dsh-agent/types'
+import { isVideoFile, videoFrames, videoRoute } from './video-input.ts'
+import { NS } from './locales.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { FileAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment/types'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -297,6 +301,7 @@ export class ConversationController extends Service implements IConversation {
       }),
     )
     // The composer owns the attachments until the Host accepts the prompt.
+    const frameCounts = new Map<DraftAttachmentId, number>()
     const ownership = { accepted: false, retiredUnobserved: false }
     const acceptance = Promise.withResolvers<undefined>()
     const submission = session.beginSubmission({
@@ -309,7 +314,7 @@ export class ConversationController extends Service implements IConversation {
         acceptance.resolve(undefined)
       },
       onRetire: (settlement) => {
-        if (settlement.reason === 'observed') this.settleSubmittedAttachments(session.sessionId, attachments, settlement)
+        if (settlement.reason === 'observed') this.settleSubmittedAttachments(session.sessionId, attachments, settlement, frameCounts)
         else if (ownership.accepted) this.releaseDraftAttachments(attachments)
         else ownership.retiredUnobserved = true
       },
@@ -318,6 +323,33 @@ export class ConversationController extends Service implements IConversation {
     try {
       await nextPaint()
       const uploaded = await serializeAttachments()
+      const videos = attachments.filter(draft => draft.kind === 'file' && isVideoFile(draft.file))
+      if (videos.length > 0) {
+        const t = this.ctx.locale.bind(NS)
+        if (videos.length > 4) throw new Error(t('video.count'))
+        const response = await this.ctx.remote.models.catalog(false)
+        signal?.throwIfAborted()
+        if (!response.ok) throw new Error(t('video.catalog'))
+        const selected = session.projections.faceOf('modelSelection').getSnapshot() as ModelSelectionProjection | undefined
+        const route = selected?.next ?? selected?.lastUsed ?? response.value.default
+        const model = response.value.groups.find(group => group.id === route.provider)?.models.find(item => item.id === route.model)
+        if (!model?.inputModalities) throw new Error(t('video.catalog'))
+        const strategy = videoRoute(videos.map(video => video.file), model.inputModalities)
+        if (strategy === 'unsupported') throw new Error(t('video.unsupported'))
+        if (strategy === 'frames') {
+          // Splice backwards to keep the source order and all surrounding attachments.
+          for (const draft of videos.toReversed()) {
+            try {
+              const frames = await videoFrames(draft.file, Math.floor(8 / videos.length), signal)
+              frameCounts.set(draft.id, frames.filter(part => part.type === 'image').length)
+              uploaded.splice(attachments.indexOf(draft), 1, ...frames)
+            } catch (error) {
+              signal?.throwIfAborted()
+              throw new Error(t('video.decode'), { cause: error })
+            }
+          }
+        }
+      }
       content = [...uploaded, ...(text === '' ? [] : [{ type: 'text' as const, text }])]
     } catch (error) {
       submission.abandon()
@@ -634,12 +666,15 @@ export class ConversationController extends Service implements IConversation {
     sessionId: SessionId,
     attachments: readonly ComposerAttachment[],
     retirement: Extract<PendingSubmissionRetirement, { readonly reason: 'observed' }>,
+    frameCounts: ReadonlyMap<DraftAttachmentId, number>,
   ): void {
     const uiConversation = this.ctx.get('uiConversation')
     let observedIndex = 0
     for (const attachment of attachments) {
       const live = this.draftAttachments.get(attachment.id)
-      const ref = retirement.attachments[observedIndex++]
+      // A sampled video takes several image positions before the next real preview.
+      const ref = retirement.attachments[observedIndex]
+      observedIndex += frameCounts.get(attachment.id) ?? 1
       if (live === undefined) continue
       if (attachment.kind === 'file') {
         this.releaseDraftAttachment(attachment.id)

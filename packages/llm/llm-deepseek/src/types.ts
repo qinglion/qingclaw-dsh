@@ -23,7 +23,7 @@ export interface DeepSeekCatalogModel {
   /** Per-request output cap for this model; omission falls back to the profile's {@link DeepSeekConnectionOptions.maxTokens}. */
   maxTokens?: number
   /** Accepted request modalities; omission is text-only. */
-  inputModalities?: ModelModality[]
+  inputModalities?: Exclude<ModelModality, 'video'>[]
   /**
    * Relative request cost the catalog owner advertises for this model, with
    * its baseline at one; omission means no advertised multiple.

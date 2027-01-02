@@ -1128,10 +1128,13 @@ export class LlmRuntime extends TypertRemoteService {
         : Object.isFrozen(options)
           ? deepFreeze({ ...options, ...resolvedConfig })
           : { ...options, ...resolvedConfig }
-      // Files are never dispatched natively: every route receives handle text.
+      // Past file handles and auxiliary calls never acquire video bytes on a model change.
       let projectedMessages: readonly RequestMessage[] = resolvedOptions.messages
       if (projectedMessages.some(message => contentHasFile(message.content))) {
-        projectedMessages = projectFilesToText(projectedMessages, ref => this.fileReadPath(ref))
+        const videoInput = modelInfo.inputModalities?.includes('video') && resolvedOptions.purpose === undefined
+          ? projectedMessages.findLast(message => message.role === 'user' && message.source?.kind === 'user')
+          : undefined
+        projectedMessages = projectFilesToText(projectedMessages, ref => this.fileReadPath(ref), videoInput)
       }
       if (modelInfo.inputModalities !== undefined
         && !modelInfo.inputModalities.includes('image')

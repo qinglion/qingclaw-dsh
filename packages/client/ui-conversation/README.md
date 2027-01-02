@@ -13,6 +13,8 @@ Desktop and Web interactions follow the [product analytics policy](../product-an
 
 `ui-conversation` owns target-neutral Conversation assembly and the shared browser shell. It consumes Session Controller `SessionEventLikeEntry` feeds, exposes React-free registries and per-Session bindings through `ctx.uiConversation`, and contributes the `useConversation`, `useInput`, and `inputActions` standard props through `ctx.uiSession`. It also owns the per-session durable image URL cache: `ctx.uiConversation.imageUrl(sessionId, attachment)` resolves one Gateway-authorized browser URL per attachment and revokes it with the Session binding, so every Conversation target shares one `session.attachment` read. Concrete targets such as Chat are separate packages that register their own Definitions, snapshot builders, Views, and renderers.
 
+Drop clips on the existing attachment area. Each message accepts up to four clips. At send time a video-capable model can receive MP4s totaling up to 16 MiB. For image-only vision models, other formats or larger batches, the client decodes locally and attaches up to eight frames in chronological order with timestamps. Samples omit audio and can miss brief actions. If the model lacks image support or decoding fails, the draft stays available.
+
 ## Table of Contents
 
 - [Conversation assembly](#conversation-assembly)

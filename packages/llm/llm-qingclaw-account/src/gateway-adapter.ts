@@ -15,6 +15,7 @@ import type { PiAiAdapter, PiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-a
 import { projectDocumentPreviews, reviewedImageLimits } from '@qinglion/dsh-qingclaw-document-previews'
 import { z } from 'zod'
 import { type BillingContext, validBillingSession } from './billing-context.ts'
+import { prepareChatVideo } from './chat-video.ts'
 import { ChatUploadTransport } from './chat-upload.ts'
 import { DEFAULT_BASE_URL } from './config.ts'
 import { AccountImageTransport } from './png-transport.ts'
@@ -65,7 +66,7 @@ interface AccountDirectory<C extends ResolvedDeepSeekOptions> {
  * @param billing - Active account operations shared with paid tools.
  * @param directory - website-backed model catalog, admission rules, and current settings.
  */
-export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
+export function registerAccountAdapter<C extends ResolvedDeepSeekOptions & { videoModels: ReadonlySet<string> }>(
   ctx: Context, provider: string, keys: ModelKeyCache, billing: BillingContext, directory: AccountDirectory<C>,
 ): void {
   ctx.inject(['settings'], (child) => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
@@ -134,6 +135,12 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
     return adapter
   }
 
+  const resolve = async (connection: C, adapter: PiAiAdapter, route: string, model: string, signal?: AbortSignal) => {
+    const info = await adapter.resolveModel(route, model, signal)
+    const inputs = connection.models.find(item => item.id === model)?.inputModalities
+    return connection.videoModels.has(model) && inputs?.includes('image')
+      ? { ...info, inputModalities: [...inputs, 'video' as const] } : info
+  }
   const account = new class extends LlmAdapter {
     override providerInfo() { return { id: provider, name: directory.providerName } }
     override providerRetryPolicy() {
@@ -147,7 +154,7 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
     override refreshModels(route: string) { return directory.refreshModels(route) }
     override async resolveModel(route: string, model: string, signal?: AbortSignal) {
       const connection = await directory.connect(signal)
-      return forModel(connection, model).resolveModel(route, model, signal)
+      return resolve(connection, forModel(connection, model), route, model, signal)
     }
     override imageRequestPricing(route: string, model: string) {
       const connection = directory.options()
@@ -161,7 +168,7 @@ export function registerAccountAdapter<C extends ResolvedDeepSeekOptions>(
       const connection = await directory.connect(signal)
       directory.admit(connection, model)
       const adapter = forModel(connection, model)
-      const info = await adapter.resolveModel(route, model, signal)
+      const info = await resolve(connection, adapter, route, model, signal)
       const target = transport(connection, model)
       return { model: info, stream: options => accountStream(adapter, target, options, info.defaultMaxTokens) }
     }
@@ -262,13 +269,14 @@ async function * accountChunks(
   options.signal?.throwIfAborted()
   const { stop, ...request } = options
   const { messages, through, main } = accountHistory(route, request)
+  const video = await prepareChatVideo(route.ctx, messages, options.signal)
   const imageLimits = route.vision && main && route.imageReadBatchSize > 0
     ? reviewedImageLimits(route.ctx, messages, request.tools, payment.order.retryingUpload, route.imageReadPreviewBytes, through)
     : undefined
   timing.mark('historyReadyMs')
   let failure: LlmError | undefined
   const chunks = adapter.stream({
-    ...request, messages,
+    ...request, messages: video.messages,
     ...(request.maxTokens === undefined && defaultMaxTokens !== undefined ? { maxTokens: defaultMaxTokens } : {}),
   }, {
     apiKey: binding.key,
@@ -280,7 +288,7 @@ async function * accountChunks(
         images.set(binding, cache)
       }
       const projection = await cache?.project(body, request.signal)
-      const payload = projection?.body ?? body
+      const payload = video.payload(projection?.body ?? body)
       timing.payload(payload, projection)
       return stop === undefined ? payload : { ...(payload as object), stop }
     },
