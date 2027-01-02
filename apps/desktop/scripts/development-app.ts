@@ -1,14 +1,13 @@
 /** macOS development bundle that loads the current workspace through Electron. */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import sharp from 'sharp'
 import { QINGCLAW_DISTRIBUTION } from '../../../distribution/qingclaw.mjs'
 
 const DEVELOPMENT_APP_ICON = `${QINGCLAW_DISTRIBUTION.shortName}.icns`
-const DEVELOPMENT_ICON_INSET = 100
 
 type IconCommand = (executable: string, args: readonly string[]) => void
 
@@ -18,27 +17,21 @@ function runIconCommand(executable: string, args: readonly string[]): void {
 
 /**
  * Render the branded PNG into the multi-resolution icon used by Finder and Launch Services.
- * @param source - 1024 px product icon checked into Desktop resources.
+ * @param source - the same 1024 px PNG with Dock margins used by electron-builder.
  * @param bundle - Generated development application bundle.
  * @param run - Command runner overridden by unit tests.
  * @returns icon filename written beneath Contents/Resources, with transparent Dock margins.
  */
 export async function createDevelopmentAppIcon(source: string, bundle: string, run: IconCommand = runIconCommand): Promise<string> {
-  const scratch = mkdtempSync(join(tmpdir(), 'dsh-development-icon-'))
+  const scratch = await mkdtemp(join(tmpdir(), 'dsh-development-icon-'))
   try {
     const iconset = join(scratch, `${QINGCLAW_DISTRIBUTION.shortName}.iconset`)
     mkdirSync(iconset)
-    const insetSource = join(scratch, 'icon.png')
-    await sharp(source)
-      .resize(1024 - DEVELOPMENT_ICON_INSET * 2, 1024 - DEVELOPMENT_ICON_INSET * 2)
-      .extend({ top: DEVELOPMENT_ICON_INSET, bottom: DEVELOPMENT_ICON_INSET,
-        left: DEVELOPMENT_ICON_INSET, right: DEVELOPMENT_ICON_INSET, background: { r: 0, g: 0, b: 0, alpha: 0 } })
-      .png().toFile(insetSource)
     for (const points of [16, 32, 128, 256, 512]) {
       for (const scale of [1, 2]) {
         const pixels = points * scale
         const suffix = scale === 2 ? '@2x' : ''
-        run('/usr/bin/sips', ['-z', String(pixels), String(pixels), insetSource, '--out',
+        run('/usr/bin/sips', ['-z', String(pixels), String(pixels), source, '--out',
           join(iconset, `icon_${String(points)}x${String(points)}${suffix}.png`)])
       }
     }
@@ -82,7 +75,6 @@ export async function prepareDevelopmentApp(options: DevelopmentAppOptions): Pro
   const iconSource = join(options.appRoot, 'resources', 'icon-macos.png')
   const launcher = developmentLauncher(options, bundle)
   const identity = JSON.stringify({ ...options, launcher,
-    iconInset: DEVELOPMENT_ICON_INSET,
     icon: createHash('sha256').update(readFileSync(iconSource)).digest('hex'),
     plist: readFileSync(join(source, 'Contents', 'Info.plist'), 'utf8') })
   if (!existsSync(stamp) || readFileSync(stamp, 'utf8') !== identity) {

@@ -7,13 +7,14 @@ import { expect, it, onTestFinished } from 'vitest'
 import sharp from 'sharp'
 import { createDevelopmentAppIcon, developmentLauncher } from '../scripts/development-app.ts'
 
-it('creates a branded multi-resolution icon with transparent Dock margins', async () => {
+it('preserves the transparent Dock margins of the macOS source at every development icon size', async () => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-development-app-icon-'))
   onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
   const source = join(root, 'icon-macos.png')
   const bundle = join(root, 'QingClaw Dev.app')
   mkdirSync(join(bundle, 'Contents', 'Resources'), { recursive: true })
-  await sharp({ create: { width: 1024, height: 1024, channels: 4, background: '#4BB6B0' } }).png().toFile(source)
+  await sharp({ create: { width: 824, height: 824, channels: 4, background: '#4BB6B0' } })
+    .extend({ top: 100, bottom: 100, left: 100, right: 100, background: 'transparent' }).png().toFile(source)
   const calls: Array<{ executable: string; args: readonly string[] }> = []
   let insetSource: Buffer | undefined
   const icon = await createDevelopmentAppIcon(source, bundle, (executable, args) => {
