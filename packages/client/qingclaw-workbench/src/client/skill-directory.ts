@@ -96,6 +96,7 @@ function aliasOf(skill: WorkbenchSkill): string {
 }
 
 /**
+ * Resolve the localized built-in label or personal alias used in menus and conversation references.
  * @param skill - the selected Host entry, including the source used to scope aliases.
  * @param t - active workbench dictionary.
  * @param alias - an already resolved alias when building the search index.
