@@ -15,11 +15,17 @@ kind: "package-reference"
 
 ## 目录
 
+- [内测范围](#tester-access)
 - [模型体验](#model-experience)
 - [已知限制与延期工作](#known-limitations-and-deferred-work)
 - [开发备注](#dev-note)
 
 -----
+
+<a id="tester-access"></a>
+## 内测范围
+
+审核时可选「内测上架」，按昵称、邮箱、手机号或用户 ID 搜索并勾选 1 至 500 个账号。名单适用于插件的所有版本，只有名单内的用户才能看到和安装，安装仍需满足原有订阅条件。上架后可在「上架范围」中增删用户，或选择「全量」并确认清空名单，无需重新发版。尚未支持内测的官网仅提供普通上架入口。
 
 <a id="model-experience"></a>
 ## 模型体验

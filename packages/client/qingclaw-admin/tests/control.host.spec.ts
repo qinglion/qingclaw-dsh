@@ -76,3 +76,22 @@ it('routes registry inventory and owner assignments to the admin API', async () 
   if (typeof request.body !== 'string') throw new Error('Expected a JSON body')
   expect(JSON.parse(request.body)).toEqual({ package_name: '@qinglion/demo', owner_id: '42' })
 })
+
+it('rejects invalid audiences before forwarding a listing or change to the website', async () => {
+  const website = vi.fn()
+  vi.stubGlobal('fetch', website)
+  const handle = route()
+  for (const payload of [
+    null, {}, { audience: 'selected', tester_ids: [] }, { audience: 'all', tester_ids: [1] },
+    { audience: 'selected', tester_ids: ['1'] }, { audience: 'selected', tester_ids: [1, 1] },
+    { audience: 'selected', tester_ids: Array.from({ length: 501 }, (_, index) => index + 1) },
+    { audience: 'unknown', tester_ids: [1] },
+  ]) {
+    const result = await handle('action=list-with-audience&id=7', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
+    })
+    expect(result.status).toBe(400)
+  }
+  expect((await handle('action=audience&id=7', { method: 'POST' })).status).toBe(415)
+  expect(website).not.toHaveBeenCalled()
+})

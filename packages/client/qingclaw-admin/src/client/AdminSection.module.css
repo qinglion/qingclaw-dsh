@@ -45,3 +45,17 @@
 .claims { display: grid; gap: 8px; padding-block: 16px; border-bottom: 0.5px solid var(--dsw-alias-border-l2); }
 .claims .package { border-bottom: 0; padding-block: 8px; }
 .package .publication { width: 100%; border-bottom: 0; padding-block: 8px; }
+
+.audience, .audienceBody { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.audience {
+  margin-top: 6px; padding: 16px; font-size: 13px; line-height: 20px;
+  background: var(--dsw-alias-bg-module-platform); border-radius: var(--dsw-radius-md);
+}
+.audience .actions { justify-content: flex-end; }
+.testerQuery { flex: 1 1 220px; min-width: 0; }
+.testers { display: grid; max-height: 192px; overflow: auto; }
+.testers:empty { display: none; }
+.section .tester {
+  display: flex; min-width: 0; overflow-wrap: anywhere; padding: 6px 4px;
+  gap: 8px; font-size: 13px; line-height: 20px; font-weight: 400;
+}

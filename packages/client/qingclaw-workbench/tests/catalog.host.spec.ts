@@ -123,3 +123,62 @@ it('refreshes a recent legacy catalog after upgrading the client and preserves t
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+it('isolates signed-in catalogs and caches only public releases for offline use', async () => {
+  const source = new URL('https://qingclaw.com/workbenches/index.json')
+  const dir = await privateFixtureDirectory('qingclaw-public-catalog-')
+  const options = { cacheFile: join(dir, 'feed.json'), cacheTtlMs: 300_000, maxResponseBytes: 64_000, fetchTimeoutMs: 2000 }
+  const create = () => new WorkbenchDirectory(source, options, new AbortController().signal)
+  const session = { origin: source.origin, token: 'invited-token', requestHeaders: { 'x-route': 'account' } }
+  const publicEntry = { ...entry, engines: { dsh: '*' } }
+  const preview = { ...publicEntry, packageName: '@qinglion/private', panelId: 'private', preview: true,
+    iconUrl: '/icons/private.svg?ticket=invitation' }
+  const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+    const invited = new Headers(init?.headers).get('X-DSH-Auth-Token') === session.token
+    return Response.json({ schemaVersion: 1, workbenches: invited ? [publicEntry, preview] : [publicEntry] })
+  })
+  vi.stubGlobal('fetch', fetch)
+  try {
+    const directory = create()
+    const first = await directory.get(false, session)
+    expect(first.entries[1]?.iconUrl).toBe('https://qingclaw.com/icons/private.svg?ticket=invitation')
+    expect(await directory.get(false, session)).toEqual(first)
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(source, expect.objectContaining({
+      credentials: 'omit', redirect: 'error', headers: { Accept: 'application/json', 'x-route': 'account', 'X-DSH-Auth-Token': session.token },
+    }))
+    const file = await readFile(join(dir, 'workbench-catalog-v1.json'), 'utf8')
+    expect(JSON.parse(file)).toMatchObject({ workbenches: [publicEntry] })
+    expect(file).not.toMatch(/invited-token|private|ticket=/)
+    fetch.mockRejectedValueOnce(new Error('offline'))
+    expect(await create().get(false, session)).toEqual({ entries: [publicEntry], stale: true })
+    expect(await directory.get(false, { ...session, token: 'other' })).toEqual({ entries: [publicEntry], stale: false })
+    expect((await directory.get(false, session)).entries).toHaveLength(2)
+    expect((await directory.get(false, null)).entries).toEqual([publicEntry])
+    expect((await directory.get(true, { ...session, origin: 'https://example.com' })).entries).toEqual([publicEntry])
+    expect(fetch).toHaveBeenLastCalledWith(source, expect.objectContaining({ headers: { Accept: 'application/json' } }))
+  } finally {
+    vi.unstubAllGlobals()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('keeps a late preview response out of the next account’s catalog', async () => {
+  const source = new URL('https://qingclaw.com/workbenches/index.json')
+  const options = { cacheTtlMs: 300_000, maxResponseBytes: 64_000, fetchTimeoutMs: 2000 }
+  const directory = new WorkbenchDirectory(source, options, new AbortController().signal)
+  const viewer = { origin: source.origin, token: 'invited' }
+  const gate = Promise.withResolvers<Response>()
+  const fetch = vi.fn<typeof globalThis.fetch>().mockReturnValueOnce(gate.promise)
+    .mockResolvedValueOnce(Response.json({ schemaVersion: 1, workbenches: [] }))
+  vi.stubGlobal('fetch', fetch)
+  try {
+    const first = directory.get(false, viewer)
+    await vi.waitFor(() => { expect(fetch).toHaveBeenCalledOnce() })
+    const next = { ...viewer, token: 'other' }
+    expect((await directory.get(false, next)).entries).toEqual([])
+    gate.resolve(Response.json({ schemaVersion: 1, workbenches: [{ ...entry, preview: true, engines: { dsh: '*' } }] }))
+    await expect(first).rejects.toThrow('account changed')
+    expect((await directory.get(false, next)).entries).toEqual([])
+    expect(fetch).toHaveBeenCalledTimes(2)
+  } finally { vi.unstubAllGlobals() }
+})

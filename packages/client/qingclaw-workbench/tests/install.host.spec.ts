@@ -730,3 +730,35 @@ it('primes the eligible batch once and keeps a repaired queued package eligible 
     expect(installBundle.mock.calls[1]?.[1]).toMatchObject({ enabled: false })
   } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
 })
+
+it('sends the account to both catalog endpoints and rechecks visibility before installing or updating a preview', async () => {
+  const preview = { ...entry, preview: true }
+  const entries = [preview]
+  const { ctx, installBundle } = await fixture({ entries })
+  try {
+    const market = ctx.qingclawWorkbench
+    expect((await market.getWorkbenchCatalog(false)).entries).toEqual([entry])
+    await expect(market.installWorkbench(entry.packageName, entry.version, requestId)).resolves.toEqual({ application: 'applied' })
+    entries.pop()
+    await expect(market.updateWorkbench(entry.packageName, entry.version, secondId)).rejects.toThrow('Unknown workbench version')
+    await expect(market.installWorkbench(entry.packageName, entry.version, thirdId)).rejects.toThrow('Unknown workbench version')
+    const requests = vi.mocked(fetch).mock.calls.filter(([url]) => url instanceof URL && url.pathname.endsWith('/index.json'))
+    expect(requests.filter(([url]) => url instanceof URL && url.pathname.endsWith('/workbenches/index.json'))).toHaveLength(4)
+    expect(requests.filter(([url]) => url instanceof URL && url.pathname.endsWith('/plugin-market/index.json'))).toHaveLength(2)
+    for (const [, init] of requests) expect(init?.headers).toMatchObject({ 'X-DSH-Auth-Token': 'platform-token' })
+    expect(installBundle).toHaveBeenCalledOnce()
+  } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
+})
+
+it('rejects an account change during the initial catalog check before a private download', async () => {
+  let token = 'invited'
+  const { ctx, installBundle } = await fixture({
+    session: () => ({ origin: 'https://qingclaw.com', token }),
+    beforeDirectory: async () => { token = 'other' },
+  })
+  try {
+    await expect(ctx.qingclawWorkbench.installWorkbench(entry.packageName, entry.version, requestId)).rejects.toThrow('青狮账号已切换')
+    expect(installBundle).not.toHaveBeenCalled()
+    expect(vi.mocked(fetch).mock.calls.every(([url]) => url instanceof URL && url.pathname.endsWith('/index.json'))).toBe(true)
+  } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
+})
