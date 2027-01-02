@@ -13,7 +13,7 @@ kind: "package-reference"
 
 `ui-conversation` 拥有与 target 无关的 Conversation 组装和共享浏览器 shell。它消费 Session Controller 的 `SessionEventLikeEntry` feed，通过 `ctx.uiConversation` 暴露不依赖 React 的注册表与逐 Session binding，并通过 `ctx.uiSession` 提供 `useConversation`、`useInput` 和 `inputActions` 标准 props。它还拥有按会话的持久化图片 URL 缓存：`ctx.uiConversation.imageUrl(sessionId, attachment)` 为每个附件解析一个经 Gateway 授权的浏览器 URL，并随 Session binding 释放而撤销，因此所有 Conversation target 共享一次 `session.attachment` 读取。Chat 等具体 target 位于独立包，由各自包注册 Definition、快照 builder、View 和 renderer。
 
-把视频拖到原有附件区即可。发送时按所选模型处理，每条消息最多四段。支持视频的模型可直接接收合计不超过 16 MiB 的 MP4。仅支持图片、格式不同或原片超出大小限制时，客户端在本地解码，按时间顺序附上最多八帧和时间标记。抽帧不包含声音，可能错过短暂动作。模型缺少图片能力或解码失败时，草稿保留。
+把视频拖到原有附件区即可，每条消息最多四段。支持视频的模型可直接接收合计不超过 16 MiB 的 MP4。仅支持图片、格式不同或原片超出大小限制时，模型自行决定取帧总数和时间范围。客户端按需生成带时间戳的拼图，每张最多 30 帧，可继续翻页或单独查看某个时刻。抽帧不包含声音，可能错过短暂动作。请保持发送视频的会话打开，断开重连后可重新附上视频。模型缺少图片能力或本地解码失败时，草稿保留。
 
 ## 目录
 

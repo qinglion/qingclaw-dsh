@@ -934,7 +934,7 @@ describe('registration surface', () => {
   it('registers only read_image without text guidance', async () => {
     const ctx = await setup({ toolFs: { read: false, write: false, edit: false } })
     try {
-      expect(ctx.tools.getAll().map(tool => tool.name)).toEqual(['read_image'])
+      expect(ctx.tools.getAll().map(tool => tool.name)).toEqual(['read_image', 'video_frames'])
       expect(ctx.tools.get('read_image')?.host).toBe('bound')
       expect((await ctx.systemPrompt.assemble()).sections.some(section => section.name.startsWith('tool:'))).toBe(false)
       await writeFile(join(dir, 'red.png'), PNG_1X1)
@@ -966,11 +966,11 @@ describe('registration surface', () => {
       const attachment = await ctx.plugin(LocalAttachmentStore, { dshHome: home })
       const plugin = await ctx.plugin(ToolFs, { read: false, write: false, edit: false })
       const names = () => ctx.tools.getAll().map(tool => tool.name).sort()
-      expect(names()).toEqual(['read_image'])
+      expect(names()).toEqual(['read_image', 'video_frames'])
       await attachment.dispose()
       expect(names()).toEqual([])
       await ctx.plugin(LocalAttachmentStore, { dshHome: home })
-      expect(names()).toEqual(['read_image'])
+      expect(names()).toEqual(['read_image', 'video_frames'])
       await plugin.dispose()
       expect(names()).toEqual([])
     } finally {
@@ -991,7 +991,7 @@ describe('registration surface', () => {
     const attachmentsFiber = await ctx.plugin(LocalAttachmentStore, { dshHome: home })
     const toolFsFiber = await ctx.plugin(ToolFs)
     const names = () => ctx.tools.getAll().map(schema => schema.name).sort()
-    expect(names()).toEqual(['apply_patch', 'edit', 'read', 'read_image', 'write'])
+    expect(names()).toEqual(['apply_patch', 'edit', 'read', 'read_image', 'video_frames', 'write'])
 
     // Disposing only the attachment store tears down the scoped inject fiber:
     // read_image withdraws while the unconditional tools stay registered.
@@ -1000,7 +1000,7 @@ describe('registration surface', () => {
 
     // Remounting the store restores the conditional registration.
     const remounted = await ctx.plugin(LocalAttachmentStore, { dshHome: home })
-    expect(names()).toEqual(['apply_patch', 'edit', 'read', 'read_image', 'write'])
+    expect(names()).toEqual(['apply_patch', 'edit', 'read', 'read_image', 'video_frames', 'write'])
 
     // Disposing the whole plugin withdraws every tool, read_image included.
     await toolFsFiber.dispose()
@@ -1071,5 +1071,36 @@ describe('image result presentation', () => {
     expect(image?.attachment.width).toBe(1)
     expect(image?.attachment.height).toBe(1)
     expect(image?.attachment.attachmentId).toMatch(/^sha256:/u)
+  })
+})
+
+describe('video contact sheets', () => {
+  it('forwards the model range, commits one image and lets the model continue', async () => {
+    const ctx = await setup()
+    const clip = 'sha256:' + 'a'.repeat(64)
+    const agent = agentOn('vision-model')
+    let requests = 0
+    ctx.on('video-frames/request', async (request) => {
+      requests++
+      expect(request.agent).toBe(agent)
+      expect(request).toMatchObject({ clip, count: 90, offset: 30, start: 2, end: 92 })
+      return { jpeg: '/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYyLjExLjEwMAD/2wBDAAgEBAQEBAUFBQUFBQYGBgYGBgYGBgYGBgYHBwcICAgHBwcGBgcHCAgICAkJCQgICAgJCQoKCgwMCwsODg4RERT/xABMAAEBAAAAAAAAAAAAAAAAAAAABgEBAQAAAAAAAAAAAAAAAAAABgcQAQAAAAAAAAAAAAAAAAAAAAARAQAAAAAAAAAAAAAAAAAAAAD/wAARCAAQABADASIAAhEAAxEA/9oADAMBAAIRAxEAPwCLAE1/f//Z', duration: 100, times: Array.from({ length: 30 }, (_, i) => i + 32.5) }
+    })
+    const result = await call(ctx, 'video_frames', { clip, count: 90, offset: 30, start: 2, end: 92 }, agent)
+    expect(requests).toBe(1)
+    expect(result.isError, text(result)).toBe(false)
+    expect(text(result)).toContain('next_offset=60')
+    expect(result.content.map(part => part.type)).toEqual(['text', 'image'])
+  })
+
+  it('rejects paths, URLs and impossible page positions before requesting any files', async () => {
+    const ctx = await setup()
+    let calls = 0
+    ctx.on('video-frames/request', async (_, next) => { calls++; return next() })
+    for (const args of [{ clip: '/tmp/private.mp4', count: 2 }, { clip: 'https://example.org/', count: 3 },
+      { clip: 'sha256:' + 'a'.repeat(64), count: 50, offset: 50 }]) {
+      expect((await call(ctx, 'video_frames', args, agentOn('vision-model'))).isError).toBe(true)
+    }
+    expect(calls).toBe(0)
   })
 })

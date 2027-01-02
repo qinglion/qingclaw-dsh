@@ -341,6 +341,19 @@ describe('file projection', () => {
     }
   }
 
+  it('offers sampling for the entire batch when native input would exceed the gateway budget', () => {
+    const clip = fileBlock('part.mp4')
+    const large = { ...clip, attachment: { ...clip.attachment, bytes: 16 * 1024 * 1024 } }
+    const input: RequestUserInput = { role: 'user', content: [clip, large] }
+    const projected = projectFilesToText([input], () => undefined, input)
+    expect(projected[0]?.content).toEqual([clip, large].map(block => ({
+      type: 'text', text: fileHandleText(block.attachment, undefined),
+    })))
+    for (const name of ['part.mp4', 'stage.video', 'demo.webm']) {
+      expect(fileHandleText(fileBlock(name).attachment, undefined)).toContain('video_frames with clip=' + clip.attachment.attachmentId)
+    }
+  })
+
   it('keeps request-only inputs identity-free when replacing file content', () => {
     const block = fileBlock('review.txt')
     const input: RequestUserInput = { role: 'user', content: [block] }

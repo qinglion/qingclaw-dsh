@@ -81,6 +81,8 @@ export function textOnlyImageText(ref: ImageAttachmentRef): string {
   return `[image omitted because this model accepts text only; attachment sha256:${digest}]`
 }
 
+const VIDEO_NAME = /\.(?:mp4|mov|webm|m4v|mkv|avi|mpeg|mpg|3gp|video)$/iu
+
 /**
  * Stable model-facing handle for one exact request image. Identity comes from
  * the occurrence's own durable reference: request versions are prepared per
@@ -159,6 +161,11 @@ export function contentHasFile(content: readonly ContentBlock[]): boolean {
 export function fileHandleText(ref: FileAttachmentRef, readonlyPath: string | undefined): string {
   const digest = String(ref.attachmentId).slice('sha256:'.length, 'sha256:'.length + 8)
   const identity = `File ${quoted(ref.name)} (${ref.bytes} bytes, sha256:${digest})`
+  if (VIDEO_NAME.test(ref.name)) {
+    const copy = readonlyPath === undefined ? '' : ' Read-only file: ' + quoted(readonlyPath) + '.'
+    return '[' + identity + '.' + copy + ' For visual analysis use video_frames with clip=' + ref.attachmentId
+      + '. Choose count and time range for the task. Sampled frames have no audio.]'
+  }
   if (readonlyPath === undefined) {
     return `[${identity} was uploaded, but the current execution environment cannot access a readable path. Report that limitation if its contents are needed; do not claim to have read it.]`
   }
@@ -172,10 +179,20 @@ function replaceFilesWithHandles(
   nativeVideo: boolean,
 ): ContentBlock[] {
   let next: ContentBlock[] | undefined
+  const videos = blocks.flatMap(block => block.type === 'file' && VIDEO_NAME.test(block.attachment.name)
+    ? [block.attachment] : [])
+  const sendClips = nativeVideo && videos.length <= 4 && videos.every(ref => /\.mp4$/iu.test(ref.name))
+    && videos.reduce((sum, ref) => sum + ref.bytes, 0) <= 16 * 1024 * 1024
   for (const [index, block] of blocks.entries()) {
-    if (block.type === 'file' && !(nativeVideo && /\.mp4$/iu.test(block.attachment.name))) {
+    if (block.type === 'file') {
+      const ref = block.attachment
+      const video = videos.includes(ref)
+      if (video && sendClips) {
+        next?.push(block)
+        continue
+      }
       next ??= blocks.slice(0, index)
-      next.push({ type: 'text', text: fileHandleText(block.attachment, resolvePath(block.attachment)) })
+      next.push({ type: 'text', text: fileHandleText(ref, resolvePath(ref)) })
       continue
     }
     next?.push(block)

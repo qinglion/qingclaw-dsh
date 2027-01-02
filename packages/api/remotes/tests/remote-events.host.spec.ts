@@ -284,6 +284,24 @@ describe('Remote event Host source', () => {
     await ctx.fiber.dispose()
   })
 
+  it('round-trips a page of video samples through the owning Agent scope', async () => {
+    const { ctx, gateway } = await setup()
+    const abort = new AbortController()
+    const iterator = sourceOf(gateway)(abort.signal)[Symbol.asyncIterator]()
+    const agent = { id: 'agent-video', ctx: ctx.extend() }
+    const request = { agent, clip: 'sha256:' + 'a'.repeat(64), count: 90, offset: 60, start: 0, signal: abort.signal }
+    const pending = waterfallRaw(ctx, scopeTarget(ctx, agent), 'video-frames/request', [request], () => Promise.resolve('fallback'))
+    const dispatch = invocationOf((await iterator.next()).value)
+    expect(dispatch).toMatchObject({
+      event: 'video-frames/request', request, context: { subject: agent, agentId: agent.id },
+    })
+    const value = { duration: 9, times: [6.05], jpeg: 'page' }
+    dispatch.resolve({ kind: 'result', value })
+    await expect(pending).resolves.toEqual(value)
+    abort.abort()
+    await ctx.fiber.dispose()
+  })
+
   it('rejects a queued scoped waterfall when its source is withdrawn', async () => {
     const { ctx, gateway, fiber } = await setup()
     const abort = new AbortController()

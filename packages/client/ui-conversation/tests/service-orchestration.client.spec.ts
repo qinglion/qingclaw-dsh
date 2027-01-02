@@ -67,6 +67,7 @@ async function bench(maxConcurrentFileUploads: number | 'absent' = 2) {
   // factories); the bench passes its own instance explicitly.
   const hub = new InputHub(runtime.ctx, makeTranslate(zh, {}))
   const uploadLimit = createSnapshotStore<number | undefined>(maxConcurrentFileUploads === 'absent' ? undefined : maxConcurrentFileUploads)
+  const onRemote = vi.spyOn(runtime.remote, '$on')
   const fiber = runtime.ctx.plugin(ConversationController, {
     input: hub,
     blocks: new ComposerBlockRegistry(),
@@ -76,7 +77,7 @@ async function bench(maxConcurrentFileUploads: number | 'absent' = 2) {
   const root = runtime.ctx.get('conversation') as ConversationController
   const scoped = runtime.sessions.scope('s1')!.get('conversation') as ConversationController
   const shell = hub.shellFor(runtime.sessions.binding('s1')!)
-  return { runtime, fiber, root, scoped, hub, shell, prompt, updateQueue, resumeQueue, cancel, loadOlder, reference, uploadLimit }
+  return { runtime, onRemote, fiber, root, scoped, hub, shell, prompt, updateQueue, resumeQueue, cancel, loadOlder, reference, uploadLimit }
 }
 
 describe('ConversationController', () => {
@@ -552,9 +553,8 @@ describe('ConversationController', () => {
   it.each([true, false])('routes a dropped video using the pending selection (native=%s)', async (native) => {
     const b = await bench()
     const session = b.runtime.sessions.binding('s1')!.session
-    const frames = vi.spyOn(videoInput, 'videoFrames').mockResolvedValue([
-      { type: 'text', text: '[t=1.00s]' }, { type: 'image', mediaType: 'image/jpeg', data: 'YWJj' },
-    ])
+    const check = vi.spyOn(videoInput, 'checkVideo').mockResolvedValue(42)
+    const frames = vi.spyOn(videoInput, 'videoFrames').mockResolvedValue({ jpeg: 'fake', times: [1], duration: 42 })
     try {
       b.runtime.ctx.provide('locale', new LocaleRuntime(b.runtime.ctx))
       b.runtime.remote.provideNamespaces({ models: {
@@ -578,12 +578,20 @@ describe('ConversationController', () => {
       if (!clip) throw new Error('missing video')
       await vi.waitFor(() => { expect(b.root.fileUploads.getSnapshot()[clip.id]?.status).toBe('ready') })
       await b.root.sendSession(session, 'watch', [clip.id], 'queue')
-      expect(frames).toHaveBeenCalledTimes(native ? 0 : 1)
-      const expected = native ? [{ type: 'file', receiptId: 'clip-ref' }] : [
-        { type: 'text', text: '[t=1.00s]' }, { type: 'image', mediaType: 'image/jpeg', data: 'YWJj' },
-      ]
-      expect(b.prompt.mock.calls[0]?.[0]).toEqual([...expected, { type: 'text', text: 'watch' }])
+      expect(check).toHaveBeenCalledTimes(native ? 0 : 1)
+      expect(frames).not.toHaveBeenCalled()
+      const listener = b.onRemote.mock.calls.find(([event]) => event === 'video-frames/request')?.[1]
+      if (!listener) throw new Error('missing sample listener')
+      const request = { clip: 'sample', count: 90, start: 0, offset: 30, signal: new AbortController().signal }
+      const next = vi.fn()
+      await Reflect.apply(listener, b.runtime.ctx, [request, next])
+      expect(next).toHaveBeenCalledOnce()
+      expect(frames).not.toHaveBeenCalled()
+      await Reflect.apply(listener, b.runtime.sessions.scope('s1')!, [request, next])
+      expect(frames).toHaveBeenCalledWith(clip.file, request, request.signal)
+      expect(b.prompt.mock.calls[0]?.[0]).toEqual([{ type: 'file', receiptId: 'clip-ref' }, { type: 'text', text: 'watch' }])
     } finally {
+      check.mockRestore()
       frames.mockRestore()
       await b.runtime.dispose()
     }

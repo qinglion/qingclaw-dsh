@@ -4,6 +4,7 @@
  * @module @deepseek-ai/dsh-agent/types
  */
 
+import type { Scoped } from '@deepseek-ai/dsh-scope'
 import type { ReasoningEffortId } from '@deepseek-ai/dsh-llm/types'
 import type { UserMessage } from '@deepseek-ai/dsh-llm/types'
 // Type-only: the Workspace registry's archive-admission family map this registry merges `turn` into.
@@ -16,6 +17,38 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 export interface Agent {
   /** Session-backed Agent identity. */
   readonly id: SessionId
+}
+
+/** A page of samples in a model-selected interval of an attached clip. */
+export interface VideoSamples {
+  readonly clip: string
+  readonly count: number
+  readonly offset: number
+  readonly start: number
+  readonly end?: number
+}
+
+/** A single JPEG contact sheet and its ordered sample times in seconds. */
+export interface VideoSheet {
+  readonly jpeg: string
+  readonly duration: number
+  readonly times: number[]
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Ask the owning conversation to decode one sheet from a submitted clip.
+     * @mode waterfall
+     * @param request - scoped attachment and sample positions.
+     * @param next - delegate when this client does not own the clip.
+     */
+    'video-frames/request'(
+      this: Scoped<Agent>,
+      request: VideoSamples & { agent: Agent; signal: AbortSignal },
+      next: () => Promise<VideoSheet>,
+    ): Promise<VideoSheet>
+  }
 }
 
 declare module '@deepseek-ai/dsh-workspace/types' {

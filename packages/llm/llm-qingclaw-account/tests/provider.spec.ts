@@ -2103,6 +2103,7 @@ describe('QingClaw account provider', () => {
     expect(wires).toHaveLength(3)
     for (const wire of wires.slice(1)) {
       expect(wire).toContain('scene.mp4')
+      expect(wire).toContain('video_frames with clip=' + attachment.attachmentId)
       expect(wire).not.toContain('video_url')
     }
   })

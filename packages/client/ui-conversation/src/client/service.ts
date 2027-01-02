@@ -19,7 +19,7 @@ import type {
 import type {} from '@deepseek-ai/dsh-client-file-upload/client'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type { ModelSelectionProjection } from '@deepseek-ai/dsh-agent/types'
-import { isVideoFile, videoFrames, videoRoute } from './video-input.ts'
+import { checkVideo, isVideoFile, uploadName, videoFrames, videoRoute } from './video-input.ts'
 import { NS } from './locales.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { FileAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment/types'
@@ -183,6 +183,8 @@ export class ConversationController extends Service implements IConversation {
     readonly controller: AbortController
     readonly done: Promise<void>
   }>()
+  // Only the live session can answer a frame request. Its File handles expire with it.
+  private readonly videoClips = new WeakMap<SessionFace, Map<string, File>>()
   private readonly pendingFileUploads = new Set<Promise<void>>()
   private readonly fileUploadQueue: Array<{
     readonly run: () => Promise<void>
@@ -208,6 +210,15 @@ export class ConversationController extends Service implements IConversation {
     this.input = config.input
     this.blocks = config.blocks
     this.maxConcurrentFileUploads = config.maxConcurrentFileUploads
+    const clips = this.videoClips
+    ctx.inject(['remote', 'sessions'], (scope) => {
+      scope.remote.$on('video-frames/request', function (request, next) {
+        const id = scope.sessions.scopeOf(this)
+        const session = id === undefined ? undefined : scope.sessions.binding(id)?.session
+        const file = session === undefined ? undefined : clips.get(session)?.get(request.clip)
+        return file ? videoFrames(file, request, request.signal) : next()
+      })
+    })
     ctx.effect(() => config.maxConcurrentFileUploads.subscribe(() => { this.pumpFileUploads() }), 'conversation: upload concurrency')
     ctx.effect(() => async () => {
       const operations = [...this.fileUploadOperations.values()]
@@ -301,20 +312,28 @@ export class ConversationController extends Service implements IConversation {
       }),
     )
     // The composer owns the attachments until the Host accepts the prompt.
-    const frameCounts = new Map<DraftAttachmentId, number>()
     const ownership = { accepted: false, retiredUnobserved: false }
+    const submittedVideos = new Map<string, File>()
+    const markAccepted = () => {
+      if (ownership.accepted) return
+      ownership.accepted = true
+      if (!submittedVideos.size) return
+      const clips = this.videoClips.get(session) ?? new Map<string, File>()
+      for (const [id, file] of submittedVideos) clips.set(id, file)
+      this.videoClips.set(session, clips)
+    }
     const acceptance = Promise.withResolvers<undefined>()
     const submission = session.beginSubmission({
       mode,
       text,
       attachments: pendingAttachments,
       onAccept: () => {
-        ownership.accepted = true
+        markAccepted()
         accept?.()
         acceptance.resolve(undefined)
       },
       onRetire: (settlement) => {
-        if (settlement.reason === 'observed') this.settleSubmittedAttachments(session.sessionId, attachments, settlement, frameCounts)
+        if (settlement.reason === 'observed') this.settleSubmittedAttachments(session.sessionId, attachments, settlement)
         else if (ownership.accepted) this.releaseDraftAttachments(attachments)
         else ownership.retiredUnobserved = true
       },
@@ -323,13 +342,13 @@ export class ConversationController extends Service implements IConversation {
     try {
       await nextPaint()
       const uploaded = await serializeAttachments()
-      const videos = attachments.filter(draft => draft.kind === 'file' && isVideoFile(draft.file))
+      const videos = attachments.filter((draft): draft is ComposerFileAttachment => draft.kind === 'file' && isVideoFile(draft.file))
       if (videos.length > 0) {
         const t = this.ctx.locale.bind(NS)
         if (videos.length > 4) throw new Error(t('video.count'))
-        const response = await this.ctx.remote.models.catalog(false)
+        const response = await this.ctx.get('remote')?.models.catalog(false)
         signal?.throwIfAborted()
-        if (!response.ok) throw new Error(t('video.catalog'))
+        if (!response?.ok) throw new Error(t('video.catalog'))
         const selected = session.projections.faceOf('modelSelection').getSnapshot() as ModelSelectionProjection | undefined
         const route = selected?.next ?? selected?.lastUsed ?? response.value.default
         const model = response.value.groups.find(group => group.id === route.provider)?.models.find(item => item.id === route.model)
@@ -337,18 +356,14 @@ export class ConversationController extends Service implements IConversation {
         const strategy = videoRoute(videos.map(video => video.file), model.inputModalities)
         if (strategy === 'unsupported') throw new Error(t('video.unsupported'))
         if (strategy === 'frames') {
-          // Splice backwards to keep the source order and all surrounding attachments.
-          for (const draft of videos.toReversed()) {
-            try {
-              const frames = await videoFrames(draft.file, Math.floor(8 / videos.length), signal)
-              frameCounts.set(draft.id, frames.filter(part => part.type === 'image').length)
-              uploaded.splice(attachments.indexOf(draft), 1, ...frames)
-            } catch (error) {
-              signal?.throwIfAborted()
-              throw new Error(t('video.decode'), { cause: error })
-            }
+          try {
+            for (const draft of videos) await checkVideo(draft.file, signal)
+          } catch (error) {
+            signal?.throwIfAborted()
+            throw new Error(t('video.decode'), { cause: error })
           }
         }
+        for (const draft of videos) submittedVideos.set(storedFileOf(draft).attachmentId, draft.file)
       }
       content = [...uploaded, ...(text === '' ? [] : [{ type: 'text' as const, text }])]
     } catch (error) {
@@ -359,7 +374,7 @@ export class ConversationController extends Service implements IConversation {
     // nothing here because the Host already holds the message.
     const result = await Promise.race([session.prompt(content, mode, signal, submission.requestId), acceptance.promise])
     if (result !== undefined && !result.ok) return { kind: 'error' }
-    ownership.accepted = true
+    markAccepted()
     // An accepted prompt whose echo already retired unobserved, as when its queue entry was removed.
     if (ownership.retiredUnobserved) this.releaseDraftAttachments(attachments)
     return { kind: 'success' }
@@ -451,7 +466,7 @@ export class ConversationController extends Service implements IConversation {
     this.fileUploadOperations.set(attachment.id, { controller, done })
     this.pendingFileUploads.add(done)
     void done.then(() => { this.pendingFileUploads.delete(done) })
-    const name = attachment.file.name === '' ? undefined : attachment.file.name
+    const name = uploadName(attachment.file)
     const onProgress = (progress: { readonly loaded: number; readonly total?: number }): void => {
       if (this.fileUploadOperations.get(attachment.id)?.controller !== controller) return
       this.fileUploads.update((draft) => {
@@ -666,15 +681,12 @@ export class ConversationController extends Service implements IConversation {
     sessionId: SessionId,
     attachments: readonly ComposerAttachment[],
     retirement: Extract<PendingSubmissionRetirement, { readonly reason: 'observed' }>,
-    frameCounts: ReadonlyMap<DraftAttachmentId, number>,
   ): void {
     const uiConversation = this.ctx.get('uiConversation')
     let observedIndex = 0
     for (const attachment of attachments) {
       const live = this.draftAttachments.get(attachment.id)
-      // A sampled video takes several image positions before the next real preview.
-      const ref = retirement.attachments[observedIndex]
-      observedIndex += frameCounts.get(attachment.id) ?? 1
+      const ref = retirement.attachments[observedIndex++]
       if (live === undefined) continue
       if (attachment.kind === 'file') {
         this.releaseDraftAttachment(attachment.id)
