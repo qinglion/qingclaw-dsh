@@ -21,10 +21,9 @@ const ASSETS = [
   ['desktop/icon.svg', 'apps/desktop/resources/icon.svg'],
   ['desktop/icon-macos.svg', 'apps/desktop/resources/icon-macos.svg'],
   ['desktop/icon-windows.svg', 'apps/desktop/resources/icon-windows.svg'],
-  // One tile serves every application icon: the product shows its background form
-  // wherever an icon carries its own field, and the flat vector mark inside the app.
+  // Only the macOS rendering of the tile includes transparent Dock margins.
   ['desktop/icon-tile.png', 'apps/desktop/resources/icon.png'],
-  ['desktop/icon-tile.png', 'apps/desktop/resources/icon-macos.png'],
+  ['desktop/icon-macos.png', 'apps/desktop/resources/icon-macos.png'],
   ['desktop/icon-tile.png', 'apps/desktop/resources/icon-windows.png'],
   ['desktop/tray-windows.ico', 'apps/desktop/resources/tray-windows.ico'],
   ['desktop/welcome-brand.svg', 'apps/desktop/renderer/assets/welcome-brand.svg'],

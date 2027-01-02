@@ -10,7 +10,7 @@
  * Run from the repository root: `node scripts/qingclaw/render-brand-assets.mjs`.
  * @module scripts/qingclaw/render-brand-assets
  */
-import { mkdir } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -21,6 +21,9 @@ const sharp = createRequire(join(root, 'apps/desktop/package.json'))('sharp')
 
 /** Canonical tile artwork: the product icon every background surface shows. */
 const TILE = join(root, 'assets/branding/desktop/icon-tile.png')
+
+/** Finder and the Dock display the entire legacy ICNS canvas, including its margins. */
+const MAC_ICON = join(root, 'assets/branding/desktop/icon-macos.png')
 
 /** Installer artwork directory, named as the upstream preparation step expects. */
 const INSTALLER = join(root, 'assets/branding/installer')
@@ -89,9 +92,12 @@ function packIco(entries) {
 
 await mkdir(INSTALLER, { recursive: true })
 
+// Packaging applies the checked-in PNG before the desktop dependencies are installed.
+await writeFile(MAC_ICON, await compose({ width: 1024, height: 1024 }, await renderTile(824)))
+console.log(`render-brand-assets: ${relative(root, MAC_ICON)}`)
+
 const trayEntries = []
 for (const size of TRAY_SIZES) trayEntries.push({ size, png: await renderTile(size) })
-const { writeFile } = await import('node:fs/promises')
 await writeFile(TRAY, packIco(trayEntries))
 console.log(`render-brand-assets: ${relative(root, TRAY)} (${TRAY_SIZES.join(', ')})`)
 

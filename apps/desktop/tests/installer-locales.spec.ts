@@ -6,6 +6,7 @@ import { createRequire } from 'node:module'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import sharp from 'sharp'
 import { expect, it, onTestFinished } from 'vitest'
 import { readInstallerLocales, renderInstallerStrings } from '../scripts/installer-locales.mjs'
 
@@ -51,7 +52,7 @@ it('shows only installation and launch messages in the restart banner', () => {
   })
 })
 
-it('uses the QingClaw product name in every packaged installer locale', () => {
+function brandedDesktop(): string {
   const root = mkdtempSync(join(tmpdir(), 'qingclaw-installer-brand-'))
   onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
   const repository = fileURLToPath(new URL('../../..', import.meta.url))
@@ -64,7 +65,23 @@ it('uses the QingClaw product name in every packaged installer locale', () => {
   const script = join(root, 'scripts/qingclaw/brand-assets.mjs')
   execFileSync(process.execPath, [script])
   execFileSync(process.execPath, [script, '--check'])
-  for (const locale of readInstallerLocales(join(root, 'apps/desktop/installer/locales'))) {
+  return join(root, 'apps/desktop')
+}
+
+it('insets the packaged macOS tile while keeping the full-size Windows and generic icons', async () => {
+  const resources = join(brandedDesktop(), 'resources')
+  const tile = readFileSync(new URL('../../../assets/branding/desktop/icon-tile.png', import.meta.url))
+  for (const file of ['icon.png', 'icon-windows.png']) {
+    expect(readFileSync(join(resources, file)).equals(tile), file).toBe(true)
+  }
+  const icon = sharp(join(resources, 'icon-macos.png'))
+  expect(await icon.metadata()).toMatchObject({ width: 1024, height: 1024, hasAlpha: true })
+  const { info } = await icon.trim({ threshold: 1 }).toBuffer({ resolveWithObject: true })
+  expect(info).toMatchObject({ width: 824, height: 824, trimOffsetLeft: -100, trimOffsetTop: -100 })
+})
+
+it('uses the QingClaw product name in every packaged installer locale', () => {
+  for (const locale of readInstallerLocales(join(brandedDesktop(), 'installer/locales'))) {
     const productName = locale.id === 'zh_CN' ? '青狮龙虾' : 'QingClaw'
     expect(locale.strings.INSTALLER_LAUNCH_FAILED, locale.id).toContain(productName)
     expect(locale.strings.INSTALLER_RUNNING, locale.id).toContain(productName)
